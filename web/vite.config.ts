@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 
-const API = process.env.GROKBOT_API ?? 'http://localhost:8787';
+const API = process.env.GROKBOT_API ?? 'http://localhost:8770';
 
 export default defineConfig({
   plugins: [react()],
@@ -10,7 +10,7 @@ export default defineConfig({
     alias: { '@shared': fileURLToPath(new URL('../server/src', import.meta.url)) },
   },
   server: {
-    port: 5173,
+    port: 5180,
     strictPort: true,
     proxy: {
       '/api': { target: API, changeOrigin: false, ws: true },

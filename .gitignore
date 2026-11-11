@@ -15,3 +15,5 @@ docs/INTERNAL-*.md
 docs/SPEC.md
 web/screenshots/
 tests/out/
+local/searxng/uwsgi.ini
+local/searxng/*.bak

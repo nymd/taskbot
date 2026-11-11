@@ -50,13 +50,13 @@ cp .env.example .env
 
 Fill in these values in `.env`:
 
-| Variable | Purpose |
-| --- | --- |
-| `XAI_API_KEY` | Grok text and voice API access |
-| `COMPOSIO_API_KEY` | App connections, tool catalog, and Google sign-in |
-| `ORGO_API_KEY` | Cloud computer access |
-| `ORGO_WORKSPACE_ID` | Workspace in which to create computers |
-| `SESSION_SECRET` | Secret used to sign sessions |
+| Variable | Purpose | Required |
+| --- | --- | --- |
+| `COMPOSIO_API_KEY` | For app connections and Google sign-in | Optional |
+| `SESSION_SECRET` | Secret used to sign sessions | Always |
+| `XAI_API_KEY` | xAI text and voice API access | Only when using xAI |
+| `ORGO_API_KEY` | Cloud computer access | Only with `COMPUTER_PROVIDER=orgo` |
+| `ORGO_WORKSPACE_ID` | Workspace in which to create computers | Only with `COMPUTER_PROVIDER=orgo` |
 
 Generate a session secret with:
 
@@ -64,7 +64,7 @@ Generate a session secret with:
 openssl rand -hex 32
 ```
 
-Paste the result into `SESSION_SECRET`. The example environment file includes the local URLs, computer size, and optional voice settings. The default text model is `grok-4.7`; change `XAI_MODEL` to use another compatible model available to your account.
+Paste the result into `SESSION_SECRET`. The example environment file includes the local URLs, computer size, and optional voice settings. The default model is `grok-4.7`; set `LLM_MODEL` to point at another compatible model (a local server accepts any name), and `XAI_MODEL` for voice.
 
 ### 3. Start the app
 
@@ -80,11 +80,11 @@ Run the frontend in a second terminal:
 npm run dev -w web
 ```
 
-Open **[localhost:5173](http://localhost:5173)**. The frontend proxies API requests to port `8787`.
+Open **[localhost:5180](http://localhost:5180)**. The frontend proxies API requests to port `8770`.
 
 Use **Sign in with Google**, or use the local email form with `DEV_LOGIN=1` (enabled in `.env.example`). Your account starts with a primary Bot. Create another Bot, give it a role, and send it a task.
 
-The first computer task provisions an Orgo VM. Model calls, app actions, and computers use your provider accounts and may incur charges.
+The first computer task creates a local Docker desktop, or an Orgo VM when `COMPUTER_PROVIDER=orgo`. Model calls, app actions, and computers use your provider accounts and may incur charges.
 
 ### Run a built version
 
@@ -93,7 +93,56 @@ npm run build
 npm start
 ```
 
-The API serves the built app at **[localhost:8787](http://localhost:8787)**. Set both `APP_URL` and `SERVER_URL` to that address, or to your public HTTPS URL when hosting it, so sign-in redirects return to the right place. Disable `DEV_LOGIN` before exposing the server to other users.
+The API serves the built app at **[localhost:8770](http://localhost:8770)**. Set both `APP_URL` and `SERVER_URL` to that address, or to your public HTTPS URL when hosting it, so sign-in redirects return to the right place. Disable `DEV_LOGIN` before exposing the server to other users.
+
+## Run it fully local
+
+Run the whole stack on one machine, without xAI or Orgo.
+
+### Model
+
+Point `LLM_BASE_URL` at any OpenAI-compatible server that supports function calling and the Responses API, for example `http://127.0.0.1:8000/v1`. Set `LLM_MODEL` to a model it serves; a local server accepts any name. The model needs vision for computer use. Set `LLM_TOOL_IMAGES=message` if the server only reads images in user messages; the default `output` sends tool screenshots in the tool result. xAI-only features (built-in web and X search, server-side compaction) are used only when `LLM_BASE_URL` points at `api.x.ai`.
+
+### Web search
+
+Bots get the `search_web` and `read_webpage` tools from a self-hosted SearXNG. Start it with:
+
+```bash
+SEARXNG_SECRET=$(openssl rand -hex 32) docker compose -f local/docker-compose.yml up -d
+```
+
+Then set `SEARXNG_URL=http://127.0.0.1:8771`. Leave it empty to disable local search.
+
+### Computers
+
+Desktops run in Docker, one container per user. Build the image and give the server's user access to `docker`:
+
+```bash
+npm run desktop:build
+```
+
+The server creates a container on first computer use on the bridge network `grokbot-desktops` (interface `gb-desktops`; containers cannot reach each other), with `/root` on a named volume `<container>-root`. Idle computers pause.
+
+Container secrets are derived from `SESSION_SECRET`. Changing it means removing the old desktop containers (their volumes keep the files):
+
+```bash
+docker rm -f $(docker ps -aq --filter label=grokbot.desktop=1)
+```
+
+Recommended host firewall rules (needs root; adjust to your firewall tool) drop new connections from the desktops to the host and to private ranges:
+
+```bash
+iptables -I INPUT -i gb-desktops -m conntrack --ctstate NEW -j DROP
+iptables -I DOCKER-USER -i gb-desktops -d 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16 -m conntrack --ctstate NEW -j DROP
+```
+
+### Apps
+
+Composio is optional. Without `COMPOSIO_API_KEY` apps are off; sign in with the local email form (`DEV_LOGIN=1`). With it, Gmail, Google Calendar, Slack, GitHub, and other apps connect through it.
+
+### Voice
+
+Voice calls use xAI and need `XAI_API_KEY`. Without it the voice endpoints answer 503 and voice is off.
 
 ## How it works
 
@@ -102,7 +151,7 @@ The API serves the built app at **[localhost:8787](http://localhost:8787)**. Set
 | Web app | React, TypeScript, Vite, and Zustand |
 | Server | Node.js, Hono, SQLite, and Server-Sent Events |
 | Agent runtime | Grok Responses API with streaming, tools, memory, and approval handling |
-| Computers | Orgo VM lifecycle and per-Bot desktops; noVNC viewer through a server-side relay |
+| Computers | Local Docker desktops by default, or Orgo VMs with `COMPUTER_PROVIDER=orgo`; noVNC viewer through a server-side relay |
 | Connected apps | Composio catalog, sessions, authentication, tools, and triggers |
 | Voice | Grok realtime sessions with a relay into the text agent's task loop |
 
@@ -113,8 +162,10 @@ For the details, read the [architecture guide](docs/ARCHITECTURE.md), [Orgo inte
 ## Development
 
 ```bash
-npm run typecheck       # Check the server and frontend
-npm run build           # Build both workspaces
+npm run typecheck           # Check the server and frontend
+npm run build               # Build both workspaces
+npm test                    # Run the server tests
+npm run test:desktop        # Run the desktop control service tests
 ```
 
 The main source directories are:
@@ -133,7 +184,7 @@ docs/           Architecture and integration guides
 With the server running and `DEV_LOGIN=1`:
 
 ```bash
-node tests/e2e.mjs http://localhost:8787
+node tests/e2e.mjs http://localhost:8770
 ```
 
 The suite creates a temporary Bot and exercises chat, computer tools, the live viewer, search, app connections, voice sessions, groups, and settings. Set `E2E_EMAIL` to choose the test account. It calls real providers and requires Google Chrome at `/usr/bin/google-chrome`.

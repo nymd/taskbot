@@ -1,0 +1,13 @@
+# Grokbot's web search. Start: SEARXNG_SECRET=$(openssl rand -hex 32) docker compose -f local/docker-compose.yml up -d
+services:
+  searxng:
+    image: searxng/searxng:2026.10.4-d48c4b555
+    container_name: grokbot-searxng
+    ports:
+      - "127.0.0.1:8771:8080"
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8771/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET (openssl rand -hex 32)}
+    volumes:
+      - ./searxng:/etc/searxng
+    restart: unless-stopped
