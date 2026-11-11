@@ -52,7 +52,7 @@ Fill in these values in `.env`:
 
 | Variable | Purpose | Required |
 | --- | --- | --- |
-| `COMPOSIO_API_KEY` | App connections, tool catalog, and Google sign-in | Always |
+| `COMPOSIO_API_KEY` | For app connections and Google sign-in | Optional |
 | `SESSION_SECRET` | Secret used to sign sessions | Always |
 | `XAI_API_KEY` | xAI text and voice API access | Only when using xAI |
 | `ORGO_API_KEY` | Cloud computer access | Only with `COMPUTER_PROVIDER=orgo` |
@@ -138,7 +138,7 @@ iptables -I DOCKER-USER -i gb-desktops -d 10.0.0.0/8,172.16.0.0/12,192.168.0.0/1
 
 ### Apps
 
-App connections run through Composio as before; `COMPOSIO_API_KEY` is required. Gmail and Slack connect through it.
+Composio is optional. Without `COMPOSIO_API_KEY` apps are off; sign in with the local email form (`DEV_LOGIN=1`). With it, Gmail, Google Calendar, Slack, GitHub, and other apps connect through it.
 
 ### Voice
 
