@@ -63,7 +63,7 @@ export async function ensureNetwork(): Promise<void> {
     try {
       await docker(['network', 'inspect', env.desktopNetwork]);
     } catch (e) {
-      if (!(e instanceof DockerError && /No such (network|object)/.test(e.stderr))) throw e;
+      if (!(e instanceof DockerError && /No such (network|object)|network .* not found/.test(e.stderr))) throw e;
       try {
         await docker(['network', 'create', '--driver', 'bridge',
           '--opt', 'com.docker.network.bridge.name=gb-desktops',

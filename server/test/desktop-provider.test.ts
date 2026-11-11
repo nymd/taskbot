@@ -88,6 +88,11 @@ test('getComputer on a missing container rejects with 404', async () => {
   );
 });
 
+test('getComputer with an unknown status maps to starting', async () => {
+  fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('weird-state') } : undefined));
+  assert.equal((await localDesktop.getComputer(ID)).status, 'starting');
+});
+
 test('createComputer on a fresh system creates the network and the container', async () => {
   let started = false;
   dockerMock = fakeDocker((args) => {
@@ -125,17 +130,44 @@ test('createComputer on a fresh system creates the network and the container', a
   assert.equal(runCall.env?.DESKTOP_TOKEN, secrets.token, 'run env carries the token');
 });
 
+test('createComputer creates the network on Docker 29 "not found" stderr', async () => {
+  let started = false;
+  dockerMock = fakeDocker((args) => {
+    const [cmd, a1] = args;
+    if (cmd === 'network') return a1 === 'inspect' ? { code: 1, stderr: 'Error response from daemon: network grokbot-desktops not found' } : {};
+    if (cmd === 'inspect') return started ? { stdout: inspectResult('running') } : { code: 1, stderr: 'Error: No such container: xyz' };
+    if (cmd === 'run') { started = true; return {}; }
+    return {};
+  });
+  await localDesktop.createComputer('n', 'k');
+  assert.equal(dockerMock.find('network', 'create').length, 1, 'network create was called');
+  assert.ok(dockerMock.find('network', 'create')[0].args.join(' ').includes('com.docker.network.bridge.name=gb-desktops'));
+});
+
 test('createComputer falls through when the name is already in use', async () => {
-  fakeDocker((args) => {
+  let runCalled = false;
+  dockerMock = fakeDocker((args) => {
     const [cmd, a1] = args;
     if (cmd === 'network') return {};
-    if (cmd === 'inspect') return { stdout: inspectResult('running') };
-    if (cmd === 'run') return { code: 125, stderr: 'docker: Error response from daemon: container name "xyz" is already in use' };
+    if (cmd === 'inspect') return runCalled ? { stdout: inspectResult('running') } : { code: 1, stderr: 'Error: No such container: xyz' };
+    if (cmd === 'run') { runCalled = true; return { code: 125, stderr: 'docker: Error response from daemon: container name "xyz" is already in use' }; }
     return {};
   });
   const c = await localDesktop.createComputer('n', 'k');
   assert.equal(c.id, ID);
   assert.equal(c.status, 'running');
+});
+
+test('createComputer resumes an existing paused container behind an in-use name', async () => {
+  dockerMock = fakeDocker((args) => {
+    const [cmd, a1] = args;
+    if (cmd === 'network') return {};
+    if (cmd === 'inspect') return { stdout: inspectResult('paused') };
+    if (cmd === 'run') return { code: 125, stderr: 'docker: Error response from daemon: container name "xyz" is already in use' };
+    return {};
+  });
+  await localDesktop.createComputer('n', 'k');
+  assert.equal(dockerMock.find('unpause').length, 1, 'resumed the existing paused container');
 });
 
 test('createComputer with a missing image rejects with a build hint', async () => {

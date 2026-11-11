@@ -87,9 +87,12 @@ async function createFresh(id: string, name: string): Promise<OrgoComputer> {
     if (e instanceof DockerError && /Unable to find image|pull access denied/.test(e.stderr)) {
       throw new OrgoError(500, 'no_image', `Desktop image ${env.desktopImage} not found: run npm run desktop:build`);
     }
-    if (!(e instanceof DockerError && /is already in use/.test(e.stderr))) throw e;
-    const info = await inspectContainer(id);
-    if (info) return getComputer(id);
+    if (e instanceof DockerError && /is already in use/.test(e.stderr)) {
+      const info = await inspectContainer(id);
+      if (info) return localDesktop.resume(id);
+      throw e;
+    }
+    throw e;
   }
   await waitHealthy(id);
   return getComputer(id);
@@ -103,7 +106,7 @@ export const localDesktop: ComputerProvider = {
     const existing = await inspectContainer(id);
     if (existing) {
       await localDesktop.resume(id);
-      return computerFrom(id, existing);
+      return getComputer(id);
     }
     return createFresh(id, name);
   },

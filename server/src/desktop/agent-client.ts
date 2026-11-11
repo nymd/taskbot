@@ -2,24 +2,15 @@ import { OrgoError, type AgentEndpoint, type OrgoScreen, type BashResult, type S
 
 const notImplemented = () => new OrgoError(501, 'not_implemented', 'local desktop: not implemented');
 
-let agentFetch: ((url: string, init?: RequestInit) => Promise<Response>) | null = null;
+let agentFetch: typeof fetch | null = null;
 
 /** Override the fetch used to call the desktop agent (tests); null restores the default. */
-export function setAgentFetch(f: ((url: string, init?: RequestInit) => Promise<Response>) | null): void {
+export function setAgentFetch(f: typeof fetch | null): void {
   agentFetch = f;
 }
 
-const doFetch = (url: string, init?: RequestInit) => (agentFetch ?? fetch)(url, init);
-
 export const agent = {
-  health: async (ep: AgentEndpoint): Promise<boolean> => {
-    try {
-      const res = await doFetch(`http://${ep.host}:7400/health`, { signal: AbortSignal.timeout(3000) });
-      return res.ok;
-    } catch {
-      return false;
-    }
-  },
+  health: async (_ep: AgentEndpoint): Promise<boolean> => false,
   listScreens: async (_ep: AgentEndpoint): Promise<OrgoScreen[]> => {
     throw notImplemented();
   },
