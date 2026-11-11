@@ -26,6 +26,7 @@ RUN apt-get update \
       gnupg \
       fonts-noto-core \
       fonts-noto-color-emoji \
+      fonts-noto-cjk \
       fonts-liberation \
       procps \
       psmisc \

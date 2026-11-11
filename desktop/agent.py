@@ -12,6 +12,7 @@ import hmac
 import http.server
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -128,9 +129,15 @@ def content_disposition(name: str) -> str:
 def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -> dict:
     """Run command in a login bash via a script file (so pkill -f cannot match it).
 
-    If bash exits but a non-session child it spawned still holds the output
-    pipe open, communicate(timeout) will wait the full timeout and report
-    exit_code 124: the caller cannot tell the command finished from the pipe.
+    Bash's own exit ends the call, not pipe EOF: a background job it started
+    (e.g. ``python3 -m http.server 8000 &``) inherits the output pipe, so
+    waiting on EOF would block the full timeout and get the whole process
+    group killed. We watch the pipe with select, return as soon as bash exits
+    (draining the rest for a short grace or until EOF) and leave the process
+    group alone so background jobs keep running. When bash exits but writers are
+    still on the pipe, a daemon thread keeps draining and discarding it so the
+    background jobs never see EPIPE/SIGPIPE. A bash that does not exit in time
+    still has its group killed and reports exit_code 124.
     """
     fd, script = tempfile.mkstemp(prefix='grokbot-cmd-', suffix='.sh')
     with os.fdopen(fd, 'w', encoding='utf-8') as handle:
@@ -138,6 +145,10 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
     env = {key: value for key, value in os.environ.items() if key not in SECRET_ENV}
     env['DISPLAY'] = display
     timed_out = False
+    handed_off = False
+    exit_code = 0
+    chunks: list[bytes] = []
+    proc = None
     try:
         proc = subprocess.Popen(
             ['bash', '-l', script],
@@ -148,41 +159,104 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
             env=env,
             start_new_session=True,
         )
-        try:
-            raw, _ = proc.communicate(timeout=timeout)
-            exit_code = proc.returncode if proc.returncode is not None else 0
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            _kill_process_group(proc)
-            raw = b''
-            try:
-                raw, _ = proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                raw = b''
+        pipe_fd = proc.stdout.fileno()
+        eof = False
+        deadline = time.monotonic() + timeout
+        while proc.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            ready, _, _ = select.select([pipe_fd], [], [], min(remaining, 0.05))
+            if ready:
                 try:
-                    if proc.stdout is not None:
-                        proc.stdout.close()
+                    data = os.read(pipe_fd, 65536)
                 except OSError:
-                    pass
+                    eof = True
+                else:
+                    if data:
+                        chunks.append(data)
+                    else:
+                        eof = True
+        if timed_out:
+            _kill_process_group(proc)
+            try:
+                proc.wait(timeout=5)
+            except (subprocess.TimeoutExpired, OSError):
                 try:
                     proc.kill()
                 except OSError:
                     pass
-                try:
-                    proc.wait(timeout=5)
-                except (subprocess.TimeoutExpired, OSError):
-                    pass
+            _drain_pipe(pipe_fd, chunks, 1.0, eof)
             exit_code = 124
+        else:
+            reached_eof = _drain_pipe(pipe_fd, chunks, 0.5, eof)
+            exit_code = proc.returncode if proc.returncode is not None else 0
+            if not reached_eof:
+                threading.Thread(
+                    target=_discard_pipe, args=(proc.stdout,), daemon=True
+                ).start()
+                handed_off = True
     finally:
+        if proc is not None and proc.stdout is not None and not handed_off:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
         try:
             os.unlink(script)
         except OSError:
             pass
-    output = (raw or b'').decode('utf-8', errors='replace')
+    output = b''.join(chunks).decode('utf-8', errors='replace')
     if timed_out:
         output += f'\n[timed out after {timeout}s]'
     output = output[-MAX_OUTPUT_CHARS:]
     return {'success': exit_code == 0, 'output': output, 'exit_code': exit_code}
+
+
+def _drain_pipe(pipe_fd: int, chunks: list[bytes], grace: float, eof: bool) -> bool:
+    """Read whatever the pipe still offers for up to grace seconds, or until EOF.
+
+    Returns True when EOF was reached (no writers remain), False otherwise.
+    """
+    if eof:
+        return True
+    deadline = time.monotonic() + grace
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        ready, _, _ = select.select([pipe_fd], [], [], remaining)
+        if not ready:
+            return False
+        try:
+            data = os.read(pipe_fd, 65536)
+        except OSError:
+            return True
+        if not data:
+            return True
+        chunks.append(data)
+
+
+def _discard_pipe(pipe) -> None:
+    """Keep draining a pipe a background job still writes to, then close it.
+
+    Used when bash exited in time but writers (background jobs) still hold the
+    write end: closing our read end would make their next write fail with
+    EPIPE/SIGPIPE, so we read and discard until EOF and only then close.
+    """
+    fd = pipe.fileno()
+    while True:
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+    try:
+        pipe.close()
+    except OSError:
+        pass
 
 
 def _kill_process_group(proc: subprocess.Popen) -> None:
@@ -242,7 +316,7 @@ class Desktop:
                 raise NoFreeScreen('no free screen')
             self._starting.add(number)
         try:
-            screen = self._start_screen(number)
+            screen, procs = self._start_screen(number)
         except Exception:
             with self._lock:
                 self._starting.discard(number)
@@ -250,6 +324,7 @@ class Desktop:
         with self._lock:
             self._starting.discard(number)
             self._screens[screen['id']] = screen
+            self._procs[number] = procs
         return dict(screen)
 
     def delete_screen(self, screen_id: str | None) -> None:
@@ -271,8 +346,9 @@ class Desktop:
         with self._lock:
             if DEFAULT_SCREEN in self._screens:
                 return
-            screen = self._start_screen(99)
+            screen, procs = self._start_screen(99)
             self._screens[DEFAULT_SCREEN] = screen
+            self._procs[99] = procs
 
     def stop_all(self) -> None:
         with self._lock:
@@ -309,7 +385,12 @@ class Desktop:
         if proc.returncode != 0:
             raise RuntimeError(_stderr_text(proc) or f'xdotool failed with exit code {proc.returncode}')
 
-    def _start_screen(self, number: int) -> dict:
+    def _start_screen(self, number: int) -> tuple[dict, list[subprocess.Popen]]:
+        """Spawn the screen's processes; return (screen, procs) without storing them.
+
+        Callers store procs under the lock so a concurrent stop_all cannot miss
+        them; on failure the spawned processes are cleaned up here.
+        """
         display = f':{number}'
         _clear_x_locks(number)
         procs: list[subprocess.Popen] = []
@@ -333,14 +414,14 @@ class Desktop:
                 _terminate_group(proc)
             _clear_x_locks(number)
             raise
-        self._procs[number] = procs
-        return {
+        screen = {
             'id': DEFAULT_SCREEN if number == 99 else f'screen-{number}',
             'display': display,
             'width': self.width,
             'height': self.height,
             'default': number == 99,
         }
+        return screen, procs
 
     def _spawn(self, name: str, number: int, argv: list[str], env: dict[str, str] | None = None) -> subprocess.Popen:
         full_env = {key: value for key, value in os.environ.items() if key not in SECRET_ENV}
