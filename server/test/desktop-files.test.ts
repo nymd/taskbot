@@ -53,6 +53,7 @@ test('route serves the file with forced attachment headers', async () => {
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u1', 'u1@example.com', 'U1', now());
   db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u1', COMPUTER, 'running', now());
   setFileDeps({
+    ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' }),
     fileStream: async () => new Response('<script>x</script>', { status: 200, headers: { 'Content-Disposition': 'inline' } }),
   });
@@ -66,7 +67,7 @@ test('route serves the file with forced attachment headers', async () => {
   const disp = res.headers.get('content-disposition') ?? '';
   assert.ok(disp.startsWith('attachment'), disp);
   assert.ok(disp.includes('filename="x.html"'), disp);
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
 });
 
 test('route wakes the computer before the endpoint', async () => {
@@ -79,11 +80,12 @@ test('route wakes the computer before the endpoint', async () => {
   const res = await makeApp().request(`/f/${signFileToken(COMPUTER, FILE, 60_000)}`);
   assert.equal(res.status, 200);
   assert.deepEqual(calls, [['ensure', 'u1'], ['endpoint']]);
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
 });
 
 test('route forwards upstream Content-Length', async () => {
   setFileDeps({
+    ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' }),
     fileStream: async () =>
       new Response('abcd', { status: 200, headers: { 'Content-Length': '4', 'Content-Disposition': 'attachment; filename="y.txt"' } }),
@@ -91,12 +93,13 @@ test('route forwards upstream Content-Length', async () => {
   const res = await makeApp().request(`/f/${signFileToken(COMPUTER, '/root/grokbot/files/b/y.txt', 60_000)}`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-length'), '4');
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
 });
 
 test('route sanitises a basename with a quote and newline in the fallback header', async () => {
   const p = '/root/grokbot/files/b/we"ird\r\nname.txt';
   setFileDeps({
+    ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' }),
     fileStream: async () => new Response('x', { status: 200, headers: { 'Content-Disposition': 'inline' } }),
   });
@@ -106,18 +109,18 @@ test('route sanitises a basename with a quote and newline in the fallback header
   assert.ok(disp.startsWith('attachment'), disp);
   assert.ok(disp.includes('weirdname.txt'), disp);
   assert.ok(!disp.includes('"we"') && !disp.includes('\r') && !disp.includes('\n'), disp);
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
 });
 
 test('route 403 for an invalid token', async () => {
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
   const res = await makeApp().request('/f/not.a.token');
   assert.equal(res.status, 403);
   assert.deepEqual(await res.json(), { error: 'invalid link' });
 });
 
 test('route 410 for an expired token', async () => {
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
   const t = signFileToken(COMPUTER, FILE, -1000);
   const res = await makeApp().request(`/f/${t}`);
   assert.equal(res.status, 410);
@@ -127,31 +130,33 @@ test('route 410 for an expired token', async () => {
 test('route 404 for a computer owned by another user', async () => {
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u2', 'u2@example.com', 'U2', now());
   db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u2', 'grokbot-desktop-other', 'running', now());
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
   const res = await makeApp().request(`/f/${signFileToken('grokbot-desktop-other', FILE, 60_000)}`);
   assert.equal(res.status, 404);
   assert.deepEqual(await res.json(), { error: 'not found' });
 });
 
 test('route 404 when the computer row is unknown', async () => {
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
   const res = await makeApp().request(`/f/${signFileToken('grokbot-desktop-nobody', FILE, 60_000)}`);
   assert.equal(res.status, 404);
 });
 
 test('route propagates upstream download errors', async () => {
   setFileDeps({
+    ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' } as AgentEndpoint),
     fileStream: async () => new Response('{"error":"missing"}', { status: 404 }),
   });
   const res = await makeApp().request(`/f/${signFileToken(COMPUTER, FILE, 60_000)}`);
   assert.equal(res.status, 404);
   assert.deepEqual(await res.json(), { error: 'missing' });
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
 });
 
 test('route propagates endpoint OrgoError status', async () => {
   setFileDeps({
+    ensure: async () => COMPUTER,
     endpoint: async () => {
       throw new OrgoError(409, 'conflict', 'desktop is busy');
     },
@@ -160,5 +165,5 @@ test('route propagates endpoint OrgoError status', async () => {
   const res = await makeApp().request(`/f/${signFileToken(COMPUTER, FILE, 60_000)}`);
   assert.equal(res.status, 409);
   assert.deepEqual(await res.json(), { error: 'desktop is busy' });
-  setFileDeps(null);
+  setFileDeps({ ensure: async () => COMPUTER });
 });

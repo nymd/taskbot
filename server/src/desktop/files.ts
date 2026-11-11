@@ -38,19 +38,20 @@ export function verifyFileToken(token: string, nowMs = Date.now()): { computerId
 type FileDeps = {
   endpoint?: typeof desktopEndpoint;
   fileStream?: typeof agent.fileStream;
-  /** Wake the user's computer before serving a link (Orgo boxes sleep). Injected by the app; no-op by default. */
+  /** Wake the user's computer before serving a link (Orgo boxes sleep); defaults to computer.ensureComputer via a call-time dynamic import to avoid a load-time cycle. */
   ensure?: (userId: string) => Promise<string>;
 };
 
-const noopEnsure = async () => '';
+// Dynamic import so the computer -> orgo -> desktop/provider -> files cycle is only resolved at call time, after all modules are loaded.
+const defaultEnsure = async (userId: string) => (await import('../computer.js')).ensureComputer(userId);
 
-let deps: Required<FileDeps> = { endpoint: desktopEndpoint, fileStream: agent.fileStream, ensure: noopEnsure };
+let deps: Required<FileDeps> = { endpoint: desktopEndpoint, fileStream: agent.fileStream, ensure: defaultEnsure };
 
 /** Replace the endpoint lookup, file stream and computer-wake used by the route (tests); null restores defaults. */
 export function setFileDeps(d: FileDeps | null): void {
   deps = d
-    ? { endpoint: d.endpoint ?? desktopEndpoint, fileStream: d.fileStream ?? agent.fileStream, ensure: d.ensure ?? noopEnsure }
-    : { endpoint: desktopEndpoint, fileStream: agent.fileStream, ensure: noopEnsure };
+    ? { endpoint: d.endpoint ?? desktopEndpoint, fileStream: d.fileStream ?? agent.fileStream, ensure: d.ensure ?? defaultEnsure }
+    : { endpoint: desktopEndpoint, fileStream: agent.fileStream, ensure: defaultEnsure };
 }
 
 const sanitizeFilename = (name: string) => name.replace(/["\\\r\n]/g, '');
