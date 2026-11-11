@@ -25,13 +25,13 @@ if (!rawLlmBaseUrl) {
   llmIsXai = parsed.hostname === 'api.x.ai';
 }
 
-const computerProvider = str('COMPUTER_PROVIDER', 'local') as 'local' | 'orgo';
+const computerProvider = (str('COMPUTER_PROVIDER', 'local') === 'orgo' ? 'orgo' : 'local') as 'local' | 'orgo';
 
 export const env = {
   port: num(process.env.PORT, 8770),
   appUrl: str('APP_URL', 'http://localhost:5180'),
   /** Public URL of this server, used for OAuth callbacks. */
-  serverUrl: `http://localhost:${process.env.PORT ?? 8770}`,
+  serverUrl: str('SERVER_URL', `http://localhost:${process.env.PORT ?? 8770}`),
   /** OpenAI-compatible base URL for the agent LLM (defaults to xAI). */
   llmBaseUrl,
   llmKey: (process.env.LLM_API_KEY ?? '').trim() || (process.env.XAI_API_KEY ?? '').trim(),
@@ -41,7 +41,7 @@ export const env = {
   /** xAI key, used for voice only. */
   xaiKey: process.env.XAI_API_KEY ?? '',
   xaiModel: str('XAI_MODEL', 'grok-4.7'),
-  host: process.env.HOST || '127.0.0.1',
+  host: str('HOST', '127.0.0.1'),
   composioKey: (process.env.COMPOSIO_API_KEY ?? '').trim(),
   computerProvider,
   orgoKey: computerProvider === 'orgo' ? req('ORGO_API_KEY') : '',
@@ -53,7 +53,7 @@ export const env = {
   orgoResolution: process.env.ORGO_RESOLUTION ?? '1280x800x24',
   /** Local Docker desktop settings. */
   desktopImage: str('DESKTOP_IMAGE', 'grokbot-desktop:latest'),
-  desktopNetwork: str('DESKTOP_NETWORK', 'grokbot-desktop'),
+  desktopNetwork: str('DESKTOP_NETWORK', 'grokbot-desktops'),
   desktopMemoryGb: num(process.env.DESKTOP_MEMORY_GB, 8),
   desktopCpus: num(process.env.DESKTOP_CPUS, 2),
   desktopResolution: str('DESKTOP_RESOLUTION', '1280x800x24'),

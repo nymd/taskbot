@@ -2,12 +2,12 @@ import { Hono } from 'hono';
 import type { AuthVars } from '../lib/auth.js';
 
 /** Sign a short-lived token granting read access to a desktop file. */
-export function signFileToken(_computerId: string, _path: string): string {
+export function signFileToken(_computerId: string, _path: string, _ttlMs?: number): string {
   return '';
 }
 
-/** Verify a desktop file token; null when invalid/expired. */
-export function verifyFileToken(_token: string): { computerId: string; path: string } | null {
+/** Verify a desktop file token; 'expired' when past its TTL, null when invalid. */
+export function verifyFileToken(_token: string, _nowMs?: number): { computerId: string; path: string } | 'expired' | null {
   return null;
 }
 

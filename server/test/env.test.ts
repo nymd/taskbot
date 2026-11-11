@@ -116,6 +116,21 @@ test('HOST override', () => {
   assert.equal(env.host, '0.0.0.0');
 });
 
+test('unknown COMPUTER_PROVIDER falls back to local', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, COMPUTER_PROVIDER: 'foo' });
+  assert.equal(env.computerProvider, 'local');
+});
+
+test('SERVER_URL override', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, SERVER_URL: 'https://x.example' });
+  assert.equal(env.serverUrl, 'https://x.example');
+});
+
+test('desktopNetwork default', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL });
+  assert.equal(env.desktopNetwork, 'grokbot-desktops');
+});
+
 test('composio is optional', () => {
   const env = okEnv({ SESSION_SECRET: 'y', ...LOCAL });
   assert.equal(env.composioKey, '');

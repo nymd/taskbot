@@ -47,7 +47,7 @@ export const agent = {
   bash: async (_ep: AgentEndpoint, _screen: string | undefined, _command: string, _timeout = 120): Promise<BashResult> => {
     throw notImplemented();
   },
-  fileStream: async (_ep: AgentEndpoint, _path: string): Promise<ReadableStream<Uint8Array>> => {
+  fileStream: async (_ep: AgentEndpoint, _path: string): Promise<Response> => {
     throw notImplemented();
   },
 };
