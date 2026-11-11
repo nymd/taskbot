@@ -114,7 +114,12 @@ def resolve_library_path(path: str, root: str = LIBRARY_ROOT) -> str | None:
 
 
 def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -> dict:
-    """Run command in a login bash via a script file (so pkill -f cannot match it)."""
+    """Run command in a login bash via a script file (so pkill -f cannot match it).
+
+    If bash exits but a non-session child it spawned still holds the output
+    pipe open, communicate(timeout) will wait the full timeout and report
+    exit_code 124: the caller cannot tell the command finished from the pipe.
+    """
     fd, script = tempfile.mkstemp(prefix='grokbot-cmd-', suffix='.sh')
     with os.fdopen(fd, 'w', encoding='utf-8') as handle:
         handle.write(command)
@@ -137,10 +142,24 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
         except subprocess.TimeoutExpired:
             timed_out = True
             _kill_process_group(proc)
+            raw = b''
             try:
-                raw, _ = proc.communicate()
-            except Exception:
+                raw, _ = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
                 raw = b''
+                try:
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                except OSError:
+                    pass
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
             exit_code = 124
     finally:
         try:
