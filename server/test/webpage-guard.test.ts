@@ -2,7 +2,15 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { fetchPage, setLookupForTests, setAllowPrivateForTests, parseSearxResults, htmlToText } from '../src/agent/websearch.js';
+import {
+  fetchPage,
+  setLookupForTests,
+  setAllowPrivateForTests,
+  setPageDeadlineForTests,
+  parseSearxResults,
+  htmlToText,
+  isBlockedAddress,
+} from '../src/agent/websearch.js';
 
 function startServer(handler: http.RequestListener): Promise<{ server: http.Server; port: number }> {
   const server = http.createServer(handler);
@@ -20,6 +28,10 @@ test('webpage guard', async (t) => {
   let port: number;
   let redirectServer: http.Server;
   let redirectPort: number;
+  let stallServer: http.Server;
+  let stallPort: number;
+  let badRedirectServer: http.Server;
+  let badRedirectPort: number;
   let requests: string[];
 
   before(async () => {
@@ -44,13 +56,24 @@ test('webpage guard', async (t) => {
         res.end('nope');
       }
     }));
+    ({ server: stallServer, port: stallPort } = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.write('<p>start');
+    }));
+    ({ server: badRedirectServer, port: badRedirectPort } = await startServer((_req, res) => {
+      res.writeHead(302, { Location: 'http://[' });
+      res.end();
+    }));
   });
 
   after(() => {
     setLookupForTests(null);
     setAllowPrivateForTests(null);
+    setPageDeadlineForTests(null);
     server.close();
     redirectServer.close();
+    stallServer.close();
+    badRedirectServer.close();
   });
 
   await t.test('literal loopback IP is refused before any request', async () => {
@@ -148,5 +171,54 @@ test('webpage guard', async (t) => {
     assert.equal(htmlToText('<p>a   b\tc</p>').text, 'a b c');
     assert.ok(!htmlToText('<p>a\n\n\n\nb</p>').text.includes('\n\n\n'));
     assert.equal(htmlToText('  <p>  x  </p>  ').text, 'x');
+  });
+
+  await t.test('stalled body is cut off by the page deadline', async () => {
+    setAllowPrivateForTests(['stall.test']);
+    setLookupForTests(async () => [{ address: '127.0.0.1', family: 4 }]);
+    setPageDeadlineForTests(500);
+    try {
+      const started = Date.now();
+      const r = await fetchPage(`http://stall.test:${stallPort}/`, 20000);
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed < 3000, `took ${elapsed}ms`);
+      assert.ok(r.output.startsWith('Could not read'), r.output);
+      assert.ok(r.output.includes('timed out'), r.output);
+    } finally {
+      setPageDeadlineForTests(null);
+      setLookupForTests(null);
+      setAllowPrivateForTests(null);
+    }
+  });
+
+  await t.test('htmlToText keeps leading minus signs but strips list bullets', async () => {
+    const p = htmlToText('<p>-5°C</p><ul><li>- item</li></ul>');
+    assert.ok(p.text.includes('-5°C'), p.text);
+    assert.ok(p.text.includes('item'), p.text);
+    assert.ok(!p.text.includes('- item'), p.text);
+  });
+
+  await t.test('entities are decoded exactly once', async () => {
+    assert.equal(htmlToText('<p>&amp;lt;b&amp;gt;</p>').text, '&lt;b&gt;');
+  });
+
+  await t.test('malformed redirect Location is reported, not thrown', async () => {
+    setAllowPrivateForTests(['badredir.test']);
+    setLookupForTests(async () => [{ address: '127.0.0.1', family: 4 }]);
+    try {
+      const r = await fetchPage(`http://badredir.test:${badRedirectPort}/`, 20000);
+      assert.ok(r.output.startsWith('Could not read'), r.output);
+    } finally {
+      setLookupForTests(null);
+      setAllowPrivateForTests(null);
+    }
+  });
+
+  await t.test('isBlockedAddress handles embedded-IPv6 forms of IPv4 addresses', async () => {
+    assert.equal(isBlockedAddress('::127.0.0.1'), true);
+    assert.equal(isBlockedAddress('64:ff9b::7f00:1'), true);
+    assert.equal(isBlockedAddress('2002:7f00:1::'), true);
+    assert.equal(isBlockedAddress('64:ff9b::808:808'), false);
+    assert.equal(isBlockedAddress('2002:808:808::'), false);
   });
 });

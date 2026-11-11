@@ -5,6 +5,19 @@ import net from 'node:net';
 import { env } from '../env.js';
 import type { ToolDef } from './tools.js';
 
+function blockedV4(a: number, b: number, c: number): boolean {
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10
+  if (a === 127) return true; // 127/8
+  if (a === 169 && b === 254) return true; // 169.254/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0/24
+  if (a === 192 && b === 168) return true; // 192.168/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15
+  return false;
+}
+
 /** True when an address is private/loopback and must not be fetched. */
 export function isBlockedAddress(ip: string): boolean {
   let addr = ip.trim();
@@ -28,25 +41,50 @@ export function isBlockedAddress(ip: string): boolean {
   if (family === 4) {
     const o = addr.split('.').map((p) => Number(p));
     if (o.length !== 4 || o.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-    const [a, b, c] = o;
-    if (a === 0) return true; // 0.0.0.0/8
-    if (a === 10) return true; // 10/8
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10
-    if (a === 127) return true; // 127/8
-    if (a === 169 && b === 254) return true; // 169.254/16
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
-    if (a === 192 && b === 0 && c === 0) return true; // 192.0.0/24
-    if (a === 192 && b === 168) return true; // 192.168/16
-    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18/15
-    return a >= 224; // multicast + reserved
+    if (blockedV4(o[0], o[1], o[2])) return true;
+    return o[0] >= 224; // multicast + reserved
   }
-  const h = addr.toLowerCase();
-  if (h === '::' || h === '::1') return true;
-  const groups = h.split(':').map((g) => (g === '' ? 0 : parseInt(g, 16)));
-  const first = (groups[0] ?? 0) >>> 0;
-  if (first >= 0xfc00 && first <= 0xfdff) return true; // fc00::/7
-  if (first >= 0xfe80 && first <= 0xfebf) return true; // fe80::/10
-  return first >= 0xff00; // ff00::/8
+  const groups = expandIpv6Groups(addr.toLowerCase());
+  if (!groups) return true;
+  if (groups.every((g) => g === 0)) return true; // ::
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1
+  const first = (groups[0] * 0x10000 + groups[1]) >>> 0;
+  if (first >= 0xfc000000 && first <= 0xfdffffffff) return true; // fc00::/7
+  if (first >= 0xfe800000 && first <= 0xfebfffffff) return true; // fe80::/10
+  if (first >= 0xff000000) return true; // ff00::/8
+  if (first === 0) {
+    // IPv4-compatible ::a.b.c.d
+    return blockedV4(groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8);
+  }
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b) {
+    // NAT64 64:ff9b::/96
+    return blockedV4(groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8);
+  }
+  if (groups[0] === 0x2002) {
+    // 6to4 2002::/16: the embedded IPv4 address is in groups 1 and 2
+    return blockedV4((groups[1] >> 8) & 0xff, groups[1] & 0xff, groups[2] & 0xff);
+  }
+  return false;
+}
+
+/** Expand an IPv6 address into its eight 16-bit groups; null when unparseable. */
+function expandIpv6Groups(addr: string): number[] | null {
+  const parts = addr.split('::');
+  if (parts.length > 2) return null;
+  const parse = (s: string): number[] | null => {
+    if (s === '') return [];
+    const gs = s.split(':');
+    if (gs.some((g) => g === '' || !/^[0-9a-f]{1,4}$/.test(g))) return null;
+    return gs.map((g) => parseInt(g, 16));
+  };
+  if (parts.length === 1) {
+    const g = parse(addr);
+    return g && g.length === 8 ? g : null;
+  }
+  const head = parts[0] === '' ? [] : parse(parts[0]);
+  const tail = parts[1] === '' ? [] : parse(parts[1]);
+  if (!head || !tail || head.length + tail.length > 7) return null;
+  return [...head, ...Array(8 - head.length - tail.length).fill(0), ...tail];
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -59,21 +97,17 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 
 function decodeEntities(s: string): string {
-  let out = s;
-  for (let i = 0; i < 3 && /&[#a-zA-Z0-9]+;/.test(out); i++) {
-    out = out.replace(
-      /&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/gi,
-      (m, ent: string) => {
-        if (ent[0] === '#') {
-          const code = ent[1] === 'x' || ent[1] === 'X' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-          if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) return String.fromCodePoint(code);
-          return m;
-        }
-        return NAMED_ENTITIES[ent.toLowerCase()] ?? m;
-      },
-    );
-  }
-  return out;
+  return s.replace(
+    /&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/gi,
+    (m, ent: string) => {
+      if (ent[0] === '#') {
+        const code = ent[1] === 'x' || ent[1] === 'X' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+        if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) return String.fromCodePoint(code);
+        return m;
+      }
+      return NAMED_ENTITIES[ent.toLowerCase()] ?? m;
+    },
+  );
 }
 
 const BLOCKED_TAGS = 'script|style|noscript|svg|head';
@@ -93,7 +127,7 @@ export function htmlToText(html: string): { title: string; text: string } {
     .split('\n')
     .map((l) => l.replace(/[ \t]+/g, ' ').trim())
     .filter((l) => l.length > 0)
-    .map((l) => l.replace(/^[-*•▪·]+\s*/, (m) => (m.length <= 3 ? '' : m)));
+    .map((l) => l.replace(/^[-*•▪·]{1,3}\s+/, ''));
   return { title, text: lines.join('\n') };
 }
 
@@ -223,6 +257,13 @@ function makeGuardedLookup(host: string): net.LookupFunction {
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_BODY = 3 * 1024 * 1024;
 
+let pageDeadlineMs: number | null = null;
+
+/** Override the page-fetch deadline (tests); null restores 20000 ms. */
+export function setPageDeadlineForTests(ms: number | null): void {
+  pageDeadlineMs = ms;
+}
+
 interface PagePart {
   code: number;
   location?: string;
@@ -291,6 +332,7 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
+        reject(new Error('timed out'));
         req.destroy(new Error('timed out'));
       }
     }, Math.max(1, deadline - Date.now()));
@@ -319,7 +361,7 @@ export async function fetchPage(url: string, maxChars: number): Promise<{ output
   } catch {
     return refuse(`Refused: ${url} is not a valid http(s) URL`);
   }
-  const deadline = Date.now() + 20000;
+  const deadline = Date.now() + (pageDeadlineMs ?? 20000);
   let hops = 0;
   while (true) {
     if (current.protocol !== 'http:' && current.protocol !== 'https:') {
@@ -330,16 +372,8 @@ export async function fetchPage(url: string, maxChars: number): Promise<{ output
     }
     let host = current.hostname;
     if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
-    const isIp = net.isIP(host) !== 0;
-    if (isIp) {
-      if (isBlockedAddress(host)) return refuse(`Refused: ${host} is a private or reserved address`);
-    } else {
-      try {
-        await validateHost(host);
-      } catch (e: any) {
-        if (String(e?.message).startsWith('Refused:')) return refuse(String(e.message));
-        return fail(String(e?.message ?? e));
-      }
+    if (net.isIP(host) !== 0 && isBlockedAddress(host)) {
+      return refuse(`Refused: ${host} is a private or reserved address`);
     }
     let part: PagePart;
     try {
@@ -353,14 +387,18 @@ export async function fetchPage(url: string, maxChars: number): Promise<{ output
       hops += 1;
       if (!part.location) return fail(`redirect without Location (status ${part.code})`);
       if (hops > 5) return fail('too many redirects');
-      current = new URL(part.location, current);
+      try {
+        current = new URL(part.location, current);
+      } catch {
+        return fail('bad redirect location');
+      }
       continue;
     }
     if (part.code !== 200) return fail(`server responded with status ${part.code}`);
     const type = (part.contentType.split(';')[0] ?? '').trim().toLowerCase();
     if (type === 'text/html' || type === 'application/xhtml+xml') {
       const parsed = htmlToText(part.body.toString('utf8'));
-      let text = parsed.text;
+      let text = part.truncated ? parsed.text + '\n[truncated]' : parsed.text;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
       const hostName = host;
       return { output: `Title: ${parsed.title}\nURL: ${current.href}\n\n${text}`, summary: hostName };
