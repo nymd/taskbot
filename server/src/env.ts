@@ -34,7 +34,7 @@ export const env = {
   serverUrl: str('SERVER_URL', `http://localhost:${process.env.PORT ?? 8770}`),
   /** OpenAI-compatible base URL for the agent LLM (defaults to xAI). */
   llmBaseUrl,
-  llmKey: (process.env.LLM_API_KEY ?? '').trim() || (process.env.XAI_API_KEY ?? '').trim(),
+  llmKey: (process.env.LLM_API_KEY ?? '').trim() || (llmIsXai ? (process.env.XAI_API_KEY ?? '').trim() : ''),
   llmModel: str('LLM_MODEL', str('XAI_MODEL', 'grok-4.7')),
   llmIsXai,
   llmToolImages: ((process.env.LLM_TOOL_IMAGES ?? '').trim() === 'message' ? 'message' : 'output') as 'output' | 'message',

@@ -69,6 +69,19 @@ test('route serves the file with forced attachment headers', async () => {
   setFileDeps(null);
 });
 
+test('route wakes the computer before the endpoint', async () => {
+  const calls: unknown[][] = [];
+  setFileDeps({
+    ensure: async (userId: string) => { calls.push(['ensure', userId]); return COMPUTER; },
+    endpoint: async () => { calls.push(['endpoint']); return { host: 'h', token: 't' }; },
+    fileStream: async () => new Response('x', { status: 200 }),
+  });
+  const res = await makeApp().request(`/f/${signFileToken(COMPUTER, FILE, 60_000)}`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls, [['ensure', 'u1'], ['endpoint']]);
+  setFileDeps(null);
+});
+
 test('route forwards upstream Content-Length', async () => {
   setFileDeps({
     endpoint: async () => ({ host: 'h', token: 't' }),

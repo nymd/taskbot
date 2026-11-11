@@ -1,6 +1,8 @@
 import { db, now } from './db.js';
-import { composio } from './composio.js';
+import { composio, composioEnabled } from './composio.js';
 import { appendRow } from './store.js';
+
+const appsOff = () => { throw new Error('Apps are off: set COMPOSIO_API_KEY'); };
 
 /**
  * Event routines: Composio triggers (e.g. GMAIL_NEW_GMAIL_MESSAGE, SLACK_RECEIVE_MESSAGE,
@@ -24,8 +26,11 @@ export async function initTriggers(enqueue: (botId: string, t: any) => void) {
   migrate();
   enqueueFn = enqueue;
   const count = (db.prepare("SELECT COUNT(*) n FROM routines WHERE schedule LIKE 'event:%'").get() as any).n;
-  if (count > 0) await ensureSubscribed();
   console.log(`[triggers] ${count} event routine(s)`);
+  if (count > 0) {
+    if (!composioEnabled()) { console.warn('[triggers] apps are off; event routines will not fire until COMPOSIO_API_KEY is set'); return; }
+    await ensureSubscribed();
+  }
 }
 
 async function ensureSubscribed() {
@@ -62,6 +67,7 @@ function onTrigger(data: any) {
 }
 
 export async function listTriggerTypes(toolkit: string) {
+  if (!composioEnabled()) appsOff();
   const r: any = await composio.triggers.listTypes({ toolkits: [toolkit] } as any);
   const items: any[] = r?.items ?? r ?? [];
   return items.slice(0, 40).map((t) => ({
@@ -75,6 +81,7 @@ export async function listTriggerTypes(toolkit: string) {
 export async function createEventRoutine(userId: string, botId: string, a: { name: string; prompt: string; trigger_slug: string; config?: Record<string, unknown> }) {
   migrate();
   const slug = a.trigger_slug.toUpperCase();
+  if (!composioEnabled()) appsOff();
   const res: any = await composio.triggers.create(userId, slug, { triggerConfig: a.config ?? {} } as any);
   const triggerId = res?.triggerId ?? res?.trigger_id ?? res?.id;
   if (!triggerId) throw new Error(`Composio did not return a trigger id: ${JSON.stringify(res).slice(0, 200)}`);
@@ -89,6 +96,7 @@ export async function createEventRoutine(userId: string, botId: string, a: { nam
 export async function setEventRoutineEnabled(routineId: string, enabled: boolean) {
   const r = db.prepare('SELECT trigger_id FROM routines WHERE id=?').get(routineId) as any;
   if (!r?.trigger_id) return;
+  if (!composioEnabled()) { console.warn('[triggers] apps are off; skipping Composio enable/disable', routineId); return; }
   try {
     if (enabled) { await composio.triggers.enable(r.trigger_id); await ensureSubscribed(); }
     else await composio.triggers.disable(r.trigger_id);
@@ -108,5 +116,6 @@ export function describeEvent(schedule: string) {
 export async function deleteEventTrigger(routineId: string) {
   const r = db.prepare('SELECT trigger_id FROM routines WHERE id=?').get(routineId) as any;
   if (!r?.trigger_id) return;
+  if (!composioEnabled()) { console.warn('[triggers] apps are off; skipping Composio trigger delete', routineId); return; }
   try { await composio.triggers.delete(r.trigger_id); } catch (e) { console.warn('[triggers] delete failed', routineId, (e as Error).message); }
 }

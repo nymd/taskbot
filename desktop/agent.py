@@ -23,6 +23,7 @@ from typing import Any
 
 LIBRARY_ROOT = '/root/grokbot/files'
 DEFAULT_DISPLAY = ':99'
+DEFAULT_VNC_PORT = 5900
 DEFAULT_SCREEN = 'default'
 MAX_EXTRA_SCREENS = 3
 VNC_PASSWD_FILE = '/etc/grokbot/vncpasswd'
@@ -64,7 +65,7 @@ def resolution_depth(s: str) -> int:
 def screen_display(screen_id: str | None) -> tuple[str, int]:
     """Screen id -> (X display, VNC port)."""
     if screen_id in (None, '', DEFAULT_SCREEN):
-        return DEFAULT_DISPLAY, 5900
+        return DEFAULT_DISPLAY, DEFAULT_VNC_PORT
     if not isinstance(screen_id, str) or not screen_id.startswith('screen-'):
         raise ValueError(f'unknown screen: {screen_id!r}')
     suffix = screen_id[len('screen-'):]
@@ -73,7 +74,7 @@ def screen_display(screen_id: str | None) -> tuple[str, int]:
     number = int(suffix)
     if number < 1 or number > MAX_EXTRA_SCREENS:
         raise ValueError(f'unknown screen: {screen_id!r}')
-    return f':{number}', 5900 + number
+    return f':{number}', DEFAULT_VNC_PORT + number
 
 
 def check_auth(header: str | None, token: str) -> bool:
@@ -302,8 +303,9 @@ class Desktop:
                 procs.append(self._spawn('xfce', number, ['dbus-launch', '--exit-with-session', 'startxfce4'], {'DISPLAY': display}))
             else:
                 procs.append(self._spawn('xfwm4', number, ['xfwm4'], {'DISPLAY': display}))
+            _, vnc_port = screen_display(DEFAULT_SCREEN if number == 99 else f'screen-{number}')
             procs.append(self._spawn('x11vnc', number, [
-                'x11vnc', '-display', display, '-rfbport', str(5900 + number),
+                'x11vnc', '-display', display, '-rfbport', str(vnc_port),
                 '-rfbauth', VNC_PASSWD_FILE, '-forever', '-shared', '-noxdamage', '-quiet',
             ]))
         except Exception:

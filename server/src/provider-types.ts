@@ -27,7 +27,7 @@ export interface ExportResult { url?: string; file?: { id: string; url?: string;
 
 export type VncTarget =
   | { kind: 'ws'; url: string; password: string }
-  | { kind: 'local' | 'tcp'; host: string; port: number; password: string };
+  | { kind: 'tcp'; host: string; port: number; password: string };
 
 /** How to reach a desktop's in-container agent API. */
 export interface AgentEndpoint { host: string; token: string }
