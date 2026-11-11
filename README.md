@@ -93,7 +93,7 @@ npm run build
 npm start
 ```
 
-The API serves the built app at **[localhost:8770](http://localhost:8770)**. Set both `APP_URL` and `SERVER_URL` to that address, or to your public HTTPS URL when hosting it, so sign-in redirects return to the right place. Disable `DEV_LOGIN` before exposing the server to other users.
+The API serves the built app at **[localhost:8770](http://localhost:8770)**. The server listens on `HOST` (default `127.0.0.1`), so when hosting it behind a reverse proxy on another host set `HOST=0.0.0.0` (or the interface your proxy connects to). Set both `APP_URL` and `SERVER_URL` to that address, or to your public HTTPS URL when hosting it, so sign-in redirects return to the right place. Disable `DEV_LOGIN` before exposing the server to other users.
 
 ## Run it fully local
 
@@ -114,6 +114,8 @@ SEARXNG_SECRET=$(openssl rand -hex 32) docker compose -f local/docker-compose.ym
 Then set `SEARXNG_URL=http://127.0.0.1:8771`. Leave it empty to disable local search.
 
 ### Computers
+
+`COMPUTER_PROVIDER` defaults to `local`, so an existing Orgo deployment must set `COMPUTER_PROVIDER=orgo` when upgrading.
 
 Desktops run in Docker, one container per user. Build the image and give the server's user access to `docker`:
 

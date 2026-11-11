@@ -120,9 +120,6 @@ function msgLength(b: Buffer): number {
   }
 }
 
-export { openUpstream } from './vnc-upstream.js';
-export type { Upstream } from './vnc-upstream.js';
-
 export function attachVncRelay(server: Server) {
   const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => (protocols.has('binary') ? 'binary' : false) });
 
