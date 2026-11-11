@@ -22,8 +22,7 @@ const defaultExec: Exec = (args, opts) =>
     );
   });
 
-/** Injectable docker CLI runner: tests mock this instance's `fn` property. */
-export const runDocker: { fn: Exec } = { fn: defaultExec };
+const runDocker: { fn: Exec } = { fn: defaultExec };
 
 /** Override the docker CLI runner (tests); null restores the default. */
 export function setDockerExec(fn: Exec | null): void {
@@ -84,6 +83,6 @@ export async function ensureNetwork(): Promise<void> {
 }
 
 /** Clear the cached network promise (tests). */
-export function resetDesktopCachesForTests(): void {
+export function resetDockerCachesForTests(): void {
   networkPromise = null;
 }

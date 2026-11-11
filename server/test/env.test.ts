@@ -86,6 +86,18 @@ test('orgo provider with ORGO_API_KEY', () => {
   assert.equal(env.orgoKey, 'o');
 });
 
+test('unset provider with ORGO_API_KEY falls back to orgo', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ORGO_API_KEY: 'o' });
+  assert.equal(env.computerProvider, 'orgo');
+  assert.equal(env.orgoKey, 'o');
+});
+
+test('explicit COMPUTER_PROVIDER=local wins over ORGO_API_KEY', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, COMPUTER_PROVIDER: 'local', ORGO_API_KEY: 'o' });
+  assert.equal(env.computerProvider, 'local');
+  assert.equal(env.orgoKey, '');
+});
+
 test('tool images, searxng, cpus, port', () => {
   const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, LLM_TOOL_IMAGES: 'message', SEARXNG_URL: ' http://h:1/ ', DESKTOP_CPUS: '4', PORT: '9000' });
   assert.equal(env.llmToolImages, 'message');

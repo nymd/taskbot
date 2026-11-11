@@ -218,6 +218,9 @@ test('webpage guard', async (t) => {
     assert.equal(isBlockedAddress('::127.0.0.1'), true);
     assert.equal(isBlockedAddress('64:ff9b::7f00:1'), true);
     assert.equal(isBlockedAddress('2002:7f00:1::'), true);
+    assert.equal(isBlockedAddress('64:ff9b::e000:1'), true);
+    assert.equal(isBlockedAddress('2002:e000:1::'), true);
+    assert.equal(isBlockedAddress('::e000:1'), true);
     assert.equal(isBlockedAddress('64:ff9b::808:808'), false);
     assert.equal(isBlockedAddress('2002:808:808::'), false);
   });

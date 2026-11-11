@@ -1,8 +1,8 @@
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { containerName, localDesktop } from '../src/desktop/provider.js';
-import { desktopEndpoint, desktopSecrets, resetDesktopCachesForTests as resetEndpoint } from '../src/desktop/endpoint.js';
-import { inspectContainer, runDocker, resetDesktopCachesForTests as resetDocker } from '../src/desktop/docker.js';
+import { desktopEndpoint, desktopSecrets, resetEndpointCacheForTests as resetEndpoint } from '../src/desktop/endpoint.js';
+import { inspectContainer, setDockerExec, resetDockerCachesForTests as resetDocker } from '../src/desktop/docker.js';
 import { agent } from '../src/desktop/agent-client.js';
 import { env } from '../src/env.js';
 import { OrgoError } from '../src/provider-types.js';
@@ -19,7 +19,7 @@ function fakeDocker(handler: (args: string[]) => { code?: number; stdout?: strin
     const r = handler(args) ?? {};
     return { code: r.code ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
-  mock.method(runDocker, 'fn', exec);
+  setDockerExec(exec as never);
   const find = (cmd: string, sub?: string) => calls.filter((c) => c.args[0] === cmd && (!sub || c.args.includes(sub)));
   return { calls, find };
 }
@@ -36,6 +36,7 @@ let dockerMock: ReturnType<typeof fakeDocker>;
 beforeEach(() => {
   resetEndpoint();
   resetDocker();
+  setDockerExec(null);
   mock.method(agent, 'health', async () => true);
   mock.method(agent, 'listScreens', async () => []);
 });

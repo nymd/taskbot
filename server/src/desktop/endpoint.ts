@@ -35,6 +35,6 @@ export function forgetEndpoint(id: string): void {
 }
 
 /** Clear the endpoint cache (tests). */
-export function resetDesktopCachesForTests(): void {
+export function resetEndpointCacheForTests(): void {
   endpointCache.clear();
 }
