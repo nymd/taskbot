@@ -10,6 +10,7 @@ import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes
 import { setCheckins } from '../proactive.js';
 import { createSubagent, deleteSubagent, listSubagents } from './subagents.js';
 import { createRoom, postToRoom } from './rooms.js';
+import { WEB_TOOLS } from './websearch.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
 
@@ -30,7 +31,7 @@ export interface ToolResult {
 
 type Impl = (args: any, ctx: ToolCtx) => Promise<ToolResult>;
 
-interface ToolDef {
+export interface ToolDef {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
@@ -463,6 +464,7 @@ export const TOOLS: ToolDef[] = [
       return { output: `Asked the user to connect ${info.name}. Stop here; you'll be told when it's connected.`, endTurn: true };
     },
   },
+  ...WEB_TOOLS,
 ];
 
 export const toolMap = new Map(TOOLS.map((t) => [t.name, t]));
