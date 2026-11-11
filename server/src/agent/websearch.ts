@@ -5,7 +5,9 @@ import net from 'node:net';
 import { env } from '../env.js';
 import type { ToolDef } from './tools.js';
 
-function blockedV4(a: number, b: number, c: number): boolean {
+/** True for any IPv4 quad (plain, mapped, compatible, NAT64 or 6to4 embedded) that must not be fetched. */
+function blockedV4(a: number, b: number, c: number, d: number): boolean {
+  if (a >= 224) return true; // multicast + reserved
   if (a === 0) return true; // 0.0.0.0/8
   if (a === 10) return true; // 10/8
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10
@@ -41,8 +43,7 @@ export function isBlockedAddress(ip: string): boolean {
   if (family === 4) {
     const o = addr.split('.').map((p) => Number(p));
     if (o.length !== 4 || o.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-    if (blockedV4(o[0], o[1], o[2])) return true;
-    return o[0] >= 224; // multicast + reserved
+    return blockedV4(o[0], o[1], o[2], o[3]);
   }
   const groups = expandIpv6Groups(addr.toLowerCase());
   if (!groups) return true;
@@ -54,15 +55,15 @@ export function isBlockedAddress(ip: string): boolean {
   if (first >= 0xff000000) return true; // ff00::/8
   if (first === 0) {
     // IPv4-compatible ::a.b.c.d
-    return blockedV4(groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8);
+    return blockedV4(groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff);
   }
   if (groups[0] === 0x0064 && groups[1] === 0xff9b) {
     // NAT64 64:ff9b::/96
-    return blockedV4(groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8);
+    return blockedV4(groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff);
   }
   if (groups[0] === 0x2002) {
     // 6to4 2002::/16: the embedded IPv4 address is in groups 1 and 2
-    return blockedV4((groups[1] >> 8) & 0xff, groups[1] & 0xff, groups[2] & 0xff);
+    return blockedV4((groups[1] >> 8) & 0xff, groups[1] & 0xff, groups[2] & 0xff, groups[2] >> 8);
   }
   return false;
 }
@@ -277,6 +278,14 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
     const lib = u.protocol === 'https:' ? https : http;
     const guarded = makeGuardedLookup(u.hostname);
     let settled = false;
+    let timer: NodeJS.Timeout | null = null;
+    const settle = (fn: () => void) => {
+      if (settled) return false;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      fn();
+      return true;
+    };
     const req = lib.request(
       u,
       {
@@ -294,12 +303,12 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
           res.resume();
-          resolve({ code: status, location: res.headers.location, contentType: '', body: Buffer.alloc(0), truncated: false });
+          settle(() => resolve({ code: status, location: res.headers.location, contentType: '', body: Buffer.alloc(0), truncated: false }));
           return;
         }
         if (status !== 200) {
           res.resume();
-          resolve({ code: status, location: undefined, contentType: '', body: Buffer.alloc(0), truncated: false });
+          settle(() => resolve({ code: status, location: undefined, contentType: '', body: Buffer.alloc(0), truncated: false }));
           return;
         }
         const chunks: Buffer[] = [];
@@ -308,41 +317,29 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
           if (settled) return;
           size += d.length;
           if (size > MAX_BODY) {
-            settled = true;
             res.destroy();
-            resolve({ code: status, contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks).subarray(0, MAX_BODY), truncated: true });
+            settle(() => resolve({ code: status, contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks).subarray(0, MAX_BODY), truncated: true }));
           } else {
             chunks.push(d);
           }
         });
         res.on('end', () => {
-          if (!settled) {
-            settled = true;
-            resolve({ code: status, contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks), truncated: false });
-          }
+          settle(() => resolve({ code: status, contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks), truncated: false }));
         });
         res.on('error', (e) => {
-          if (!settled) {
-            settled = true;
-            reject(e);
-          }
+          settle(() => reject(e));
         });
       },
     );
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
+    timer = setTimeout(() => {
+      settle(() => {
         reject(new Error('timed out'));
         req.destroy(new Error('timed out'));
-      }
+      });
     }, Math.max(1, deadline - Date.now()));
     timer.unref();
     req.on('error', (e) => {
-      clearTimeout(timer);
-      if (!settled) {
-        settled = true;
-        reject(e);
-      }
+      settle(() => reject(e));
     });
     req.end();
   });
@@ -400,15 +397,13 @@ export async function fetchPage(url: string, maxChars: number): Promise<{ output
       const parsed = htmlToText(part.body.toString('utf8'));
       let text = part.truncated ? parsed.text + '\n[truncated]' : parsed.text;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
-      const hostName = host;
-      return { output: `Title: ${parsed.title}\nURL: ${current.href}\n\n${text}`, summary: hostName };
+      return { output: `Title: ${parsed.title}\nURL: ${current.href}\n\n${text}`, summary: host };
     }
     if (type.startsWith('text/') || type === 'application/json' || type === 'application/xml') {
       const decoded = new TextDecoder('utf-8', { fatal: false }).decode(part.body);
       let text = part.truncated ? decoded + '\n[truncated]' : decoded;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
-      const hostName = host;
-      return { output: `URL: ${current.href}\n\n${text}`, summary: hostName };
+      return { output: `URL: ${current.href}\n\n${text}`, summary: host };
     }
     return fail(`Unsupported content type ${type || 'unknown'}`);
   }

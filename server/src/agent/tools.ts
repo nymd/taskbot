@@ -4,7 +4,7 @@ import { hub } from '../lib/hub.js';
 import { orgo } from '../orgo.js';
 import { screenFor } from '../computer.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../store.js';
-import { executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
+import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
 import { setCheckins } from '../proactive.js';
@@ -470,7 +470,8 @@ export const TOOLS: ToolDef[] = [
 export const toolMap = new Map(TOOLS.map((t) => [t.name, t]));
 
 export function functionSchemas() {
-  return TOOLS.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }));
+  return TOOLS.filter((t) => composioEnabled() || t.name !== 'request_app_connection')
+    .map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }));
 }
 
 // ---------- approvals policy ----------

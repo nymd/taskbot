@@ -25,7 +25,9 @@ if (!rawLlmBaseUrl) {
   llmIsXai = parsed.hostname === 'api.x.ai';
 }
 
-const computerProvider = (str('COMPUTER_PROVIDER', 'local') === 'orgo' ? 'orgo' : 'local') as 'local' | 'orgo';
+const rawProvider = (process.env.COMPUTER_PROVIDER ?? '').trim();
+const orgoKey = (process.env.ORGO_API_KEY ?? '').trim();
+const computerProvider = (rawProvider === 'orgo' ? 'orgo' : rawProvider === 'local' ? 'local' : orgoKey ? 'orgo' : 'local') as 'local' | 'orgo';
 
 export const env = {
   port: num(process.env.PORT, 8770),
@@ -44,7 +46,7 @@ export const env = {
   host: str('HOST', '127.0.0.1'),
   composioKey: (process.env.COMPOSIO_API_KEY ?? '').trim(),
   computerProvider,
-  orgoKey: computerProvider === 'orgo' ? req('ORGO_API_KEY') : '',
+  orgoKey: computerProvider === 'orgo' ? (orgoKey || req('ORGO_API_KEY')) : '',
   /** Orgo workspace that holds every user's box. */
   orgoWorkspaceId: process.env.ORGO_WORKSPACE_ID ?? '',
   /** Orgo box size for new users. */

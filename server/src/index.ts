@@ -33,6 +33,7 @@ app.route('/api', api);
 app.route('/api', configApi);
 app.route('/api/desktop-files', desktopFilesApi);
 
+console.log(`[grokbot] computers: ${env.computerProvider === 'orgo' ? 'Orgo' : 'local Docker desktops'}`);
 if (!env.composioKey) console.warn('[grokbot] warning: COMPOSIO_API_KEY is empty, so app connections and Google sign-in are off');
 if (!env.llmIsXai && !env.searxngUrl) console.warn('[grokbot] warning: SEARXNG_URL is empty, so bots have no web search');
 
