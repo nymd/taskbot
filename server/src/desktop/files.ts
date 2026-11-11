@@ -8,12 +8,10 @@ import { OrgoError, type AgentEndpoint } from '../provider-types.js';
 import { desktopEndpoint } from './endpoint.js';
 import { agent } from './agent-client.js';
 
-const b64url = (buf: Buffer) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
 /** Sign a short-lived token granting read access to a desktop file. */
 export function signFileToken(computerId: string, filePath: string, ttlMs = 3_600_000): string {
-  const payloadB64 = b64url(Buffer.from(JSON.stringify({ c: computerId, p: filePath, e: Date.now() + ttlMs })));
-  const sig = b64url(crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest());
+  const payloadB64 = Buffer.from(JSON.stringify({ c: computerId, p: filePath, e: Date.now() + ttlMs })).toString('base64url');
+  const sig = crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
@@ -22,13 +20,13 @@ export function verifyFileToken(token: string, nowMs = Date.now()): { computerId
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payloadB64, sig] = parts;
-  const expected = b64url(crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest());
+  const expected = crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   let payload: any;
   try {
-    payload = JSON.parse(Buffer.from(payloadB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
   } catch {
     return null;
   }
@@ -40,15 +38,20 @@ export function verifyFileToken(token: string, nowMs = Date.now()): { computerId
 type FileDeps = {
   endpoint?: typeof desktopEndpoint;
   fileStream?: typeof agent.fileStream;
+  /** Wake the user's computer before serving a link (Orgo boxes sleep); defaults to computer.ensureComputer via a call-time dynamic import to avoid a load-time cycle. */
+  ensure?: (userId: string) => Promise<string>;
 };
 
-let deps: Required<FileDeps> = { endpoint: desktopEndpoint, fileStream: agent.fileStream };
+// Dynamic import so the computer -> orgo -> desktop/provider -> files cycle is only resolved at call time, after all modules are loaded.
+const defaultEnsure = async (userId: string) => (await import('../computer.js')).ensureComputer(userId);
 
-/** Replace the endpoint lookup and file stream used by the route (tests); null restores defaults. */
+let deps: Required<FileDeps> = { endpoint: desktopEndpoint, fileStream: agent.fileStream, ensure: defaultEnsure };
+
+/** Replace the endpoint lookup, file stream and computer-wake used by the route (tests); null restores defaults. */
 export function setFileDeps(d: FileDeps | null): void {
   deps = d
-    ? { endpoint: d.endpoint ?? desktopEndpoint, fileStream: d.fileStream ?? agent.fileStream }
-    : { endpoint: desktopEndpoint, fileStream: agent.fileStream };
+    ? { endpoint: d.endpoint ?? desktopEndpoint, fileStream: d.fileStream ?? agent.fileStream, ensure: d.ensure ?? defaultEnsure }
+    : { endpoint: desktopEndpoint, fileStream: agent.fileStream, ensure: defaultEnsure };
 }
 
 const sanitizeFilename = (name: string) => name.replace(/["\\\r\n]/g, '');
@@ -67,6 +70,12 @@ desktopFilesApi.get('/:token', async (c) => {
   if (v === 'expired') return jsonErr(410, 'link expired');
   const row = db.prepare('SELECT 1 FROM computers WHERE user_id=? AND orgo_id=?').get(c.get('user').id, v.computerId);
   if (!row) return jsonErr(404, 'not found');
+  try {
+    await deps.ensure(c.get('user').id);
+  } catch (e: unknown) {
+    if (e instanceof OrgoError) return jsonErr(e.status, e.message);
+    throw e;
+  }
   let ep: AgentEndpoint;
   try {
     ep = await deps.endpoint(v.computerId);

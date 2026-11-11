@@ -68,6 +68,12 @@ test('LLM_API_KEY wins over XAI_API_KEY for llmKey', () => {
   assert.equal(env.llmKey, 'a');
 });
 
+test('non-xAI base URL never uses XAI_API_KEY for llmKey', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, XAI_API_KEY: 'b' });
+  assert.equal(env.llmKey, '');
+  assert.equal(env.xaiKey, 'b');
+});
+
 test('orgo provider without ORGO_API_KEY fails', () => {
   const r = loadEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, COMPUTER_PROVIDER: 'orgo' });
   assert.notEqual(r.status, 0);

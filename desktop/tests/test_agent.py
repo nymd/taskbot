@@ -10,6 +10,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
@@ -30,7 +31,10 @@ def request(base, path, method='GET', body=None, token=None):
         resp = urllib.request.urlopen(req, timeout=10)
         return resp.status, dict(resp.headers), resp.read()
     except urllib.error.HTTPError as exc:
-        return exc.code, dict(exc.headers), exc.read()
+        try:
+            return exc.code, dict(exc.headers), exc.read()
+        finally:
+            exc.close()
 
 
 class ParseResolutionTest(unittest.TestCase):
@@ -88,6 +92,28 @@ class ScreenDisplayTest(unittest.TestCase):
     def test_foo(self):
         with self.assertRaises(ValueError):
             agent.screen_display('foo')
+
+
+class DesktopVncPortTest(unittest.TestCase):
+    def test_default_screen_uses_port_5900_and_screen_1_uses_5901(self):
+        spawns = []
+
+        def fake_spawn(self, name, number, argv, env=None):
+            spawns.append((name, number, list(argv)))
+            return mock.Mock(pid=1, poll=lambda: 0)
+
+        with mock.patch.object(agent.Desktop, '_spawn', fake_spawn), \
+                mock.patch.object(agent, '_wait_for_display'), \
+                mock.patch.object(agent, '_clear_x_locks'):
+            desktop = agent.Desktop('1280x800x24')
+            desktop.start_default()
+            desktop.create_screen()
+        vnc = [argv for name, _number, argv in spawns if name == 'x11vnc']
+        self.assertEqual(len(vnc), 2)
+        for number, expected in ((0, '5900'), (1, '5901')):
+            argv = vnc[number]
+            i = argv.index('-rfbport')
+            self.assertEqual(argv[i + 1], expected)
 
 
 class CheckAuthTest(unittest.TestCase):
