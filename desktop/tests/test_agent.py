@@ -2,6 +2,8 @@
 
 import json
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -241,6 +243,44 @@ class RunBashTest(unittest.TestCase):
             else:
                 os.environ['DESKTOP_TOKEN'] = old
         self.assertIn('[]', result['output'])
+
+    def test_background_job_redirected_returns_fast(self):
+        start = time.monotonic()
+        result = agent.run_bash('sleep 30 >/dev/null 2>&1 & echo started', ':99', 20)
+        elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 3)
+        self.assertEqual(result['exit_code'], 0)
+        self.assertTrue(result['success'])
+        self.assertIn('started', result['output'])
+
+    def test_background_job_holds_pipe_returns_fast(self):
+        marker = 'gb15-bg-%d' % os.getpid()
+        command = 'python3 -c "import time; time.sleep(30)" %s & echo started' % marker
+        start = time.monotonic()
+        try:
+            result = agent.run_bash(command, ':99', 20)
+            elapsed = time.monotonic() - start
+            self.assertLess(elapsed, 3)
+            self.assertEqual(result['exit_code'], 0)
+            self.assertTrue(result['success'])
+            self.assertIn('started', result['output'])
+        finally:
+            self._kill_by_marker(marker)
+
+    @staticmethod
+    def _kill_by_marker(marker):
+        found = subprocess.run(['pgrep', '-f', marker], capture_output=True, text=True, timeout=5)
+        for line in found.stdout.split():
+            try:
+                pid = int(line)
+            except ValueError:
+                continue
+            if pid == os.getpid():
+                continue
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 class FakeDesktop:
@@ -491,13 +531,14 @@ class CreateScreenLockTest(unittest.TestCase):
 
         def fake_start(self, number):
             time.sleep(0.5)
-            return {
+            screen = {
                 'id': f'screen-{number}',
                 'display': f':{number}',
                 'width': 1280,
                 'height': 800,
                 'default': False,
             }
+            return screen, []
 
         with mock.patch.object(agent.Desktop, '_start_screen', fake_start):
             created = {}
@@ -519,6 +560,37 @@ class CreateScreenLockTest(unittest.TestCase):
         self.assertLess(elapsed, 0.2)
         self.assertEqual(screens, [])
         self.assertEqual(created['screen']['id'], 'screen-1')
+
+
+class ScreenProcessBookkeepingTest(unittest.TestCase):
+    def test_create_screen_registers_procs_and_stop_all_terminates(self):
+        spawned = []
+
+        def fake_spawn(self, name, number, argv, env=None):
+            proc = mock.Mock(name=name)
+            spawned.append(proc)
+            return proc
+
+        terminated = []
+
+        def fake_terminate(proc, grace=3.0):
+            terminated.append(proc)
+
+        with mock.patch.object(agent.Desktop, '_spawn', fake_spawn), \
+                mock.patch.object(agent, '_wait_for_display'), \
+                mock.patch.object(agent, '_clear_x_locks'), \
+                mock.patch.object(agent, '_terminate_group', fake_terminate):
+            desktop = agent.Desktop('1280x800x24')
+            desktop.create_screen()
+            self.assertIn(1, desktop._procs)
+            self.assertEqual(len(desktop._procs[1]), 3)
+            self.assertEqual(set(desktop._screens), {'screen-1'})
+            desktop.stop_all()
+        self.assertEqual(desktop._procs, {})
+        self.assertEqual(desktop._screens, {})
+        self.assertEqual(len(terminated), 3)
+        for proc in spawned:
+            self.assertIn(proc, terminated)
 
 
 if __name__ == '__main__':
