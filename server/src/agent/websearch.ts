@@ -49,45 +49,51 @@ export function isBlockedAddress(ip: string): boolean {
   return first >= 0xff00; // ff00::/8
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
 function decodeEntities(s: string): string {
-  let out = s
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/gi, "'")
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, d) => String.fromCodePoint(parseInt(d, 16)));
-  for (let i = 0; i < 2 && out.includes('&amp;'); i++) {
-    out = out
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&quot;/gi, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&#x27;/gi, "'")
-      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-      .replace(/&#x([0-9a-f]+);/gi, (_, d) => String.fromCodePoint(parseInt(d, 16)));
+  let out = s;
+  for (let i = 0; i < 3 && /&[#a-zA-Z0-9]+;/.test(out); i++) {
+    out = out.replace(
+      /&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/gi,
+      (m, ent: string) => {
+        if (ent[0] === '#') {
+          const code = ent[1] === 'x' || ent[1] === 'X' ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+          if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) return String.fromCodePoint(code);
+          return m;
+        }
+        return NAMED_ENTITIES[ent.toLowerCase()] ?? m;
+      },
+    );
   }
   return out;
 }
+
+const BLOCKED_TAGS = 'script|style|noscript|svg|head';
+const BLOCK_RE = new RegExp(`<(${BLOCKED_TAGS})(?:[^>]*)>[\\s\\S]*?<\\/\\1>`, 'gi');
+const BREAK_RE = /<\/?(?:br|p|div|li|h[1-6]|tr)(?:\s[^>]*)?\/?>/gi;
 
 /** Flatten HTML into a title and readable text. */
 export function htmlToText(html: string): { title: string; text: string } {
   const titleM = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleM ? decodeEntities(titleM[1]).replace(/\s+/g, ' ').trim() : '';
-  let s = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ');
-  s = s
-    .replace(/<(br|\/p|\/div|\/h[1-6]|\/li|\/tr)[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ');
+  let s = html;
+  s = s.replace(BLOCK_RE, ' ');
+  s = s.replace(BREAK_RE, '\n');
+  s = s.replace(/<[^>]+>/g, ' ');
   s = decodeEntities(s);
   const lines = s
     .split('\n')
     .map((l) => l.replace(/[ \t]+/g, ' ').trim())
     .filter((l) => l.length > 0)
-    .map((l) => l.replace(/^[\-•*▪·]+\s*/, (m) => (m.length <= 3 ? '' : m)));
+    .map((l) => l.replace(/^[-*•▪·]+\s*/, (m) => (m.length <= 3 ? '' : m)));
   return { title, text: lines.join('\n') };
 }
 
@@ -95,18 +101,19 @@ export function htmlToText(html: string): { title: string; text: string } {
 export function parseSearxResults(body: unknown, max: number): { title: string; url: string; snippet: string }[] {
   const out: { title: string; url: string; snippet: string }[] = [];
   const results = (body as { results?: unknown })?.results;
-  if (!Array.isArray(results)) return out;
+  if (!Array.isArray(results) || !max) return out;
+  const seen = new Set<string>();
   for (const r of results) {
+    if (out.length >= max) break;
     if (!r || typeof r !== 'object') continue;
     const rec = r as Record<string, unknown>;
     const url = typeof rec.url === 'string' ? rec.url : '';
-    if (!url) continue;
-    out.push({
-      title: typeof rec.title === 'string' ? rec.title : '',
-      url,
-      snippet: typeof rec.content === 'string' ? rec.content : '',
-    });
-    if (out.length >= max) break;
+    if (!url.startsWith('http://') && !url.startsWith('https://')) continue;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const title = typeof rec.title === 'string' && rec.title !== '' ? rec.title : url;
+    const snippet = typeof rec.content === 'string' ? rec.content.trim().slice(0, 300) : '';
+    out.push({ title, url, snippet });
   }
   return out;
 }
@@ -351,22 +358,19 @@ export async function fetchPage(url: string, maxChars: number): Promise<{ output
     }
     if (part.code !== 200) return fail(`server responded with status ${part.code}`);
     const type = (part.contentType.split(';')[0] ?? '').trim().toLowerCase();
-    let text: string;
     if (type === 'text/html' || type === 'application/xhtml+xml') {
       const parsed = htmlToText(part.body.toString('utf8'));
-      text = parsed.text;
+      let text = parsed.text;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
-      const finalUrl = current.href;
-      const hostName = current.hostname.replace(/^\[|\]$/g, '');
-      return { output: `Title: ${parsed.title}\nURL: ${finalUrl}\n\n${text}`, summary: hostName };
+      const hostName = host;
+      return { output: `Title: ${parsed.title}\nURL: ${current.href}\n\n${text}`, summary: hostName };
     }
     if (type.startsWith('text/') || type === 'application/json' || type === 'application/xml') {
       const decoded = new TextDecoder('utf-8', { fatal: false }).decode(part.body);
-      text = part.truncated ? decoded + '\n[truncated]' : decoded;
+      let text = part.truncated ? decoded + '\n[truncated]' : decoded;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
-      const finalUrl = current.href;
-      const hostName = current.hostname.replace(/^\[|\]$/g, '');
-      return { output: `URL: ${finalUrl}\n\n${text}`, summary: hostName };
+      const hostName = host;
+      return { output: `URL: ${current.href}\n\n${text}`, summary: hostName };
     }
     return fail(`Unsupported content type ${type || 'unknown'}`);
   }

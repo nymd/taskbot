@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { fetchPage, setLookupForTests, setAllowPrivateForTests } from '../src/agent/websearch.js';
+import { fetchPage, setLookupForTests, setAllowPrivateForTests, parseSearxResults, htmlToText } from '../src/agent/websearch.js';
 
 function startServer(handler: http.RequestListener): Promise<{ server: http.Server; port: number }> {
   const server = http.createServer(handler);
@@ -114,5 +114,39 @@ test('webpage guard', async (t) => {
     assert.ok(r.output.startsWith('Title: Ok'));
     setLookupForTests(null);
     setAllowPrivateForTests(null);
+  });
+
+  await t.test('parseSearxResults filters, dedupes, and normalizes entries', async () => {
+    const body = {
+      results: [
+        { title: 'T', url: 'https://a', content: ' c ' },
+        { url: 'https://a' },
+        { url: 'ftp://b' },
+        { title: 5, url: 'http://c', content: 'z'.repeat(400) },
+      ],
+    };
+    const full = parseSearxResults(body, 10);
+    assert.deepEqual(full, [
+      { title: 'T', url: 'https://a', snippet: 'c' },
+      { title: 'http://c', url: 'http://c', snippet: 'z'.repeat(300) },
+    ]);
+    assert.equal(parseSearxResults(body, 1).length, 1);
+    assert.deepEqual(parseSearxResults(null, 10), []);
+    assert.deepEqual(parseSearxResults({}, 10), []);
+  });
+
+  await t.test('htmlToText decodes entities, drops blocked tags, and collapses whitespace', async () => {
+    assert.equal(htmlToText('<title>A &amp; B</title><p>x</p>').title, 'A & B');
+    assert.ok(htmlToText('<p>a&nbsp;b</p>').text.includes('a b'));
+    assert.equal(htmlToText('<p>&#65;&#x42;</p>').text, 'AB');
+    const p = htmlToText(
+      '<html><head><title>t</title><style>body{}</style><script>bad()</script><noscript>ns</noscript><svg><circle/></svg></head>' +
+        '<body><h1>one</h1><p>two</p><div>three</div><ul><li>four</li></ul><br>five<tr>six</tr></body></html>',
+    );
+    for (const bad of ['body{}', 'bad()', 'ns', 'circle']) assert.ok(!p.text.includes(bad), p.text);
+    assert.deepEqual(p.text.split('\n'), ['one', 'two', 'three', 'four', 'five', 'six']);
+    assert.equal(htmlToText('<p>a   b\tc</p>').text, 'a b c');
+    assert.ok(!htmlToText('<p>a\n\n\n\nb</p>').text.includes('\n\n\n'));
+    assert.equal(htmlToText('  <p>  x  </p>  ').text, 'x');
   });
 });
