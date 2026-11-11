@@ -8,6 +8,7 @@ import {
   type ScreenshotResult,
   type ExportResult,
   type VncTarget,
+  selectProvider,
 } from './provider-types.js';
 import { localDesktop } from './desktop/provider.js';
 
@@ -91,4 +92,4 @@ const orgoCloud: ComputerProvider = {
   },
 };
 
-export const orgo: ComputerProvider = env.computerProvider === 'orgo' ? orgoCloud : localDesktop;
+export const orgo: ComputerProvider = selectProvider(env.computerProvider, orgoCloud, localDesktop);

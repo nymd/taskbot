@@ -29,6 +29,11 @@ export type VncTarget =
   | { kind: 'ws'; url: string; password: string }
   | { kind: 'tcp'; host: string; port: number; password: string };
 
+/** Pick the implementation for a provider kind. */
+export function selectProvider<T>(kind: 'local' | 'orgo', cloud: T, local: T): T {
+  return kind === 'orgo' ? cloud : local;
+}
+
 /** How to reach a desktop's in-container agent API. */
 export interface AgentEndpoint { host: string; token: string }
 

@@ -5,6 +5,7 @@ import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { getBotRow, getLive } from '../store.js';
+import { compactionMethod } from './llm-compat.js';
 
 /**
  * Memory over time:
@@ -203,7 +204,7 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
   const t0 = Date.now();
   let method = 'xai-compact';
   let replaced: any[];
-  if (!env.llmIsXai || memoryConfig.compactMethod === 'summary') {
+  if (compactionMethod({ isXai: env.llmIsXai, configured: memoryConfig.compactMethod }) === 'summary') {
     method = 'summary';
     try {
       replaced = await compactWithSummary(old);

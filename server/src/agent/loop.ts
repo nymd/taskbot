@@ -1,7 +1,7 @@
 import { db, now } from '../db.js';
 import { env } from '../env.js';
 import { llmClient } from '../llm.js';
-import { newId, sha256 } from '../lib/ids.js';
+import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { appendHistory, appendRow, emitBot, getBotRow, getRow, loadHistory, setLive, updateRow } from '../store.js';
 import type { MessageBody, ToolCallBody } from '../types.js';
@@ -10,11 +10,12 @@ import { systemPrompt } from './prompt.js';
 import { repairHistory } from './history.js';
 import { maybeCompact, noteUsage } from './memory.js';
 import { moveToolImages } from './tool-images.js';
+import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 
 const llm = llmClient(360_000);
 
-function builtinTools(): any[] { return env.llmIsXai && !env.searxngUrl ? [{ type: 'web_search' }, { type: 'x_search' }] : []; }
+function builtinTools(): any[] { return builtinToolsFor({ isXai: env.llmIsXai, searxngUrl: env.searxngUrl }); }
 
 export type Trigger =
   | { type: 'user'; text: string }
@@ -268,11 +269,7 @@ async function callModel(ctx: ToolCtx, tools: any[], signal: AbortSignal): Promi
     tools,
     reasoning: { effort: bot.effort ?? 'medium' },
     store: false,
-    ...(env.llmIsXai ? {
-      include: ['reasoning.encrypted_content'],
-      prompt_cache_key: `grokbot:${botId}:${bot.generation}`,
-      safety_identifier: sha256(userId).slice(0, 32),
-    } : {}),
+    ...xaiBodyFields({ isXai: env.llmIsXai, botId, generation: bot.generation, userId }),
     stream: true,
   };
 
