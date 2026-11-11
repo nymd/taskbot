@@ -103,15 +103,26 @@ def scroll_args(direction: str, amount: int) -> list[str]:
     return ['click', '--repeat', str(clicks), buttons[direction]]
 
 
-def resolve_library_path(path: str, root: str = LIBRARY_ROOT) -> str | None:
+def resolve_library_path(path: str, root: str | None = None) -> str | None:
     """Realpath of path when it is inside the Library, else None."""
     if not isinstance(path, str) or not os.path.isabs(path):
         return None
-    real_root = os.path.realpath(root)
+    real_root = os.path.realpath(LIBRARY_ROOT if root is None else root)
     real = os.path.realpath(path)
     if real == real_root or real.startswith(real_root + os.sep):
         return real
     return None
+
+
+def content_disposition(name: str) -> str:
+    """RFC 6266/5987 attachment header: ASCII fallback plus UTF-8 percent-encoded name."""
+    fallback = ''.join(
+        c if 0x20 <= ord(c) <= 0x7e and c not in '"\\;' else '_'
+        for c in name.replace('\r', '').replace('\n', '')
+    )
+    if not fallback or set(fallback) <= set('_.'):
+        fallback = 'download'
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{urllib.parse.quote(name, safe='')}"
 
 
 def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -> dict:
@@ -206,6 +217,7 @@ class Desktop:
         self._lock = threading.Lock()
         self._screens: dict[str, dict] = {}
         self._procs: dict[int, list[subprocess.Popen]] = {}
+        self._starting: set[int] = set()
 
     def list_screens(self) -> list[dict]:
         with self._lock:
@@ -225,12 +237,20 @@ class Desktop:
 
     def create_screen(self) -> dict:
         with self._lock:
-            number = next((n for n in range(1, MAX_EXTRA_SCREENS + 1) if n not in self._procs), None)
+            number = next((n for n in range(1, MAX_EXTRA_SCREENS + 1) if n not in self._procs and n not in self._starting), None)
             if number is None:
                 raise NoFreeScreen('no free screen')
+            self._starting.add(number)
+        try:
             screen = self._start_screen(number)
+        except Exception:
+            with self._lock:
+                self._starting.discard(number)
+            raise
+        with self._lock:
+            self._starting.discard(number)
             self._screens[screen['id']] = screen
-            return dict(screen)
+        return dict(screen)
 
     def delete_screen(self, screen_id: str | None) -> None:
         normalized = _normalize_screen_id(screen_id)
@@ -243,9 +263,9 @@ class Desktop:
             number = int(screen['display'][1:])
             procs = self._procs.pop(number, [])
             del self._screens[normalized]
-            for proc in procs:
-                _terminate_group(proc)
-            _clear_x_locks(number)
+        for proc in procs:
+            _terminate_group(proc)
+        _clear_x_locks(number)
 
     def start_default(self) -> None:
         with self._lock:
@@ -561,12 +581,12 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
         if not os.path.isfile(real):
             self._json(404, {'error': 'not found'})
             return
-        name = os.path.basename(real).replace('"', '').replace('\r', '').replace('\n', '')
+        disposition = content_disposition(os.path.basename(real))
         self._status = 200
         self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
         self.send_header('Content-Length', str(os.path.getsize(real)))
-        self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+        self.send_header('Content-Disposition', disposition)
         self.end_headers()
         self._sent = True
         with open(real, 'rb') as handle:

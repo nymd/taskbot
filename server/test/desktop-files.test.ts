@@ -107,8 +107,25 @@ test('route sanitises a basename with a quote and newline in the fallback header
   assert.equal(res.status, 200);
   const disp = res.headers.get('content-disposition') ?? '';
   assert.ok(disp.startsWith('attachment'), disp);
-  assert.ok(disp.includes('weirdname.txt'), disp);
+  assert.ok(disp.includes('filename="we_irdname.txt"'), disp);
+  assert.ok(disp.includes("filename*=UTF-8''we%22irdname.txt"), disp);
   assert.ok(!disp.includes('"we"') && !disp.includes('\r') && !disp.includes('\n'), disp);
+  setFileDeps({ ensure: async () => COMPUTER });
+});
+
+test('route builds a UTF-8 disposition for a non-ASCII name without an upstream header', async () => {
+  const p = '/root/grokbot/files/b/报告.md';
+  setFileDeps({
+    ensure: async () => COMPUTER,
+    endpoint: async () => ({ host: 'h', token: 't' }),
+    fileStream: async () => new Response('x', { status: 200 }),
+  });
+  const res = await makeApp().request(`/f/${signFileToken(COMPUTER, p, 60_000)}`);
+  assert.equal(res.status, 200);
+  const disp = res.headers.get('content-disposition') ?? '';
+  assert.ok(disp.startsWith('attachment'), disp);
+  assert.ok(disp.includes("filename*=UTF-8''%E6%8A%A5%E5%91%8A.md"), disp);
+  assert.ok(disp.includes('filename="'), disp);
   setFileDeps({ ensure: async () => COMPUTER });
 });
 

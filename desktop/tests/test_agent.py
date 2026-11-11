@@ -463,10 +463,62 @@ class HttpApiTest(unittest.TestCase):
             resolved = agent.resolve_library_path(path, root)
             self.assertEqual(resolved, path)
 
+    def test_files_non_ascii_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.realpath(tmp)
+            name = '报告 😀.md'
+            path = os.path.join(root, name)
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('body')
+            with mock.patch.object(agent, 'LIBRARY_ROOT', root):
+                status, headers, body = request(
+                    self.base, '/files?path=' + urllib.parse.quote(path), token='tok')
+            self.assertEqual(status, 200)
+            self.assertEqual(body, b'body')
+            disp = headers.get('Content-Disposition', '')
+            self.assertIn("filename*=UTF-8''%E6%8A%A5%E5%91%8A%20%F0%9F%98%80.md", disp)
+            self.assertIn('filename="', disp)
+
     def test_unknown_route(self):
         status, _headers, body = request(self.base, '/nope', token='tok')
         self.assertEqual(status, 404)
         self.assertIn('error', json.loads(body))
+
+
+class CreateScreenLockTest(unittest.TestCase):
+    def test_list_screens_not_blocked_by_slow_create(self):
+        desktop = agent.Desktop('1280x800x24')
+
+        def fake_start(self, number):
+            time.sleep(0.5)
+            return {
+                'id': f'screen-{number}',
+                'display': f':{number}',
+                'width': 1280,
+                'height': 800,
+                'default': False,
+            }
+
+        with mock.patch.object(agent.Desktop, '_start_screen', fake_start):
+            created = {}
+
+            def make():
+                try:
+                    created['screen'] = desktop.create_screen()
+                except Exception as exc:
+                    created['error'] = exc
+
+            worker = threading.Thread(target=make)
+            worker.start()
+            time.sleep(0.2)
+            start = time.monotonic()
+            screens = desktop.list_screens()
+            elapsed = time.monotonic() - start
+            worker.join(timeout=5)
+        self.assertIsNone(created.get('error'), created.get('error'))
+        self.assertLess(elapsed, 0.2)
+        self.assertEqual(screens, [])
+        self.assertEqual(created['screen']['id'], 'screen-1')
 
 
 if __name__ == '__main__':
