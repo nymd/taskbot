@@ -1,12 +1,20 @@
 import { env } from './env.js';
+import {
+  OrgoError,
+  type ComputerProvider,
+  type OrgoComputer,
+  type OrgoScreen,
+  type BashResult,
+  type ScreenshotResult,
+  type ExportResult,
+  type VncTarget,
+} from './provider-types.js';
+import { localDesktop } from './desktop/provider.js';
+
+export { OrgoError };
+export type { OrgoComputer, OrgoScreen };
 
 const BASE = 'https://www.orgo.ai/api';
-
-export class OrgoError extends Error {
-  constructor(public status: number, public code: string | undefined, message: string, public body?: unknown) {
-    super(message);
-  }
-}
 
 async function call<T = any>(method: string, path: string, body?: unknown, opts: { timeoutMs?: number; headers?: Record<string, string> } = {}): Promise<T> {
   const ctrl = new AbortController();
@@ -36,21 +44,9 @@ async function call<T = any>(method: string, path: string, body?: unknown, opts:
   }
 }
 
-export interface OrgoComputer {
-  id: string;
-  instance_id?: string;
-  status: string;
-  name: string;
-  resolution?: string;
-  vnc_password?: string | null;
-  asleep?: { where: 'host' | 'storage'; waking?: { expected_seconds?: number } } | null;
-}
-
-export interface OrgoScreen { id: string; display: string; width: number; height: number; default: boolean }
-
 const q = (screen?: string) => (screen && screen !== 'default' ? `?screen=${encodeURIComponent(screen)}` : '');
 
-export const orgo = {
+const orgoCloud: ComputerProvider = {
   workspaces: () => call<any>('GET', '/workspaces'),
 
   createComputer: (name: string, idempotencyKey: string) =>
@@ -72,7 +68,7 @@ export const orgo = {
   deleteScreen: (id: string, screen: string) => call<void>('DELETE', `/computers/${id}/screens/${screen}`),
 
   screenshot: (id: string, screen?: string) =>
-    call<{ image: string; mime_type?: string; width: number; height: number }>(
+    call<ScreenshotResult>(
       'GET',
       `/computers/${id}/screenshot${q(screen)}${screen && screen !== 'default' ? '&' : '?'}response_format=base64&format=jpeg&quality=75`,
     ),
@@ -83,8 +79,16 @@ export const orgo = {
   key: (id: string, screen: string | undefined, key: string) => call('POST', `/computers/${id}/key${q(screen)}`, { key }),
   scroll: (id: string, screen: string | undefined, b: { x: number; y: number; direction: 'up' | 'down'; amount: number }) => call('POST', `/computers/${id}/scroll${q(screen)}`, b),
   bash: (id: string, screen: string | undefined, command: string, timeout = 120) =>
-    call<{ success: boolean; output: string; exit_code: number }>('POST', `/computers/${id}/bash${q(screen)}`, { command, timeout }, { timeoutMs: (timeout + 40) * 1000 }),
+    call<BashResult>('POST', `/computers/${id}/bash${q(screen)}`, { command, timeout }, { timeoutMs: (timeout + 40) * 1000 }),
   /** Copy a file off a running computer into workspace storage; returns a signed URL (1 h). */
   exportFile: (id: string, path: string) =>
-    call<{ url?: string; file?: { id: string; url?: string; filename?: string }; [k: string]: unknown }>('POST', '/files/export', { desktopId: id, path }, { timeoutMs: 180_000 }),
+    call<ExportResult>('POST', '/files/export', { desktopId: id, path }, { timeoutMs: 180_000 }),
+
+  vncTarget: async (id: string, screen?: string): Promise<VncTarget> => {
+    const { password } = await orgoCloud.vncPassword(id);
+    const url = `wss://www.orgo.ai/desktops/${id}/ws/websockify?token=${encodeURIComponent(password)}${screen && screen !== 'default' ? `&screen=${encodeURIComponent(screen)}` : ''}`;
+    return { kind: 'ws', url, password };
+  },
 };
+
+export const orgo: ComputerProvider = env.computerProvider === 'orgo' ? orgoCloud : localDesktop;

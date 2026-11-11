@@ -4,22 +4,66 @@ function req(name: string): string {
   return v;
 }
 
+const str = (name: string, d: string) => (process.env[name] ?? '').trim() || d;
+const num = (v: string | undefined, d: number) => (v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
+const url = (name: string, d = '') => (process.env[name] ?? '').trim().replace(/\/+$/, '') || d;
+
+const rawLlmBaseUrl = (process.env.LLM_BASE_URL ?? '').trim();
+let llmBaseUrl: string;
+let llmIsXai: boolean;
+if (!rawLlmBaseUrl) {
+  llmBaseUrl = 'https://api.x.ai/v1';
+  llmIsXai = true;
+} else {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawLlmBaseUrl);
+  } catch {
+    throw new Error(`Invalid LLM_BASE_URL: ${rawLlmBaseUrl}`);
+  }
+  llmBaseUrl = rawLlmBaseUrl.replace(/\/+$/, '');
+  llmIsXai = parsed.hostname === 'api.x.ai';
+}
+
+const computerProvider = str('COMPUTER_PROVIDER', 'local') as 'local' | 'orgo';
+
 export const env = {
-  port: Number(process.env.PORT ?? 8787),
-  appUrl: process.env.APP_URL ?? 'http://localhost:5173',
+  port: num(process.env.PORT, 8770),
+  appUrl: str('APP_URL', 'http://localhost:5180'),
   /** Public URL of this server, used for OAuth callbacks. */
-  serverUrl: process.env.SERVER_URL ?? `http://localhost:${process.env.PORT ?? 8787}`,
-  xaiKey: req('XAI_API_KEY'),
-  xaiModel: process.env.XAI_MODEL ?? 'grok-4.7',
-  composioKey: req('COMPOSIO_API_KEY'),
-  orgoKey: req('ORGO_API_KEY'),
+  serverUrl: `http://localhost:${process.env.PORT ?? 8770}`,
+  /** OpenAI-compatible base URL for the agent LLM (defaults to xAI). */
+  llmBaseUrl,
+  llmKey: (process.env.LLM_API_KEY ?? '').trim() || (process.env.XAI_API_KEY ?? '').trim(),
+  llmModel: str('LLM_MODEL', str('XAI_MODEL', 'grok-4.7')),
+  llmIsXai,
+  llmToolImages: ((process.env.LLM_TOOL_IMAGES ?? '').trim() === 'message' ? 'message' : 'output') as 'output' | 'message',
+  /** xAI key, used for voice only. */
+  xaiKey: process.env.XAI_API_KEY ?? '',
+  xaiModel: str('XAI_MODEL', 'grok-4.7'),
+  host: process.env.HOST || '127.0.0.1',
+  composioKey: (process.env.COMPOSIO_API_KEY ?? '').trim(),
+  computerProvider,
+  orgoKey: computerProvider === 'orgo' ? req('ORGO_API_KEY') : '',
   /** Orgo workspace that holds every user's box. */
   orgoWorkspaceId: process.env.ORGO_WORKSPACE_ID ?? '',
   /** Orgo box size for new users. */
   orgoRamGb: Number(process.env.ORGO_RAM_GB ?? 8),
   orgoCpu: Number(process.env.ORGO_CPU ?? 2),
   orgoResolution: process.env.ORGO_RESOLUTION ?? '1280x800x24',
+  /** Local Docker desktop settings. */
+  desktopImage: str('DESKTOP_IMAGE', 'grokbot-desktop:latest'),
+  desktopNetwork: str('DESKTOP_NETWORK', 'grokbot-desktop'),
+  desktopMemoryGb: num(process.env.DESKTOP_MEMORY_GB, 8),
+  desktopCpus: num(process.env.DESKTOP_CPUS, 2),
+  desktopResolution: str('DESKTOP_RESOLUTION', '1280x800x24'),
+  /** SearXNG base URL for local web search (empty = web search off). */
+  searxngUrl: url('SEARXNG_URL'),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
 };
+
+if (env.llmIsXai && !env.llmKey) {
+  throw new Error('Missing env XAI_API_KEY (or LLM_API_KEY; set LLM_BASE_URL to use another server)');
+}
