@@ -1,0 +1,447 @@
+"""Unit tests for the desktop control service (desktop/agent.py)."""
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+import agent
+
+
+def request(base, path, method='GET', body=None, token=None):
+    url = base + path
+    data = None
+    headers = {}
+    if body is not None:
+        data = body.encode('utf-8') if isinstance(body, str) else json.dumps(body).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    if token is not None:
+        headers['Authorization'] = 'Bearer ' + token
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        resp = urllib.request.urlopen(req, timeout=10)
+        return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers), exc.read()
+
+
+class ParseResolutionTest(unittest.TestCase):
+    def test_with_depth(self):
+        self.assertEqual(agent.parse_resolution('1280x800x24'), (1280, 800))
+
+    def test_without_depth(self):
+        self.assertEqual(agent.parse_resolution('1920x1080'), (1920, 1080))
+
+    def test_alpha(self):
+        with self.assertRaises(ValueError):
+            agent.parse_resolution('abc')
+
+    def test_zero_width(self):
+        with self.assertRaises(ValueError):
+            agent.parse_resolution('0x10x24')
+
+    def test_empty(self):
+        with self.assertRaises(ValueError):
+            agent.parse_resolution('')
+
+
+class ScreenDisplayTest(unittest.TestCase):
+    def test_none(self):
+        self.assertEqual(agent.screen_display(None), (':99', 5900))
+
+    def test_empty(self):
+        self.assertEqual(agent.screen_display(''), (':99', 5900))
+
+    def test_default(self):
+        self.assertEqual(agent.screen_display('default'), (':99', 5900))
+
+    def test_screen_1(self):
+        self.assertEqual(agent.screen_display('screen-1'), (':1', 5901))
+
+    def test_screen_3(self):
+        self.assertEqual(agent.screen_display('screen-3'), (':3', 5903))
+
+    def test_screen_0(self):
+        with self.assertRaises(ValueError):
+            agent.screen_display('screen-0')
+
+    def test_screen_4(self):
+        with self.assertRaises(ValueError):
+            agent.screen_display('screen-4')
+
+    def test_screen_x(self):
+        with self.assertRaises(ValueError):
+            agent.screen_display('screen-x')
+
+    def test_colon_form(self):
+        with self.assertRaises(ValueError):
+            agent.screen_display(':1')
+
+    def test_foo(self):
+        with self.assertRaises(ValueError):
+            agent.screen_display('foo')
+
+
+class CheckAuthTest(unittest.TestCase):
+    def test_valid(self):
+        self.assertTrue(agent.check_auth('Bearer sekret', 'sekret'))
+
+    def test_wrong_token(self):
+        self.assertFalse(agent.check_auth('Bearer nope', 'sekret'))
+
+    def test_none_header(self):
+        self.assertFalse(agent.check_auth(None, 'sekret'))
+
+    def test_empty_token(self):
+        self.assertFalse(agent.check_auth('Bearer ', ''))
+
+    def test_missing_bearer(self):
+        self.assertFalse(agent.check_auth('sekret', 'sekret'))
+
+
+class ClickArgsTest(unittest.TestCase):
+    def test_left_single(self):
+        self.assertEqual(agent.click_args('left', False), ['click', '1'])
+
+    def test_right_double(self):
+        self.assertEqual(agent.click_args('right', True), ['click', '--repeat', '2', '--delay', '80', '3'])
+
+    def test_middle_single(self):
+        self.assertEqual(agent.click_args('middle', False), ['click', '2'])
+
+    def test_unknown_button(self):
+        with self.assertRaises(ValueError):
+            agent.click_args('x', False)
+
+
+class ScrollArgsTest(unittest.TestCase):
+    def test_up_3(self):
+        self.assertEqual(agent.scroll_args('up', 3), ['click', '--repeat', '3', '4'])
+
+    def test_down_clamped(self):
+        self.assertEqual(agent.scroll_args('down', 50), ['click', '--repeat', '20', '5'])
+
+    def test_down_zero(self):
+        self.assertEqual(agent.scroll_args('down', 0), ['click', '--repeat', '1', '5'])
+
+    def test_unknown_direction(self):
+        with self.assertRaises(ValueError):
+            agent.scroll_args('left', 1)
+
+
+class ResolveLibraryPathTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.realpath(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_inside_file(self):
+        path = os.path.join(self.root, 'a.txt')
+        with open(path, 'w') as handle:
+            handle.write('x')
+        self.assertEqual(agent.resolve_library_path(path, self.root), path)
+
+    def test_root_itself(self):
+        self.assertEqual(agent.resolve_library_path(self.root, self.root), self.root)
+
+    def test_parent_traversal(self):
+        self.assertIsNone(agent.resolve_library_path(self.root + '/../etc/passwd', self.root))
+
+    def test_relative(self):
+        self.assertIsNone(agent.resolve_library_path('a.txt', self.root))
+
+    def test_symlink_out(self):
+        link = os.path.join(self.root, 'link')
+        os.symlink('/etc/passwd', link)
+        self.assertIsNone(agent.resolve_library_path(link, self.root))
+
+    def test_sibling_evil_dir(self):
+        self.assertIsNone(agent.resolve_library_path(self.root + '-evil/secret', self.root))
+
+
+class RunBashTest(unittest.TestCase):
+    def test_stdout_and_stderr(self):
+        result = agent.run_bash('echo hi; echo err >&2', ':99', 5)
+        self.assertTrue(result['success'])
+        self.assertEqual(result['exit_code'], 0)
+        self.assertIn('hi', result['output'])
+        self.assertIn('err', result['output'])
+
+    def test_nonzero_exit(self):
+        result = agent.run_bash('exit 3', ':99', 5)
+        self.assertFalse(result['success'])
+        self.assertEqual(result['exit_code'], 3)
+
+    def test_display_in_env(self):
+        result = agent.run_bash('echo $DISPLAY', ':7', 5)
+        self.assertIn(':7', result['output'])
+
+    def test_timeout(self):
+        start = time.monotonic()
+        result = agent.run_bash('sleep 5', ':99', 1)
+        elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 4)
+        self.assertEqual(result['exit_code'], 124)
+        self.assertFalse(result['success'])
+        self.assertTrue(result['output'].endswith('[timed out after 1s]'), result['output'])
+
+    def test_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = agent.run_bash('pwd', ':99', 5, cwd=tmp)
+            self.assertIn(os.path.realpath(tmp), result['output'])
+
+    def test_pkill_marker(self):
+        result = agent.run_bash('pkill -f zz-marker-91; echo alive', ':99', 5)
+        self.assertIn('alive', result['output'])
+
+    def test_secret_env_stripped(self):
+        old = os.environ.get('DESKTOP_TOKEN')
+        os.environ['DESKTOP_TOKEN'] = 'sekret'
+        try:
+            result = agent.run_bash('echo [$DESKTOP_TOKEN]', ':99', 5)
+        finally:
+            if old is None:
+                os.environ.pop('DESKTOP_TOKEN', None)
+            else:
+                os.environ['DESKTOP_TOKEN'] = old
+        self.assertIn('[]', result['output'])
+
+
+class FakeDesktop:
+    def __init__(self):
+        self.calls = []
+        self.full = False
+        self.screens = {
+            'default': {'id': 'default', 'display': ':99', 'width': 1280, 'height': 800, 'default': True},
+            'screen-1': {'id': 'screen-1', 'display': ':1', 'width': 1280, 'height': 800, 'default': False},
+        }
+
+    def list_screens(self):
+        return [self.screens['default'], self.screens['screen-1']]
+
+    def create_screen(self):
+        if self.full:
+            raise agent.NoFreeScreen('no free screen')
+        screen = {'id': 'screen-2', 'display': ':2', 'width': 1280, 'height': 800, 'default': False}
+        return screen
+
+    def get_screen(self, screen_id):
+        if screen_id not in self.screens:
+            raise KeyError(screen_id)
+        return self.screens[screen_id]
+
+    def delete_screen(self, screen_id):
+        if screen_id not in self.screens:
+            raise KeyError(screen_id)
+        if self.screens[screen_id]['default']:
+            raise ValueError('default')
+        del self.screens[screen_id]
+
+    def screenshot(self, screen_id):
+        self.get_screen(screen_id)
+        return {'image': 'AA==', 'mime_type': 'image/jpeg', 'width': 1280, 'height': 800}
+
+    def xdotool(self, screen_id, args):
+        self.get_screen(screen_id)
+        self.calls.append((screen_id, list(args)))
+
+    def display_for(self, screen_id):
+        return self.get_screen(screen_id)['display']
+
+
+class HttpApiTest(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeDesktop()
+        self.server = agent.make_server('127.0.0.1', 0, 'tok', self.fake)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = 'http://127.0.0.1:%d' % self.server.server_address[1]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def test_health_no_token(self):
+        status, _headers, body = request(self.base, '/health')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'ok': True})
+
+    def test_screens_no_token(self):
+        status, _headers, body = request(self.base, '/screens')
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body), {'error': 'unauthorized'})
+
+    def test_screens_wrong_token(self):
+        status, _headers, body = request(self.base, '/screens', token='wrong')
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body), {'error': 'unauthorized'})
+
+    def test_screens_with_token(self):
+        status, _headers, body = request(self.base, '/screens', token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['screens'], self.fake.list_screens())
+
+    def test_create_screen(self):
+        status, _headers, body = request(self.base, '/screens', method='POST', body={}, token='tok')
+        self.assertEqual(status, 201)
+        self.assertEqual(json.loads(body)['id'], 'screen-2')
+
+    def test_create_screen_full(self):
+        self.fake.full = True
+        status, _headers, body = request(self.base, '/screens', method='POST', body={}, token='tok')
+        self.assertEqual(status, 409)
+        self.assertIn('error', json.loads(body))
+
+    def test_get_unknown_screen(self):
+        status, _headers, body = request(self.base, '/screens/screen-9', token='tok')
+        self.assertEqual(status, 404)
+        self.assertIn('error', json.loads(body))
+
+    def test_delete_default_screen(self):
+        status, _headers, body = request(self.base, '/screens/default', method='DELETE', token='tok')
+        self.assertEqual(status, 400)
+        self.assertIn('error', json.loads(body))
+
+    def test_delete_screen(self):
+        status, _headers, body = request(self.base, '/screens/screen-1', method='DELETE', token='tok')
+        self.assertEqual(status, 204)
+
+    def test_click_right_double(self):
+        self.fake.calls = []
+        status, _headers, body = request(
+            self.base, '/click', method='POST',
+            body={'x': 10, 'y': 20, 'button': 'right', 'double': True}, token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'ok': True})
+        self.assertEqual(self.fake.calls, [
+            ('default', ['mousemove', '--sync', '10', '20']),
+            ('default', ['click', '--repeat', '2', '--delay', '80', '3']),
+        ])
+
+    def test_drag_on_screen_1(self):
+        self.fake.calls = []
+        status, _headers, body = request(
+            self.base, '/drag?screen=screen-1', method='POST',
+            body={'start_x': 1, 'start_y': 2, 'end_x': 3, 'end_y': 4}, token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fake.calls, [
+            ('screen-1', ['mousemove', '--sync', '1', '2']),
+            ('screen-1', ['mousedown', '1']),
+            ('screen-1', ['mousemove', '--sync', '3', '4']),
+            ('screen-1', ['mouseup', '1']),
+        ])
+
+    def test_type(self):
+        self.fake.calls = []
+        status, _headers, body = request(
+            self.base, '/type', method='POST', body={'text': 'a b'}, token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fake.calls, [('default', ['type', '--delay', '12', '--', 'a b'])])
+
+    def test_key(self):
+        self.fake.calls = []
+        status, _headers, body = request(
+            self.base, '/key', method='POST', body={'key': 'ctrl+l'}, token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fake.calls, [('default', ['key', '--clearmodifiers', '--', 'ctrl+l'])])
+
+    def test_scroll_down_default_amount(self):
+        self.fake.calls = []
+        status, _headers, body = request(
+            self.base, '/scroll', method='POST',
+            body={'x': 1, 'y': 2, 'direction': 'down'}, token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fake.calls, [
+            ('default', ['mousemove', '--sync', '1', '2']),
+            ('default', ['click', '--repeat', '3', '5']),
+        ])
+
+    def test_scroll_up_zero_amount(self):
+        self.fake.calls = []
+        status, _headers, body = request(
+            self.base, '/scroll', method='POST',
+            body={'x': 1, 'y': 2, 'direction': 'up', 'amount': 0}, token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fake.calls, [
+            ('default', ['mousemove', '--sync', '1', '2']),
+            ('default', ['click', '--repeat', '1', '4']),
+        ])
+
+    def test_click_negative_x(self):
+        status, _headers, body = request(
+            self.base, '/click', method='POST', body={'x': -1, 'y': 0}, token='tok')
+        self.assertEqual(status, 400)
+        self.assertIn('error', json.loads(body))
+
+    def test_click_bool_x(self):
+        status, _headers, body = request(
+            self.base, '/click', method='POST', body={'x': True, 'y': 0}, token='tok')
+        self.assertEqual(status, 400)
+        self.assertIn('error', json.loads(body))
+
+    def test_click_bad_button(self):
+        status, _headers, body = request(
+            self.base, '/click', method='POST', body={'x': 1, 'y': 1, 'button': 'x'}, token='tok')
+        self.assertEqual(status, 400)
+        self.assertIn('error', json.loads(body))
+
+    def test_click_invalid_json(self):
+        status, _headers, body = request(
+            self.base, '/click', method='POST', body='not json', token='tok')
+        self.assertEqual(status, 400)
+        self.assertIn('error', json.loads(body))
+
+    def test_click_unknown_screen(self):
+        status, _headers, body = request(
+            self.base, '/click?screen=screen-7', method='POST', body={'x': 1, 'y': 1}, token='tok')
+        self.assertEqual(status, 404)
+        self.assertIn('error', json.loads(body))
+
+    def test_bash(self):
+        status, _headers, body = request(
+            self.base, '/bash', method='POST', body={'command': 'echo hi'}, token='tok')
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(payload['exit_code'], 0)
+        self.assertIn('hi', payload['output'])
+        self.assertTrue(payload['success'])
+
+    def test_files_outside_root(self):
+        status, _headers, body = request(
+            self.base, '/files?path=' + urllib.parse.quote('/etc/passwd'), token='tok')
+        self.assertEqual(status, 403)
+        self.assertIn('error', json.loads(body))
+
+    def test_files_no_path(self):
+        status, _headers, body = request(self.base, '/files', token='tok')
+        self.assertEqual(status, 400)
+        self.assertIn('error', json.loads(body))
+
+    def test_files_inside_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.realpath(tmp)
+            path = os.path.join(root, 'a.txt')
+            with open(path, 'w') as handle:
+                handle.write('hello')
+            resolved = agent.resolve_library_path(path, root)
+            self.assertEqual(resolved, path)
+
+    def test_unknown_route(self):
+        status, _headers, body = request(self.base, '/nope', token='tok')
+        self.assertEqual(status, 404)
+        self.assertIn('error', json.loads(body))
+
+
+if __name__ == '__main__':
+    unittest.main()
