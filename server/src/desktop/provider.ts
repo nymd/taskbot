@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { env } from '../env.js';
-import { OrgoError, type ComputerProvider, type OrgoComputer, type OrgoScreen, type BashResult, type ScreenshotResult, type ExportResult, type VncTarget } from '../provider-types.js';
+import { OrgoError, type ComputerProvider, type OrgoComputer, type ExportResult, type VncTarget } from '../provider-types.js';
 import { agent } from './agent-client.js';
 import { desktopEndpoint, desktopSecrets, forgetEndpoint } from './endpoint.js';
 import { DockerError, docker, ensureNetwork, inspectContainer } from './docker.js';
