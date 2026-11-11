@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 const require = createRequire('/home/t3code/.t3/projects/grokbot-clone/package.json');
 const { chromium } = require('playwright');
-const S = process.argv[2]; const BOT = process.argv[3]; const BASE = 'http://localhost:8787';
+const S = process.argv[2]; const BOT = process.argv[3]; const BASE = 'http://localhost:8770';
 const t0 = Date.now(); const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: [
   '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${S}/ask-fixed.wav`, '--autoplay-policy=no-user-gesture-required'] });

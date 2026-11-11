@@ -1,11 +1,11 @@
 // Grokbot end-to-end smoke test (real backend, real Grok 4.7, real Orgo computer).
-// Usage: node tests/e2e.mjs [baseUrl]   (default http://localhost:8787)
+// Usage: node tests/e2e.mjs [baseUrl]   (default http://localhost:8770)
 // Creates a throwaway "QA" bot on the dev account, exercises the core flows, then deletes it.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const BASE = process.argv[2] ?? 'http://localhost:8787';
+const BASE = process.argv[2] ?? 'http://localhost:8770';
 const OUT = path.resolve(new URL('.', import.meta.url).pathname, 'out');
 fs.mkdirSync(OUT, { recursive: true });
 const results = [];
