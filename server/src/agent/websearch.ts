@@ -63,7 +63,7 @@ export function isBlockedAddress(ip: string): boolean {
   }
   if (groups[0] === 0x2002) {
     // 6to4 2002::/16: the embedded IPv4 address is in groups 1 and 2
-    return blockedV4((groups[1] >> 8) & 0xff, groups[1] & 0xff, groups[2] & 0xff, groups[2] >> 8);
+    return blockedV4((groups[1] >> 8) & 0xff, groups[1] & 0xff, (groups[2] >> 8) & 0xff, groups[2] & 0xff);
   }
   return false;
 }

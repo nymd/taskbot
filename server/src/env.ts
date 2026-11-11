@@ -25,15 +25,16 @@ if (!rawLlmBaseUrl) {
   llmIsXai = parsed.hostname === 'api.x.ai';
 }
 
+const port = num(process.env.PORT, 8770);
 const rawProvider = (process.env.COMPUTER_PROVIDER ?? '').trim();
 const orgoKey = (process.env.ORGO_API_KEY ?? '').trim();
 const computerProvider = (rawProvider === 'orgo' ? 'orgo' : rawProvider === 'local' ? 'local' : orgoKey ? 'orgo' : 'local') as 'local' | 'orgo';
 
 export const env = {
-  port: num(process.env.PORT, 8770),
+  port,
   appUrl: str('APP_URL', 'http://localhost:5180'),
   /** Public URL of this server, used for OAuth callbacks. */
-  serverUrl: str('SERVER_URL', `http://localhost:${process.env.PORT ?? 8770}`),
+  serverUrl: str('SERVER_URL', `http://localhost:${port}`),
   /** OpenAI-compatible base URL for the agent LLM (defaults to xAI). */
   llmBaseUrl,
   llmKey: (process.env.LLM_API_KEY ?? '').trim() || (llmIsXai ? (process.env.XAI_API_KEY ?? '').trim() : ''),
@@ -41,7 +42,7 @@ export const env = {
   llmIsXai,
   llmToolImages: ((process.env.LLM_TOOL_IMAGES ?? '').trim() === 'message' ? 'message' : 'output') as 'output' | 'message',
   /** xAI key, used for voice only. */
-  xaiKey: process.env.XAI_API_KEY ?? '',
+  xaiKey: (process.env.XAI_API_KEY ?? '').trim(),
   xaiModel: str('XAI_MODEL', 'grok-4.7'),
   host: str('HOST', '127.0.0.1'),
   composioKey: (process.env.COMPOSIO_API_KEY ?? '').trim(),

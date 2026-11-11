@@ -55,7 +55,7 @@ Fill in these values in `.env`:
 | `COMPOSIO_API_KEY` | For app connections and Google sign-in | Optional |
 | `SESSION_SECRET` | Secret used to sign sessions | Always |
 | `XAI_API_KEY` | xAI text and voice API access | Only when using xAI |
-| `ORGO_API_KEY` | Cloud computer access | Only with `COMPUTER_PROVIDER=orgo` |
+| `ORGO_API_KEY` | Cloud computer access; with no `COMPUTER_PROVIDER` set, `orgo` is used when this is set | Only for Orgo computers |
 | `ORGO_WORKSPACE_ID` | Workspace in which to create computers | Only with `COMPUTER_PROVIDER=orgo` |
 
 Generate a session secret with:
@@ -115,7 +115,7 @@ Then set `SEARXNG_URL=http://127.0.0.1:8771`. Leave it empty to disable local se
 
 ### Computers
 
-`COMPUTER_PROVIDER` defaults to `local`, so an existing Orgo deployment must set `COMPUTER_PROVIDER=orgo` when upgrading.
+`COMPUTER_PROVIDER` defaults to `local`, or to `orgo` when it is unset and `ORGO_API_KEY` is set.
 
 Desktops run in Docker, one container per user. Build the image and give the server's user access to `docker`:
 

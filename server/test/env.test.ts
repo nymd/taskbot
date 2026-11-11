@@ -107,6 +107,17 @@ test('tool images, searxng, cpus, port', () => {
   assert.equal(env.serverUrl, 'http://localhost:9000');
 });
 
+test('PORT without SERVER_URL sets serverUrl from the parsed port', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, PORT: '9001' });
+  assert.equal(env.port, 9001);
+  assert.equal(env.serverUrl, 'http://localhost:9001');
+});
+
+test('XAI_API_KEY is trimmed', () => {
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', XAI_API_KEY: ' k ' });
+  assert.equal(env.xaiKey, 'k');
+});
+
 test('bad DESKTOP_MEMORY_GB falls back to 8', () => {
   const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, DESKTOP_MEMORY_GB: 'abc' });
   assert.equal(env.desktopMemoryGb, 8);

@@ -148,7 +148,7 @@ export const TOOLS: ToolDef[] = [
           c,
           s,
           `export DISPLAY=${display}; mkdir -p ${profile}; pgrep -f "user-data-dir=${profile}" >/dev/null || rm -f ${profile}/Singleton*; ` +
-            `setsid nohup google-chrome --no-sandbox --no-first-run --no-default-browser-check --disable-dev-shm-usage --password-store=basic ` +
+            `setsid nohup google-chrome --no-sandbox --test-type --no-first-run --no-default-browser-check --disable-dev-shm-usage --password-store=basic ` +
             `--user-data-dir=${profile} --start-maximized '${url}' >/tmp/chrome-${ctx.botId}.log 2>&1 < /dev/null & sleep 4; echo ok`,
           40,
         );
@@ -251,7 +251,7 @@ export const TOOLS: ToolDef[] = [
         hub.emit(ctx.userId, { type: 'routines', botId: ctx.botId });
         return { output: JSON.stringify({ ok: true, routine_id: r.id }), summary: `Created event routine ${a.name}` };
       } catch (e: any) {
-        return { output: `Could not create the trigger: ${e?.message ?? e}. If the app isn't connected, call request_app_connection first.` };
+        return { output: `Could not create the trigger: ${e?.message ?? e}.${composioEnabled() ? " If the app isn't connected, call request_app_connection first." : ''}` };
       }
     },
   },
