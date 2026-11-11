@@ -54,7 +54,18 @@ export function setFileDeps(d: FileDeps | null): void {
     : { endpoint: desktopEndpoint, fileStream: agent.fileStream, ensure: defaultEnsure };
 }
 
-const sanitizeFilename = (name: string) => name.replace(/["\\\r\n]/g, '');
+/** RFC 6266/5987 attachment header: ASCII fallback plus UTF-8 percent-encoded name. */
+const contentDisposition = (name: string): string => {
+  const cleaned = name.replace(/\r|\n/g, '');
+  let fallback = '';
+  for (const c of cleaned) {
+    const code = c.codePointAt(0)!;
+    fallback += code >= 0x20 && code <= 0x7e && !'"\\;'.includes(c) ? c : '_';
+  }
+  if (fallback === '' || /^[_\.]+$/.test(fallback)) fallback = 'download';
+  const encoded = encodeURIComponent(cleaned).replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\*/g, '%2A');
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+};
 
 export const desktopFilesApi = new Hono<AuthVars>();
 
@@ -105,8 +116,7 @@ desktopFilesApi.get('/:token', async (c) => {
   if (upDisp && upDisp.trim().toLowerCase().startsWith('attachment')) {
     disposition = upDisp;
   } else {
-    const name = sanitizeFilename(path.basename(v.path));
-    disposition = `attachment; filename="${name}"`;
+    disposition = contentDisposition(path.basename(v.path));
   }
   const headers: Record<string, string> = {
     'Content-Type': 'application/octet-stream',
