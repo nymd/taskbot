@@ -134,8 +134,10 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
     waiting on EOF would block the full timeout and get the whole process
     group killed. We watch the pipe with select, return as soon as bash exits
     (draining the rest for a short grace or until EOF) and leave the process
-    group alone so background jobs keep running. A bash that does not exit in
-    time still has its group killed and reports exit_code 124.
+    group alone so background jobs keep running. When bash exits but writers are
+    still on the pipe, a daemon thread keeps draining and discarding it so the
+    background jobs never see EPIPE/SIGPIPE. A bash that does not exit in time
+    still has its group killed and reports exit_code 124.
     """
     fd, script = tempfile.mkstemp(prefix='grokbot-cmd-', suffix='.sh')
     with os.fdopen(fd, 'w', encoding='utf-8') as handle:
@@ -143,6 +145,7 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
     env = {key: value for key, value in os.environ.items() if key not in SECRET_ENV}
     env['DISPLAY'] = display
     timed_out = False
+    handed_off = False
     exit_code = 0
     chunks: list[bytes] = []
     proc = None
@@ -187,10 +190,15 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
             _drain_pipe(pipe_fd, chunks, 1.0, eof)
             exit_code = 124
         else:
-            _drain_pipe(pipe_fd, chunks, 0.5, eof)
+            reached_eof = _drain_pipe(pipe_fd, chunks, 0.5, eof)
             exit_code = proc.returncode if proc.returncode is not None else 0
+            if not reached_eof:
+                threading.Thread(
+                    target=_discard_pipe, args=(proc.stdout,), daemon=True
+                ).start()
+                handed_off = True
     finally:
-        if proc is not None and proc.stdout is not None:
+        if proc is not None and proc.stdout is not None and not handed_off:
             try:
                 proc.stdout.close()
             except OSError:
@@ -206,25 +214,49 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
     return {'success': exit_code == 0, 'output': output, 'exit_code': exit_code}
 
 
-def _drain_pipe(pipe_fd: int, chunks: list[bytes], grace: float, eof: bool) -> None:
-    """Read whatever the pipe still offers for up to grace seconds, or until EOF."""
+def _drain_pipe(pipe_fd: int, chunks: list[bytes], grace: float, eof: bool) -> bool:
+    """Read whatever the pipe still offers for up to grace seconds, or until EOF.
+
+    Returns True when EOF was reached (no writers remain), False otherwise.
+    """
     if eof:
-        return
+        return True
     deadline = time.monotonic() + grace
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return
+            return False
         ready, _, _ = select.select([pipe_fd], [], [], remaining)
         if not ready:
-            return
+            return False
         try:
             data = os.read(pipe_fd, 65536)
         except OSError:
-            return
+            return True
         if not data:
-            return
+            return True
         chunks.append(data)
+
+
+def _discard_pipe(pipe) -> None:
+    """Keep draining a pipe a background job still writes to, then close it.
+
+    Used when bash exited in time but writers (background jobs) still hold the
+    write end: closing our read end would make their next write fail with
+    EPIPE/SIGPIPE, so we read and discard until EOF and only then close.
+    """
+    fd = pipe.fileno()
+    while True:
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+    try:
+        pipe.close()
+    except OSError:
+        pass
 
 
 def _kill_process_group(proc: subprocess.Popen) -> None:

@@ -267,6 +267,36 @@ class RunBashTest(unittest.TestCase):
         finally:
             self._kill_by_marker(marker)
 
+    def test_background_writer_not_broken_pipe(self):
+        marker = 'gb15-pipe-%d' % os.getpid()
+        with tempfile.TemporaryDirectory() as tmp:
+            done = os.path.join(tmp, 'done')
+            writer = os.path.join(tmp, 'writer.py')
+            with open(writer, 'w') as fh:
+                fh.write(
+                    'import sys, time\n'
+                    'for i in range(40):\n'
+                    '    print(i, flush=True)\n'
+                    '    time.sleep(0.05)\n'
+                    'open(sys.argv[2], "w").write("done")\n'
+                )
+            command = 'python3 %s %s %s & echo started' % (writer, marker, done)
+            start = time.monotonic()
+            try:
+                result = agent.run_bash(command, ':99', 20)
+                elapsed = time.monotonic() - start
+                self.assertLess(elapsed, 3)
+                self.assertEqual(result['exit_code'], 0)
+                self.assertIn('started', result['output'])
+                deadline = time.monotonic() + 5
+                while not os.path.exists(done) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertTrue(os.path.exists(done), 'background writer died early')
+                with open(done) as fh:
+                    self.assertEqual(fh.read(), 'done')
+            finally:
+                self._kill_by_marker(marker)
+
     @staticmethod
     def _kill_by_marker(marker):
         found = subprocess.run(['pgrep', '-f', marker], capture_output=True, text=True, timeout=5)
