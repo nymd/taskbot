@@ -21,6 +21,8 @@ const STT_MODEL = process.env.XAI_STT_MODEL ?? 'grok-voice-transcribe-2.0';
 const SAMPLE_RATE = 24000;
 const xaiHeaders = () => ({ Authorization: `Bearer ${env.xaiKey}` });
 
+const voiceEnabled = () => !!env.xaiKey;
+
 // ---------- voices / languages ----------
 
 const FALLBACK_VOICES: VoiceOption[] = [
@@ -236,6 +238,7 @@ const fmtDuration = (ms: number) => {
 voiceApi.get('/options', async (c) => c.json({ voices: await listVoices(), languages: LANGUAGES, speeds: SPEEDS }));
 
 voiceApi.post('/session', async (c) => {
+  if (!voiceEnabled()) return c.json({ error: 'Voice needs XAI_API_KEY' }, 503);
   const user = c.get('user');
   const { botId } = await c.req.json<{ botId: string }>().catch(() => ({ botId: '' }));
   const bot = ownBot(user.id, botId);
@@ -355,9 +358,10 @@ voiceApi.post('/tool', async (c) => {
   }
 });
 
-const xai = new OpenAI({ apiKey: env.xaiKey, baseURL: XAI, timeout: 45_000 });
+const xai = new OpenAI({ apiKey: env.xaiKey || 'unset', baseURL: XAI, timeout: 45_000 });
 
 async function summarizeCall(botName: string, transcript: { role: string; text: string }[], tasks: string[]): Promise<string | null> {
+  if (!voiceEnabled()) return null;
   if (!transcript.length && !tasks.length) return null;
   const lines = transcript.map((t) => `${t.role === 'user' ? 'User' : botName}: ${t.text}`).join('\n').slice(-12_000);
   const res: any = await xai.responses.create({
@@ -411,6 +415,7 @@ setInterval(() => {
 // ---------- TTS preview & STT dictation ----------
 
 voiceApi.post('/preview', async (c) => {
+  if (!voiceEnabled()) return c.json({ error: 'Voice needs XAI_API_KEY' }, 503);
   const user = c.get('user');
   const p = await c.req.json<{ botId?: string; voice?: string; speed?: number; language?: string; text?: string; codec?: 'mp3' | 'pcm' }>().catch(() => ({} as any));
   const bot = ownBot(user.id, p.botId);
@@ -436,6 +441,7 @@ voiceApi.post('/preview', async (c) => {
 });
 
 voiceApi.post('/stt', async (c) => {
+  if (!voiceEnabled()) return c.json({ error: 'Voice needs XAI_API_KEY' }, 503);
   const form = await c.req.formData().catch(() => null);
   const file = form?.get('file');
   if (!file || typeof file === 'string') return c.json({ error: 'file required' }, 400);
