@@ -1,15 +1,111 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
 import { Hono } from 'hono';
 import type { AuthVars } from '../lib/auth.js';
+import { db } from '../db.js';
+import { env } from '../env.js';
+import { OrgoError, type AgentEndpoint } from '../provider-types.js';
+import { desktopEndpoint } from './endpoint.js';
+import { agent } from './agent-client.js';
+
+const b64url = (buf: Buffer) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** Sign a short-lived token granting read access to a desktop file. */
-export function signFileToken(_computerId: string, _path: string, _ttlMs?: number): string {
-  return '';
+export function signFileToken(computerId: string, filePath: string, ttlMs = 3_600_000): string {
+  const payloadB64 = b64url(Buffer.from(JSON.stringify({ c: computerId, p: filePath, e: Date.now() + ttlMs })));
+  const sig = b64url(crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest());
+  return `${payloadB64}.${sig}`;
 }
 
 /** Verify a desktop file token; 'expired' when past its TTL, null when invalid. */
-export function verifyFileToken(_token: string, _nowMs?: number): { computerId: string; path: string } | 'expired' | null {
-  return null;
+export function verifyFileToken(token: string, nowMs = Date.now()): { computerId: string; path: string } | 'expired' | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sig] = parts;
+  const expected = b64url(crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest());
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  let payload: any;
+  try {
+    payload = JSON.parse(Buffer.from(payloadB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (typeof payload?.c !== 'string' || typeof payload?.p !== 'string') return null;
+  if (typeof payload.e !== 'number' || payload.e <= nowMs) return 'expired';
+  return { computerId: payload.c, path: payload.p };
 }
 
+type FileDeps = {
+  endpoint?: typeof desktopEndpoint;
+  fileStream?: typeof agent.fileStream;
+};
+
+let deps: Required<FileDeps> = { endpoint: desktopEndpoint, fileStream: agent.fileStream };
+
+/** Replace the endpoint lookup and file stream used by the route (tests); null restores defaults. */
+export function setFileDeps(d: FileDeps | null): void {
+  deps = d
+    ? { endpoint: d.endpoint ?? desktopEndpoint, fileStream: d.fileStream ?? agent.fileStream }
+    : { endpoint: desktopEndpoint, fileStream: agent.fileStream };
+}
+
+const sanitizeFilename = (name: string) => name.replace(/["\\\r\n]/g, '');
+
 export const desktopFilesApi = new Hono<AuthVars>();
-desktopFilesApi.all('*', (c) => c.json({ error: 'not implemented' }, 501));
+
+const jsonErr = (status: number, error: string): Response =>
+  new Response(JSON.stringify({ error }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+desktopFilesApi.get('/:token', async (c) => {
+  const v = verifyFileToken(c.req.param('token'));
+  if (v === null) return jsonErr(403, 'invalid link');
+  if (v === 'expired') return jsonErr(410, 'link expired');
+  const row = db.prepare('SELECT 1 FROM computers WHERE user_id=? AND orgo_id=?').get(c.get('user').id, v.computerId);
+  if (!row) return jsonErr(404, 'not found');
+  let ep: AgentEndpoint;
+  try {
+    ep = await deps.endpoint(v.computerId);
+  } catch (e: unknown) {
+    if (e instanceof OrgoError) return jsonErr(e.status, e.message);
+    throw e;
+  }
+  let res: Response;
+  try {
+    res = await deps.fileStream(ep, v.path);
+  } catch (e: unknown) {
+    if (e instanceof OrgoError) return jsonErr(e.status, e.message);
+    throw e;
+  }
+  if (!res.ok) {
+    let body: any;
+    try {
+      body = await res.json();
+    } catch {
+      body = undefined;
+    }
+    return jsonErr(res.status, typeof body?.error === 'string' ? body.error : 'download failed');
+  }
+  const upHeaders = res.headers;
+  let disposition: string;
+  const upDisp = upHeaders.get('content-disposition');
+  if (upDisp && upDisp.trim().toLowerCase().startsWith('attachment')) {
+    disposition = upDisp;
+  } else {
+    const name = sanitizeFilename(path.basename(v.path));
+    disposition = `attachment; filename="${name}"`;
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': disposition,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  };
+  const len = upHeaders.get('content-length');
+  if (len) headers['Content-Length'] = len;
+  return new Response(res.body, { status: 200, headers });
+});
