@@ -495,12 +495,14 @@ export function functionSchemas() {
 
 export type Decision = 'allow' | 'ask' | 'block';
 
-export function policyFor(userId: string, toolName: string, args: any): { decision: Decision; key: string; toolkit?: string; title: string } {
-  if (toolMap.has(toolName)) return { decision: 'allow', key: toolName, title: toolName };
+export function policyFor(userId: string, toolName: string, args: any): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
+  if (toolMap.has(toolName)) return { decision: 'allow', key: toolName, keys: [], title: toolName };
   const calls = innerToolCalls(toolName, args);
-  if (!calls.length) return { decision: 'allow', key: toolName, title: toolName };
+  if (!calls.length) return { decision: 'allow', key: toolName, keys: [], title: toolName };
   let decision: Decision = 'allow';
   let key = calls[0].slug;
+  const keys: string[] = [];
+  const seenKeys = new Set<string>();
   const accounts = new Set<string>();
   for (const c of calls) {
     const slug = c.slug;
@@ -516,12 +518,17 @@ export function policyFor(userId: string, toolName: string, args: any): { decisi
       if (p) { mode = p.mode; matchedKey = slug; }
     }
     if (!mode) mode = isReadOnlySlug(slug) ? 'always_allow' : 'needs_approval';
-    if (mode === 'blocked') return { decision: 'block', key: matchedKey || slug, title: humanizeSlug(slug) };
-    if (mode === 'needs_approval') { decision = 'ask'; key = account ? `${slug}@${account}` : slug; if (account) accounts.add(account); }
+    if (mode === 'blocked') return { decision: 'block', key: matchedKey || slug, keys, title: humanizeSlug(slug) };
+    if (mode === 'needs_approval') {
+      decision = 'ask';
+      key = account ? `${slug}@${account}` : slug;
+      if (!seenKeys.has(key)) { seenKeys.add(key); keys.push(key); }
+      if (account) accounts.add(account);
+    }
   }
   const slugOfKey = key.split('@')[0];
   const title = accounts.size ? `${humanizeSlug(slugOfKey)} (${[...accounts].join(', ')} account${accounts.size > 1 ? 's' : ''})` : humanizeSlug(slugOfKey);
-  return { decision, key, toolkit: slugOfKey.split('_')[0].toLowerCase(), title };
+  return { decision, key, keys, toolkit: slugOfKey.split('_')[0].toLowerCase(), title };
 }
 
 export function humanizeSlug(slug: string) {

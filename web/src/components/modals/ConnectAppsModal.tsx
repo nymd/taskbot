@@ -41,7 +41,7 @@ export function AccountLine({ account, slug, onChanged, variant = 'modal' }: { a
     catch (e) { setError((e as Error).message); }
     finally { setBusy(null); }
   };
-  const cancelRename = () => { setEditing(false); setError(null); };
+  const cancelRename = () => { if (busy === 'rename') return; setEditing(false); setError(null); };
   const reconnect = async () => {
     setBusy('reconnect'); setError(null);
     const popup = openPopup('about:blank');
@@ -81,6 +81,7 @@ export function AccountLine({ account, slug, onChanged, variant = 'modal' }: { a
             disabled={busy !== null}
             onChange={(e) => setDraft(normalizeAlias(e.target.value))}
             onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') cancelRename(); }}
+            onBlur={cancelRename}
           />
         ) : (
           <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={startRename}>Rename</button>

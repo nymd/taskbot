@@ -2,6 +2,7 @@ import { db, now } from './db.js';
 import { composio, composioEnabled, activeAccounts, resolveAccount } from './composio.js';
 import { toolkitForTrigger } from './app-accounts.js';
 import { appendRow } from './store.js';
+import { hub } from './lib/hub.js';
 
 const appsOff = () => { throw new Error('Apps are off: set COMPOSIO_API_KEY'); };
 
@@ -71,12 +72,30 @@ function onTrigger(data: any) {
 export function disableRoutinesForAccounts(accountIds: string[]): number {
   migrate();
   if (!accountIds.length) return 0;
-  const rows = db.prepare(`SELECT id, bot_id, name FROM routines WHERE trigger_account IN (${accountIds.map(() => '?').join(',')}) AND enabled=1`).all(...accountIds) as any[];
+  const rows = db.prepare(`SELECT r.id, r.bot_id, r.name, b.user_id FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.trigger_account IN (${accountIds.map(() => '?').join(',')}) AND r.enabled=1`).all(...accountIds) as any[];
+  const notified = new Set<string>();
   for (const r of rows) {
     db.prepare('UPDATE routines SET enabled=0 WHERE id=?').run(r.id);
     appendRow(r.bot_id, 'event', { type: 'event', event: 'routine-updated', text: `Routine paused: ${r.name} (its app account was disconnected)`, ref: r.id });
+    if (!notified.has(r.bot_id)) { notified.add(r.bot_id); hub.emit(r.user_id, { type: 'routines', botId: r.bot_id }); }
   }
   return rows.length;
+}
+
+/** Pause a user's legacy event routines (no bound account) whose trigger slug belongs to a toolkit. */
+export function disableLegacyRoutinesForToolkit(userId: string, toolkit: string): number {
+  migrate();
+  const rows = db.prepare(`SELECT id, bot_id, name, schedule FROM routines WHERE enabled=1 AND schedule LIKE 'event:%' AND trigger_account IS NULL AND bot_id IN (SELECT id FROM bots WHERE user_id=?)`).all(userId) as any[];
+  let n = 0;
+  const notified = new Set<string>();
+  for (const r of rows) {
+    if (toolkitForTrigger(r.schedule.slice(6), [toolkit]) !== toolkit) continue;
+    db.prepare('UPDATE routines SET enabled=0 WHERE id=?').run(r.id);
+    appendRow(r.bot_id, 'event', { type: 'event', event: 'routine-updated', text: `Routine paused: ${r.name} (its app account was disconnected)`, ref: r.id });
+    if (!notified.has(r.bot_id)) { notified.add(r.bot_id); hub.emit(userId, { type: 'routines', botId: r.bot_id }); }
+    n++;
+  }
+  return n;
 }
 
 export async function listTriggerTypes(toolkit: string) {
