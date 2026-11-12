@@ -1,5 +1,6 @@
 import { db, now } from './db.js';
-import { composio, composioEnabled } from './composio.js';
+import { composio, composioEnabled, activeAccounts, resolveAccount } from './composio.js';
+import { toolkitForTrigger } from './app-accounts.js';
 import { appendRow } from './store.js';
 
 const appsOff = () => { throw new Error('Apps are off: set COMPOSIO_API_KEY'); };
@@ -90,16 +91,18 @@ export async function listTriggerTypes(toolkit: string) {
   }));
 }
 
-export async function createEventRoutine(userId: string, botId: string, a: { name: string; prompt: string; trigger_slug: string; config?: Record<string, unknown> }) {
+export async function createEventRoutine(userId: string, botId: string, a: { name: string; prompt: string; trigger_slug: string; config?: Record<string, unknown>; account?: string }) {
   migrate();
   const slug = a.trigger_slug.toUpperCase();
   if (!composioEnabled()) appsOff();
-  const res: any = await composio.triggers.create(userId, slug, { triggerConfig: a.config ?? {} } as any);
+  const toolkit = toolkitForTrigger(slug, [...new Set((await activeAccounts(userId)).map((x) => x.toolkit))]);
+  const connectedAccountId = await resolveAccount(userId, toolkit, a.account);
+  const res: any = await composio.triggers.create(userId, slug, { triggerConfig: a.config ?? {}, ...(connectedAccountId ? { connectedAccountId } : {}) } as any);
   const triggerId = res?.triggerId ?? res?.trigger_id ?? res?.id;
   if (!triggerId) throw new Error(`Composio did not return a trigger id: ${JSON.stringify(res).slice(0, 200)}`);
   const id = `rt_${Math.random().toString(36).slice(2, 12)}`;
-  db.prepare('INSERT INTO routines(id,bot_id,name,prompt,schedule,timezone,enabled,created_at,trigger_id,trigger_config) VALUES (?,?,?,?,?,?,1,?,?,?)')
-    .run(id, botId, a.name, a.prompt, `event:${slug}`, 'UTC', now(), triggerId, JSON.stringify(a.config ?? {}));
+  db.prepare('INSERT INTO routines(id,bot_id,name,prompt,schedule,timezone,enabled,created_at,trigger_id,trigger_config,trigger_account) VALUES (?,?,?,?,?,?,1,?,?,?,?)')
+    .run(id, botId, a.name, a.prompt, `event:${slug}`, 'UTC', now(), triggerId, JSON.stringify(a.config ?? {}), connectedAccountId ?? null);
   await ensureSubscribed();
   return { id, triggerId };
 }
