@@ -257,6 +257,13 @@ test('routes: callback flips the connect card only when the account is ACTIVE', 
   }
 });
 
+test('routes: callback slug is sanitized, no script breakout in HTML', async () => {
+  const res = await app.request(`/api/apps/callback?slug=${encodeURIComponent('</script><script>x')}`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(!html.includes('</script><script>'), html);
+});
+
 test('routes: GET /apps returns accounts and connectedApps with accounts', async () => {
   const f = makeFake();
   setAccountsApiForTests(f.fake);
