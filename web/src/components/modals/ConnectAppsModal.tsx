@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Toolkit } from '@shared/types';
+import type { AppAccount, Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { api, openPopup, type AppsResponse } from '../../lib/api';
 import { useStore } from '../../store';
@@ -21,9 +21,84 @@ const pillLabel = (cat: string) => PILLS.find((p) => p.category === cat)?.label 
 
 type View = { kind: 'all' } | { kind: 'category'; category: string } | { kind: 'connected' };
 
-function AppRow({ app, onChanged }: { app: Toolkit; onChanged: () => void }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'waiting' | 'confirm'>('idle');
+const normalizeAlias = (s: string) => s.trim().toLowerCase();
+
+export function AccountLine({ account, slug, onChanged, variant = 'modal' }: { account: AppAccount; slug: string; onChanged: () => void; variant?: 'modal' | 'settings' }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState<'rename' | 'reconnect' | 'disconnect' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const p = variant === 'settings' ? 'cfg-accounts' : 'app-accounts';
+
+  const startRename = () => { setDraft(account.alias ?? ''); setEditing(true); setError(null); };
+  const saveRename = async () => {
+    const alias = normalizeAlias(draft);
+    setEditing(false);
+    if (alias === (account.alias ?? '')) return;
+    setBusy('rename'); setError(null);
+    try { await api.renameAccount(slug, account.id, alias); onChanged(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(null); }
+  };
+  const cancelRename = () => { setEditing(false); setError(null); };
+  const reconnect = async () => {
+    setBusy('reconnect'); setError(null);
+    const popup = openPopup('about:blank');
+    try {
+      const { redirectUrl } = await api.reconnectAccount(slug, account.id);
+      if (popup) popup.location.href = redirectUrl; else window.open(redirectUrl, '_blank');
+      onChanged();
+      setBusy(null);
+    } catch (e) {
+      popup?.close();
+      setError((e as Error).message || 'Couldn’t start the reconnect');
+      setBusy(null);
+    }
+  };
+  const disconnect = async () => {
+    if (!confirming) { setConfirming(true); return; }
+    setBusy('disconnect'); setError(null);
+    try { await api.disconnectAccount(slug, account.id); setConfirming(false); onChanged(); }
+    catch (e) { setError((e as Error).message); setBusy(null); setConfirming(false); }
+  };
+  const expired = account.status === 'EXPIRED';
+
+  return (
+    <div className={`${p}__line`}>
+      <span className={`${p}__label`}>{account.alias ?? 'Unnamed'}</span>
+      {account.displayName && <span className={`${p}__display`}>{account.displayName}</span>}
+      {expired && <span className={`${p}__badge`}>Expired</span>}
+      {error && <span className={`${p}__error`}>{error}</span>}
+      <span className={`${p}__actions`}>
+        {editing ? (
+          <input
+            className={`${p}__input`}
+            value={draft}
+            autoFocus
+            placeholder="work"
+            maxLength={32}
+            disabled={busy !== null}
+            onChange={(e) => setDraft(normalizeAlias(e.target.value))}
+            onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') cancelRename(); }}
+          />
+        ) : (
+          <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={startRename}>Rename</button>
+        )}
+        {expired && <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
+        <button type="button" className={`${p}__act ${p}__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)}>
+          {busy === 'disconnect' ? 'Working…' : confirming ? 'Disconnect?' : 'Disconnect'}
+        </button>
+      </span>
+    </div>
+  );
+}
+
+function AppRow({ app, onChanged }: { app: Toolkit; onChanged: () => void }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'waiting'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [newLabel, setNewLabel] = useState('');
   useEffect(() => { setState('idle'); }, [app.connected]);
 
   const connect = async () => {
@@ -39,23 +114,57 @@ function AppRow({ app, onChanged }: { app: Toolkit; onChanged: () => void }) {
       setState('idle');
     }
   };
-  const disconnect = async () => {
-    if (state !== 'confirm') { setState('confirm'); return; }
-    setState('busy');
-    try { await api.disconnect(app.slug); onChanged(); } catch (e) { setError((e as Error).message); setState('idle'); }
+  const addAccount = async () => {
+    const label = normalizeAlias(newLabel);
+    setState('busy'); setError(null);
+    const popup = openPopup('about:blank');
+    try {
+      const { redirectUrl } = await api.connect(app.slug, undefined, undefined, label);
+      if (popup) popup.location.href = redirectUrl; else window.open(redirectUrl, '_blank');
+      setAddOpen(false); setNewLabel('');
+      setState('waiting');
+    } catch (e) {
+      popup?.close();
+      setError((e as Error).message || 'Couldn’t start the connection');
+      setState('idle');
+    }
   };
 
+  const accounts = app.accounts ?? [];
   return (
-    <div className="app-row" title={app.description}>
+    <div className={`app-row${accounts.length ? ' has-accounts' : ''}`} title={app.description}>
       <ToolkitLogo name={app.name} logo={app.logo} />
       <span className="app-row__text">
         <span className="app-row__name">{app.name}</span>
         {error ? <span className="app-row__error">{error}</span> : app.description && <span className="app-row__desc">{app.description}</span>}
+        {accounts.length > 0 && (
+          <span className="app-accounts">
+            {accounts.map((acc) => (
+              <AccountLine key={acc.id} account={acc} slug={app.slug} onChanged={onChanged} />
+            ))}
+            <span className="app-accounts__add">
+              <button type="button" className="app-accounts__add-label" disabled={state === 'busy'} onClick={() => setAddOpen((o) => !o)}>Add another account</button>
+              {addOpen && (
+                <span className="app-accounts__add-row">
+                  <input
+                    className="app-accounts__input"
+                    value={newLabel}
+                    autoFocus
+                    placeholder="work"
+                    maxLength={32}
+                    disabled={state === 'busy'}
+                    onChange={(e) => setNewLabel(normalizeAlias(e.target.value))}
+                    onKeyDown={(e) => { if (e.key === 'Enter') addAccount(); if (e.key === 'Escape') setAddOpen(false); }}
+                  />
+                  <button type="button" className="app-accounts__add-btn" disabled={state === 'busy'} onClick={addAccount}>Connect</button>
+                </span>
+              )}
+            </span>
+          </span>
+        )}
       </span>
-      {app.connected ? (
-        <button type="button" className={`app-row__connected${state === 'confirm' ? ' is-confirm' : ''}`} onClick={disconnect} onMouseLeave={() => state === 'confirm' && setState('idle')} disabled={state === 'busy'}>
-          {state === 'confirm' ? 'Disconnect?' : <><Icon name="check" size={12} opacity={0.56} /><span className="app-row__connected-label">Connected</span><span className="app-row__disconnect-label">Disconnect</span></>}
-        </button>
+      {accounts.length > 0 ? null : app.connected ? (
+        <span className="app-row__connected is-static"><Icon name="check" size={12} opacity={0.56} />Connected</span>
       ) : app.noAuth ? (
         <span className="app-row__connected is-static"><Icon name="check" size={12} opacity={0.56} />Built in</span>
       ) : (
@@ -120,6 +229,7 @@ export function ConnectAppsModal() {
   // Connected list (for the header chip and the Connected view): resolve the connected slugs to full entries.
   useEffect(() => {
     if (!data) return;
+    if (data.connectedApps) { setConnectedApps(data.connectedApps); return; }
     const missing = data.connected.filter((s) => !data.apps.some((a) => a.slug === s));
     if (!missing.length) { setConnectedApps(data.apps.filter((a) => a.connected)); return; }
     let alive = true;

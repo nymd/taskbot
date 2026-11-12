@@ -9,6 +9,7 @@ import { useStore } from '../../store';
 import { computerStatusText } from '../DetailsPanel';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
+import { AccountLine } from '../modals/ConnectAppsModal';
 import { Glyph } from './glyphs';
 import { ConfirmButton } from './ui';
 
@@ -182,11 +183,12 @@ function ComputerSection() {
 
 // ---------------------------------------------------------------------------
 
-function humanizeTool(slug: string): { app: string; action: string } {
-  const parts = slug.split(/[_:]/).filter(Boolean);
+function humanizeTool(slug: string): { app: string; action: string; account: string | null } {
+  const [tool, account] = slug.split('@');
+  const parts = tool.split(/[_:]/).filter(Boolean);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-  if (parts.length < 2) return { app: cap(slug), action: '' };
-  return { app: cap(parts[0]), action: cap(parts.slice(1).join(' ')) };
+  if (parts.length < 2) return { app: cap(tool), action: '', account: account ?? null };
+  return { app: cap(parts[0]), action: cap(parts.slice(1).join(' ')), account: account ?? null };
 }
 
 function PermissionsSection() {
@@ -205,7 +207,7 @@ function PermissionsSection() {
             return (
               <div key={p.tool} className="cfg-row">
                 <div className="cfg-row__text">
-                  <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}</div>
+                  <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}{h.account ? ` · ${h.account} account` : ''}</div>
                   <div className="cfg-row__sub">{p.mode === 'always_allow' ? 'Always allowed' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'} · <code className="cfg-code">{p.tool}</code></div>
                 </div>
                 <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => configApi.deletePolicy(p.tool).then(load).catch(() => {})}>Ask again</button>
@@ -223,7 +225,8 @@ function PermissionsSection() {
 function AppsSection() {
   const version = useStore((s) => s.connectionsVersion);
   const [apps, setApps] = useState<Toolkit[] | null>(null);
-  useEffect(() => { configApi.connectedApps().then((r) => setApps(r.connectedApps ?? [])).catch(() => setApps([])); }, [version]);
+  const load = useCallback(() => { configApi.connectedApps().then((r) => setApps(r.connectedApps ?? [])).catch(() => setApps([])); }, []);
+  useEffect(() => { load(); }, [version, load]);
   const openApps = () => { useConfigUI.getState().closeAppSettings(); useStore.getState().setModal('apps'); };
   return (
     <>
@@ -237,16 +240,25 @@ function AppsSection() {
             </div>
             <button type="button" className="cfg-btn cfg-btn--primary" onClick={openApps}>{apps?.length ? 'Manage apps' : 'Connect apps'}</button>
           </div>
-          {apps?.map((a) => (
-            <div key={a.slug} className="cfg-row">
-              <ToolkitLogo name={a.name} logo={a.logo} size={28} radius={7} />
-              <div className="cfg-row__text">
-                <div className="cfg-row__title">{a.name}</div>
-                {a.description && <div className="cfg-row__sub">{a.description}</div>}
+          {apps?.map((a) => {
+            const accounts = a.accounts ?? [];
+            return (
+              <div key={a.slug} className="cfg-row">
+                <ToolkitLogo name={a.name} logo={a.logo} size={28} radius={7} />
+                <div className="cfg-row__text">
+                  <div className="cfg-row__title">{a.name}</div>
+                  {accounts.length > 0 ? (
+                    <div className="cfg-accounts">
+                      {accounts.map((acc) => (
+                        <AccountLine key={acc.id} account={acc} slug={a.slug} onChanged={load} variant="settings" />
+                      ))}
+                    </div>
+                  ) : a.description ? <div className="cfg-row__sub">{a.description}</div> : null}
+                </div>
+                {accounts.length === 0 && <span className="cfg-chip">Connected</span>}
               </div>
-              <span className="cfg-chip">Connected</span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     </>
