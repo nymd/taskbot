@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AppAccount, Toolkit } from '@shared/types';
+import type { Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
-import { api, openPopup } from '../../lib/api';
 import { configApi, type ComputerDetails } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, type AppSection, type Theme } from '../../configStore';
@@ -10,6 +9,7 @@ import { useStore } from '../../store';
 import { computerStatusText } from '../DetailsPanel';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
+import { AccountLine } from '../modals/ConnectAppsModal';
 import { Glyph } from './glyphs';
 import { ConfirmButton } from './ui';
 
@@ -222,77 +222,6 @@ function PermissionsSection() {
 
 // ---------------------------------------------------------------------------
 
-const normalizeAlias = (s: string) => s.trim().toLowerCase();
-
-function SettingAccountLine({ account, slug, onChanged }: { account: AppAccount; slug: string; onChanged: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState<'rename' | 'reconnect' | 'disconnect' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const startRename = () => { setDraft(account.alias ?? ''); setEditing(true); setError(null); };
-  const saveRename = async () => {
-    const alias = normalizeAlias(draft);
-    setEditing(false);
-    if (alias === (account.alias ?? '')) return;
-    setBusy('rename'); setError(null);
-    try { await api.renameAccount(slug, account.id, alias); onChanged(); }
-    catch (e) { setError((e as Error).message); }
-    finally { setBusy(null); }
-  };
-  const cancelRename = () => { setEditing(false); setError(null); };
-  const reconnect = async () => {
-    setBusy('reconnect'); setError(null);
-    const popup = openPopup('about:blank');
-    try {
-      const { redirectUrl } = await api.reconnectAccount(slug, account.id);
-      if (popup) popup.location.href = redirectUrl; else window.open(redirectUrl, '_blank');
-      onChanged();
-    } catch (e) {
-      popup?.close();
-      setError((e as Error).message || 'Couldn’t start the reconnect');
-      setBusy(null);
-    }
-  };
-  const disconnect = async () => {
-    if (!confirming) { setConfirming(true); return; }
-    setBusy('disconnect'); setError(null);
-    try { await api.disconnectAccount(slug, account.id); setConfirming(false); onChanged(); }
-    catch (e) { setError((e as Error).message); setBusy(null); setConfirming(false); }
-  };
-  const expired = account.status === 'EXPIRED';
-
-  return (
-    <div className="cfg-accounts__line">
-      <span className="cfg-accounts__label">{account.alias ?? 'Unnamed'}</span>
-      {account.displayName && <span className="cfg-accounts__display">{account.displayName}</span>}
-      {expired && <span className="cfg-accounts__badge">Expired</span>}
-      {error && <span className="cfg-accounts__error">{error}</span>}
-      <span className="cfg-accounts__actions">
-        {editing ? (
-          <input
-            className="cfg-accounts__input"
-            value={draft}
-            autoFocus
-            placeholder="work"
-            maxLength={32}
-            disabled={busy !== null}
-            onChange={(e) => setDraft(normalizeAlias(e.target.value))}
-            onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') cancelRename(); }}
-          />
-        ) : (
-          <button type="button" className="cfg-accounts__act" disabled={busy !== null} onClick={startRename}>Rename</button>
-        )}
-        {expired && <button type="button" className="cfg-accounts__act" disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
-        <button type="button" className={`cfg-accounts__act cfg-accounts__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)}>
-          {busy === 'disconnect' ? 'Working…' : confirming ? 'Disconnect?' : 'Disconnect'}
-        </button>
-      </span>
-    </div>
-  );
-}
-
 function AppsSection() {
   const version = useStore((s) => s.connectionsVersion);
   const [apps, setApps] = useState<Toolkit[] | null>(null);
@@ -321,7 +250,7 @@ function AppsSection() {
                   {accounts.length > 0 ? (
                     <div className="cfg-accounts">
                       {accounts.map((acc) => (
-                        <SettingAccountLine key={acc.id} account={acc} slug={a.slug} onChanged={load} />
+                        <AccountLine key={acc.id} account={acc} slug={a.slug} onChanged={load} variant="settings" />
                       ))}
                     </div>
                   ) : a.description ? <div className="cfg-row__sub">{a.description}</div> : null}

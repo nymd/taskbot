@@ -23,12 +23,13 @@ type View = { kind: 'all' } | { kind: 'category'; category: string } | { kind: '
 
 const normalizeAlias = (s: string) => s.trim().toLowerCase();
 
-function AccountLine({ account, slug, onChanged }: { account: AppAccount; slug: string; onChanged: () => void }) {
+export function AccountLine({ account, slug, onChanged, variant = 'modal' }: { account: AppAccount; slug: string; onChanged: () => void; variant?: 'modal' | 'settings' }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<'rename' | 'reconnect' | 'disconnect' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const p = variant === 'settings' ? 'cfg-accounts' : 'app-accounts';
 
   const startRename = () => { setDraft(account.alias ?? ''); setEditing(true); setError(null); };
   const saveRename = async () => {
@@ -48,6 +49,7 @@ function AccountLine({ account, slug, onChanged }: { account: AppAccount; slug: 
       const { redirectUrl } = await api.reconnectAccount(slug, account.id);
       if (popup) popup.location.href = redirectUrl; else window.open(redirectUrl, '_blank');
       onChanged();
+      setBusy(null);
     } catch (e) {
       popup?.close();
       setError((e as Error).message || 'Couldn’t start the reconnect');
@@ -63,15 +65,15 @@ function AccountLine({ account, slug, onChanged }: { account: AppAccount; slug: 
   const expired = account.status === 'EXPIRED';
 
   return (
-    <div className="app-accounts__line">
-      <span className="app-accounts__label">{account.alias ?? 'Unnamed'}</span>
-      {account.displayName && <span className="app-accounts__display">{account.displayName}</span>}
-      {expired && <span className="app-accounts__badge">Expired</span>}
-      {error && <span className="app-accounts__error">{error}</span>}
-      <span className="app-accounts__actions">
+    <div className={`${p}__line`}>
+      <span className={`${p}__label`}>{account.alias ?? 'Unnamed'}</span>
+      {account.displayName && <span className={`${p}__display`}>{account.displayName}</span>}
+      {expired && <span className={`${p}__badge`}>Expired</span>}
+      {error && <span className={`${p}__error`}>{error}</span>}
+      <span className={`${p}__actions`}>
         {editing ? (
           <input
-            className="app-accounts__input"
+            className={`${p}__input`}
             value={draft}
             autoFocus
             placeholder="work"
@@ -81,10 +83,10 @@ function AccountLine({ account, slug, onChanged }: { account: AppAccount; slug: 
             onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') cancelRename(); }}
           />
         ) : (
-          <button type="button" className="app-accounts__act" disabled={busy !== null} onClick={startRename} onMouseLeave={() => setConfirming(false)}>Rename</button>
+          <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={startRename}>Rename</button>
         )}
-        {expired && <button type="button" className="app-accounts__act" disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
-        <button type="button" className={`app-accounts__act app-accounts__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)}>
+        {expired && <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
+        <button type="button" className={`${p}__act ${p}__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)}>
           {busy === 'disconnect' ? 'Working…' : confirming ? 'Disconnect?' : 'Disconnect'}
         </button>
       </span>
