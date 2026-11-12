@@ -7,9 +7,9 @@ import { relativeShort } from '../../lib/time';
 import { useConfigUI, type AppSection, type Theme } from '../../configStore';
 import { useStore } from '../../store';
 import { computerStatusText } from '../DetailsPanel';
+import { AccountLine } from '../modals/ConnectAppsModal';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
-import { AccountLine } from '../modals/ConnectAppsModal';
 import { Glyph } from './glyphs';
 import { ConfirmButton } from './ui';
 
