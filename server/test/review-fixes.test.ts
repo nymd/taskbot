@@ -8,6 +8,7 @@ import {
   clearAccountCache,
   disconnect,
   listAccounts,
+  narrowAlwaysAllowForSecondAccount,
   setAccountsApiForTests,
   setAlias,
   startConnect,
@@ -86,7 +87,10 @@ test('setAlias removes a stale account holding the wanted label before setting i
 
 // ---------- 2. account-scoped always-allow narrowing ----------
 
-test('startConnect narrows tool-wide always-allow rows to the single account', async () => {
+const policyRows = (userId: string) =>
+  new Map((db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(userId) as any[]).map((r) => [r.tool, r.mode]));
+
+test('startConnect alone leaves tool-wide always-allow rows untouched', async () => {
   const f = makeFake();
   setAccountsApiForTests(f.fake);
   addUser('u_pol');
@@ -96,12 +100,43 @@ test('startConnect narrows tool-wide always-allow rows to the single account', a
   ins.run('u_pol', 'GMAIL_DELETE_EMAIL', 'blocked');
   ins.run('u_pol', 'SLACK_SEND_MESSAGE', 'always_allow');
   await startConnect('u_pol', 'gmail', 'https://cb.test/cb', 'work');
-  const rows = new Map((db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all('u_pol') as any[]).map((r) => [r.tool, r.mode]));
+  const rows = policyRows('u_pol');
+  assert.equal(rows.get('GMAIL_SEND_EMAIL'), 'always_allow');
+  assert.ok(!rows.has('GMAIL_SEND_EMAIL@main'));
+  assert.equal(rows.get('GMAIL_DELETE_EMAIL'), 'blocked');
+  assert.equal(rows.get('SLACK_SEND_MESSAGE'), 'always_allow');
+  db.prepare('DELETE FROM policies WHERE user_id=?').run('u_pol');
+});
+
+test('narrowAlwaysAllowForSecondAccount narrows once a second live account exists', async () => {
+  const f = makeFake();
+  setAccountsApiForTests(f.fake);
+  addUser('u_pol2');
+  f.seed('u_pol2', gmail('ca_main', 'main'), gmail('ca_two', null));
+  const ins = db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)');
+  ins.run('u_pol2', 'GMAIL_SEND_EMAIL', 'always_allow');
+  ins.run('u_pol2', 'GMAIL_DELETE_EMAIL', 'blocked');
+  ins.run('u_pol2', 'SLACK_SEND_MESSAGE', 'always_allow');
+  await narrowAlwaysAllowForSecondAccount('u_pol2', 'gmail', 'ca_two');
+  const rows = policyRows('u_pol2');
   assert.equal(rows.get('GMAIL_SEND_EMAIL@main'), 'always_allow');
   assert.ok(!rows.has('GMAIL_SEND_EMAIL'));
   assert.equal(rows.get('GMAIL_DELETE_EMAIL'), 'blocked');
   assert.equal(rows.get('SLACK_SEND_MESSAGE'), 'always_allow');
-  db.prepare('DELETE FROM policies WHERE user_id=?').run('u_pol');
+  db.prepare('DELETE FROM policies WHERE user_id=?').run('u_pol2');
+});
+
+test('narrowAlwaysAllowForSecondAccount does nothing with three live accounts', async () => {
+  const f = makeFake();
+  setAccountsApiForTests(f.fake);
+  addUser('u_pol3');
+  f.seed('u_pol3', gmail('ca_main', 'main'), gmail('ca_two', null), gmail('ca_three', null));
+  db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)').run('u_pol3', 'GMAIL_SEND_EMAIL', 'always_allow');
+  await narrowAlwaysAllowForSecondAccount('u_pol3', 'gmail', 'ca_three');
+  const rows = policyRows('u_pol3');
+  assert.equal(rows.get('GMAIL_SEND_EMAIL'), 'always_allow');
+  assert.ok(!rows.has('GMAIL_SEND_EMAIL@main'));
+  db.prepare('DELETE FROM policies WHERE user_id=?').run('u_pol3');
 });
 
 // ---------- 3. always-allow for every account in a batch ----------

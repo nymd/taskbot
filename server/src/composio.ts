@@ -125,6 +125,19 @@ function narrowAlwaysAllowToAccount(userId: string, toolkit: string, label: stri
   ).run(label, userId, `${toolkit.toUpperCase()}\\_%`);
 }
 
+/** Once a toolkit really has a second live account, scope the user's tool-wide always-allow rows to the first one. */
+export async function narrowAlwaysAllowForSecondAccount(userId: string, toolkit: string, newAccountId: string): Promise<void> {
+  await withLock(`${userId}:${toolkit}`, async () => {
+    clearAccountCache(userId);
+    const live = (await listAccounts(userId)).filter((a) => a.toolkit === toolkit && (LIVE_STATUSES as readonly string[]).includes(a.status));
+    if (live.length !== 2) return;
+    if (!live.some((a) => a.id === newAccountId)) return;
+    const other = live.find((a) => a.id !== newAccountId);
+    if (!other?.alias) return;
+    narrowAlwaysAllowToAccount(userId, toolkit, other.alias);
+  });
+}
+
 /** Start a connect flow; returns the hosted Connect Link URL. */
 export async function startConnect(userId: string, toolkit: string, callbackUrl: string, alias?: string): Promise<{ redirectUrl: string; connectedAccountId?: string }> {
   if (!composioEnabled()) throw new Error('Apps are off: set COMPOSIO_API_KEY');
@@ -133,14 +146,8 @@ export async function startConnect(userId: string, toolkit: string, callbackUrl:
     const accounts = await listAccounts(userId);
     const plan = planConnect(accounts, toolkit, alias);
     if (plan.error) throw new AppAccountError(plan.error.message, plan.error.status);
-    const liveOfToolkit = accounts.filter((a) => a.toolkit === toolkit && (LIVE_STATUSES as readonly string[]).includes(a.status));
     for (const r of plan.relabel) await accountsApi.setAlias(r.id, r.alias, toolkit);
     for (const id of plan.remove) await accountsApi.remove(id);
-    if (liveOfToolkit.length === 1) {
-      const only = liveOfToolkit[0];
-      const label = only.alias ?? plan.relabel.find((r) => r.id === only.id)?.alias;
-      if (label) narrowAlwaysAllowToAccount(userId, toolkit, label);
-    }
     const res = await accountsApi.authorize(userId, toolkit, callbackUrl, alias);
     clearAccountCache(userId);
     return { redirectUrl: res.redirectUrl, connectedAccountId: res.id };

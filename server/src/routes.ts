@@ -9,7 +9,7 @@ import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getR
 import { enqueue, interrupt, resolveApproval } from './agent/loop.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
 import { orgo } from './orgo.js';
-import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
+import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, narrowAlwaysAllowForSecondAccount, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
 import { LIVE_STATUSES, validAlias } from './app-accounts.js';
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
@@ -393,6 +393,7 @@ api.get('/apps/callback', async (c) => {
     clearAccountCache(userId);
     let connectedNow: boolean;
     let matchedAlias: string | undefined;
+    let matchedId: string | undefined;
     if (caId || alias) {
       const accounts = await listAccounts(userId).catch(() => [] as AppAccount[]);
       let account: AppAccount | undefined;
@@ -404,10 +405,14 @@ api.get('/apps/callback', async (c) => {
       }
       connectedNow = account?.status === 'ACTIVE';
       matchedAlias = account?.alias ?? undefined;
+      matchedId = account?.id;
     } else {
       connectedNow = (await connectedToolkits(userId).catch(() => new Set<string>())).has(slug);
     }
     if (connectedNow) {
+      if (matchedId && slug) {
+        try { await narrowAlwaysAllowForSecondAccount(userId, slug, matchedId); } catch (e) { console.warn('[apps] always-allow narrowing skipped', (e as Error).message); }
+      }
       hub.emit(userId, { type: 'connections' });
       if (botId && ownBot(userId, botId)) {
         const info = await toolkitInfo(slug);
