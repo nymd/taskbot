@@ -9,12 +9,13 @@ import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getR
 import { enqueue, interrupt, resolveApproval } from './agent/loop.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
 import { orgo } from './orgo.js';
-import { catalog, composioEnabled, connectedToolkits, deleteConnection, disconnect, googleProfile, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
+import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
+import { LIVE_STATUSES } from './app-accounts.js';
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { voiceApi } from './voice.js';
-import type { AvatarColor, AvatarShape, Toolkit } from './types.js';
+import type { AppAccount, AvatarColor, AvatarShape, Toolkit } from './types.js';
 
 export const api = new Hono<AuthVars>();
 
@@ -332,41 +333,78 @@ api.get('/bots/:id/screenshot', async (c) => {
 
 // ---------- apps (Composio marketplace) ----------
 
+function accountError(c: any, e: any): Response {
+  if (e instanceof AppAccountError) return c.json({ error: e.message }, e.status);
+  throw e;
+}
+
 api.get('/apps', async (c) => {
   const user = c.get('user');
   const search = (c.req.query('search') ?? '').toLowerCase();
   const category = c.req.query('category') ?? '';
-  const [all, connected] = await Promise.all([catalog(), connectedToolkits(user.id).catch(() => new Set<string>())]);
-  let items: Toolkit[] = all.map((t) => ({ ...t, connected: connected.has(t.slug) }));
+  const [all, connected, accounts] = await Promise.all([
+    catalog(),
+    connectedToolkits(user.id).catch(() => new Set<string>()),
+    listAccounts(user.id).catch(() => [] as AppAccount[]),
+  ]);
+  const byToolkit: Record<string, AppAccount[]> = {};
+  for (const a of accounts) if ((LIVE_STATUSES as readonly string[]).includes(a.status)) (byToolkit[a.toolkit] ??= []).push(a);
+  let items: Toolkit[] = all.map((t) => {
+    const item: Toolkit = { ...t, connected: connected.has(t.slug) };
+    if (byToolkit[t.slug]?.length) item.accounts = byToolkit[t.slug];
+    return item;
+  });
   if (search) items = items.filter((t) => t.name.toLowerCase().includes(search) || t.slug.includes(search) || t.description?.toLowerCase().includes(search));
   if (category) items = items.filter((t) => t.categories.some((x) => x.toLowerCase() === category.toLowerCase()));
   const categories = [...new Set(all.flatMap((t) => t.categories))].sort();
-  const connectedApps = all.filter((t) => connected.has(t.slug)).map((t) => ({ ...t, connected: true }));
-  return c.json({ apps: items.slice(0, Number(c.req.query('limit') ?? 120)), connected: [...connected], connectedApps, categories, total: items.length });
+  const connectedApps = all.filter((t) => byToolkit[t.slug]?.length).map((t) => ({ ...t, connected: true, accounts: byToolkit[t.slug] }));
+  return c.json({ apps: items.slice(0, Number(c.req.query('limit') ?? 120)), connected: [...connected], connectedApps, categories, total: items.length, accounts: byToolkit });
 });
 
 api.post('/apps/:slug/connect', async (c) => {
   const user = c.get('user');
-  const slug = c.req.param('slug');
-  const { botId, seq } = await c.req.json<{ botId?: string; seq?: number }>().catch(() => ({} as any));
+  const slug = c.req.param('slug').toLowerCase();
+  const { botId, seq, alias } = await c.req.json<{ botId?: string; seq?: number; alias?: string }>().catch(() => ({} as any));
+  const label = typeof alias === 'string' ? alias.toLowerCase().trim() : '';
   const cb = new URL(`${env.serverUrl}/api/apps/callback`);
   cb.searchParams.set('slug', slug);
   if (botId) cb.searchParams.set('bot', botId);
   if (seq) cb.searchParams.set('seq', String(seq));
-  const r = await startConnect(user.id, slug, cb.toString());
-  return c.json(r);
+  if (label) cb.searchParams.set('alias', label);
+  try {
+    const r = await startConnect(user.id, slug, cb.toString(), label || undefined);
+    hub.emit(user.id, { type: 'connections' });
+    return c.json(r);
+  } catch (e) { return accountError(c, e); }
 });
 
 api.get('/apps/callback', async (c) => {
   const userId = userFromCookieHeader(c.req.header('cookie'))?.id ?? '';
-  const slug = c.req.query('slug') ?? '';
+  const rawSlug = (c.req.query('slug') ?? '').toLowerCase();
+  const slug = /^[a-z0-9_-]{1,64}$/.test(rawSlug) ? rawSlug : '';
   const botId = c.req.query('bot');
   const seq = Number(c.req.query('seq') ?? 0);
+  const alias = c.req.query('alias');
+  const caId = c.req.query('connected_account_id');
   const ok = c.req.query('status') !== 'failed';
   const userExists = db.prepare('SELECT 1 FROM users WHERE id=?').get(userId);
   if (userExists && ok) {
-    const connected = await connectedToolkits(userId).catch(() => new Set<string>());
-    if (connected.has(slug)) {
+    clearAccountCache(userId);
+    let connectedNow: boolean;
+    if (caId || alias) {
+      const accounts = await listAccounts(userId).catch(() => [] as AppAccount[]);
+      let account: AppAccount | undefined;
+      if (caId) account = accounts.find((a) => a.id === caId && a.toolkit === slug);
+      else {
+        for (const a of accounts) {
+          if (a.toolkit === slug && a.alias === alias && (!account || (a.createdAt ?? '') >= (account.createdAt ?? ''))) account = a;
+        }
+      }
+      connectedNow = account?.status === 'ACTIVE';
+    } else {
+      connectedNow = (await connectedToolkits(userId).catch(() => new Set<string>())).has(slug);
+    }
+    if (connectedNow) {
       hub.emit(userId, { type: 'connections' });
       if (botId && ownBot(userId, botId)) {
         const info = await toolkitInfo(slug);
@@ -374,17 +412,54 @@ api.get('/apps/callback', async (c) => {
           const row = getRow(botId, seq);
           if (row?.body.type === 'card' && row.body.card === 'connect') updateRow(botId, seq, { ...row.body, status: 'connected' });
         }
-        enqueue(botId, { type: 'system', text: `The user connected ${info?.name ?? slug}. Continue with what you were doing.` });
+        enqueue(botId, { type: 'system', text: `The user connected ${info?.name ?? slug}${alias ? ` (account "${alias}")` : ''}. Continue with what you were doing.` });
       }
     }
   }
-  return c.html(`<!doctype html><meta charset="utf-8"><title>Connected</title><body style="font-family:system-ui;padding:40px;text-align:center">${ok ? 'Connected. You can close this window.' : 'Connection failed.'}<script>try{window.opener&&window.opener.postMessage({type:'grokbot-connected',slug:${JSON.stringify(slug)},ok:${ok}},'*')}catch(e){};setTimeout(()=>window.close(),800)</script></body>`);
+  return c.html(`<!doctype html><meta charset="utf-8"><title>Connected</title><body style="font-family:system-ui;padding:40px;text-align:center">${ok ? 'Connected. You can close this window.' : 'Connection failed.'}<script>try{window.opener&&window.opener.postMessage({type:'grokbot-connected',slug:${JSON.stringify(slug).replace(/</g, '\\u003c')},ok:${ok}},'*')}catch(e){};setTimeout(()=>window.close(),800)</script></body>`);
+});
+
+api.patch('/apps/:slug/accounts/:id', async (c) => {
+  const user = c.get('user');
+  const slug = c.req.param('slug').toLowerCase();
+  const { alias } = await c.req.json<{ alias?: string }>().catch(() => ({} as any));
+  try {
+    const account = await setAccountAlias(user.id, slug, c.req.param('id'), String(alias ?? ''));
+    hub.emit(user.id, { type: 'connections' });
+    return c.json({ account });
+  } catch (e) { return accountError(c, e); }
+});
+
+api.post('/apps/:slug/accounts/:id/reconnect', async (c) => {
+  const user = c.get('user');
+  const slug = c.req.param('slug').toLowerCase();
+  const id = c.req.param('id');
+  const cb = new URL(`${env.serverUrl}/api/apps/callback`);
+  cb.searchParams.set('slug', slug);
+  const known = (await listAccounts(user.id).catch(() => [] as AppAccount[])).find((a) => a.id === id && a.toolkit === slug);
+  if (known?.alias) cb.searchParams.set('alias', known.alias);
+  try {
+    const r = await reconnectAccount(user.id, slug, id, cb.toString());
+    hub.emit(user.id, { type: 'connections' });
+    return c.json(r);
+  } catch (e) { return accountError(c, e); }
+});
+
+api.delete('/apps/:slug/accounts/:id', async (c) => {
+  const user = c.get('user');
+  try {
+    await disconnectAccount(user.id, c.req.param('slug').toLowerCase(), c.req.param('id'));
+    hub.emit(user.id, { type: 'connections' });
+    return c.json({ ok: true });
+  } catch (e) { return accountError(c, e); }
 });
 
 api.delete('/apps/:slug', async (c) => {
-  await disconnect(c.get('user').id, c.req.param('slug'));
-  hub.emit(c.get('user').id, { type: 'connections' });
-  return c.json({ ok: true });
+  try {
+    await disconnect(c.get('user').id, c.req.param('slug').toLowerCase());
+    hub.emit(c.get('user').id, { type: 'connections' });
+    return c.json({ ok: true });
+  } catch (e) { return accountError(c, e); }
 });
 
 api.get('/policies', (c) => c.json({ policies: db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(c.get('user').id) }));
