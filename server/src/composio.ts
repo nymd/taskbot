@@ -2,7 +2,8 @@ import { Composio } from '@composio/core';
 import { OpenAIResponsesProvider } from '@composio/openai';
 import { db } from './db.js';
 import { env } from './env.js';
-import type { Toolkit } from './types.js';
+import type { AppAccount, Toolkit } from './types.js';
+import { innerToolCalls } from './app-accounts.js';
 
 export const composio = new Composio({ apiKey: env.composioKey || 'unset', provider: new OpenAIResponsesProvider() });
 
@@ -92,7 +93,7 @@ export async function sessionFor(userId: string): Promise<any> {
 }
 
 /** Start a connect flow; returns the hosted Connect Link URL. */
-export async function startConnect(userId: string, toolkit: string, callbackUrl: string): Promise<{ redirectUrl: string; connectedAccountId?: string }> {
+export async function startConnect(userId: string, toolkit: string, callbackUrl: string, alias?: string): Promise<{ redirectUrl: string; connectedAccountId?: string }> {
   if (!composioEnabled()) throw new Error('Apps are off: set COMPOSIO_API_KEY');
   const session = await sessionFor(userId);
   const req = await session.authorize(toolkit, { callbackUrl });
@@ -121,13 +122,38 @@ export async function executeComposio(userId: string, name: string, args: Record
 
 /** Which inner tool slugs a Composio meta-tool call would run (for approval checks). */
 export function innerToolSlugs(name: string, args: any): string[] {
-  if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
-    const list = args?.tools ?? args?.tool_calls ?? args?.actions ?? [];
-    return (Array.isArray(list) ? list : []).map((t: any) => String(t.tool_slug ?? t.slug ?? t.name ?? t.tool ?? '')).filter(Boolean);
-  }
-  if (name.startsWith('COMPOSIO_')) return [];
-  return [name];
+  return innerToolCalls(name, args).map((c) => c.slug);
 }
+
+// ---------- multi-account connections (implemented in task 3) ----------
+
+export interface AccountsApi {
+  list(userId: string): Promise<any[]>;
+  authorize(userId: string, toolkit: string, callbackUrl: string, alias?: string): Promise<{ id?: string; redirectUrl: string }>;
+  setAlias(accountId: string, alias: string): Promise<void>;
+  remove(accountId: string): Promise<void>;
+  refresh(accountId: string, redirectUrl: string): Promise<{ redirectUrl: string }>;
+}
+
+export function setAccountsApiForTests(api: AccountsApi | null): void { /* task 3 */ }
+
+export class AppAccountError extends Error {
+  constructor(message: string, readonly status: 400 | 404 | 409) { super(message); }
+}
+
+export async function listAccounts(userId: string): Promise<AppAccount[]> { throw new Error('not implemented'); }
+
+export async function activeAccounts(userId: string): Promise<AppAccount[]> { throw new Error('not implemented'); }
+
+export async function resolveAccount(userId: string, toolkit: string, account?: string): Promise<string | undefined> { throw new Error('not implemented'); }
+
+export async function setAlias(userId: string, toolkit: string, accountId: string, alias: string): Promise<AppAccount> { throw new Error('not implemented'); }
+
+export async function reconnectAccount(userId: string, toolkit: string, accountId: string, callbackUrl: string): Promise<{ redirectUrl: string }> { throw new Error('not implemented'); }
+
+export async function disconnectAccount(userId: string, toolkit: string, accountId: string): Promise<void> { throw new Error('not implemented'); }
+
+export function clearAccountCache(userId: string): void { /* task 3 */ }
 
 const READ_RE = /_(GET|LIST|SEARCH|FETCH|FIND|READ|RETRIEVE|QUERY|LOOKUP|CHECK|DESCRIBE|VIEW|COUNT)(_|$)/;
 export const isReadOnlySlug = (slug: string) => READ_RE.test(slug.toUpperCase());

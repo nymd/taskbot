@@ -17,7 +17,7 @@ let subscribed = false;
 export const isEventSchedule = (schedule: string) => schedule.startsWith('event:');
 
 function migrate() {
-  for (const col of ['trigger_id TEXT', 'trigger_config TEXT']) {
+  for (const col of ['trigger_id TEXT', 'trigger_config TEXT', 'trigger_account TEXT']) {
     try { db.exec(`ALTER TABLE routines ADD COLUMN ${col}`); } catch { /* already there */ }
   }
 }
@@ -64,6 +64,18 @@ function onTrigger(data: any) {
       prompt: `${r.prompt}\n\n[Event: ${data.triggerSlug ?? r.schedule.slice(6)}]\n${payload}`,
     });
   }
+}
+
+/** Pause event routines bound to disconnected app accounts; notifies each bot. Returns the count. */
+export function disableRoutinesForAccounts(accountIds: string[]): number {
+  migrate();
+  if (!accountIds.length) return 0;
+  const rows = db.prepare(`SELECT id, bot_id, name FROM routines WHERE trigger_account IN (${accountIds.map(() => '?').join(',')}) AND enabled=1`).all(...accountIds) as any[];
+  for (const r of rows) {
+    db.prepare('UPDATE routines SET enabled=0 WHERE id=?').run(r.id);
+    appendRow(r.bot_id, 'event', { type: 'event', event: 'routine-updated', text: `Routine paused: ${r.name} (its app account was disconnected)`, ref: r.id });
+  }
+  return rows.length;
 }
 
 export async function listTriggerTypes(toolkit: string) {
