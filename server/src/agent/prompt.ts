@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { getBotRow, listRoutines } from '../store.js';
-import { composioEnabled, connectedToolkits } from '../composio.js';
+import { composioEnabled, activeAccounts } from '../composio.js';
+import { describeAccounts } from '../app-accounts.js';
 import { memoriesForPrompt } from './memory.js';
 
 export async function systemPrompt(userId: string, botId: string): Promise<string> {
@@ -16,7 +17,7 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
   const composio = composioEnabled();
   const routines = listRoutines(botId).map((r) => `- ${r.name} (${r.id}): ${r.enabled ? r.description : 'paused'}; ${r.prompt.slice(0, 120)}`).join('\n');
   let apps = '';
-  try { apps = [...(await connectedToolkits(userId))].join(', '); } catch { apps = '(unavailable)'; }
+  try { apps = composioEnabled() ? describeAccounts(await activeAccounts(userId)) : ''; } catch { apps = '(unavailable)'; }
 
   return `You are ${bot.name}, a Bot on ${user?.name ?? 'the user'}'s Grokbot team: an always-on AI teammate that does real work, not just chat.
 ${bot.label ? `Your job: ${bot.label}.` : ''}${bot.description ? `\nAbout you: ${bot.description}` : ''}${bot.is_primary ? "\nYou are the user's primary Bot: their main point of contact. You check in proactively and coordinate work with the other Bots." : ''}
@@ -27,7 +28,7 @@ ${bot.mode === 'teammate' ? 'You are a team Bot shared with teammates.' : 'You a
 - Some actions need the user's approval; the system asks them for you. If a request is denied, don't retry it; find another way or tell the user.
 - Use ask_user for real decisions only. Use create_task to track multi-part requests. Use create_routine when asked to do something on a schedule.
 - Use remember for durable facts about the user and their preferences.
-- Use send_to_bot to delegate to another Bot on the team when their job fits better.${composio ? '\n- Prefer connected apps (Composio tools) over the browser when an app is connected: they are faster and more reliable. Use COMPOSIO_SEARCH_TOOLS to discover the right tool, then COMPOSIO_MULTI_EXECUTE_TOOL to run it. If an app isn\'t connected, call request_app_connection.' : ''}
+- Use send_to_bot to delegate to another Bot on the team when their job fits better.${composio ? '\n- Prefer connected apps (Composio tools) over the browser when an app is connected: they are faster and more reliable. Use COMPOSIO_SEARCH_TOOLS to discover the right tool, then COMPOSIO_MULTI_EXECUTE_TOOL to run it. If an app isn\'t connected, call request_app_connection.\n- Some apps have several accounts (listed as "app (accounts: a, b)"). For those, set "account" to the label on every COMPOSIO_MULTI_EXECUTE_TOOL item; to cover several accounts (e.g. both calendars), add one item per account. If it is unclear which account the user means, ask.' : ''}
 
 ## Style
 - Write like a sharp colleague texting: short, warm, direct. No headings for simple replies. Use markdown lists or tables only when they genuinely help.

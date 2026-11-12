@@ -4,7 +4,8 @@ import { hub } from '../lib/hub.js';
 import { orgo } from '../orgo.js';
 import { screenFor } from '../computer.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../store.js';
-import { composioEnabled, executeComposio, innerToolSlugs, isReadOnlySlug, toolkitInfo } from '../composio.js';
+import { composioEnabled, executeComposio, isReadOnlySlug, toolkitInfo, listAccounts } from '../composio.js';
+import { innerToolCalls, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
 import { setCheckins } from '../proactive.js';
@@ -239,14 +240,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'create_event_routine',
     description: 'Create a routine that runs whenever an event happens in a connected app (instead of on a schedule). `trigger_slug` comes from list_event_triggers; `config_json` is a JSON object string with that trigger\'s config fields (use "{}" if none). `prompt` is what you will do each time, given the event payload.',
-    parameters: obj({ name: { type: 'string' }, prompt: { type: 'string' }, trigger_slug: { type: 'string' }, config_json: { type: 'string' } }, ['name', 'prompt', 'trigger_slug']),
+    parameters: obj({ name: { type: 'string' }, prompt: { type: 'string' }, trigger_slug: { type: 'string' }, config_json: { type: 'string' }, account: { type: 'string', description: 'Which account to watch when the app has several (its label)' } }, ['name', 'prompt', 'trigger_slug']),
     activity: 'working',
     label: 'Setting up a routine',
     impl: async (a, ctx) => {
       let config: Record<string, unknown> = {};
       try { config = a.config_json ? JSON.parse(a.config_json) : {}; } catch { return { output: 'config_json must be a JSON object string.' }; }
       try {
-        const r = await createEventRoutine(ctx.userId, ctx.botId, { name: a.name, prompt: a.prompt, trigger_slug: a.trigger_slug, config });
+        const r = await createEventRoutine(ctx.userId, ctx.botId, { name: a.name, prompt: a.prompt, trigger_slug: a.trigger_slug, config, account: a.account });
         appendRow(ctx.botId, 'event', { type: 'event', event: 'routine-created', text: `Routine created: ${a.name} · ${describeEvent(`event:${String(a.trigger_slug).toUpperCase()}`)}`, ref: r.id });
         hub.emit(ctx.userId, { type: 'routines', botId: ctx.botId });
         return { output: JSON.stringify({ ok: true, routine_id: r.id }), summary: `Created event routine ${a.name}` };
@@ -454,12 +455,28 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'request_app_connection',
     description: 'Ask the user to connect an app (e.g. gmail, googlecalendar, slack, github, notion, linear) so you can use it. Use the Composio toolkit slug.',
-    parameters: obj({ toolkit: { type: 'string' }, reason: { type: 'string' } }, ['toolkit', 'reason']),
+    parameters: obj({ toolkit: { type: 'string' }, reason: { type: 'string' }, account: { type: 'string', description: 'Label for an additional account of an app that is already connected, e.g. work' } }, ['toolkit', 'reason']),
     activity: 'connecting_service',
     label: 'Using a connected app',
     impl: async (a, ctx) => {
       const info = await toolkitInfo(String(a.toolkit).toLowerCase());
       if (!info) return { output: `Unknown toolkit "${a.toolkit}". Use COMPOSIO_SEARCH_TOOLS to find the right toolkit slug.` };
+      let accounts: Awaited<ReturnType<typeof listAccounts>> = [];
+      try { accounts = (await listAccounts(ctx.userId)).filter((x) => x.toolkit === info.slug && (LIVE_STATUSES as readonly string[]).includes(x.status)); } catch { accounts = []; }
+      const labels = accounts.map(accountLabel).join(', ');
+      if (!a.account && accounts.some((x) => x.status === 'ACTIVE')) {
+        return { output: `${info.name} is already connected (accounts: ${labels}). To add another account, call request_app_connection again with account set to a new label.` };
+      }
+      if (!a.account && accounts.length > 0) {
+        return { output: `${info.name} is connected but its account (${labels}) has expired. Ask the user to reconnect it in Settings > Connected apps, or call request_app_connection again with account set to a new label to add another account.` };
+      }
+      if (a.account) {
+        const alias = String(a.account).trim().toLowerCase();
+        if (!validAlias(alias)) return { output: 'Labels use a-z, 0-9, - and _ (max 32 characters).' };
+        if (accounts.some((x) => x.alias === alias)) return { output: `${info.name} already has an account labelled "${alias}".` };
+        appendRow(ctx.botId, 'card', { type: 'card', card: 'connect', toolkit: info.slug, toolkitName: info.name, logo: info.logo, alias, reason: a.reason, status: 'pending' });
+        return { output: `Asked the user to connect ${info.name} (account "${alias}"). Stop here; you'll be told when it's connected.`, endTurn: true };
+      }
       appendRow(ctx.botId, 'card', { type: 'card', card: 'connect', toolkit: info.slug, toolkitName: info.name, logo: info.logo, reason: a.reason, status: 'pending' });
       return { output: `Asked the user to connect ${info.name}. Stop here; you'll be told when it's connected.`, endTurn: true };
     },
@@ -480,17 +497,31 @@ export type Decision = 'allow' | 'ask' | 'block';
 
 export function policyFor(userId: string, toolName: string, args: any): { decision: Decision; key: string; toolkit?: string; title: string } {
   if (toolMap.has(toolName)) return { decision: 'allow', key: toolName, title: toolName };
-  const slugs = innerToolSlugs(toolName, args);
-  if (!slugs.length) return { decision: 'allow', key: toolName, title: toolName };
+  const calls = innerToolCalls(toolName, args);
+  if (!calls.length) return { decision: 'allow', key: toolName, title: toolName };
   let decision: Decision = 'allow';
-  let key = slugs[0];
-  for (const slug of slugs) {
-    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, slug) as any;
-    const mode = p?.mode ?? (isReadOnlySlug(slug) ? 'always_allow' : 'needs_approval');
-    if (mode === 'blocked') return { decision: 'block', key: slug, title: humanizeSlug(slug) };
-    if (mode === 'needs_approval') { decision = 'ask'; key = slug; }
+  let key = calls[0].slug;
+  const accounts = new Set<string>();
+  for (const c of calls) {
+    const slug = c.slug;
+    const account = c.account?.toLowerCase();
+    let mode: string | undefined;
+    let matchedKey = '';
+    if (account) {
+      const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, `${slug}@${account}`) as any;
+      if (p) { mode = p.mode; matchedKey = `${slug}@${account}`; }
+    }
+    if (!mode) {
+      const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, slug) as any;
+      if (p) { mode = p.mode; matchedKey = slug; }
+    }
+    if (!mode) mode = isReadOnlySlug(slug) ? 'always_allow' : 'needs_approval';
+    if (mode === 'blocked') return { decision: 'block', key: matchedKey || slug, title: humanizeSlug(slug) };
+    if (mode === 'needs_approval') { decision = 'ask'; key = account ? `${slug}@${account}` : slug; if (account) accounts.add(account); }
   }
-  return { decision, key, toolkit: key.split('_')[0].toLowerCase(), title: humanizeSlug(key) };
+  const slugOfKey = key.split('@')[0];
+  const title = accounts.size ? `${humanizeSlug(slugOfKey)} (${[...accounts].join(', ')} account${accounts.size > 1 ? 's' : ''})` : humanizeSlug(slugOfKey);
+  return { decision, key, toolkit: slugOfKey.split('_')[0].toLowerCase(), title };
 }
 
 export function humanizeSlug(slug: string) {

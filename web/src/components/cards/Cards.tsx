@@ -114,7 +114,7 @@ export function ConnectCard({ row, body }: { row: Row; body: Card<'connect'> }) 
   const connect = () => run('connect', async () => {
     const popup = openPopup('about:blank');
     try {
-      const { redirectUrl } = await api.connect(body.toolkit, row.botId, row.seq);
+      const { redirectUrl } = await api.connect(body.toolkit, row.botId, row.seq, body.alias);
       if (popup) popup.location.href = redirectUrl; else window.open(redirectUrl, '_blank');
       setWaiting(true);
     } catch (e) { popup?.close(); throw e; }
@@ -125,7 +125,7 @@ export function ConnectCard({ row, body }: { row: Row; body: Card<'connect'> }) 
       <div className="card__head">
         <ToolkitLogo name={body.toolkitName} logo={body.logo} size={44} />
         <div className="card__titles">
-          <div className="card__title">Connect {body.toolkitName}</div>
+          <div className="card__title">Connect {body.toolkitName}{body.alias ? ` (${body.alias} account)` : ''}</div>
           <div className="card__sub">{body.reason}</div>
         </div>
       </div>
