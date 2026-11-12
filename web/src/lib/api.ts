@@ -1,4 +1,4 @@
-import type { Bot, ComputerState, LiveState, Routine, Row, Toolkit, User } from '@shared/types';
+import type { AppAccount, Bot, ComputerState, LiveState, Routine, Row, Toolkit, User } from '@shared/types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -20,7 +20,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>;
 }
 
-export interface AppsResponse { apps: Toolkit[]; connected: string[]; categories: string[]; total: number }
+export interface AppsResponse { apps: Toolkit[]; connected: string[]; categories: string[]; total: number; accounts: Record<string, AppAccount[]>; connectedApps?: Toolkit[] }
 
 export interface RoomMember { id: string; name: string; label: string; avatarShape: string; avatarColor: string }
 
@@ -48,8 +48,11 @@ export const api = {
   ensureComputer: () => req<{ computer: ComputerState }>('POST', '/computer/ensure'),
 
   apps: (search = '', category = '') => req<AppsResponse>('GET', `/apps?search=${encodeURIComponent(search)}&category=${encodeURIComponent(category)}`),
-  connect: (slug: string, botId?: string, seq?: number) => req<{ redirectUrl: string }>('POST', `/apps/${slug}/connect`, { botId, seq }),
+  connect: (slug: string, botId?: string, seq?: number, alias?: string) => req<{ redirectUrl: string; connectedAccountId?: string }>('POST', `/apps/${slug}/connect`, { botId, seq, alias }),
   disconnect: (slug: string) => req<{ ok: true }>('DELETE', `/apps/${slug}`),
+  renameAccount: (slug: string, id: string, alias: string) => req<{ account: AppAccount }>('PATCH', `/apps/${slug}/accounts/${encodeURIComponent(id)}`, { alias }),
+  reconnectAccount: (slug: string, id: string) => req<{ redirectUrl: string }>('POST', `/apps/${slug}/accounts/${encodeURIComponent(id)}/reconnect`),
+  disconnectAccount: (slug: string, id: string) => req<{ ok: true }>('DELETE', `/apps/${slug}/accounts/${encodeURIComponent(id)}`),
 
   roomMembers: (id: string) => req<{ members: RoomMember[] }>('GET', `/rooms/${id}/members`),
   setRoomMembers: (id: string, botIds: string[]) => req<{ ok: true; members: string[] }>('PUT', `/rooms/${id}/members`, { botIds }),

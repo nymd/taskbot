@@ -106,6 +106,7 @@ export type CardBody =
       toolkit: string;
       toolkitName: string;
       logo?: string;
+      alias?: string;
       reason: string;
       status: 'pending' | 'connected' | 'skipped';
     }
@@ -178,6 +179,17 @@ export interface ComputerState {
 export interface Toolkit {
   slug: string; name: string; logo?: string; description?: string; categories: string[];
   managedAuth: boolean; noAuth: boolean; connected: boolean;
+  accounts?: AppAccount[];
+}
+
+/** One connected account of a toolkit (no credentials). */
+export interface AppAccount {
+  id: string;                 // Composio connected account id, ca_...
+  toolkit: string;            // toolkit slug, lowercase
+  alias: string | null;       // label; null = unlabeled
+  status: string;             // 'ACTIVE' | 'EXPIRED' | other Composio statuses
+  displayName?: string;       // provider identity, e.g. an email
+  createdAt?: string;
 }
 
 /** Server-sent events on GET /api/events */
