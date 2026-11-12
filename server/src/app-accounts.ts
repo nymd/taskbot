@@ -78,6 +78,9 @@ export function planConnect(accounts: AppAccount[], toolkit: string, alias?: str
   return { relabel, remove };
 }
 
+/** Composio meta-tools that only discover; they run no connected tool, so they need no approval. */
+export const DISCOVERY_META_TOOLS = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']);
+
 /** Inner tool calls a Composio meta-tool call would run, with the optional account selector. */
 export function innerToolCalls(name: string, args: any): { slug: string; account?: string }[] {
   if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
@@ -91,7 +94,8 @@ export function innerToolCalls(name: string, args: any): { slug: string; account
     }
     return calls;
   }
-  if (name.startsWith('COMPOSIO_')) return [];
+  // Non-discovery COMPOSIO_* meta-tools (e.g. REMOTE_WORKBENCH, REMOTE_BASH_TOOL, PROXY_EXECUTE) run code or raw API calls that can reach any connected tool, so they must go through approval as themselves.
+  if (name.startsWith('COMPOSIO_')) return DISCOVERY_META_TOOLS.has(name) ? [] : [{ slug: name }];
   return [{ slug: name }];
 }
 

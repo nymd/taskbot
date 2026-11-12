@@ -18,7 +18,7 @@ import { Cron } from 'croner';
 /** Validate a cron schedule and reject anything that would run more often than once a minute.
  *  croner accepts a 6-field (per-second) pattern, which would run a model turn up to 86,400 times a day. */
 const MIN_ROUTINE_INTERVAL_MS = 60_000;
-function assertCronInterval(schedule: string, timezone: string): void {
+export function assertCronInterval(schedule: string, timezone: string): void {
   const c = new Cron(schedule, { paused: true, timezone }); // throws on a syntactically invalid pattern
   const a = c.nextRun();
   const b = a ? c.nextRun(a) : null;
