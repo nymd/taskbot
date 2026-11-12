@@ -101,11 +101,11 @@
 .app-row.has-accounts { height: auto; min-height: 64px; grid-column: 1 / -1; }
 .app-accounts { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; min-width: 0; }
 .app-accounts__line { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; min-width: 0; font-size: 12px; line-height: 16px; }
-.app-accounts__label { font-weight: 500; color: var(--color-text-secondary); white-space: nowrap; }
-.app-accounts__display { color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.app-accounts__label { flex-shrink: 0; font-weight: 500; color: var(--color-text-secondary); white-space: nowrap; }
+.app-accounts__display { flex: 0 1 auto; max-width: 100%; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .app-accounts__badge { flex-shrink: 0; height: 16px; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-warn-bg); color: var(--color-warn-text); font-size: 10px; font-weight: 500; line-height: 16px; white-space: nowrap; }
-.app-accounts__error { color: var(--color-danger-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.app-accounts__actions { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.app-accounts__error { flex: 1 1 100%; color: var(--color-danger-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-accounts__actions { flex: 0 1 auto; margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
 .app-accounts__act { flex-shrink: 0; height: 20px; padding: 0 6px; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; }
 .app-accounts__act:hover:not(:disabled) { background: var(--color-bg-secondary-hover); color: var(--color-text-secondary); }
 .app-accounts__act--danger:hover:not(:disabled) { background: var(--color-danger-bg); color: var(--color-danger-text); }
