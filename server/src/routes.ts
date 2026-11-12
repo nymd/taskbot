@@ -10,7 +10,7 @@ import { enqueue, interrupt, resolveApproval } from './agent/loop.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
 import { orgo } from './orgo.js';
 import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
-import { LIVE_STATUSES } from './app-accounts.js';
+import { LIVE_STATUSES, validAlias } from './app-accounts.js';
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
@@ -384,13 +384,15 @@ api.get('/apps/callback', async (c) => {
   const slug = /^[a-z0-9_-]{1,64}$/.test(rawSlug) ? rawSlug : '';
   const botId = c.req.query('bot');
   const seq = Number(c.req.query('seq') ?? 0);
-  const alias = c.req.query('alias');
+  const rawAlias = c.req.query('alias');
+  const alias = validAlias(rawAlias) ? rawAlias : '';
   const caId = c.req.query('connected_account_id');
   const ok = c.req.query('status') !== 'failed';
   const userExists = db.prepare('SELECT 1 FROM users WHERE id=?').get(userId);
   if (userExists && ok) {
     clearAccountCache(userId);
     let connectedNow: boolean;
+    let matchedAlias: string | undefined;
     if (caId || alias) {
       const accounts = await listAccounts(userId).catch(() => [] as AppAccount[]);
       let account: AppAccount | undefined;
@@ -401,6 +403,7 @@ api.get('/apps/callback', async (c) => {
         }
       }
       connectedNow = account?.status === 'ACTIVE';
+      matchedAlias = account?.alias ?? undefined;
     } else {
       connectedNow = (await connectedToolkits(userId).catch(() => new Set<string>())).has(slug);
     }
@@ -412,7 +415,7 @@ api.get('/apps/callback', async (c) => {
           const row = getRow(botId, seq);
           if (row?.body.type === 'card' && row.body.card === 'connect') updateRow(botId, seq, { ...row.body, status: 'connected' });
         }
-        enqueue(botId, { type: 'system', text: `The user connected ${info?.name ?? slug}${alias ? ` (account "${alias}")` : ''}. Continue with what you were doing.` });
+        enqueue(botId, { type: 'system', text: `The user connected ${info?.name ?? slug}${matchedAlias ? ` (account "${matchedAlias}")` : ''}. Continue with what you were doing.` });
       }
     }
   }

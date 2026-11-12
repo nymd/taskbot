@@ -3,8 +3,8 @@ import { OpenAIResponsesProvider } from '@composio/openai';
 import { db } from './db.js';
 import { env } from './env.js';
 import type { AppAccount, Toolkit } from './types.js';
-import { innerToolCalls, LIVE_STATUSES, MULTI_ACCOUNT, pickAccount, planConnect, toAccount, validAlias } from './app-accounts.js';
-import { disableRoutinesForAccounts } from './triggers.js';
+import { innerToolCalls, LIVE_STATUSES, MULTI_ACCOUNT, pickAccount, planConnect, STALE_STATUSES, toAccount, validAlias } from './app-accounts.js';
+import { disableLegacyRoutinesForToolkit, disableRoutinesForAccounts } from './triggers.js';
 
 export const composio = new Composio({ apiKey: env.composioKey || 'unset', provider: new OpenAIResponsesProvider() });
 
@@ -15,15 +15,6 @@ async function rest<T = any>(path: string): Promise<T> {
   const res = await fetch(`${REST}${path}`, { headers: { 'x-api-key': env.composioKey } });
   if (!res.ok) throw new Error(`Composio ${path}: ${res.status} ${await res.text()}`);
   return res.json() as Promise<T>;
-}
-
-async function restPatch(path: string, body: unknown): Promise<void> {
-  const res = await fetch(`${REST}${path}`, {
-    method: 'PATCH',
-    headers: { 'x-api-key': env.composioKey, 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`Composio ${path}: ${res.status} ${await res.text()}`);
 }
 
 // ---------- catalog (user-independent, cached) ----------
@@ -78,6 +69,7 @@ export async function disconnect(userId: string, toolkit: string) {
     const ids = (await listAccounts(userId)).filter((a) => a.toolkit === toolkit).map((a) => a.id);
     for (const id of ids) await accountsApi.remove(id);
     disableRoutinesForAccounts(ids);
+    disableLegacyRoutinesForToolkit(userId, toolkit);
     clearAccountCache(userId);
     sessionCache.delete(userId);
   });
@@ -86,6 +78,7 @@ export async function disconnect(userId: string, toolkit: string) {
 // ---------- sessions (tool router) ----------
 
 const sessionCache = new Map<string, any>();
+const updateFailures = new Map<string, number>();
 
 export async function sessionFor(userId: string): Promise<any> {
   const cached = sessionCache.get(userId);
@@ -98,13 +91,22 @@ export async function sessionFor(userId: string): Promise<any> {
   if (session) {
     try {
       await session.update({ multiAccount: MULTI_ACCOUNT } as any);
+      updateFailures.delete(userId);
     } catch (e: any) {
-      const status: unknown = e?.status ?? e?.cause?.status;
+      const status: unknown = e?.status ?? e?.cause?.status ?? e?.statusCode ?? e?.cause?.statusCode;
       if (typeof status === 'number' && status >= 400 && status < 500 && status !== 409 && status !== 429) {
+        updateFailures.delete(userId);
         session = null;
       } else {
-        console.warn('[composio] session update failed, will retry');
-        return session;
+        const fails = (updateFailures.get(userId) ?? 0) + 1;
+        if (fails >= 3) {
+          updateFailures.delete(userId);
+          session = null;
+        } else {
+          updateFailures.set(userId, fails);
+          console.warn('[composio] session update failed, will retry');
+          return session;
+        }
       }
     }
   }
@@ -116,15 +118,29 @@ export async function sessionFor(userId: string): Promise<any> {
   return session;
 }
 
+/** Narrow a user's tool-wide always-allow rows for a toolkit to one account (tool -> tool@label). */
+function narrowAlwaysAllowToAccount(userId: string, toolkit: string, label: string): void {
+  db.prepare(
+    `UPDATE policies SET tool = tool || '@' || ? WHERE user_id=? AND mode='always_allow' AND tool LIKE ? ESCAPE '\\' AND instr(tool,'@')=0`,
+  ).run(label, userId, `${toolkit.toUpperCase()}\\_%`);
+}
+
 /** Start a connect flow; returns the hosted Connect Link URL. */
 export async function startConnect(userId: string, toolkit: string, callbackUrl: string, alias?: string): Promise<{ redirectUrl: string; connectedAccountId?: string }> {
   if (!composioEnabled()) throw new Error('Apps are off: set COMPOSIO_API_KEY');
   return withLock(`${userId}:${toolkit}`, async () => {
     clearAccountCache(userId);
-    const plan = planConnect(await listAccounts(userId), toolkit, alias);
+    const accounts = await listAccounts(userId);
+    const plan = planConnect(accounts, toolkit, alias);
     if (plan.error) throw new AppAccountError(plan.error.message, plan.error.status);
-    for (const r of plan.relabel) await accountsApi.setAlias(r.id, r.alias);
+    const liveOfToolkit = accounts.filter((a) => a.toolkit === toolkit && (LIVE_STATUSES as readonly string[]).includes(a.status));
+    for (const r of plan.relabel) await accountsApi.setAlias(r.id, r.alias, toolkit);
     for (const id of plan.remove) await accountsApi.remove(id);
+    if (liveOfToolkit.length === 1) {
+      const only = liveOfToolkit[0];
+      const label = only.alias ?? plan.relabel.find((r) => r.id === only.id)?.alias;
+      if (label) narrowAlwaysAllowToAccount(userId, toolkit, label);
+    }
     const res = await accountsApi.authorize(userId, toolkit, callbackUrl, alias);
     clearAccountCache(userId);
     return { redirectUrl: res.redirectUrl, connectedAccountId: res.id };
@@ -161,7 +177,7 @@ export function innerToolSlugs(name: string, args: any): string[] {
 export interface AccountsApi {
   list(userId: string): Promise<any[]>;
   authorize(userId: string, toolkit: string, callbackUrl: string, alias?: string): Promise<{ id?: string; redirectUrl: string }>;
-  setAlias(accountId: string, alias: string): Promise<void>;
+  setAlias(accountId: string, alias: string, toolkit?: string): Promise<void>;
   remove(accountId: string): Promise<void>;
   refresh(accountId: string, redirectUrl: string): Promise<{ redirectUrl: string }>;
 }
@@ -183,8 +199,29 @@ const realAccountsApi: AccountsApi = {
     const req: any = await session.authorize(toolkit, { callbackUrl, ...(alias ? { alias } : {}) });
     return { id: req.id, redirectUrl: req.redirectUrl };
   },
-  async setAlias(accountId, alias) {
-    await restPatch(`/connected_accounts/${accountId}`, { alias });
+  async setAlias(accountId, alias, toolkit) {
+    const path = `/connected_accounts/${accountId}`;
+    const res = await fetch(`${REST}${path}`, {
+      method: 'PATCH',
+      headers: { 'x-api-key': env.composioKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ alias }),
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      if (res.status === 400) {
+        let code: unknown;
+        let message = text;
+        try {
+          const j = JSON.parse(text);
+          code = j?.error?.code ?? j?.code;
+          message = String(j?.error?.message ?? j?.message ?? text);
+        } catch { /* keep raw text */ }
+        if (code === 600 || /already/i.test(message)) {
+          throw new AppAccountError(`${toolkit ?? ''} already has an account labelled "${alias}".`.trim(), 409);
+        }
+      }
+      throw new Error(`Composio ${path}: ${res.status} ${text}`);
+    }
   },
   async remove(accountId) {
     await composio.connectedAccounts.delete(accountId);
@@ -209,15 +246,20 @@ export class AppAccountError extends Error {
 
 const ACCOUNT_TTL_MS = 30_000;
 const accountCache = new Map<string, { at: number; accounts: AppAccount[] }>();
+const accountCacheGen = new Map<string, number>();
 
-export function clearAccountCache(userId: string): void { accountCache.delete(userId); }
+export function clearAccountCache(userId: string): void {
+  accountCache.delete(userId);
+  accountCacheGen.set(userId, (accountCacheGen.get(userId) ?? 0) + 1);
+}
 
 export async function listAccounts(userId: string): Promise<AppAccount[]> {
   if (!composioEnabled()) return [];
   const hit = accountCache.get(userId);
   if (hit && Date.now() - hit.at < ACCOUNT_TTL_MS) return hit.accounts;
+  const gen = accountCacheGen.get(userId) ?? 0;
   const accounts = (await accountsApi.list(userId)).map(toAccount);
-  accountCache.set(userId, { at: Date.now(), accounts });
+  if ((accountCacheGen.get(userId) ?? 0) === gen) accountCache.set(userId, { at: Date.now(), accounts });
   return accounts;
 }
 
@@ -257,7 +299,11 @@ export async function setAlias(userId: string, toolkit: string, accountId: strin
       (a) => a.id !== account.id && a.toolkit === toolkit && (LIVE_STATUSES as readonly string[]).includes(a.status) && a.alias === want,
     );
     if (taken) throw new AppAccountError(`${toolkit} already has an account labelled "${want}".`, 409);
-    await accountsApi.setAlias(account.id, want);
+    const stale = (await listAccounts(userId)).filter(
+      (a) => a.id !== account.id && a.toolkit === toolkit && a.alias === want && (STALE_STATUSES as readonly string[]).includes(a.status),
+    );
+    for (const s of stale) await accountsApi.remove(s.id);
+    await accountsApi.setAlias(account.id, want, toolkit);
     clearAccountCache(userId);
     return { ...account, alias: want };
   });

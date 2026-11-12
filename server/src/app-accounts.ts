@@ -57,7 +57,14 @@ export function planConnect(accounts: AppAccount[], toolkit: string, alias?: str
   if (live.length > 0 && alias === undefined) return fail(400, `Give this account a label: ${toolkit} already has an account.`);
   if (live.length >= MAX_ACCOUNTS_PER_TOOLKIT) return fail(409, `${toolkit} already has ${MAX_ACCOUNTS_PER_TOOLKIT} accounts.`);
   if (alias !== undefined && live.some((a) => a.alias === alias)) return fail(409, `${toolkit} already has an account labelled "${alias}".`);
+  const remove = alias !== undefined
+    ? ofToolkit.filter((a) => a.alias === alias && (STALE_STATUSES as readonly string[]).includes(a.status)).map((a) => a.id)
+    : [];
+  const removeSet = new Set(remove);
   const used = new Set<string>(live.map((a) => a.alias).filter((x): x is string => !!x));
+  for (const a of ofToolkit) {
+    if (a.alias && (STALE_STATUSES as readonly string[]).includes(a.status) && !removeSet.has(a.id)) used.add(a.alias);
+  }
   if (alias !== undefined) used.add(alias);
   const relabel: { id: string; alias: string }[] = [];
   for (const a of live) {
@@ -68,9 +75,6 @@ export function planConnect(accounts: AppAccount[], toolkit: string, alias?: str
     used.add(label());
     relabel.push({ id: a.id, alias: label() });
   }
-  const remove = alias !== undefined
-    ? ofToolkit.filter((a) => a.alias === alias && (STALE_STATUSES as readonly string[]).includes(a.status)).map((a) => a.id)
-    : [];
   return { relabel, remove };
 }
 
