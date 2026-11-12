@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { Toolkit } from '@shared/types';
+import type { AppAccount, Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
+import { api, openPopup } from '../../lib/api';
 import { configApi, type ComputerDetails } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, type AppSection, type Theme } from '../../configStore';
@@ -182,11 +183,12 @@ function ComputerSection() {
 
 // ---------------------------------------------------------------------------
 
-function humanizeTool(slug: string): { app: string; action: string } {
-  const parts = slug.split(/[_:]/).filter(Boolean);
+function humanizeTool(slug: string): { app: string; action: string; account: string | null } {
+  const [tool, account] = slug.split('@');
+  const parts = tool.split(/[_:]/).filter(Boolean);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-  if (parts.length < 2) return { app: cap(slug), action: '' };
-  return { app: cap(parts[0]), action: cap(parts.slice(1).join(' ')) };
+  if (parts.length < 2) return { app: cap(tool), action: '', account: account ?? null };
+  return { app: cap(parts[0]), action: cap(parts.slice(1).join(' ')), account: account ?? null };
 }
 
 function PermissionsSection() {
@@ -205,7 +207,7 @@ function PermissionsSection() {
             return (
               <div key={p.tool} className="cfg-row">
                 <div className="cfg-row__text">
-                  <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}</div>
+                  <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}{h.account ? ` · ${h.account} account` : ''}</div>
                   <div className="cfg-row__sub">{p.mode === 'always_allow' ? 'Always allowed' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'} · <code className="cfg-code">{p.tool}</code></div>
                 </div>
                 <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => configApi.deletePolicy(p.tool).then(load).catch(() => {})}>Ask again</button>
@@ -220,10 +222,82 @@ function PermissionsSection() {
 
 // ---------------------------------------------------------------------------
 
+const normalizeAlias = (s: string) => s.trim().toLowerCase();
+
+function SettingAccountLine({ account, slug, onChanged }: { account: AppAccount; slug: string; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState<'rename' | 'reconnect' | 'disconnect' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const startRename = () => { setDraft(account.alias ?? ''); setEditing(true); setError(null); };
+  const saveRename = async () => {
+    const alias = normalizeAlias(draft);
+    setEditing(false);
+    if (alias === (account.alias ?? '')) return;
+    setBusy('rename'); setError(null);
+    try { await api.renameAccount(slug, account.id, alias); onChanged(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(null); }
+  };
+  const cancelRename = () => { setEditing(false); setError(null); };
+  const reconnect = async () => {
+    setBusy('reconnect'); setError(null);
+    const popup = openPopup('about:blank');
+    try {
+      const { redirectUrl } = await api.reconnectAccount(slug, account.id);
+      if (popup) popup.location.href = redirectUrl; else window.open(redirectUrl, '_blank');
+      onChanged();
+    } catch (e) {
+      popup?.close();
+      setError((e as Error).message || 'Couldn’t start the reconnect');
+      setBusy(null);
+    }
+  };
+  const disconnect = async () => {
+    if (!confirming) { setConfirming(true); return; }
+    setBusy('disconnect'); setError(null);
+    try { await api.disconnectAccount(slug, account.id); setConfirming(false); onChanged(); }
+    catch (e) { setError((e as Error).message); setBusy(null); setConfirming(false); }
+  };
+  const expired = account.status === 'EXPIRED';
+
+  return (
+    <div className="cfg-accounts__line">
+      <span className="cfg-accounts__label">{account.alias ?? 'Unnamed'}</span>
+      {account.displayName && <span className="cfg-accounts__display">{account.displayName}</span>}
+      {expired && <span className="cfg-accounts__badge">Expired</span>}
+      {error && <span className="cfg-accounts__error">{error}</span>}
+      <span className="cfg-accounts__actions">
+        {editing ? (
+          <input
+            className="cfg-accounts__input"
+            value={draft}
+            autoFocus
+            placeholder="work"
+            maxLength={32}
+            disabled={busy !== null}
+            onChange={(e) => setDraft(normalizeAlias(e.target.value))}
+            onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') cancelRename(); }}
+          />
+        ) : (
+          <button type="button" className="cfg-accounts__act" disabled={busy !== null} onClick={startRename}>Rename</button>
+        )}
+        {expired && <button type="button" className="cfg-accounts__act" disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
+        <button type="button" className={`cfg-accounts__act cfg-accounts__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)}>
+          {busy === 'disconnect' ? 'Working…' : confirming ? 'Disconnect?' : 'Disconnect'}
+        </button>
+      </span>
+    </div>
+  );
+}
+
 function AppsSection() {
   const version = useStore((s) => s.connectionsVersion);
   const [apps, setApps] = useState<Toolkit[] | null>(null);
-  useEffect(() => { configApi.connectedApps().then((r) => setApps(r.connectedApps ?? [])).catch(() => setApps([])); }, [version]);
+  const load = useCallback(() => { configApi.connectedApps().then((r) => setApps(r.connectedApps ?? [])).catch(() => setApps([])); }, []);
+  useEffect(() => { load(); }, [version, load]);
   const openApps = () => { useConfigUI.getState().closeAppSettings(); useStore.getState().setModal('apps'); };
   return (
     <>
@@ -237,16 +311,25 @@ function AppsSection() {
             </div>
             <button type="button" className="cfg-btn cfg-btn--primary" onClick={openApps}>{apps?.length ? 'Manage apps' : 'Connect apps'}</button>
           </div>
-          {apps?.map((a) => (
-            <div key={a.slug} className="cfg-row">
-              <ToolkitLogo name={a.name} logo={a.logo} size={28} radius={7} />
-              <div className="cfg-row__text">
-                <div className="cfg-row__title">{a.name}</div>
-                {a.description && <div className="cfg-row__sub">{a.description}</div>}
+          {apps?.map((a) => {
+            const accounts = a.accounts ?? [];
+            return (
+              <div key={a.slug} className="cfg-row">
+                <ToolkitLogo name={a.name} logo={a.logo} size={28} radius={7} />
+                <div className="cfg-row__text">
+                  <div className="cfg-row__title">{a.name}</div>
+                  {accounts.length > 0 ? (
+                    <div className="cfg-accounts">
+                      {accounts.map((acc) => (
+                        <SettingAccountLine key={acc.id} account={acc} slug={a.slug} onChanged={load} />
+                      ))}
+                    </div>
+                  ) : a.description ? <div className="cfg-row__sub">{a.description}</div> : null}
+                </div>
+                {accounts.length === 0 && <span className="cfg-chip">Connected</span>}
               </div>
-              <span className="cfg-chip">Connected</span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     </>

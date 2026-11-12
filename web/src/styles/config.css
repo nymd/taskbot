@@ -91,6 +91,20 @@
 .cfg-row__sub { font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); }
 .cfg-row__ph { width: 28px; height: 28px; border-radius: 50%; background: var(--color-bg-tertiary); flex-shrink: 0; }
 
+.cfg-accounts { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; min-width: 0; }
+.cfg-accounts__line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 16px; }
+.cfg-accounts__label { font-weight: 500; color: var(--color-text-secondary); white-space: nowrap; }
+.cfg-accounts__display { color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cfg-accounts__badge { flex-shrink: 0; height: 16px; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-warn-bg); color: var(--color-warn-text); font-size: 10px; font-weight: 500; line-height: 16px; white-space: nowrap; }
+.cfg-accounts__error { color: var(--color-danger-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-accounts__actions { margin-left: auto; display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.cfg-accounts__act { flex-shrink: 0; height: 20px; padding: 0 6px; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; }
+.cfg-accounts__act:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.cfg-accounts__act--danger:hover:not(:disabled) { background: var(--color-danger-bg); color: var(--color-danger-text); }
+.cfg-accounts__act.is-confirm { background: var(--color-danger-bg); color: var(--color-danger-text); }
+.cfg-accounts__input { flex: 1 1 60px; min-width: 0; max-width: 140px; height: 20px; padding: 0 6px; border-radius: var(--radius-full); border: 0.5px solid var(--color-border-secondary); background: var(--color-bg-elevated); font-size: 11px; line-height: 16px; color: var(--color-text-primary); }
+.cfg-accounts__input::placeholder { color: var(--color-text-quaternary); }
+
 .cfg-list { display: flex; flex-direction: column; gap: 8px; }
 .cfg-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 10px 10px 12px; border-radius: 12px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); }
 .cfg-item__icon { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0; background: var(--bot-action-soft, var(--color-bg-tertiary)); color: var(--bot-action-text, var(--color-text-secondary)); }
