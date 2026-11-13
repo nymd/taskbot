@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { api } from '../lib/api';
 import { botVars } from '../lib/colors';
-import { displayName, sortedRows, useSelectedBot, useStore } from '../store';
+import { displayName, setDetailsOpen, sortedRows, useFormFactor, useDetailsOpen, useSelectedBot, useStore } from '../store';
 import { useConfigUI } from '../configStore';
 import { Composer } from './Composer';
+import { Glyph } from './config/glyphs';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
 import { Transcript } from './Transcript';
@@ -14,7 +15,8 @@ export function ChatView() {
   const bot = useSelectedBot();
   const transcript = useStore((s) => (bot ? s.transcripts[bot.id] : undefined));
   const live = useStore((s) => (bot ? s.live[bot.id] : undefined));
-  const detailsOpen = useStore((s) => s.detailsOpen);
+  const detailsOpen = useDetailsOpen();
+  const formFactor = useFormFactor();
   const set = useStore((s) => s.set);
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -36,6 +38,11 @@ export function ChatView() {
       <VoiceCallBar />
       <Composer bot={bot} running={!!live?.isRunning} />
       <header className="chat__header">
+        {formFactor === 'phone' && (
+          <button type="button" className="back-btn" onClick={() => set({ mobilePane: 'list' })} aria-label="Back to bots" title="Back to bots">
+            <Glyph name="arrow_left" size={18} opacity={0.8} />
+          </button>
+        )}
         <span className="chat__pill-anchor">
           <button type="button" className="chat__pill" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu}>
             <BotAvatarFor bot={bot} size={24} />
@@ -46,7 +53,7 @@ export function ChatView() {
               align="center"
               onClose={() => setMenu(false)}
               items={[
-                { label: detailsOpen ? 'Hide details' : 'Show details', hint: '⇧⌘,', onSelect: () => set({ detailsOpen: !detailsOpen }) },
+                { label: detailsOpen ? 'Hide details' : 'Show details', hint: '⇧⌘,', onSelect: () => setDetailsOpen(!detailsOpen) },
                 { label: 'Open computer', onSelect: () => set({ viewerOpen: true }) },
                 { label: 'New conversation', onSelect: () => api.fresh(bot.id).then(() => flash('Started a new conversation')).catch((e) => flash(e.message)) },
                 { label: 'Bot settings', onSelect: () => useConfigUI.getState().openBotSettings(bot.id) },
@@ -56,7 +63,7 @@ export function ChatView() {
         </span>
         <div className="chat__header-right">
           {!detailsOpen && (
-            <button type="button" className="icon-btn icon-btn--bordered" onClick={() => set({ detailsOpen: true })} aria-label="Show details" title="Show details">
+            <button type="button" className="icon-btn icon-btn--bordered" onClick={() => setDetailsOpen(true)} aria-label="Show details" title="Show details">
               <Icon name="sidebar" opacity={0.66} style={{ transform: 'scaleX(-1)' }} />
             </button>
           )}

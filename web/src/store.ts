@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import type { Bot, ComputerState, LiveState, Routine, Row, ServerEvent, User } from '@shared/types';
 import { api } from './lib/api';
@@ -25,10 +26,18 @@ interface State {
   sidebarCollapsed: boolean;
   modal: ModalKind;
   viewerOpen: boolean;
+  /** Which pane a phone shows. Never persisted: desktop state stays untouched. */
+  mobilePane: 'list' | 'chat';
+  /** Details state on phone and tablet, where details are an overlay instead of a column. */
+  overlayDetailsOpen: boolean;
+  /** Tablet sidebar state; the desktop one keeps its own persisted value. */
+  tabletSidebarCollapsed: boolean;
+  /** How the next ComputerViewer opens. */
+  viewerMode: 'watch' | 'control';
 
   checkAuth(): Promise<void>;
   loadBots(): Promise<void>;
-  selectBot(id: string): void;
+  selectBot(id: string, opts?: { auto?: boolean }): void;
   loadRows(id: string): Promise<void>;
   loadRoutines(id: string): Promise<void>;
   loadComputer(): Promise<void>;
@@ -41,8 +50,87 @@ interface State {
 const LS_SELECTED = 'grokbot.selectedBot';
 const LS_DETAILS = 'grokbot.detailsOpen';
 const LS_SIDEBAR = 'grokbot.sidebarCollapsed';
+const SS_PENDING_SCREEN = 'grokbot.pendingScreen';
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+
+/**
+ * `/?screen=<botId>` survives the Google sign-in redirect, which lands on `APP_URL/` and drops the query.
+ * Stash it at module load, before any auth runs.
+ */
+function stashPendingScreen() {
+  try {
+    const params = new URLSearchParams(location.search);
+    if (!params.get('screen')) return;
+    sessionStorage.setItem(SS_PENDING_SCREEN, params.get('screen') as string);
+    params.delete('screen');
+    const qs = params.toString();
+    history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+  } catch { /* ignore */ }
+}
+stashPendingScreen();
+
+/** Reads and clears the stashed screen id, so a StrictMode double mount only opens it once. */
+export function takePendingScreen(): string | null {
+  try {
+    const id = sessionStorage.getItem(SS_PENDING_SCREEN);
+    sessionStorage.removeItem(SS_PENDING_SCREEN);
+    return id;
+  } catch { return null; }
+}
+
+export type FormFactor = 'phone' | 'tablet' | 'desktop';
+const MQ_PHONE = '(max-width: 700px)';
+const MQ_TABLET = '(min-width: 701px) and (max-width: 1100px)';
+
+function currentFormFactor(): FormFactor {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'desktop';
+  if (window.matchMedia(MQ_PHONE).matches) return 'phone';
+  if (window.matchMedia(MQ_TABLET).matches) return 'tablet';
+  return 'desktop';
+}
+
+function subscribeFormFactor(onChange: () => void) {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+  const phone = window.matchMedia(MQ_PHONE);
+  const tablet = window.matchMedia(MQ_TABLET);
+  phone.addEventListener('change', onChange);
+  tablet.addEventListener('change', onChange);
+  return () => { phone.removeEventListener('change', onChange); tablet.removeEventListener('change', onChange); };
+}
+
+export function useFormFactor(): FormFactor {
+  return useSyncExternalStore(subscribeFormFactor, currentFormFactor, () => 'desktop');
+}
+
+/** Details visibility: the overlay field on phone and tablet, the persisted column field on desktop. */
+export function useDetailsOpen(): boolean {
+  const ff = useFormFactor();
+  return useStore((s) => (ff === 'desktop' ? s.detailsOpen : s.overlayDetailsOpen));
+}
+
+export function setDetailsOpen(v: boolean) {
+  useStore.getState().set(currentFormFactor() === 'desktop' ? { detailsOpen: v } : { overlayDetailsOpen: v });
+}
+
+export function toggleDetailsOpen() {
+  const s = useStore.getState();
+  setDetailsOpen(!(currentFormFactor() === 'desktop' ? s.detailsOpen : s.overlayDetailsOpen));
+}
+
+/** Sidebar visibility: never collapsed on a phone, its own field on a tablet. */
+export function useSidebarCollapsed(): boolean {
+  const ff = useFormFactor();
+  return useStore((s) => (ff === 'phone' ? false : ff === 'tablet' ? s.tabletSidebarCollapsed : s.sidebarCollapsed));
+}
+
+export function toggleSidebar() {
+  const ff = currentFormFactor();
+  if (ff === 'phone') return;
+  const s = useStore.getState();
+  if (ff === 'tablet') s.set({ tabletSidebarCollapsed: !s.tabletSidebarCollapsed });
+  else s.set({ sidebarCollapsed: !s.sidebarCollapsed });
+}
 
 export const useStore = create<State>((set, get) => ({
   user: null,
@@ -60,6 +148,10 @@ export const useStore = create<State>((set, get) => ({
   sidebarCollapsed: lsGet(LS_SIDEBAR) === '1',
   modal: null,
   viewerOpen: false,
+  mobilePane: 'list',
+  overlayDetailsOpen: false,
+  tabletSidebarCollapsed: true,
+  viewerMode: 'watch',
 
   async checkAuth() {
     try {
@@ -78,12 +170,13 @@ export const useStore = create<State>((set, get) => ({
     const selectedBotId = sel && bots.some((b) => b.id === sel) ? sel : (bots.find((b) => b.isPrimary) ?? bots[0])?.id ?? null;
     set({ bots, live: liveMap });
     if (selectedBotId !== get().selectedBotId || !get().transcripts[selectedBotId ?? '']) {
-      if (selectedBotId) get().selectBot(selectedBotId);
+      if (selectedBotId) get().selectBot(selectedBotId, { auto: true });
     }
   },
 
-  selectBot(id) {
-    set({ selectedBotId: id });
+  selectBot(id, opts) {
+    // A bot picked by the user also brings up the chat pane on a phone; the default on load does not.
+    set(opts?.auto ? { selectedBotId: id } : { selectedBotId: id, mobilePane: 'chat' });
     lsSet(LS_SELECTED, id);
     const t = get().transcripts[id];
     if (!t?.loaded) get().loadRows(id).catch(console.error);

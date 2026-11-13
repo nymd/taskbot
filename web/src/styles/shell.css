@@ -67,3 +67,27 @@
   color: var(--color-text-secondary); font-size: 14px; font-weight: 500; letter-spacing: -0.35px; line-height: 14px;
 }
 .account__name { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- phone: one pane at a time, full screen ---------- */
+@media (max-width: 700px) {
+  .app { height: 100dvh; }
+  .app.is-phone .sidebar { width: 100%; }
+  .app.is-phone.pane-list .chat,
+  .app.is-phone.pane-list .details { display: none; }
+  .app.is-phone.pane-chat .sidebar { display: none; }
+
+  .traffic-lights { display: none; }
+  .sidebar__titlebar { height: 66px; padding: calc(18px + env(safe-area-inset-top)) 16px 14px; }
+  .sidebar__footer { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .sidebar__controls { gap: 4px; }
+  .sidebar__controls .icon-btn, .sidebar__footer .icon-btn { width: 44px; height: 44px; }
+  .bot-row { height: 56px; padding: 8px 12px; }
+  .bot-list__empty { padding: 12px; }
+  .pinned__tile { min-height: 44px; }
+  .account__btn { min-height: 44px; }
+}
+
+/* ---------- tablet: same shell, details become an overlay ---------- */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .app { height: 100dvh; }
+}

@@ -193,3 +193,38 @@
   max-width: 960px; margin: 0 auto 8px; padding: 6px 12px; border-radius: 12px; background: var(--color-danger-bg); color: var(--color-danger-text);
   font-size: 13px; line-height: 18px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
+
+/* ---------- phone: full-width chat, 44px targets, safe areas ---------- */
+@media (max-width: 700px) {
+  .chat { min-width: 0; }
+  .chat__header { height: calc(60px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
+  .chat__header-right { top: calc(10px + env(safe-area-inset-top)); }
+  .chat__header-right .share-btn { display: none; }
+  .chat__header-right .icon-btn { width: 44px; height: 44px; }
+  .chat__pill { min-height: 44px; }
+  .chat__pill-anchor { max-width: calc(100% - 128px); }
+
+  .back-btn {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 44px; height: 44px; border-radius: var(--radius-full);
+    background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); box-shadow: var(--shadow-pill);
+    color: var(--color-text-primary);
+  }
+  .chat__header .back-btn { position: absolute; left: 8px; top: calc(8px + env(safe-area-inset-top)); }
+  .tasks-view__header { padding: 12px 12px 12px calc(12px + env(safe-area-inset-left)); }
+  .tasks-view__header .segmented { margin-left: auto; }
+
+  .transcript { padding: calc(60px + env(safe-area-inset-top)) 12px 12px; }
+  .jump-btn { bottom: calc(14px + env(safe-area-inset-bottom)); }
+
+  .composer-area { padding: 0 12px calc(12px + env(safe-area-inset-bottom)); }
+  .composer { min-height: 60px; }
+  .composer__btn, .composer__cta { width: 44px; height: 44px; }
+  .composer__input { font-size: 16px; }
+  .chat input, .chat textarea { font-size: 16px; }
+}
+
+/* ---------- tablet: the chat gives up its minimum width ---------- */
+@media (min-width: 701px) and (max-width: 1100px) {
+  .chat { min-width: 0; }
+}

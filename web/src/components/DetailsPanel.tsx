@@ -3,7 +3,7 @@ import type { Bot, ComputerState, Routine } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { api, openPopup } from '../lib/api';
 import { botVars } from '../lib/colors';
-import { displayName, useSelectedBot, useStore } from '../store';
+import { displayName, setDetailsOpen, useSelectedBot, useStore } from '../store';
 import { Icon } from './Icon';
 import { ToolkitLogo } from './ToolkitLogo';
 import { VoiceSettings } from './VoiceSettings';
@@ -117,7 +117,6 @@ function ComputerCard({ bot }: { bot: Bot }) {
 export function DetailsPanel() {
   const bot = useSelectedBot();
   const routines = useStore((s) => (bot ? s.routines[bot.id] : undefined));
-  const set = useStore((s) => s.set);
   const [tab, setTab] = useState<'activity' | 'tasks' | 'library'>('activity');
   const [hideSuggested, setHideSuggested] = useState(() => { try { return localStorage.getItem('grokbot.hideSuggested') === '1'; } catch { return false; } });
   if (!bot) return null;
@@ -133,7 +132,7 @@ export function DetailsPanel() {
         <button type="button" className="icon-btn icon-btn--bordered details__gear" onClick={() => useConfigUI.getState().openBotSettings(bot.id)} aria-label="Bot settings" title="Bot settings">
           <Glyph name="gear" size={16} opacity={0.7} />
         </button>
-        <button type="button" className="icon-btn icon-btn--bordered" onClick={() => set({ detailsOpen: false })} aria-label="Close details">
+        <button type="button" className="icon-btn icon-btn--bordered details__close" onClick={() => setDetailsOpen(false)} aria-label="Close details">
           <Icon name="close" opacity={0.92} />
         </button>
       </div>
