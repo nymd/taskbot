@@ -65,6 +65,9 @@ export function listConversations(botId: string): ConversationSummary[] {
   }
   for (const s of byGen.values()) if (!s.fallbackTitle) s.fallbackTitle = 'New conversation';
 
+  // Only generations with at least one message are listed; the current one is always kept.
+  for (const [gen, s] of [...byGen]) if (s.messageCount === 0 && !s.current) byGen.delete(gen);
+
   const list = [...byGen.values()];
   list.sort((a, b) => b.lastActivityAt - a.lastActivityAt || b.generation - a.generation);
   const top = list.slice(0, 100);
