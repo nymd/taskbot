@@ -331,7 +331,7 @@ voiceApi.post('/tool', async (c) => {
       const rows = (scope === 'everything'
         ? db.prepare("SELECT r.*, b.name bot_name FROM rows r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(user.id, like)
         : scope === 'earlier'
-          ? db.prepare("SELECT r.*, ? bot_name FROM rows r WHERE r.bot_id=? AND r.generation<? AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(bot.name, bot.id, bot.generation, like)
+          ? db.prepare("SELECT r.*, ? bot_name FROM rows r WHERE r.bot_id=? AND r.generation<>? AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(bot.name, bot.id, bot.generation, like)
           : db.prepare("SELECT r.*, ? bot_name FROM rows r WHERE r.bot_id=? AND r.generation=? AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(bot.name, bot.id, bot.generation, like)) as any[];
       const hits: string[] = [];
       const ql = q.toLowerCase();
