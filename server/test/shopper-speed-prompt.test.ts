@@ -30,6 +30,7 @@ test('systemPrompt is stable between calls and drops Current time', async () => 
   assert.equal(a, b);
   assert.ok(!a.includes('Current time:'));
   assert.ok(a.includes('- Work in parallel.'));
+  assert.ok(a.includes('Never fetch web pages with curl, wget or python in the shell'));
   assert.match(a.split('\n').at(-1)!, /^Current date: \d{4}-\d{2}-\d{2}T\d{2}:00 UTC/);
 });
 
