@@ -1,9 +1,9 @@
 import { db, now } from '../db.js';
 import { env } from '../env.js';
 import { orgo } from '../orgo.js';
-import { screenFor } from '../computer.js';
+import { computerState } from '../computer.js';
 import { appendRow, getBotRow, getLive, setLive } from '../store.js';
-import { enqueue } from './loop.js';
+import { enqueue, isTurnAborted } from './loop.js';
 import type { ToolCtx, ToolResult } from './tools.js';
 
 export interface CdpTarget {
@@ -24,27 +24,40 @@ function activePage(targets: CdpTarget[]): CdpTarget | null {
 }
 
 const GOOGLE_HOST = /^(www\.)?google\.[a-z0-9.-]+$/i;
+const DATADOME_HOST = 'captcha-delivery.com';
+
+/** Lowercased hostname of a URL, or '' when the URL is unusable. */
+function urlHost(url: string): string {
+  try {
+    return new URL(url ?? '').hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
 
 /** Pure: classify the active page as a page-level bot check, or null for anything else. */
 export function classifyTargets(targets: CdpTarget[]): Captcha | null {
-  const page = Array.isArray(targets) ? activePage(targets) : null;
-  if (!page) return null;
-  const title = (page.title ?? '').trim();
-  let host = '';
-  let path = '';
-  try {
-    const u = new URL(page.url ?? '');
-    host = u.hostname.toLowerCase();
-    path = u.pathname;
-  } catch {
-    host = '';
-    path = '';
+  if (!Array.isArray(targets)) return null;
+  const page = activePage(targets);
+  if (page) {
+    const title = (page.title ?? '').trim();
+    const host = urlHost(page.url);
+    let path = '';
+    try {
+      path = new URL(page.url ?? '').pathname;
+    } catch {
+      path = '';
+    }
+    if (title === 'Just a moment...' || title === 'Just a moment…' || title.startsWith('Attention Required! | Cloudflare') || path.includes('/cdn-cgi/challenge-platform/')) {
+      return { kind: 'Cloudflare check', url: page.url };
+    }
+    if (host && GOOGLE_HOST.test(host) && path.startsWith('/sorry/')) return { kind: "Google's unusual-traffic check", url: page.url };
+    if (host.endsWith(DATADOME_HOST)) return { kind: 'DataDome check', url: page.url };
   }
-  if (title === 'Just a moment...' || title === 'Just a moment…' || title.startsWith('Attention Required! | Cloudflare') || path.includes('/cdn-cgi/challenge-platform/')) {
-    return { kind: 'Cloudflare check', url: page.url };
+  // DataDome is served in an iframe; the other checks stay page-only.
+  for (const t of targets) {
+    if (t?.type === 'iframe' && urlHost(t.url).endsWith(DATADOME_HOST)) return { kind: 'DataDome check', url: t.url };
   }
-  if (host && GOOGLE_HOST.test(host) && path.startsWith('/sorry/')) return { kind: "Google's unusual-traffic check", url: page.url };
-  if (host.endsWith('captcha-delivery.com')) return { kind: 'DataDome check', url: page.url };
   return null;
 }
 
@@ -59,27 +72,55 @@ function pageHost(url: string): string {
   }
 }
 
-/** Read Chrome's DevTools target list on the bot's screen and classify the active page. Never throws. */
-export async function pageCaptcha(ctx: ToolCtx): Promise<Captcha | null> {
+export type PageProbe = { state: 'captcha'; found: Captcha } | { state: 'clear' } | { state: 'unknown' };
+
+/**
+ * Read Chrome's DevTools target list on the bot's *existing* screen and classify the active page,
+ * without creating, resuming or leasing anything (the watcher must never wake a computer).
+ * `unknown` covers a bash error/throw, unparseable JSON, a missing port file (`NOFILE`), a curl
+ * failure (`[]`) and a target list with no page; `clear` means a page exists with no check.
+ */
+export async function probePage(ctx: ToolCtx): Promise<PageProbe> {
   try {
-    const { computerId, screenId } = await screenFor(ctx.userId, ctx.botId);
+    const state = computerState(ctx.userId);
+    const screen = state.screens.find((s) => s.botId === ctx.botId);
+    if (!screen || !state.orgoId) return { state: 'unknown' };
     const r = await orgo.bash(
-      computerId,
-      screenId,
-      `f=/root/grokbot/profiles/${ctx.botId}/DevToolsActivePort; if [ -f "$f" ]; then curl -s --max-time 1 "http://127.0.0.1:$(head -1 "$f")/json/list" || echo '[]'; else echo '[]'; fi`,
+      state.orgoId,
+      screen.screenId,
+      `f=/root/grokbot/profiles/${ctx.botId}/DevToolsActivePort; if [ -f "$f" ]; then curl -s --max-time 1 "http://127.0.0.1:$(head -1 "$f")/json/list" || echo '[]'; else echo 'NOFILE'; fi`,
       5,
     );
-    const targets = JSON.parse(((r?.output ?? '').trim() || '[]')) as CdpTarget[];
-    return classifyTargets(Array.isArray(targets) ? targets : []);
+    const raw = (r?.output ?? '').trim();
+    if (raw === 'NOFILE') return { state: 'unknown' };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw || '[]');
+    } catch {
+      return { state: 'unknown' };
+    }
+    if (!Array.isArray(parsed) || parsed.length === 0) return { state: 'unknown' };
+    const targets = parsed as CdpTarget[];
+    if (!targets.some((t) => t?.type === 'page')) return { state: 'unknown' };
+    const found = classifyTargets(targets);
+    return found ? { state: 'captcha', found } : { state: 'clear' };
   } catch {
-    return null;
+    return { state: 'unknown' };
   }
+}
+
+/** Wrapper kept for `checkAfterAction`'s first probe: the captcha found, else null. */
+export async function pageCaptcha(ctx: ToolCtx): Promise<Captcha | null> {
+  const p = await probePage(ctx);
+  return p.state === 'captcha' ? p.found : null;
 }
 
 interface WaitEntry {
   reason: string;
   since: number;
   handoffSeq: number;
+  /** Consecutive `clear` probe results; the watcher resumes only at 2. */
+  clears: number;
 }
 
 const waits = new Map<string, WaitEntry>();
@@ -122,7 +163,7 @@ export async function handOff(ctx: ToolCtx, what: string, page?: Captcha): Promi
   const bot = getBotRow(botId);
   const reason = `Solve the check on ${bot?.name ?? botId}'s screen`;
   const since = now();
-  waits.set(botId, { reason, since, handoffSeq: row.seq });
+  waits.set(botId, { reason, since, handoffSeq: row.seq, clears: 0 });
   setLive(botId, { awaiting: { reason, since } });
   if (page) startWatcher(ctx, host);
   return text;
@@ -162,22 +203,33 @@ export function setCaptchaEnqueueForTest(fn: ((botId: string, text: string) => v
 
 /** One watcher pass. Returns true while the bot should keep polling. Exported for tests. */
 export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> {
-  const { botId } = ctx;
+  const { botId, userId } = ctx;
   const entry = waits.get(botId);
   if (!entry) return false;
+  // Never wake a computer or touch a deleted bot: stop quietly.
+  if (!getBotRow(botId) || computerState(userId).status !== 'running') {
+    clearCaptchaWait(botId);
+    settleLive(botId);
+    return false;
+  }
   if (userWroteSince(botId, entry.handoffSeq)) {
     clearCaptchaWait(botId);
     settleLive(botId);
     return false;
   }
-  const found = await pageCaptcha(ctx);
+  const probe = await probePage(ctx);
   // The user may have written, or a new handoff may have replaced the entry, while the check ran.
   if (waits.get(botId) !== entry) return false;
-  if (!found) {
-    clearCaptchaWait(botId);
-    settleLive(botId);
-    enqueueSystem(botId, `The check on ${host} is gone. Take a screenshot and continue the task.`);
-    return false;
+  if (probe.state === 'clear') {
+    entry.clears += 1;
+    if (entry.clears >= 2) {
+      clearCaptchaWait(botId);
+      settleLive(botId);
+      enqueueSystem(botId, `The check on ${host} is gone. Take a screenshot and continue the task.`);
+      return false;
+    }
+  } else {
+    entry.clears = 0; // a captcha or an unknown check breaks the consecutive-clear streak
   }
   if (Date.now() - entry.since >= env.captchaWaitMin * 60_000) {
     clearCaptchaWait(botId);
@@ -214,7 +266,8 @@ export async function checkAfterAction(ctx: ToolCtx, result: ToolResult, retake:
   const deadline = Date.now() + env.captchaAutopassSec * 1000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2000));
-    if (!(await pageCaptcha(ctx))) {
+    if (isTurnAborted(ctx.botId)) return result;
+    if ((await probePage(ctx)).state === 'clear') {
       return appendText(await retake(), ` (A ${found.kind} appeared and cleared by itself.)`);
     }
   }

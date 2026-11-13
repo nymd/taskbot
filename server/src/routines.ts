@@ -11,6 +11,7 @@ import {
   clearBuffer,
   isInFlight,
   markInFlight,
+  minGapMinutes,
   noteSkip,
   recordRun,
   takeBuffered,
@@ -20,15 +21,39 @@ import {
 const MAX_BUFFERED_EVENTS = 20;
 const MAX_EVENT_TEXT = 8000;
 const FLUSH_FLOOR_MS = 1000;
+/** Re-buffering because an approval is pending: don't churn the queue every second. */
+const APPROVAL_RETRY_FLOOR_MS = 30_000;
 
 const jobs = new Map<string, Cron>();
 const flushTimers = new Map<string, NodeJS.Timeout>();
 let enqueueFn: ((botId: string, t: any) => Promise<void>) | null = null;
+let lastFlushDelayMs = -1;
+
+/** Test hook: the delay (ms) passed to the most recent `setTimeout` by `scheduleFlush`. */
+export function lastFlushDelay(): number {
+  return lastFlushDelayMs;
+}
 
 export function initRoutines(enqueue: (botId: string, t: any) => Promise<void>) {
   enqueueFn = enqueue;
   const all = db.prepare("SELECT * FROM routines WHERE enabled=1 AND schedule NOT LIKE 'event:%'").all() as any[];
-  for (const r of all) scheduleRoutine({ id: r.id, botId: r.bot_id, name: r.name, prompt: r.prompt, schedule: r.schedule, timezone: r.timezone } as Routine);
+  for (const r of all) {
+    if (env.routineMinIntervalMin > 0) {
+      const gap = minGapMinutes(r.schedule, r.timezone);
+      if (gap !== null && gap < env.routineMinIntervalMin) {
+        db.prepare('UPDATE routines SET enabled=0 WHERE id=?').run(r.id);
+        appendRow(r.bot_id, 'event', {
+          type: 'event',
+          event: 'routine-updated',
+          text: `Routine paused: ${r.name} (runs more often than every ${env.routineMinIntervalMin} minutes; change its schedule to turn it back on)`,
+          ref: r.id,
+        });
+        console.log(`[routines] paused ${r.id} (${r.name}): every ${gap} min is below the ${env.routineMinIntervalMin} min minimum`);
+        continue;
+      }
+    }
+    scheduleRoutine({ id: r.id, botId: r.bot_id, name: r.name, prompt: r.prompt, schedule: r.schedule, timezone: r.timezone } as Routine);
+  }
   for (const id of bufferedRoutineIds()) scheduleFlush(id);
   console.log(`[routines] scheduled ${jobs.size}`);
 }
@@ -89,19 +114,21 @@ export function handleRoutineEvent(routineId: string, prompt: string, payload: s
   const res = runRoutine(routineId, { prompt });
   if (!res.ok && res.reason === 'waiting for an approval') {
     bufferEvent(routineId, payload);
-    scheduleFlush(routineId);
+    scheduleFlush(routineId, APPROVAL_RETRY_FLOOR_MS);
   }
 }
 
-/** One timer per routine, firing at `last_run_at + window` (never sooner than a second from now). */
-function scheduleFlush(routineId: string) {
+/** One timer per routine, firing at `last_run_at + window` (never sooner than `minMs` from now). */
+function scheduleFlush(routineId: string, minMs: number = FLUSH_FLOOR_MS) {
   if (flushTimers.has(routineId)) return;
   const r = db.prepare('SELECT last_run_at FROM routines WHERE id=?').get(routineId) as any;
   const due = r?.last_run_at != null ? r.last_run_at + env.routineEventWindowSec * 1000 : Date.now();
+  const delay = Math.max(minMs, due - Date.now());
+  lastFlushDelayMs = delay;
   const timer = setTimeout(() => {
     flushTimers.delete(routineId);
     flushRoutine(routineId);
-  }, Math.max(FLUSH_FLOOR_MS, due - Date.now()));
+  }, delay);
   timer.unref();
   flushTimers.set(routineId, timer);
 }
@@ -118,7 +145,7 @@ function flushRoutine(routineId: string) {
   const res = runRoutine(routineId, { prompt: flushPrompt(r, payloads) });
   if (!res.ok && (res.reason === 'already running' || res.reason === 'waiting for an approval')) {
     for (const p of payloads) bufferEvent(routineId, p); // put them back, oldest first
-    scheduleFlush(routineId);
+    scheduleFlush(routineId, res.reason === 'waiting for an approval' ? APPROVAL_RETRY_FLOOR_MS : FLUSH_FLOOR_MS);
   }
 }
 

@@ -16,7 +16,7 @@ import {
   runsInLastDay,
   takeBuffered,
 } from '../src/routine-limits.js';
-import { handleRoutineEvent, initRoutines, runRoutine, unscheduleRoutine } from '../src/routines.js';
+import { handleRoutineEvent, initRoutines, lastFlushDelay, runRoutine, unscheduleRoutine } from '../src/routines.js';
 import { disableRoutinesForAccounts } from '../src/triggers.js';
 
 disableRoutinesForAccounts([]); // runs migrate(), adding the trigger_* columns
@@ -245,4 +245,40 @@ test('unscheduleRoutine clears the buffer', () => {
   bufferEvent('rl_ev3', 'dropped');
   unscheduleRoutine('rl_ev3');
   assert.deepEqual(takeBuffered('rl_ev3'), []);
+});
+
+test('an approval re-buffer schedules the next flush at least 30s away', () => {
+  db.prepare('DELETE FROM routines').run();
+  initRoutines(() => Promise.resolve());
+  env.routineEventWindowSec = 0;
+  env.routineMaxRunsPerDay = 0;
+  try {
+    addRoutine('rl_appr', 'b1', 'event:GMAIL_NEW');
+    db.prepare('INSERT INTO pending_turns(bot_id,state) VALUES (?,?)').run('b1', '{}');
+    try {
+      handleRoutineEvent('rl_appr', 'Do the thing', 'payload');
+    } finally {
+      db.prepare('DELETE FROM pending_turns').run();
+    }
+    assert.ok(lastFlushDelay() >= 30_000, `delay was ${lastFlushDelay()}`);
+    unscheduleRoutine('rl_appr');
+  } finally {
+    restoreEnv();
+  }
+});
+
+test('initRoutines pauses an enabled routine that runs more often than the minimum', () => {
+  db.prepare('DELETE FROM routines').run();
+  env.routineMinIntervalMin = 5;
+  try {
+    addRoutine('rl_freq', 'b1', '*/2 * * * *', 1);
+    initRoutines(() => Promise.resolve());
+    assert.equal((db.prepare('SELECT enabled FROM routines WHERE id=?').get('rl_freq') as any).enabled, 0);
+    const notes = eventRows('b1', 'rl_freq').filter((b) => b.event === 'routine-updated');
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].text, 'Routine paused: Routine rl_freq (runs more often than every 5 minutes; change its schedule to turn it back on)');
+    unscheduleRoutine('rl_freq');
+  } finally {
+    restoreEnv();
+  }
 });

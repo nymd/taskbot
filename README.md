@@ -101,10 +101,10 @@ The root [docker-compose.yml](docker-compose.yml) runs the server (which also se
 
 ### One-time setup
 
-Every `docker compose` command needs `DOCKER_GID` and `SEARXNG_SECRET` in `.env` first. If SearXNG was started from the old `local/docker-compose.yml`, stop it with `docker compose -f local/docker-compose.yml down` before switching; with that file gone, use `docker rm -f grokbot-searxng`.
+Every `docker compose` command needs `DOCKER_GID` and `SEARXNG_SECRET` in `.env` first. The container runs as your host user (`${UID:-1000}:${GID:-1000}`); if your uid or gid isn't 1000, set `UID` and `GID` in `.env` too. If SearXNG was started from the old `local/docker-compose.yml`, stop it with `docker compose -f local/docker-compose.yml down` before switching; with that file gone, use `docker rm -f grokbot-searxng`.
 
 ```bash
-mkdir -p data   # owned by your user (uid 1000)
+mkdir -p data   # must exist and be owned by the UID/GID the container runs as (your user, uid 1000 by default)
 ```
 
 Set `DOCKER_GID` (`getent group docker | cut -d: -f3`), `SEARXNG_SECRET` (`openssl rand -hex 32`), `APP_URL` and `SERVER_URL` (both `http://localhost:8770` in Docker) in `.env`, then build the desktop image the server uses:

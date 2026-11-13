@@ -8,8 +8,9 @@ services:
     # Strata on 127.0.0.1:8000, SearXNG on 127.0.0.1:8771, desktops by IP on the
     # grokbot-desktops bridge, and existing host firewall rules all keep working unchanged.
     network_mode: host
-    # 1000:1000 is the node user this image is built around.
-    user: "1000:1000"
+    # Run as the host user so ./data stays writable; the image is built around uid/gid 1000.
+    # If your `id -u`/`id -g` aren't 1000, set UID and GID in .env (and chown ./data to match).
+    user: "${UID:-1000}:${GID:-1000}"
     # The socket gives the container control of Docker on the host (it starts desktop containers
     # itself), so the user also needs the docker group: set DOCKER_GID in .env.
     group_add:
