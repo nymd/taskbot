@@ -4,7 +4,7 @@ import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { orgo } from '../src/orgo.js';
 import { listRows } from '../src/store.js';
-import { classifyTargets, screenLink, handOff, captchaAwaiting, clearCaptchaWait, pageCaptcha } from '../src/agent/captcha.js';
+import { classifyTargets, screenLink, handOff, captchaAwaiting, clearCaptchaWait, pageCaptcha, captchaTick, setCaptchaEnqueueForTest } from '../src/agent/captcha.js';
 import { TOOLS, policyFor } from '../src/agent/tools.js';
 import type { ToolCtx } from '../src/agent/tools.js';
 
@@ -99,5 +99,38 @@ test('pageCaptcha returns null when the bash call throws or prints non-JSON', as
     orgo.bash = savedBash;
     orgo.getComputer = savedGetComputer;
     orgo.getScreen = savedGetScreen;
+  }
+});
+
+test('overlapping watcher ticks enqueue the "gone" system message only once', async () => {
+  seedUser('u_cap4', 'bot_4', 'Scout');
+  const t = now();
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_cap4', 'c_cap4', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('bot_4', 'u_cap4', 'screen-4', t);
+  const savedBash = orgo.bash;
+  const savedGetComputer = orgo.getComputer;
+  const savedGetScreen = orgo.getScreen;
+  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
+  orgo.getScreen = async () => ({ id: 'screen-4', display: ':1', width: 1280, height: 800, default: false });
+  // The bash call outlives the tick interval, so two ticks can be in flight at once.
+  orgo.bash = async () => {
+    await new Promise((r) => setTimeout(r, 50));
+    return { success: true, output: '[]', exit_code: 0 };
+  };
+  const enqueued: string[] = [];
+  setCaptchaEnqueueForTest((_botId, text) => enqueued.push(text));
+  try {
+    const ctx: ToolCtx = { userId: 'u_cap4', botId: 'bot_4', enqueueBotMessage: () => {}, depth: 0 };
+    await handOff(ctx, 'a Cloudflare check');
+    await Promise.all([captchaTick(ctx, 'example.com'), captchaTick(ctx, 'example.com')]);
+    assert.equal(enqueued.length, 1, JSON.stringify(enqueued));
+    assert.ok(enqueued[0].includes('is gone'), enqueued[0]);
+    assert.equal(captchaAwaiting('bot_4'), null);
+  } finally {
+    setCaptchaEnqueueForTest(null);
+    orgo.bash = savedBash;
+    orgo.getComputer = savedGetComputer;
+    orgo.getScreen = savedGetScreen;
+    clearCaptchaWait('bot_4');
   }
 });

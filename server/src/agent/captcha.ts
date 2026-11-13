@@ -83,7 +83,11 @@ interface WaitEntry {
 }
 
 const waits = new Map<string, WaitEntry>();
-const watchers = new Map<string, NodeJS.Timeout>();
+
+interface Watcher {
+  timer: NodeJS.Timeout;
+}
+const watchers = new Map<string, Watcher>();
 
 export function captchaAwaiting(botId: string): { reason: string; since: number } | null {
   const w = waits.get(botId);
@@ -91,8 +95,8 @@ export function captchaAwaiting(botId: string): { reason: string; since: number 
 }
 
 function stopWatcher(botId: string) {
-  const t = watchers.get(botId);
-  if (t) clearInterval(t);
+  const w = watchers.get(botId);
+  if (w) clearTimeout(w.timer);
   watchers.delete(botId);
 }
 
@@ -127,9 +131,17 @@ export async function handOff(ctx: ToolCtx, what: string, page?: Captcha): Promi
 function startWatcher(ctx: ToolCtx, host: string) {
   const { botId } = ctx;
   stopWatcher(botId);
-  const iv = setInterval(() => void tick(ctx, host), 3000);
-  iv.unref();
-  watchers.set(botId, iv);
+  const w: Watcher = { timer: undefined as unknown as NodeJS.Timeout };
+  const step = () => {
+    void captchaTick(ctx, host).then((again) => {
+      if (!again || watchers.get(botId) !== w) return;
+      w.timer = setTimeout(step, 3000);
+      w.timer.unref();
+    });
+  };
+  w.timer = setTimeout(step, 3000);
+  w.timer.unref();
+  watchers.set(botId, w);
 }
 
 function userWroteSince(botId: string, seq: number): boolean {
@@ -142,33 +154,38 @@ function userWroteSince(botId: string, seq: number): boolean {
     .get(botId, b.generation, seq);
 }
 
-async function tick(ctx: ToolCtx, host: string) {
+/** Watcher enqueue seam; tests replace it to count system messages. Pass null to restore. */
+let enqueueSystem: (botId: string, text: string) => void = (botId, text) => void enqueue(botId, { type: 'system', text });
+export function setCaptchaEnqueueForTest(fn: ((botId: string, text: string) => void) | null): void {
+  enqueueSystem = fn ?? ((botId, text) => void enqueue(botId, { type: 'system', text }));
+}
+
+/** One watcher pass. Returns true while the bot should keep polling. Exported for tests. */
+export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> {
   const { botId } = ctx;
   const entry = waits.get(botId);
-  if (!entry) {
-    stopWatcher(botId);
-    return;
-  }
+  if (!entry) return false;
   if (userWroteSince(botId, entry.handoffSeq)) {
     clearCaptchaWait(botId);
     settleLive(botId);
-    return;
+    return false;
   }
   const found = await pageCaptcha(ctx);
+  // The user may have written, or a new handoff may have replaced the entry, while the check ran.
+  if (waits.get(botId) !== entry) return false;
   if (!found) {
     clearCaptchaWait(botId);
     settleLive(botId);
-    enqueue(botId, { type: 'system', text: `The check on ${host} is gone. Take a screenshot and continue the task.` });
-    return;
+    enqueueSystem(botId, `The check on ${host} is gone. Take a screenshot and continue the task.`);
+    return false;
   }
   if (Date.now() - entry.since >= env.captchaWaitMin * 60_000) {
     clearCaptchaWait(botId);
     settleLive(botId);
-    enqueue(botId, {
-      type: 'system',
-      text: `The check on ${host} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`,
-    });
+    enqueueSystem(botId, `The check on ${host} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`);
+    return false;
   }
+  return true;
 }
 
 function replaceText(res: ToolResult, text: string): ToolResult {
