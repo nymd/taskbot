@@ -4,7 +4,7 @@ import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { configApi } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
-import { useStore } from '../../store';
+import { useFormFactor, useStore } from '../../store';
 import { Glyph } from './glyphs';
 import './ui';
 
@@ -56,6 +56,7 @@ function sortTasks(list: Task[]) {
 export function TasksView() {
   const bots = useStore((s) => s.bots);
   const tasks = useTasks();
+  const formFactor = useFormFactor();
   const [filter, setFilter] = useState<Filter>('open');
   const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const counts = useMemo(() => ({ open: tasks?.filter((t) => t.state !== 'done').length ?? 0, done: tasks?.filter((t) => t.state === 'done').length ?? 0 }), [tasks]);
@@ -64,6 +65,17 @@ export function TasksView() {
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">
+        {formFactor === 'phone' && (
+          <button
+            type="button"
+            className="back-btn"
+            onClick={() => { useStore.getState().set({ mobilePane: 'list' }); useConfigUI.getState().setView('chat'); }}
+            aria-label="Back to bots"
+            title="Back to bots"
+          >
+            <Glyph name="arrow_left" size={18} opacity={0.8} />
+          </button>
+        )}
         <div className="tasks-view__title">Tasks</div>
         <div className="segmented" role="tablist" aria-label="Filter tasks">
           {([['open', `In progress${counts.open ? ` ${counts.open}` : ''}`], ['done', 'Done'], ['all', 'All']] as [Filter, string][]).map(([f, label]) => (

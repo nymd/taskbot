@@ -3,7 +3,7 @@ import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
-import { displayName, useStore } from '../store';
+import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
 import { api } from '../lib/api';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
@@ -53,8 +53,8 @@ export function Sidebar() {
   const inTasks = useConfigUI((s) => s.view === 'tasks');
   const selectedBotId = inTasks ? null : storeSelectedBotId; // nothing highlighted while the Tasks view is open
   const user = useStore((s) => s.user);
-  const collapsed = useStore((s) => s.sidebarCollapsed);
-  const set = useStore((s) => s.set);
+  const collapsed = useSidebarCollapsed();
+  const formFactor = useFormFactor();
   const storeSelectBot = useStore((s) => s.selectBot);
   // Picking a bot (even the one already selected) leaves the Tasks view.
   const selectBot = useCallback((id: string) => { useConfigUI.getState().setView('chat'); storeSelectBot(id); }, [storeSelectBot]);
@@ -70,9 +70,11 @@ export function Sidebar() {
       <div className="sidebar__titlebar">
         <TrafficLights />
         <div className="sidebar__controls">
-          <button type="button" className="icon-btn icon-btn--plain" onClick={() => set({ sidebarCollapsed: !collapsed })} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title="Toggle sidebar (⌘B)">
-            <Icon name="sidebar" opacity={0.66} />
-          </button>
+          {formFactor !== 'phone' && (
+            <button type="button" className="icon-btn icon-btn--plain" onClick={toggleSidebar} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title="Toggle sidebar (⌘B)">
+              <Icon name="sidebar" opacity={0.66} />
+            </button>
+          )}
           {!collapsed && (
             <>
               <button type="button" className="icon-btn" onClick={() => setModal('search')} aria-label="Search" title="Search (⌘K)">

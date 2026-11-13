@@ -14,14 +14,15 @@ type Conn = 'connecting' | 'connected' | 'disconnected' | 'error';
 export function ComputerViewer() {
   const bot = useSelectedBot();
   const computer = useStore((s) => s.computer);
+  const initialMode = useStore((s) => s.viewerMode);
   const set = useStore((s) => s.set);
   const screenRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFBType | null>(null);
-  const [mode, setMode] = useState<Mode>('watch');
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [conn, setConn] = useState<Conn>('connecting');
   const [attempt, setAttempt] = useState(0);
   const running = computer?.status === 'running';
-  const close = () => set({ viewerOpen: false });
+  const close = () => set({ viewerOpen: false, viewerMode: 'watch' });
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
