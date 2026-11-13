@@ -95,6 +95,50 @@ npm start
 
 The API serves the built app at **[localhost:8770](http://localhost:8770)**. The server listens on `HOST` (default `127.0.0.1`), so when hosting it behind a reverse proxy on another host set `HOST=0.0.0.0` (or the interface your proxy connects to). Set both `APP_URL` and `SERVER_URL` to that address, or to your public HTTPS URL when hosting it, so sign-in redirects return to the right place. Disable `DEV_LOGIN` before exposing the server to other users.
 
+## Run with Docker
+
+The root [docker-compose.yml](docker-compose.yml) runs the server (which also serves the built web app) and SearXNG.
+
+### One-time setup
+
+Every `docker compose` command needs `DOCKER_GID` and `SEARXNG_SECRET` in `.env` first. If SearXNG was started from the old `local/docker-compose.yml`, stop it with `docker compose -f local/docker-compose.yml down` before switching; with that file gone, use `docker rm -f grokbot-searxng`.
+
+```bash
+mkdir -p data   # owned by your user (uid 1000)
+```
+
+Set `DOCKER_GID` (`getent group docker | cut -d: -f3`), `SEARXNG_SECRET` (`openssl rand -hex 32`), `APP_URL` and `SERVER_URL` (both `http://localhost:8770` in Docker) in `.env`, then build the desktop image the server uses:
+
+```bash
+docker compose --profile build build desktop
+```
+
+### Start
+
+```bash
+docker compose up -d --build
+```
+
+### Logs
+
+```bash
+docker compose logs -f grokbot
+```
+
+### Stop
+
+```bash
+docker compose down
+```
+
+### Development
+
+Use `npm run dev` with Vite on 5180. Never run it while the container is up: both listen on port 8770.
+
+### Security note
+
+The Docker socket gives the container root-equivalent control of the host — the same as running the server as a user in the `docker` group. Keep `HOST=127.0.0.1`.
+
 ## Run it fully local
 
 Run the whole stack on one machine, without xAI or Orgo.
@@ -105,11 +149,7 @@ Point `LLM_BASE_URL` at any OpenAI-compatible server that supports function call
 
 ### Web search
 
-Bots get the `search_web` and `read_webpage` tools from a self-hosted SearXNG. Start it with:
-
-```bash
-SEARXNG_SECRET=$(openssl rand -hex 32) docker compose -f local/docker-compose.yml up -d
-```
+Bots get the `search_web` and `read_webpage` tools from a self-hosted SearXNG. The SearXNG container is part of the root [docker-compose.yml](docker-compose.yml) (started with `docker compose up -d`; see [Run with Docker](#run-with-docker)).
 
 Then set `SEARXNG_URL=http://127.0.0.1:8771`. Leave it empty to disable local search.
 

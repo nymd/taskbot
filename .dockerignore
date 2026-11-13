@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+**/dist
+data
+.env
+.env.*
+!.env.example
+.git
+desktop
+local
+tests/out
+web/screenshots
+docs
+design
+*.db*
