@@ -47,18 +47,11 @@ function buildItems(rows: Row[]): Item[] {
   return items;
 }
 
-function cornerClass(i: number, n: number) {
-  if (n < 2) return '';
-  if (i === 0) return ' is-first';
-  if (i === n - 1) return ' is-last';
-  return ' is-mid';
-}
-
-const Bubble = memo(function Bubble({ row, side, pos }: { row: Row; side: 'left' | 'right'; pos: string }) {
+const Bubble = memo(function Bubble({ row, side }: { row: Row; side: 'left' | 'right' }) {
   const b = row.body as MessageBody;
   return (
     <div className={`bubble-wrap is-${side}`}>
-      <div className={`bubble is-${side === 'right' ? 'user' : 'agent'}${pos}${b.streaming ? ' is-streaming' : ''}`}>
+      <div className={`bubble is-${side === 'right' ? 'user' : 'agent'}${b.streaming ? ' is-streaming' : ''}`}>
         {side === 'right' ? <div className="bubble__plain">{b.text}</div> : <Markdown text={b.text || ' '} />}
         {b.citations && b.citations.length > 0 && (
           <div className="bubble__cites">
@@ -176,10 +169,10 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
               return <SystemRow key={it.key} row={it.row} />;
             case 'group':
               return (
-                <div key={it.key} className={`group is-${it.side}`}>
+                <div key={it.key} className={`group is-${it.side}${it.from ? ' is-from' : ''}`}>
                   {it.from && <SenderLabel from={it.from} />}
-                  {it.rows.map((r, i) => (
-                    <Fragment key={r.seq}><Bubble row={r} side={it.side} pos={cornerClass(i, it.rows.length)} /></Fragment>
+                  {it.rows.map((r) => (
+                    <Fragment key={r.seq}><Bubble row={r} side={it.side} /></Fragment>
                   ))}
                 </div>
               );
