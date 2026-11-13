@@ -220,7 +220,7 @@
   .composer-area { padding: 0 12px calc(12px + env(safe-area-inset-bottom)); }
   .composer { min-height: 60px; }
   .composer__btn, .composer__cta { width: 44px; height: 44px; }
-  .composer__input { font-size: 16px; }
+  .composer__input { font-size: 16px; flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat input, .chat textarea { font-size: 16px; }
 }
 

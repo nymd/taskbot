@@ -74,6 +74,21 @@ test('handOff posts the link, marks the bot waiting, and clearCaptchaWait clears
   }
 });
 
+test('handOff omits the host when the page URL has no hostname', async () => {
+  seedUser('u_cap_nh', 'bot_nh', 'Scout');
+  const savedAppUrl = env.appUrl;
+  env.appUrl = 'http://localhost:8770/';
+  try {
+    const ctx: ToolCtx = { userId: 'u_cap_nh', botId: 'bot_nh', enqueueBotMessage: () => {}, depth: 0 };
+    const text = await handOff(ctx, 'a Cloudflare check', { kind: 'Cloudflare check', url: 'data:text/html,x' });
+    assert.ok(!text.includes('on  '), text);
+    assert.ok(text.includes("I've hit a Cloudflare check and won't"), text);
+  } finally {
+    env.appUrl = savedAppUrl;
+    clearCaptchaWait('bot_nh');
+  }
+});
+
 test('request_captcha_help is a built-in tool that needs no approval', () => {
   assert.ok(TOOLS.some((t) => t.name === 'request_captcha_help'));
   assert.equal(policyFor('u_cap2', 'request_captcha_help', {}).decision, 'allow');
