@@ -160,6 +160,13 @@ test('desktopNetwork default', () => {
   assert.equal(env.desktopNetwork, 'grokbot-desktops');
 });
 
+test('desktopTimezone default and override', () => {
+  const d = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL });
+  assert.equal(d.desktopTimezone, 'America/Vancouver');
+  const o = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, DESKTOP_TIMEZONE: ' Europe/Paris ' });
+  assert.equal(o.desktopTimezone, 'Europe/Paris');
+});
+
 test('composio is optional', () => {
   const env = okEnv({ SESSION_SECRET: 'y', ...LOCAL });
   assert.equal(env.composioKey, '');

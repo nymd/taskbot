@@ -157,13 +157,17 @@ export const TOOLS: ToolDef[] = [
       await onScreen(ctx, (c, s) => {
         const display = s === 'default' ? ':99' : `:${s.replace('screen-', '')}`;
         const profile = `/root/grokbot/profiles/${ctx.botId}`;
-        // Reuse the bot's running Chrome if present (opens a new tab), else start one detached.
+        // Reuse the bot's running Chrome if present (opens a new tab); otherwise start one detached on a
+        // blank page, wait for its DevToolsActivePort so the stealth daemon can attach, then open the URL.
+        const flags = `--no-sandbox --test-type --no-first-run --no-default-browser-check --disable-dev-shm-usage --password-store=basic --lang=en-US --remote-debugging-port=0 --user-data-dir=${profile} --start-maximized`;
         return orgo.bash(
           c,
           s,
-          `export DISPLAY=${display}; mkdir -p ${profile}; pgrep -f "user-data-dir=${profile}" >/dev/null || rm -f ${profile}/Singleton* ${profile}/DevToolsActivePort; ` +
-            `setsid nohup google-chrome --no-sandbox --test-type --no-first-run --no-default-browser-check --disable-dev-shm-usage --password-store=basic ` +
-            `--remote-debugging-port=0 --user-data-dir=${profile} --start-maximized '${url}' >/tmp/chrome-${ctx.botId}.log 2>&1 < /dev/null & sleep 4; echo ok`,
+          `export DISPLAY=${display}; mkdir -p ${profile}; ` +
+            `if ! pgrep -f "user-data-dir=${profile}" >/dev/null; then rm -f ${profile}/Singleton* ${profile}/DevToolsActivePort; ` +
+            `setsid nohup google-chrome ${flags} 'about:blank' >/tmp/chrome-${ctx.botId}.log 2>&1 < /dev/null & ` +
+            `for i in $(seq 1 20); do [ -f ${profile}/DevToolsActivePort ] && break; sleep 0.1; done; fi; ` +
+            `setsid nohup google-chrome ${flags} '${url}' >/tmp/chrome-${ctx.botId}.log 2>&1 < /dev/null & sleep 4; echo ok`,
           40,
         );
       });
