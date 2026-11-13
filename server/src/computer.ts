@@ -133,7 +133,7 @@ async function prepareBox(id: string) {
 }
 
 /** Get (or lease) this bot's screen on the box. */
-export async function screenFor(userId: string, botId: string): Promise<{ computerId: string; screenId: string }> {
+async function screenForNow(userId: string, botId: string): Promise<{ computerId: string; screenId: string }> {
   const computerId = await ensureComputer(userId);
   const mine = db.prepare('SELECT screen_id FROM screens WHERE bot_id=?').get(botId) as any;
   if (mine) {
@@ -169,6 +169,27 @@ export async function screenFor(userId: string, botId: string): Promise<{ comput
   if (screenId !== 'default') await prepareScreen(computerId, screenId!);
   hub.emit(userId, { type: 'computer', state: computerState(userId) });
   return { computerId, screenId: screenId! };
+}
+
+/**
+ * Serialise screenFor per bot: concurrent calls for the same botId run one after another so two
+ * searches never race to lease/create the same screen. Different bots still run in parallel. A
+ * rejection must not wedge the chain, so the stored link swallows errors and is dropped when idle.
+ */
+const screenChain = new Map<string, Promise<void>>();
+
+export function screenFor(userId: string, botId: string): Promise<{ computerId: string; screenId: string }> {
+  const prev = screenChain.get(botId) ?? Promise.resolve();
+  const run = prev.then(() => screenForNow(userId, botId));
+  const link = run.then(
+    () => {},
+    () => {},
+  );
+  screenChain.set(botId, link);
+  link.finally(() => {
+    if (screenChain.get(botId) === link) screenChain.delete(botId);
+  });
+  return run;
 }
 
 /** Orgo's extra screens start as a bare X display (black); give them the normal desktop and wallpaper. */

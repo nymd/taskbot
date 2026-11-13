@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { orgo } from '../src/orgo.js';
 import { OrgoError } from '../src/provider-types.js';
-import { MIN_SEARX_RESULTS, browserSearch, browserRead, looksBlocked, mergeResults } from '../src/agent/browserfetch.js';
+import { MIN_SEARX_RESULTS, browserSearch, browserRead, looksBlocked, mergeResults, setBrowserTimeoutForTests } from '../src/agent/browserfetch.js';
 import type { SearchHit } from '../src/agent/browserfetch.js';
 
 function seedUser(userId: string, botId: string, name: string, orgoId: string) {
@@ -198,4 +198,40 @@ test('browserRead: clamps max_chars into the request and maps the result', async
     max_chars: 1000,
   });
   assert.deepEqual(out, { ok: true, value: { title: 'Page', url: 'https://shop.example.com/item', text: 'shoes are red' } });
+});
+
+test('browserSearch: a never-resolving provider times out with reason timeout', async () => {
+  seedUser('u_to', 'b_to', 'Scout', 'c_to');
+  mock.method(orgo, 'getComputer', async () => ({ id: 'c_to', status: 'running', name: 'c_to' }));
+  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  mock.method(orgo, 'cdpFetch', () => new Promise(() => {}));
+  setBrowserTimeoutForTests(50);
+  try {
+    const out = await browserSearch({ userId: 'u_to', botId: 'b_to' }, 'red shoes', 5);
+    assert.deepEqual(out, { ok: false, reason: 'timeout' });
+  } finally {
+    setBrowserTimeoutForTests(null);
+  }
+});
+
+test('browserSearch: no computer row is unavailable without waking anything', async () => {
+  const t = now();
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_norow', 'u_norow@example.test', 'Scout', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,1,?,?)').run('b_norow', 'u_norow', 'Scout', t, t);
+  db.prepare('DELETE FROM computers WHERE user_id=?').run('u_norow');
+  const getC = mock.method(orgo, 'getComputer', async () => ({ id: 'c', status: 'running', name: 'c' }));
+  const out = await browserSearch({ userId: 'u_norow', botId: 'b_norow' }, 'red shoes', 5);
+  assert.deepEqual(out, { ok: false, reason: 'unavailable' });
+  assert.equal(getC.mock.calls.length, 0);
+});
+
+test('browserSearch: an empty orgo_id is unavailable without waking anything', async () => {
+  const t = now();
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_empty', 'u_empty@example.test', 'Scout', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,1,?,?)').run('b_empty', 'u_empty', 'Scout', t, t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,NULL,?,?)').run('u_empty', 'absent', t);
+  const getC = mock.method(orgo, 'getComputer', async () => ({ id: 'c', status: 'running', name: 'c' }));
+  const out = await browserSearch({ userId: 'u_empty', botId: 'b_empty' }, 'red shoes', 5);
+  assert.deepEqual(out, { ok: false, reason: 'unavailable' });
+  assert.equal(getC.mock.calls.length, 0);
 });

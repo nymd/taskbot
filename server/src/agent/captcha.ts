@@ -11,6 +11,7 @@ export interface CdpTarget {
   type: string;
   url: string;
   title?: string;
+  parentId?: string;
 }
 
 export interface Captcha {
@@ -54,9 +55,13 @@ export function classifyTargets(targets: CdpTarget[]): Captcha | null {
     if (host && GOOGLE_HOST.test(host) && path.startsWith('/sorry/')) return { kind: "Google's unusual-traffic check", url: page.url };
     if (host.endsWith(DATADOME_HOST)) return { kind: 'DataDome check', url: page.url };
   }
-  // DataDome is served in an iframe; the other checks stay page-only.
-  for (const t of targets) {
-    if (t?.type === 'iframe' && urlHost(t.url).endsWith(DATADOME_HOST)) return { kind: 'DataDome check', url: t.url };
+  // DataDome is served in an iframe; the other checks stay page-only. Only iframes parented to the
+  // active page count: the browser fetch runs in a hidden background tab of the same Chrome, and a
+  // DataDome iframe there must not be handed to the user.
+  if (page) {
+    for (const t of targets) {
+      if (t?.type === 'iframe' && t.parentId === page.id && urlHost(t.url).endsWith(DATADOME_HOST)) return { kind: 'DataDome check', url: t.url };
+    }
   }
   return null;
 }
