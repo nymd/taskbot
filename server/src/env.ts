@@ -60,6 +60,10 @@ export const env = {
   desktopMemoryGb: num(process.env.DESKTOP_MEMORY_GB, 8),
   desktopCpus: num(process.env.DESKTOP_CPUS, 2),
   desktopResolution: str('DESKTOP_RESOLUTION', '1280x800x24'),
+  /** Page-level checks get this many seconds to clear by themselves before the user is asked. */
+  captchaAutopassSec: num(process.env.CAPTCHA_AUTOPASS_SEC, 8),
+  /** Minutes the bot waits for the user to solve a page-level check before giving up. */
+  captchaWaitMin: num(process.env.CAPTCHA_WAIT_MIN, 10),
   /** SearXNG base URL for local web search (empty = web search off). */
   searxngUrl: url('SEARXNG_URL'),
   /** Routine guardrails: minutes between runs, routines per bot / per user, runs per user per day,
