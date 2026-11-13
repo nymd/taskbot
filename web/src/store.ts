@@ -52,6 +52,8 @@ const LS_SELECTED = 'grokbot.selectedBot';
 const LS_DETAILS = 'grokbot.detailsOpen';
 const LS_SIDEBAR = 'grokbot.sidebarCollapsed';
 const SS_PENDING_SCREEN = 'grokbot.pendingScreen';
+/** Per-bot sequence so stale `loadRows` results (superseded by a newer load) never touch state. */
+const loadSeq = new Map<string, number>();
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
 
@@ -188,7 +190,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async loadRows(id) {
+    const mine = (loadSeq.get(id) ?? 0) + 1;
+    loadSeq.set(id, mine);
     const { generation, rows } = await api.rows(id);
+    if (loadSeq.get(id) !== mine) return;
+    const cur = get().transcripts[id];
+    if (cur && cur.loaded && cur.generation > generation) return;
     const bySeq: Record<number, Row> = {};
     for (const r of rows) bySeq[r.seq] = r;
     // Merge with anything that streamed in while we were fetching.
@@ -236,7 +243,12 @@ export const useStore = create<State>((set, get) => ({
         s.upsertRows(ev.botId, ev.generation, ev.rows);
         return;
       case 'cleared':
-        set((st) => ({ transcripts: { ...st.transcripts, [ev.botId]: { generation: ev.generation, bySeq: {}, loaded: true } } }));
+        set((st) => ({ transcripts: { ...st.transcripts, [ev.botId]: { generation: ev.generation, bySeq: {}, loaded: true } }, conversationsRev: st.conversationsRev + 1 }));
+        return;
+      case 'switched':
+        // Lower the stored generation directly: `upsertRows` would drop older-generation rows.
+        set((st) => ({ transcripts: { ...st.transcripts, [ev.botId]: { generation: ev.generation, bySeq: {}, loaded: false } }, conversationsRev: st.conversationsRev + 1 }));
+        get().loadRows(ev.botId).catch(console.error);
         return;
       case 'live':
         set((st) => ({ live: { ...st.live, [ev.state.botId]: ev.state } }));
