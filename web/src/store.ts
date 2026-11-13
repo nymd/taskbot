@@ -195,15 +195,20 @@ export const useStore = create<State>((set, get) => ({
     const { generation, rows } = await api.rows(id);
     if (loadSeq.get(id) !== mine) return;
     const cur = get().transcripts[id];
-    if (cur && cur.loaded && cur.generation > generation) return;
+    // A different generation means the conversation was switched (e.g. reopened on another
+    // device): replace the transcript instead of merging, and let open views refetch.
+    const replacing = !!cur && cur.generation !== generation;
     const bySeq: Record<number, Row> = {};
     for (const r of rows) bySeq[r.seq] = r;
     // Merge with anything that streamed in while we were fetching.
     const prev = get().transcripts[id];
-    if (prev && prev.generation === generation) {
+    if (prev && !replacing) {
       for (const r of Object.values(prev.bySeq)) if (!bySeq[r.seq] || bySeq[r.seq].updatedSeq < r.updatedSeq) bySeq[r.seq] = r;
     }
-    set((s) => ({ transcripts: { ...s.transcripts, [id]: { generation, bySeq, loaded: true } } }));
+    set((s) => ({
+      transcripts: { ...s.transcripts, [id]: { generation, bySeq, loaded: true } },
+      ...(replacing ? { conversationsRev: s.conversationsRev + 1 } : {}),
+    }));
     if (import.meta.env.DEV && new URLSearchParams(location.search).has('fixtures')) {
       import('./dev/fixtures').then((m) => m.injectFixtures());
     }
