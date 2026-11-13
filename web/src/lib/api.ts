@@ -1,4 +1,4 @@
-import type { AppAccount, AppGroup, Bot, ComputerState, LiveState, Routine, Row, Toolkit, User } from '@shared/types';
+import type { AppAccount, AppGroup, Bot, ComputerState, ConversationSummary, LiveState, Routine, Row, Toolkit, User } from '@shared/types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -36,6 +36,9 @@ export const api = {
   send: (id: string, text: string) => req<{ row: Row }>('POST', `/bots/${id}/messages`, { text }),
   interrupt: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/interrupt`),
   fresh: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/fresh`),
+  conversations: (id: string) => req<{ conversations: ConversationSummary[] }>('GET', `/bots/${id}/conversations`),
+  openConversation: (id: string, generation: number) => req<{ ok: true; generation: number }>('POST', `/bots/${id}/conversations/${generation}/open`),
+  deleteConversation: (id: string, generation: number) => req<{ ok: true }>('DELETE', `/bots/${id}/conversations/${generation}`),
 
   approve: (approvalId: string, decision: 'allow' | 'always' | 'deny') => req<{ ok: true }>('POST', `/approvals/${approvalId}`, { decision }),
   answer: (id: string, seq: number, answer: string) => req<{ ok: true }>('POST', `/bots/${id}/cards/${seq}/answer`, { answer }),

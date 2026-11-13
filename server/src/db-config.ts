@@ -36,6 +36,13 @@ CREATE TABLE IF NOT EXISTS compactions (
   chars_after INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS conversation_titles (
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  generation INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (bot_id, generation)
+);
 `);
 
 export const configSchemaReady = true;

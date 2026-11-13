@@ -70,6 +70,8 @@ const usage = new Map<string, { generation: number; items: number; inputTokens: 
 /** History length right after the last compaction, to require real growth before compacting again. */
 const lastCompaction = new Map<string, { generation: number; items: number }>();
 
+export function forgetConversationCaches(botId: string): void { usage.delete(botId); lastCompaction.delete(botId); }
+
 export function noteUsage(botId: string, inputTokens: number, items: number) {
   const bot = getBotRow(botId);
   if (bot) usage.set(botId, { generation: bot.generation, items, inputTokens });

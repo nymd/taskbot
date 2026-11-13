@@ -194,11 +194,14 @@ export interface AppAccount {
   createdAt?: string;
 }
 
+export interface ConversationSummary { generation: number; title: string | null; fallbackTitle: string; lastActivityAt: number; messageCount: number; current: boolean }
+
 /** Server-sent events on GET /api/events */
 export type ServerEvent =
   | { type: 'hello'; serverTime: number }
   | { type: 'rows'; botId: string; generation: number; rows: Row[] }
   | { type: 'cleared'; botId: string; generation: number }
+  | { type: 'switched'; botId: string; generation: number }
   | { type: 'live'; state: LiveState }
   | { type: 'roster' }
   | { type: 'bot'; bot: Bot }
