@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import signal
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import agent
+import humaninput
 
 
 def request(base, path, method='GET', body=None, token=None):
@@ -357,6 +359,8 @@ class FakeDesktop:
 
 class HttpApiTest(unittest.TestCase):
     def setUp(self):
+        self.human = agent.HUMAN
+        agent.HUMAN = None
         self.fake = FakeDesktop()
         self.server = agent.make_server('127.0.0.1', 0, 'tok', self.fake)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -364,6 +368,7 @@ class HttpApiTest(unittest.TestCase):
         self.base = 'http://127.0.0.1:%d' % self.server.server_address[1]
 
     def tearDown(self):
+        agent.HUMAN = self.human
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
@@ -553,6 +558,75 @@ class HttpApiTest(unittest.TestCase):
         status, _headers, body = request(self.base, '/nope', token='tok')
         self.assertEqual(status, 404)
         self.assertIn('error', json.loads(body))
+
+    def _type_pieces(self, args):
+        pieces = []
+        for i, token in enumerate(args):
+            if token == '--':
+                pieces.append(args[i + 1])
+        return pieces
+
+    def test_human_mouse_move_chained_path(self):
+        agent.HUMAN = humaninput.Humanizer(rng=random.Random(2))
+        self.fake.calls = []
+        for x, y in ((100, 100), (400, 350)):
+            status, _headers, body = request(
+                self.base, '/mouse-move', method='POST', body={'x': x, 'y': y}, token='tok')
+            self.assertEqual(status, 200)
+        self.assertEqual(len(self.fake.calls), 2)
+        self.assertEqual(self.fake.calls[0], ('default', ['mousemove', '--sync', '100', '100']))
+        screen, args = self.fake.calls[1]
+        self.assertEqual(screen, 'default')
+        self.assertEqual(args[0], 'mousemove')
+        moves = 0
+        i = 0
+        while i < len(args):
+            if args[i] == 'mousemove':
+                moves += 1
+                i += 4 if args[i + 1] == '--sync' else 3
+            elif args[i] == 'sleep':
+                i += 2
+            else:
+                self.fail(f'unexpected token {args[i]!r}')
+        self.assertGreaterEqual(moves, 4)
+        self.assertLessEqual(moves, 12)
+        self.assertEqual(args[-4:], ['mousemove', '--sync', '400', '350'])
+        self.assertIn('sleep', args)
+
+    def test_human_click_hold(self):
+        agent.HUMAN = humaninput.Humanizer(rng=random.Random(2))
+        self.fake.calls = []
+        status, _headers, body = request(
+            self.base, '/mouse-move', method='POST', body={'x': 100, 'y': 100}, token='tok')
+        self.assertEqual(status, 200)
+        status, _headers, body = request(
+            self.base, '/click', method='POST', body={'x': 150, 'y': 120}, token='tok')
+        self.assertEqual(status, 200)
+        click = self.fake.calls[-1]
+        self.assertEqual(click[0], 'default')
+        args = click[1]
+        self.assertEqual(args[0], 'mousedown')
+        self.assertEqual(args[1], '1')
+        self.assertEqual(args[2], 'sleep')
+        self.assertGreaterEqual(float(args[3]), 0.035)
+        self.assertLessEqual(float(args[3]), 0.085)
+        self.assertEqual(args[4], 'mouseup')
+        self.assertEqual(args[5], '1')
+        self.assertEqual(len(args), 6)
+
+    def test_human_type_single_chained_call(self):
+        agent.HUMAN = humaninput.Humanizer(rng=random.Random(2))
+        self.fake.calls = []
+        text = 'a b c d e f g h i j'
+        status, _headers, body = request(
+            self.base, '/type', method='POST', body={'text': text}, token='tok')
+        self.assertEqual(status, 200)
+        self.assertEqual(len(self.fake.calls), 1)
+        screen, args = self.fake.calls[0]
+        self.assertEqual(screen, 'default')
+        self.assertEqual(args[0], 'type')
+        self.assertIn('sleep', args)
+        self.assertEqual(''.join(self._type_pieces(args)), text)
 
 
 class CreateScreenLockTest(unittest.TestCase):

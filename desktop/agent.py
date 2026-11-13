@@ -21,6 +21,7 @@ import threading
 import time
 import urllib.parse
 from typing import Any
+import humaninput
 
 LIBRARY_ROOT = '/root/grokbot/files'
 DEFAULT_DISPLAY = ':99'
@@ -31,6 +32,7 @@ VNC_PASSWD_FILE = '/etc/grokbot/vncpasswd'
 MAX_BODY_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_CHARS = 200000
 SECRET_ENV = ('DESKTOP_TOKEN', 'VNC_PASSWORD')
+HUMAN = humaninput.Humanizer(enabled=humaninput.enabled())
 
 
 class NoFreeScreen(Exception):
@@ -697,7 +699,8 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
                 x = _require_int(body, 'x')
                 y = _require_int(body, 'y')
                 self._move(screen, x, y)
-                self.desktop.xdotool(screen, click_args(_button_of(body), bool(body.get('double'))))
+                args = click_args(_button_of(body), bool(body.get('double')))
+                self.desktop.xdotool(screen, HUMAN.click_args(args, bool(body.get('double'))) if HUMAN else args)
             elif route == '/mouse-move':
                 self._move(screen, _require_int(body, 'x'), _require_int(body, 'y'))
             elif route == '/drag':
@@ -707,7 +710,7 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
                 self.desktop.xdotool(screen, ['mouseup', '1'])
             elif route == '/type':
                 text = _require_str(body, 'text')
-                self.desktop.xdotool(screen, ['type', '--delay', '12', '--', text])
+                self.desktop.xdotool(screen, HUMAN.type_args(text) if HUMAN else ['type', '--delay', '12', '--', text])
             elif route == '/key':
                 key = _require_str(body, 'key', non_empty=True)
                 self.desktop.xdotool(screen, ['key', '--clearmodifiers', '--', key])
@@ -730,7 +733,8 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
             self._json(404, {'error': 'unknown screen'})
 
     def _move(self, screen: str, x: int, y: int) -> None:
-        self.desktop.xdotool(screen, ['mousemove', '--sync', str(int(x)), str(int(y))])
+        args = HUMAN.move_args(screen, int(x), int(y)) if HUMAN else ['mousemove', '--sync', str(int(x)), str(int(y))]
+        self.desktop.xdotool(screen, args)
 
     def _read_body(self) -> bytes | None:
         header = self.headers.get('Content-Length')
