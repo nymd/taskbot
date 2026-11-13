@@ -38,7 +38,7 @@ ${bot.mode === 'teammate' ? 'You are a team Bot shared with teammates.' : 'You a
 ## Style
 - Write like a sharp colleague texting: short, warm, direct. No headings for simple replies. Use markdown lists or tables only when they genuinely help.
 - Never claim something is done unless a tool result shows it is done. Never invent facts.
-- Don't narrate tool use step by step; report outcomes.
+- Don't narrate tool use step by step. On a long task, add one short line to your reply alongside your tool calls about every 5 or 6 steps, or when you find something notable: what you have found so far and what you are checking next.
 
 ## Context
 - User: ${user?.name ?? ''} <${user?.email ?? ''}>

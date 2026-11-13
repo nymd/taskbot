@@ -38,6 +38,17 @@ const MAX_STEPS = 60;
 const KEEP_IMAGES = 3;
 const PRUNE_BATCH = 4;
 
+export const PROGRESS_NUDGE_STEPS = 6;
+export const PROGRESS_NUDGE = '[Progress check: you have been working for a while without an update. If you are still working, include one short line of progress for the user with your next tool calls. Do not stop working to write it.]';
+
+/** Update the silent-steps counter after a model call. */
+export function nextSilentSteps(prev: number, output: any[]): number {
+  const spoke = output.some((o: any) => o?.type === 'message' && (typeof o.text === 'string' ? o.text.trim() : false));
+  if (spoke) return 0;
+  const acted = output.some((o: any) => o?.type === 'function_call');
+  return acted ? prev + 1 : prev;
+}
+
 const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'recall', 'list_subagents']);
 
 /** Number of consecutive read-only calls at the head of `calls`. */
@@ -165,10 +176,13 @@ async function runTurn(botId: string, trigger: Trigger) {
 
     const system = await systemPrompt(userId, botId);
 
+    let silentSteps = 0;
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) throw new Error('interrupted');
-      const result = await callModel(ctx, tools, system, ctrl.signal);
+      const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
+      const result = await callModel(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined);
       appendHistory(botId, result.output);
+      silentSteps = nudged ? 0 : nextSilentSteps(silentSteps, result.output);
       const calls = result.output.filter((o: any) => o.type === 'function_call');
       if (!calls.length) break;
 
@@ -307,7 +321,7 @@ async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string) {
 
 // ---------- model call with streaming into a message row ----------
 
-async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal): Promise<{ output: any[] }> {
+async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal, nudge?: string): Promise<{ output: any[] }> {
   const { botId, userId } = ctx;
   const bot = getBotRow(botId);
   // Runs inside the bot's serial queue, so compaction can't race a turn.
@@ -315,6 +329,8 @@ async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: Abo
   // The model is only called when no approval is pending, so every orphaned call can be repaired.
   const input = [{ role: 'system', content: system }, ...pruneImages(repairHistory(history))];
   const sent = env.llmToolImages === 'message' ? moveToolImages(input) : input;
+  // Appended to the model input only; never written to history, so the request prefix stays cache-stable.
+  if (nudge) sent.push({ role: 'user', content: nudge });
 
   const body: any = {
     model: env.llmModel,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pruneImages, parallelHeadCount } from '../src/agent/loop.js';
+import { pruneImages, parallelHeadCount, nextSilentSteps, PROGRESS_NUDGE_STEPS } from '../src/agent/loop.js';
 
 const shot = (id: string) => ({
   type: 'function_call_output',
@@ -25,6 +25,17 @@ test('parallelHeadCount', () => {
   assert.equal(parallelHeadCount([{ name: 'search_web' }, { name: 'read_webpage' }, { name: 'computer_click' }, { name: 'search_web' }]), 2);
   assert.equal(parallelHeadCount([{ name: 'computer_click' }, { name: 'search_web' }]), 0);
   assert.equal(parallelHeadCount([{ name: 'recall' }, { name: 'list_subagents' }, { name: 'read_webpage' }]), 3);
+});
+
+test('nextSilentSteps counts silent tool steps and resets on user-visible text', () => {
+  const calls = [{ type: 'function_call', call_id: 'a', name: 'search_web', arguments: '{}' }];
+  assert.equal(PROGRESS_NUDGE_STEPS, 6);
+  assert.equal(nextSilentSteps(0, calls), 1);
+  assert.equal(nextSilentSteps(1, calls), 2);
+  assert.equal(nextSilentSteps(5, calls), 6);
+  assert.equal(nextSilentSteps(6, [{ type: 'message', text: 'found two shops' }]), 0);
+  assert.equal(nextSilentSteps(6, [{ type: 'message', text: '' }, calls[0]]), 7);
+  assert.equal(nextSilentSteps(2, [{ type: 'function_call_output', call_id: 'a', output: 'x' }]), 2);
 });
 
 test('pruneImages keeps 3, 6, 3, 6, 3 inline for 3, 6, 7, 10, 11 screenshots', () => {
