@@ -36,8 +36,10 @@ SETTLE_SECONDS = 1.5
 POLL = 0.25
 CHECK_WAIT = 6.0
 CONSENT_SETTLE = 1.0
-READ_TEXT_WAIT = 2.0
-READ_TEXT_MIN = 200
+READ_TEXT_WAIT = 10.0
+READ_TEXT_MIN = 1000
+READ_STABLE = 1.5
+NO_TEXT_MIN = 200
 EVAL_TIMEOUT = 5.0
 RETRY_WAIT = 0.25
 
@@ -637,13 +639,21 @@ def _do_search(page: _Page, req: dict) -> dict:
 
 def _do_read(page: _Page, req: dict) -> dict:
     max_chars = _clamp(req.get('max_chars'), MAX_CHARS_DEFAULT, 1000, 60000)
-    end = min(page.deadline, page.clock() + READ_TEXT_WAIT)
+    start = page.clock()
+    end = min(page.deadline, start + READ_TEXT_WAIT)
+    last_size = -1
+    last_growth = start
     while page.clock() < end:
         size = page.evaluate_safe(TEXT_LEN_JS)
-        if isinstance(size, (int, float)) and size >= READ_TEXT_MIN:
+        size = int(size) if isinstance(size, (int, float)) else 0
+        now = page.clock()
+        if size > last_size:
+            last_size = size
+            last_growth = now
+        if size >= READ_TEXT_MIN and now - last_growth >= READ_STABLE:
             break
         if page.remaining() <= 0:
-            return {'ok': False, 'reason': 'timeout'}
+            break
         page.pump(POLL)
     data = page.evaluate_json_safe(READ_JS)
     if not isinstance(data, dict):
@@ -656,6 +666,8 @@ def _do_read(page: _Page, req: dict) -> dict:
     if classify_page(url, title, text):
         return {'ok': False, 'reason': 'captcha', 'url': url}
     text = _normalize_text(text)
+    if len(text) < NO_TEXT_MIN:
+        return {'ok': False, 'reason': 'error', 'detail': 'page rendered no text'}
     if len(text) > max_chars:
         text = f"{text[:max_chars]}\n[truncated]"
     return {'ok': True, 'mode': 'read', 'title': title, 'url': url, 'text': text}

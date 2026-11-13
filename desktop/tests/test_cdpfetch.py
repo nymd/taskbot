@@ -711,6 +711,46 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(res['reason'], 'error')
         self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
 
+    def test_read_waits_for_js_text_to_render(self):
+        body = 'x' * 2400
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 2400},
+            cdpfetch.TEXT_LEN_JS: [50, 600, 2400, 2400],
+            cdpfetch.READ_JS: {'url': 'https://example.com/shop', 'title': 'Shop', 'text': body},
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, read_req(), clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(res['mode'], 'read')
+        self.assertEqual(len(res['text']), 2400)
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_read_no_text_after_wait(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 30},
+            cdpfetch.TEXT_LEN_JS: 30,
+            cdpfetch.READ_JS: {'url': 'https://example.com/spa', 'title': 'SPA', 'text': 'x' * 30},
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, read_req(), clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'error')
+        self.assertEqual(res['detail'], 'page rendered no text')
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_read_stable_page_returns_early(self):
+        body = 'x' * 5000
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 5000},
+            cdpfetch.TEXT_LEN_JS: 5000,
+            cdpfetch.READ_JS: {'url': 'https://example.com/big', 'title': 'Big', 'text': body},
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, read_req(), clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(len(res['text']), 5000)
+        self.assertLessEqual(sock.evaluates().count(cdpfetch.TEXT_LEN_JS), 4)
+
 
 class NoChromeTest(unittest.TestCase):
     def test_missing_devtools_active_port(self):
