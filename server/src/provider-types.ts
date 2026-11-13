@@ -25,9 +25,12 @@ export interface ScreenshotResult { image: string; mime_type?: string; width: nu
 
 export interface ExportResult { url?: string; file?: { id: string; url?: string; filename?: string }; download_url?: string; [k: string]: unknown }
 
-export interface CdpFetchRequest { mode: 'search' | 'url'; bot_id: string; query: string }
+export interface CdpFetchRequest { mode: 'search' | 'read'; bot_id: string; query?: string; url?: string; max_results?: number; max_chars?: number; time_range?: 'day' | 'month' | 'year' }
 
-export interface CdpFetchResponse { ok: boolean; reason?: string; results?: unknown[]; content?: string; url?: string }
+export type CdpFetchResponse =
+  | { ok: true; mode: 'search'; results: { title: string; url: string; snippet: string }[] }
+  | { ok: true; mode: 'read'; title: string; url: string; text: string }
+  | { ok: false; reason: 'no_chrome' | 'captcha' | 'timeout' | 'unsafe_url' | 'error'; detail?: string; url?: string };
 
 export type VncTarget =
   | { kind: 'ws'; url: string; password: string }

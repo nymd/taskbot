@@ -56,10 +56,10 @@ test('bash sends command and default timeout and returns the result', async () =
 });
 
 test('cdpFetch posts to /cdp-fetch with the screen query and the JSON body', async () => {
-  const calls = stub(() => new Response('{"ok":true,"results":[]}', { status: 200 }));
+  const calls = stub(() => new Response('{"ok":true,"mode":"search","results":[]}', { status: 200 }));
   const body = { mode: 'search', bot_id: 'b', query: 'q' } as const;
   const got = await agent.cdpFetch(ep, 'screen-2', body);
-  assert.deepEqual(got, { ok: true, results: [] });
+  assert.deepEqual(got, { ok: true, mode: 'search', results: [] });
   assert.equal(calls[0].url, 'http://10.0.0.5:7400/cdp-fetch?screen=screen-2');
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.body, JSON.stringify(body));
@@ -68,7 +68,7 @@ test('cdpFetch posts to /cdp-fetch with the screen query and the JSON body', asy
 });
 
 test('cdpFetch with the default screen posts without a query', async () => {
-  const calls = stub(() => new Response('{"ok":true}', { status: 200 }));
+  const calls = stub(() => new Response('{"ok":true,"mode":"search","results":[]}', { status: 200 }));
   await agent.cdpFetch(ep, 'default', { mode: 'search', bot_id: 'b', query: 'q' });
   assert.equal(calls[0].url, 'http://10.0.0.5:7400/cdp-fetch');
   setAgentFetch(null);

@@ -262,10 +262,10 @@ test('bash passes the endpoint and arguments through', async () => {
 
 test('cdpFetch passes the endpoint, screen and body through to the agent', async () => {
   fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('running') } : undefined));
-  const cdpFetchMock = mock.method(agent, 'cdpFetch', async () => ({ ok: true }));
-  const body = { mode: 'url', bot_id: 'b1', query: 'https://example.com/' } as const;
+  const cdpFetchMock = mock.method(agent, 'cdpFetch', async () => ({ ok: true, mode: 'read', title: 't', url: 'u', text: 'x' } as const));
+  const body = { mode: 'read', bot_id: 'b1', url: 'https://example.com/' } as const;
   const r = await localDesktop.cdpFetch(ID, 'default', body);
-  assert.deepEqual(r, { ok: true });
+  assert.deepEqual(r, { ok: true, mode: 'read', title: 't', url: 'u', text: 'x' });
   assert.equal(cdpFetchMock.mock.calls.length, 1);
   const [ep, screen, gotBody] = cdpFetchMock.mock.calls[0].arguments;
   assert.deepEqual(ep, { host: IP, token: desktopSecrets(ID).token });
