@@ -110,13 +110,13 @@ test('webgl non-software renderer passes through', () => {
   assert.equal(gl.getParameter(37446), 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)');
 });
 
-test('permissions notifications patched', async () => {
+test('permissions query left untouched', async () => {
   const ctx = makeCtx();
+  const before = ctx.Permissions.prototype.query;
   vm.runInContext(SRC, ctx);
-  const notif = await ctx.navigator.permissions.query({ name: 'notifications' });
-  assert.equal(notif.state, 'prompt');
-  const other = await ctx.navigator.permissions.query({ name: 'geolocation' });
-  assert.equal(other.state, 'denied');
+  assert.equal(ctx.Permissions.prototype.query, before);
+  const result = await ctx.navigator.permissions.query({ name: 'notifications' });
+  assert.equal(result.state, 'denied');
 });
 
 test('patched functions report native toString', () => {

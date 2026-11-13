@@ -98,21 +98,4 @@
     if (typeof WebGL2RenderingContext !== 'undefined') wrapGL(WebGL2RenderingContext.prototype);
   } catch (e) {}
 
-  try {
-    if (typeof Permissions !== 'undefined' && typeof PermissionStatus !== 'undefined' && typeof Notification !== 'undefined') {
-      var origQuery = Permissions.prototype.query;
-      function query(desc) {
-        if (desc && desc.name === 'notifications') {
-          var p = Notification.permission;
-          var state = p === 'default' ? 'prompt' : (p === 'granted' ? 'granted' : 'denied');
-          var status = Object.create(PermissionStatus.prototype);
-          status.state = state;
-          status.onchange = null;
-          return Promise.resolve(status);
-        }
-        return Reflect.apply(origQuery, this, [desc]);
-      }
-      Permissions.prototype.query = mask(query, 'query');
-    }
-  } catch (e) {}
 })();
