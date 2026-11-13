@@ -39,6 +39,8 @@ services:
     environment:
       - SEARXNG_BASE_URL=http://127.0.0.1:8771/
       - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET (openssl rand -hex 32)}
+      # keep ./local/searxng owned by the host user so git can update settings.yml
+      - FORCE_OWNERSHIP=false
     volumes:
       - ./local/searxng:/etc/searxng
     restart: unless-stopped
