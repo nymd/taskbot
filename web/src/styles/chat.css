@@ -221,6 +221,7 @@
   .composer { min-height: 60px; }
   .composer__btn, .composer__cta { width: 44px; height: 44px; }
   .composer__input { font-size: 16px; }
+  .composer__input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat input, .chat textarea { font-size: 16px; }
 }
 

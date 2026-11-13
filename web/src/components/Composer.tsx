@@ -26,6 +26,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    if (!text) { el.style.height = ''; el.style.overflowY = 'hidden'; return; }
     el.style.height = '0px';
     el.style.height = `${Math.min(el.scrollHeight, MAX_H)}px`;
     el.style.overflowY = el.scrollHeight > MAX_H ? 'auto' : 'hidden';

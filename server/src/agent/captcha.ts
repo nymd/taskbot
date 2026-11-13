@@ -156,7 +156,7 @@ export async function handOff(ctx: ToolCtx, what: string, page?: Captcha): Promi
   const { botId } = ctx;
   const host = page ? pageHost(page.url) : '';
   const text =
-    `🧩 I've hit ${what}${page ? ` on ${host}` : ''} and won't try to get past it myself. ` +
+    `🧩 I've hit ${what}${page && host ? ` on ${host}` : ''} and won't try to get past it myself. ` +
     `Please solve it on my screen: ${screenLink(botId)}` +
     `${page ? "\nI'll carry on by myself once it's gone." : "\nReply here when it's done and I'll carry on."}`;
   const row = appendRow(botId, 'message', { type: 'message', role: 'assistant', text });
@@ -225,7 +225,7 @@ export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> 
     if (entry.clears >= 2) {
       clearCaptchaWait(botId);
       settleLive(botId);
-      enqueueSystem(botId, `The check on ${host} is gone. Take a screenshot and continue the task.`);
+      enqueueSystem(botId, `The check on ${host || 'the page'} is gone. Take a screenshot and continue the task.`);
       return false;
     }
   } else {
@@ -234,7 +234,7 @@ export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> 
   if (Date.now() - entry.since >= env.captchaWaitMin * 60_000) {
     clearCaptchaWait(botId);
     settleLive(botId);
-    enqueueSystem(botId, `The check on ${host} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`);
+    enqueueSystem(botId, `The check on ${host || 'the page'} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`);
     return false;
   }
   return true;

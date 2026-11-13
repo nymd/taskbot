@@ -122,6 +122,9 @@
 
 @media (max-width: 600px) {
   .app-grid { grid-template-columns: 1fr; }
+  .apps-modal__searchrow { flex-wrap: wrap; }
+  .apps-modal__searchrow .pill-input { flex: 1 1 100%; }
+  .apps-modal__searchrow .pill-chip { flex: 0 0 auto; }
 }
 .menu__header { padding: 6px 10px 4px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 
