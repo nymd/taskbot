@@ -138,6 +138,15 @@ class NextEventTest(unittest.TestCase):
         conn = conn_for(sock)
         self.assertEqual(conn.next_event(timeout=0.05), {'method': 'A', 'params': {}})
 
+    def test_no_duplicate_after_read(self):
+        e1 = json.dumps({'method': 'A', 'params': {}})
+        e2 = json.dumps({'method': 'B', 'params': {}})
+        sock = FakeSock([e1, e2], on_empty='timeout')
+        conn = conn_for(sock)
+        self.assertEqual(conn.next_event(timeout=0.05)['method'], 'A')
+        self.assertEqual(conn.next_event(timeout=0.05)['method'], 'B')
+        self.assertIsNone(conn.next_event(timeout=0.05))
+
     def test_drops_replies(self):
         reply = json.dumps({'id': 5, 'result': {}})
         e1 = json.dumps({'method': 'A', 'params': {}})
@@ -175,9 +184,10 @@ class WaitEventTest(unittest.TestCase):
 
     def test_finds_queued_match(self):
         match = json.dumps({'method': 'Page.x', 'sessionId': 'S1', 'params': {}})
-        sock = FakeSock([match], on_empty='timeout')
+        reply = json.dumps({'id': 1, 'result': {}})
+        sock = FakeSock([match, reply], on_empty='timeout')
         conn = conn_for(sock)
-        self.assertEqual(conn.next_event(timeout=0.05)['method'], 'Page.x')
+        conn.call('Page.enable')
         self.assertEqual(conn.wait_event('Page.x', session_id='S1', timeout=0.05)['method'], 'Page.x')
 
 
@@ -310,6 +320,50 @@ class DefaultConnectorMappingTest(unittest.TestCase):
         with self.assertRaises(cdp.CdpError) as cm:
             conn.call('Page.enable', timeout=0.05)
         self.assertIn('handshake failed', str(cm.exception))
+
+
+class ConnectFailureTest(unittest.TestCase):
+    def setUp(self):
+        self._saved = sys.modules.get('websocket')
+
+    def tearDown(self):
+        if self._saved is None:
+            sys.modules.pop('websocket', None)
+        else:
+            sys.modules['websocket'] = self._saved
+
+    def test_injected_oserror(self):
+        def boom(url, t):
+            raise OSError('no route')
+        conn = cdp.CdpConnection('ws://127.0.0.1:0/x', connect=boom)
+        with self.assertRaises(cdp.CdpError) as cm:
+            conn.call('Page.enable')
+        self.assertTrue(str(cm.exception).startswith('connect:'), str(cm.exception))
+        self.assertIn('no route', str(cm.exception))
+
+    def test_default_bad_status(self):
+        class WebSocketException(Exception):
+            pass
+
+        class WebSocketBadStatusException(WebSocketException):
+            pass
+
+        mod = types.ModuleType('websocket')
+        mod.WebSocketException = WebSocketException
+        mod.WebSocketTimeoutException = type('WebSocketTimeoutException', (WebSocketException,), {})
+        mod.WebSocketConnectionClosedException = type(
+            'WebSocketConnectionClosedException', (WebSocketException,), {})
+
+        def boom(url, timeout=None, suppress_origin=False):
+            raise WebSocketBadStatusException('bad status 404')
+
+        mod.create_connection = boom
+        sys.modules['websocket'] = mod
+        conn = cdp.CdpConnection('ws://127.0.0.1:0/x')
+        with self.assertRaises(cdp.CdpError) as cm:
+            conn.call('Page.enable')
+        self.assertTrue(str(cm.exception).startswith('connect:'), str(cm.exception))
+        self.assertIn('bad status 404', str(cm.exception))
 
 
 if __name__ == '__main__':

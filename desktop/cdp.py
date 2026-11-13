@@ -47,6 +47,10 @@ class _WebSocketSock:
             raise CdpError(str(exc))
 
 
+def _is_websocket_exception(exc: BaseException) -> bool:
+    return any(cls.__name__ == "WebSocketException" for cls in type(exc).__mro__)
+
+
 class CdpConnection:
     def __init__(
         self,
@@ -64,10 +68,20 @@ class CdpConnection:
 
     def _ensure(self):
         if self._sock is None:
-            if self._connect is not None:
-                self._sock = self._connect(self._ws_url, self._timeout)
-            else:
-                self._sock = _default_connect(self._ws_url, self._timeout)
+            try:
+                if self._connect is not None:
+                    sock = self._connect(self._ws_url, self._timeout)
+                else:
+                    sock = _default_connect(self._ws_url, self._timeout)
+            except CdpError:
+                raise
+            except OSError as exc:
+                raise CdpError(f"connect: {exc}")
+            except Exception as exc:
+                if _is_websocket_exception(exc):
+                    raise CdpError(f"connect: {exc}")
+                raise
+            self._sock = sock
         return self._sock
 
     def _send(self, frame: dict) -> None:
@@ -144,7 +158,6 @@ class CdpConnection:
                     raise CdpError("connection closed")
                 if "id" in obj:
                     continue
-                self._events.append(obj)
                 return obj
 
     def wait_event(
