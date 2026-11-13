@@ -199,6 +199,7 @@ api.post('/bots/:id/messages', async (c) => {
   if (b.kind === 'room') dispatchRoomMessage(b.id, text.trim(), enqueue);
   // Any pending question card is answered by a free-text message.
   else enqueue(b.id, { type: 'user', text: text.trim() });
+  if (hasPendingQuestionCard(b.id, b.generation)) resumeWaitingTasks(c.get('user').id, b.id);
   return c.json({ row });
 });
 
@@ -263,6 +264,7 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   updateRow(b.id, row.seq, { ...row.body, status: 'answered', answer });
   appendRow(b.id, 'message', { type: 'message', role: 'user', text: answer });
   enqueue(b.id, { type: 'user', text: `[Answer to "${row.body.question}"] ${answer}` });
+  resumeWaitingTasks(c.get('user').id, b.id);
   return c.json({ ok: true });
 });
 
@@ -322,6 +324,28 @@ api.delete('/routines/:id', async (c) => {
 api.get('/bots/:id/tasks', (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   return b ? c.json({ tasks: listTasks(b.id) }) : c.json({ error: 'not found' }, 404);
+});
+
+/** True when the bot's current generation has a question card still waiting on the user. */
+function hasPendingQuestionCard(botId: string, generation: number): boolean {
+  const rows = db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='card'").all(botId, generation) as any[];
+  return rows.some((r) => {
+    try { const b = JSON.parse(r.body); return b.type === 'card' && b.card === 'question' && b.status === 'pending'; } catch { return false; }
+  });
+}
+
+/** The user answered something: move this bot's stalled "waiting on you" tasks back to working. */
+function resumeWaitingTasks(userId: string, botId: string) {
+  const changed = db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE bot_id=? AND state='needs_input'").run(now(), botId).changes;
+  if (changed) hub.emit(userId, { type: 'tasks', botId });
+}
+
+api.delete('/tasks/:id', (c) => {
+  const t = db.prepare('SELECT t.id, t.bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
+  if (!t) return c.json({ error: 'not found' }, 404);
+  db.prepare('DELETE FROM tasks WHERE id=?').run(t.id);
+  hub.emit(c.get('user').id, { type: 'tasks', botId: t.bot_id });
+  return c.json({ ok: true });
 });
 
 api.get('/tasks', (c) => {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Bot, Task } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
+import { api } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
@@ -21,18 +22,23 @@ function when(t: Task): string {
 function TaskRow({ t, bot, showBot }: { t: Task; bot?: Bot; showBot: boolean }) {
   const open = () => { if (bot) { useStore.getState().selectBot(bot.id); useConfigUI.getState().setView('chat'); } };
   return (
-    <button type="button" className={`task-row is-${t.state}`} onClick={open} disabled={!bot} title={bot ? `Open ${bot.name}` : undefined}>
-      <span className={`task-row__check is-${t.state}`} aria-hidden>{t.state === 'done' ? <Glyph name="check_circle" size={18} /> : <span className="task-row__ring" />}</span>
-      <span className="task-row__text">
-        <span className="task-row__title">{t.title}</span>
-        {t.note && <span className="task-row__note">{t.note}</span>}
-        <span className="task-row__meta">
-          {showBot && bot && <><BotAvatarFor bot={bot} size={14} /><span>{bot.name}</span><span aria-hidden>·</span></>}
-          <span>{when(t)}</span>
+    <div className={`task-row is-${t.state}`}>
+      <button type="button" className="task-row__open" onClick={open} disabled={!bot} title={bot ? `Open ${bot.name}` : undefined}>
+        <span className={`task-row__check is-${t.state}`} aria-hidden>{t.state === 'done' ? <Glyph name="check_circle" size={18} /> : <span className="task-row__ring" />}</span>
+        <span className="task-row__text">
+          <span className="task-row__title">{t.title}</span>
+          {t.note && <span className="task-row__note">{t.note}</span>}
+          <span className="task-row__meta">
+            {showBot && bot && <><BotAvatarFor bot={bot} size={14} /><span>{bot.name}</span><span aria-hidden>·</span></>}
+            <span>{when(t)}</span>
+          </span>
         </span>
-      </span>
+      </button>
       <span className={`task-chip is-${t.state}`}>{STATE_LABEL[t.state]}</span>
-    </button>
+      {t.state !== 'done' && (
+        <button type="button" className="cfg-btn cfg-btn--secondary task-row__dismiss" onClick={() => { api.deleteTask(t.id).catch(() => {}); }} title="Dismiss task">Dismiss</button>
+      )}
+    </div>
   );
 }
 
