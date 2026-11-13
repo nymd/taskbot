@@ -144,6 +144,9 @@
   border-radius: 12px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); transition: background-color 120ms;
 }
 .task-row:hover:not(:disabled) { background: var(--color-bg-elevated-hover); }
+.task-row__open { display: flex; align-items: flex-start; gap: 10px; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.task-row__open:disabled { cursor: default; }
+.task-row__dismiss { align-self: center; height: 26px; padding: 0 10px; font-size: 12px; }
 .task-list--compact .task-row { border: 0; border-radius: 8px; padding: 8px; background: transparent; }
 .task-list--compact .task-row:hover:not(:disabled) { background: var(--color-bg-hover); }
 .task-list--compact .task-chip { display: none; }
