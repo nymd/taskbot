@@ -55,6 +55,41 @@ test('bash sends command and default timeout and returns the result', async () =
   setAgentFetch(null);
 });
 
+test('cdpFetch posts to /cdp-fetch with the screen query and the JSON body', async () => {
+  const calls = stub(() => new Response('{"ok":true,"mode":"search","results":[]}', { status: 200 }));
+  const body = { mode: 'search', bot_id: 'b', query: 'q' } as const;
+  const got = await agent.cdpFetch(ep, 'screen-2', body);
+  assert.deepEqual(got, { ok: true, mode: 'search', results: [] });
+  assert.equal(calls[0].url, 'http://10.0.0.5:7400/cdp-fetch?screen=screen-2');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.body, JSON.stringify(body));
+  assert.equal(new Headers(calls[0].init.headers).get('content-type'), 'application/json');
+  setAgentFetch(null);
+});
+
+test('cdpFetch with the default screen posts without a query', async () => {
+  const calls = stub(() => new Response('{"ok":true,"mode":"search","results":[]}', { status: 200 }));
+  await agent.cdpFetch(ep, 'default', { mode: 'search', bot_id: 'b', query: 'q' });
+  assert.equal(calls[0].url, 'http://10.0.0.5:7400/cdp-fetch');
+  setAgentFetch(null);
+});
+
+test('cdpFetch returns an ok:false body without throwing', async () => {
+  stub(() => new Response('{"ok":false,"reason":"captcha"}', { status: 200 }));
+  const got = await agent.cdpFetch(ep, undefined, { mode: 'search', bot_id: 'b', query: 'q' });
+  assert.deepEqual(got, { ok: false, reason: 'captcha' });
+  setAgentFetch(null);
+});
+
+test('cdpFetch rejects with OrgoError 400 on a 400 response', async () => {
+  stub(() => new Response('{"error":"bad request"}', { status: 400 }));
+  await assert.rejects(
+    () => agent.cdpFetch(ep, undefined, { mode: 'search', bot_id: 'b', query: 'q' }),
+    (e: unknown) => e instanceof OrgoError && e.status === 400,
+  );
+  setAgentFetch(null);
+});
+
 test('non-2xx rejects with OrgoError carrying the upstream error', async () => {
   stub(() => new Response('{"error":"unknown screen"}', { status: 404 }));
   await assert.rejects(

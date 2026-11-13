@@ -70,7 +70,7 @@ const runArgs = (id: string, name: string): string[] => [
   '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
   '--cap-add', 'SETUID', '--cap-add', 'SETGID', '--cap-add', 'KILL',
   '--security-opt', 'no-new-privileges', '--restart', 'unless-stopped',
-  '-e', 'DESKTOP_TOKEN', '-e', 'VNC_PASSWORD', '-e', 'RESOLUTION',
+  '-e', 'DESKTOP_TOKEN', '-e', 'VNC_PASSWORD', '-e', 'RESOLUTION', '-e', 'TZ', '-e', 'LANG',
   '-v', `${id}-root:/root`,
   '--label', 'grokbot.desktop=1', '--label', `grokbot.name=${name}`,
   env.desktopImage,
@@ -80,7 +80,7 @@ async function createFresh(id: string, name: string): Promise<OrgoComputer> {
   await ensureNetwork();
   try {
     await docker(runArgs(id, name), {
-      env: { DESKTOP_TOKEN: desktopSecrets(id).token, VNC_PASSWORD: desktopSecrets(id).vncPassword, RESOLUTION: env.desktopResolution },
+      env: { DESKTOP_TOKEN: desktopSecrets(id).token, VNC_PASSWORD: desktopSecrets(id).vncPassword, RESOLUTION: env.desktopResolution, TZ: env.desktopTimezone, LANG: 'en_US.UTF-8' },
       timeoutMs: 120_000,
     });
   } catch (e) {
@@ -175,6 +175,7 @@ export const localDesktop: ComputerProvider = {
   key: (id, screen, key) => desktopEndpoint(id).then((ep) => agent.key(ep, screen, key)),
   scroll: (id, screen, b) => desktopEndpoint(id).then((ep) => agent.scroll(ep, screen, b)),
   bash: (id, screen, command, timeout?) => desktopEndpoint(id).then((ep) => agent.bash(ep, screen, command, timeout)),
+  cdpFetch: (id, screen, body) => desktopEndpoint(id).then((ep) => agent.cdpFetch(ep, screen, body)),
 
   exportFile: async (id, path): Promise<ExportResult> => ({
     url: '/api/desktop-files/' + signFileToken(id, path),

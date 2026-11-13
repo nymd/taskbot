@@ -123,12 +123,14 @@ test('createComputer on a fresh system creates the network and the container', a
 
   const runCall = dockerMock.find('run')[0];
   const argv = runCall.args.join(' ');
-  for (const flag of ['--cap-drop ALL', '--security-opt no-new-privileges', '--shm-size 2g', '-e DESKTOP_TOKEN', `-v ${ID}-root:/root`]) {
+  for (const flag of ['--cap-drop ALL', '--security-opt no-new-privileges', '--shm-size 2g', '-e DESKTOP_TOKEN', '-e TZ', '-e LANG', `-v ${ID}-root:/root`]) {
     assert.ok(argv.includes(flag), `run argv has ${flag}`);
   }
   assert.equal(runCall.args[runCall.args.length - 1], env.desktopImage, 'image is the last argv element');
   assert.ok(!runCall.args.some((a) => a.includes(secrets.token)), 'token value is not in the run argv');
   assert.equal(runCall.env?.DESKTOP_TOKEN, secrets.token, 'run env carries the token');
+  assert.equal(runCall.env?.TZ, env.desktopTimezone, 'run env carries the timezone');
+  assert.equal(runCall.env?.LANG, 'en_US.UTF-8', 'run env carries the locale');
 });
 
 test('createComputer creates the network on Docker 29 "not found" stderr', async () => {
@@ -256,6 +258,19 @@ test('bash passes the endpoint and arguments through', async () => {
   assert.equal(screen, 'screen-1');
   assert.equal(command, 'ls');
   assert.equal(timeout, 30);
+});
+
+test('cdpFetch passes the endpoint, screen and body through to the agent', async () => {
+  fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('running') } : undefined));
+  const cdpFetchMock = mock.method(agent, 'cdpFetch', async () => ({ ok: true, mode: 'read', title: 't', url: 'u', text: 'x' } as const));
+  const body = { mode: 'read', bot_id: 'b1', url: 'https://example.com/' } as const;
+  const r = await localDesktop.cdpFetch(ID, 'default', body);
+  assert.deepEqual(r, { ok: true, mode: 'read', title: 't', url: 'u', text: 'x' });
+  assert.equal(cdpFetchMock.mock.calls.length, 1);
+  const [ep, screen, gotBody] = cdpFetchMock.mock.calls[0].arguments;
+  assert.deepEqual(ep, { host: IP, token: desktopSecrets(ID).token });
+  assert.equal(screen, 'default');
+  assert.deepEqual(gotBody, body);
 });
 
 test('exportFile returns a desktop-files url', async () => {

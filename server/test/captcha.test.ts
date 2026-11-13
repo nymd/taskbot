@@ -94,6 +94,46 @@ test('request_captcha_help is a built-in tool that needs no approval', () => {
   assert.equal(policyFor('u_cap2', 'request_captcha_help', {}).decision, 'allow');
 });
 
+test('open_browser passes --lang=en-US and opens the URL in a warm-started Chrome', async () => {
+  seedUser('u_lang', 'bot_lang', 'Scout');
+  seedScreen('u_lang', 'bot_lang', 'screen-lang');
+  const savedBash = orgo.bash;
+  const savedScreenshot = orgo.screenshot;
+  const savedGetComputer = orgo.getComputer;
+  const savedGetScreen = orgo.getScreen;
+  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
+  orgo.getScreen = async () => ({ id: 'screen-lang', display: ':1', width: 1280, height: 800, default: false });
+  orgo.screenshot = async () => ({ image: 'aGVsbG8=', mime_type: 'image/jpeg', width: 100, height: 100 });
+  try {
+    const cmds: string[] = [];
+    orgo.bash = async (_c: string, _s: string, command: string) => {
+      cmds.push(command);
+      return { success: true, output: 'NOFILE', exit_code: 0 };
+    };
+    const tool = TOOLS.find((t) => t.name === 'open_browser');
+    assert.ok(tool, 'open_browser tool exists');
+    const ctx: ToolCtx = { userId: 'u_lang', botId: 'bot_lang', enqueueBotMessage: () => {}, depth: 0 };
+    await tool.impl({ url: "https://example.com/it's" }, ctx);
+    const chrome = cmds.filter((c) => c.includes('google-chrome'));
+    assert.equal(chrome.length, 1, 'one bash command launches Chrome and opens the URL');
+    const cmd = chrome[0];
+    assert.equal(cmd.split('google-chrome').length - 1, 2, 'two chrome launches');
+    assert.ok(cmd.includes('--lang=en-US'), 'flags carry --lang=en-US');
+    assert.ok(cmd.includes('about:blank'), 'first launch opens a blank page');
+    assert.ok(cmd.includes('[ -f /root/grokbot/profiles/bot_lang/DevToolsActivePort ]'), 'waits for the debug port before opening the URL');
+    assert.ok(cmd.includes("'https://example.com/it%27s'"), 'a quote in the URL is escaped as %27');
+    const blank = cmd.indexOf('about:blank');
+    const wait = cmd.indexOf('DevToolsActivePort ]');
+    const quoted = cmd.indexOf("'https://example.com/it%27s'");
+    assert.ok(blank < wait && wait < quoted, 'blank launch, wait, then the URL launch in that order');
+  } finally {
+    orgo.bash = savedBash;
+    orgo.screenshot = savedScreenshot;
+    orgo.getComputer = savedGetComputer;
+    orgo.getScreen = savedGetScreen;
+  }
+});
+
 test('pageCaptcha returns null when the bash call throws or prints non-JSON', async () => {
   seedUser('u_cap3', 'bot_3', 'Scout');
   const t = now();

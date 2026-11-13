@@ -25,6 +25,13 @@ export interface ScreenshotResult { image: string; mime_type?: string; width: nu
 
 export interface ExportResult { url?: string; file?: { id: string; url?: string; filename?: string }; download_url?: string; [k: string]: unknown }
 
+export interface CdpFetchRequest { mode: 'search' | 'read'; bot_id: string; query?: string; url?: string; max_results?: number; max_chars?: number; time_range?: 'day' | 'month' | 'year' }
+
+export type CdpFetchResponse =
+  | { ok: true; mode: 'search'; results: { title: string; url: string; snippet: string }[] }
+  | { ok: true; mode: 'read'; title: string; url: string; text: string }
+  | { ok: false; reason: 'no_chrome' | 'captcha' | 'timeout' | 'unsafe_url' | 'error'; detail?: string; url?: string };
+
 export type VncTarget =
   | { kind: 'ws'; url: string; password: string }
   | { kind: 'tcp'; host: string; port: number; password: string };
@@ -57,6 +64,7 @@ export interface ComputerProvider {
   key(id: string, screen: string | undefined, key: string): Promise<void>;
   scroll(id: string, screen: string | undefined, b: { x: number; y: number; direction: 'up' | 'down'; amount: number }): Promise<void>;
   bash(id: string, screen: string | undefined, command: string, timeout?: number): Promise<BashResult>;
+  cdpFetch?(id: string, screen: string | undefined, body: CdpFetchRequest): Promise<CdpFetchResponse>;
   exportFile(id: string, path: string): Promise<ExportResult>;
   vncTarget(id: string, screen?: string): Promise<VncTarget>;
 }

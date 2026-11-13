@@ -1,4 +1,4 @@
-import { OrgoError, DESKTOP_AGENT_PORT, type AgentEndpoint, type OrgoScreen, type BashResult, type ScreenshotResult } from '../provider-types.js';
+import { OrgoError, DESKTOP_AGENT_PORT, type AgentEndpoint, type OrgoScreen, type BashResult, type ScreenshotResult, type CdpFetchRequest, type CdpFetchResponse } from '../provider-types.js';
 
 let agentFetch: typeof fetch | null = null;
 
@@ -107,6 +107,8 @@ export const agent = {
   ): Promise<void> => call(ep, 'POST', `/scroll${screenQuery(screen)}`, { body: b }),
   bash: (ep: AgentEndpoint, screen: string | undefined, command: string, timeout = 120): Promise<BashResult> =>
     call(ep, 'POST', `/bash${screenQuery(screen)}`, { body: { command, timeout }, timeoutMs: (timeout + 30) * 1000 }),
+  cdpFetch: (ep: AgentEndpoint, screen: string | undefined, body: CdpFetchRequest): Promise<CdpFetchResponse> =>
+    call(ep, 'POST', `/cdp-fetch${screenQuery(screen)}`, { body: body as unknown as JsonBody, timeoutMs: 45_000 }),
   fileStream: async (ep: AgentEndpoint, path: string): Promise<Response> => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 60_000);

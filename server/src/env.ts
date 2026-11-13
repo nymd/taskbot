@@ -60,6 +60,8 @@ export const env = {
   desktopMemoryGb: num(process.env.DESKTOP_MEMORY_GB, 8),
   desktopCpus: num(process.env.DESKTOP_CPUS, 2),
   desktopResolution: str('DESKTOP_RESOLUTION', '1280x800x24'),
+  /** Timezone for new desktops (the bot's Chrome reports it); an IANA name. */
+  desktopTimezone: str('DESKTOP_TIMEZONE', 'America/Vancouver'),
   /** Page-level checks get this many seconds to clear by themselves before the user is asked. */
   captchaAutopassSec: num(process.env.CAPTCHA_AUTOPASS_SEC, 8),
   /** Minutes the bot waits for the user to solve a page-level check before giving up. */
