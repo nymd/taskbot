@@ -11,7 +11,7 @@ export const BOT_COLORS: Record<AvatarColor, BotPalette> = {
   black: { fill: '#000000', bubble: 'var(--color-bubble-user)', action: 'var(--color-primary)', hover: 'var(--color-bg-primary-hover)' },
   brown: { fill: '#A06B39', bubble: '#86592E', action: '#9D6937', hover: '#86592E' },
   red: { fill: '#FB2B3E', bubble: '#C82532', action: '#E72E3B', hover: '#C82532' },
-  orange: { fill: '#FD690F', bubble: '#D2550A', action: '#EE620D', hover: '#D2550A' },
+  orange: { fill: '#1E86FC', bubble: '#126FD4', action: '#1680F3', hover: '#126FD4' },
   yellow: { fill: '#F59312', bubble: '#C2730B', action: '#DA830E', hover: '#C2730B' },
   green: { fill: '#14C16F', bubble: '#0D9655', action: '#10AB61', hover: '#0D9655' },
   cyan: { fill: '#13B7A2', bubble: '#0D9381', action: '#10A693', hover: '#0D9381' },
@@ -22,7 +22,7 @@ export const BOT_COLORS: Record<AvatarColor, BotPalette> = {
 };
 
 /** Swatch order in the Create New Bot picker. */
-export const COLOR_ORDER: AvatarColor[] = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'violet', 'magenta', 'gray'];
+export const COLOR_ORDER: AvatarColor[] = ['black', 'brown', 'red', 'yellow', 'green', 'cyan', 'blue', 'violet', 'magenta', 'gray'];
 
 export const palette = (c: AvatarColor | string | undefined): BotPalette => BOT_COLORS[(c as AvatarColor) ?? 'black'] ?? BOT_COLORS.black;
 

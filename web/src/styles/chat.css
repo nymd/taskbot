@@ -32,7 +32,7 @@
 /* ---------- transcript ---------- */
 .transcript-wrap { position: relative; flex: 1 1 0; min-height: 0; }
 .transcript { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 60px 16px 16px; overflow-anchor: none; }
-.transcript__col { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 960px; margin: 0 auto; min-height: 100%; justify-content: flex-end; }
+.transcript__col { display: flex; flex-direction: column; align-items: flex-start; gap: 24px; max-width: 768px; margin: 0 auto; min-height: 100%; justify-content: flex-end; }
 .transcript__col > * { max-width: 100%; }
 
 .group { display: flex; flex-direction: column; gap: 4px; width: 100%; }
@@ -40,6 +40,7 @@
 .group.is-left { align-items: flex-start; }
 
 .bubble-wrap { position: relative; display: flex; align-items: flex-end; gap: 8px; max-width: 100%; }
+.bubble-wrap.is-left { width: 100%; }
 .bubble-wrap.is-right { flex-direction: row-reverse; }
 .bubble__time {
   flex-shrink: 0; font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary);
@@ -49,20 +50,19 @@
 .bubble-wrap:hover .bubble__time { opacity: 1; transform: none; }
 
 .bubble {
-  max-width: 560px; min-width: 0; padding: 7px 12px; border-radius: var(--radius-bubble);
+  min-width: 0;
   font-size: var(--text-message); line-height: 22px; letter-spacing: 0.15px;
-  box-shadow: var(--bubble-ring); overflow-wrap: anywhere;
+  overflow-wrap: anywhere;
 }
-.bubble.is-agent { background: linear-gradient(180deg, #FFFFFF29 0%, #FFFFFF00 100%), var(--color-bubble-agent); color: var(--color-ink); }
-.bubble.is-user { background: linear-gradient(180deg, #FFFFFF0F 0%, #FFFFFF00 100%), var(--bot-bubble, var(--color-bubble-user)); color: #FFFFFF; }
+.bubble.is-agent {
+  width: 100%; max-width: none; padding: 0; border-radius: 0; box-shadow: none; background: none;
+  color: var(--color-text-primary); line-height: 1.6;
+}
+.bubble.is-user {
+  max-width: 85%; padding: 10px 14px; border-radius: 16px; box-shadow: none;
+  background: var(--color-bg-active-solid); color: var(--color-text-primary);
+}
 .bubble__plain { white-space: pre-wrap; }
-/* Grouped bubble "tail" corners (README: bottom-left on first, top-left on last). Mirrored for user bubbles. */
-.bubble.is-agent.is-first { border-bottom-left-radius: 6px; }
-.bubble.is-agent.is-mid { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
-.bubble.is-agent.is-last { border-top-left-radius: 6px; }
-.bubble.is-user.is-first { border-bottom-right-radius: 6px; }
-.bubble.is-user.is-mid { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
-.bubble.is-user.is-last { border-top-right-radius: 6px; }
 .bubble.is-streaming .md > :last-child::after {
   content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 4px; border-radius: 50%;
   background: currentColor; opacity: 0.4; vertical-align: middle; animation: breathe 1s ease-in-out infinite;
@@ -214,7 +214,7 @@
   .tasks-view__header { padding: 12px 12px 12px calc(12px + env(safe-area-inset-left)); }
   .tasks-view__header .segmented { margin-left: auto; }
 
-  .transcript { padding: calc(60px + env(safe-area-inset-top)) 12px 12px; }
+  .transcript { padding: calc(60px + env(safe-area-inset-top)) 16px 16px; }
   .jump-btn { bottom: calc(14px + env(safe-area-inset-bottom)); }
 
   .composer-area { padding: 0 12px calc(12px + env(safe-area-inset-bottom)); }
