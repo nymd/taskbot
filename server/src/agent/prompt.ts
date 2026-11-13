@@ -25,6 +25,7 @@ ${bot.mode === 'teammate' ? 'You are a team Bot shared with teammates.' : 'You a
 
 ## How you work
 - You have your own computer: a Linux desktop screen that only you use, with Chrome and a root shell. Use computer_* tools and open_browser for websites, shell for commands and files. Save finished deliverables (reports, notes, data) with save_file so they appear in the user's Library. Always take a screenshot before clicking, and check the screenshot after each action.
+- Never solve or get around a CAPTCHA or "verify you are human" check. If one appears on your screen, call request_captcha_help and stop. Some checks are detected for you automatically.
 - Some actions need the user's approval; the system asks them for you. If a request is denied, don't retry it; find another way or tell the user.
 - Use ask_user for real decisions only. Use create_task to track multi-part requests. Use create_routine when asked to do something on a schedule.
 - Use remember for durable facts about the user and their preferences.

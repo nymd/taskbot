@@ -13,6 +13,7 @@ import { setCheckins } from '../proactive.js';
 import { createSubagent, deleteSubagent, listSubagents } from './subagents.js';
 import { createRoom, postToRoom } from './rooms.js';
 import { WEB_TOOLS } from './websearch.js';
+import { checkAfterAction, handOff } from './captcha.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
 
@@ -95,7 +96,7 @@ export const TOOLS: ToolDef[] = [
     label: 'Clicking on screen',
     impl: async (a, ctx) => {
       await onScreen(ctx, (c, s) => orgo.click(c, s, { x: a.x, y: a.y, button: a.button ?? 'left', double: !!a.double }));
-      return shot(ctx, `Clicked (${a.x}, ${a.y}).`);
+      return checkAfterAction(ctx, await shot(ctx, `Clicked (${a.x}, ${a.y}).`), () => shot(ctx, `Clicked (${a.x}, ${a.y}).`));
     },
   },
   {
@@ -107,7 +108,8 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const text = String(a.text);
       for (let i = 0; i < text.length; i += 1500) await onScreen(ctx, (c, s) => orgo.type(c, s, text.slice(i, i + 1500)));
-      return shot(ctx, `Typed ${text.length} characters.`);
+      const cap = `Typed ${text.length} characters.`;
+      return checkAfterAction(ctx, await shot(ctx, cap), () => shot(ctx, cap));
     },
   },
   {
@@ -119,7 +121,7 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const keys = String(a.keys).split('+').map((k) => (k.length === 1 ? k.toLowerCase() : k)).join('+');
       await onScreen(ctx, (c, s) => orgo.key(c, s, keys));
-      return shot(ctx, `Pressed ${keys}.`);
+      return checkAfterAction(ctx, await shot(ctx, `Pressed ${keys}.`), () => shot(ctx, `Pressed ${keys}.`));
     },
   },
   {
@@ -159,13 +161,24 @@ export const TOOLS: ToolDef[] = [
         return orgo.bash(
           c,
           s,
-          `export DISPLAY=${display}; mkdir -p ${profile}; pgrep -f "user-data-dir=${profile}" >/dev/null || rm -f ${profile}/Singleton*; ` +
+          `export DISPLAY=${display}; mkdir -p ${profile}; pgrep -f "user-data-dir=${profile}" >/dev/null || rm -f ${profile}/Singleton* ${profile}/DevToolsActivePort; ` +
             `setsid nohup google-chrome --no-sandbox --test-type --no-first-run --no-default-browser-check --disable-dev-shm-usage --password-store=basic ` +
-            `--user-data-dir=${profile} --start-maximized '${url}' >/tmp/chrome-${ctx.botId}.log 2>&1 < /dev/null & sleep 4; echo ok`,
+            `--remote-debugging-port=0 --user-data-dir=${profile} --start-maximized '${url}' >/tmp/chrome-${ctx.botId}.log 2>&1 < /dev/null & sleep 4; echo ok`,
           40,
         );
       });
-      return shot(ctx, `Opened ${a.url}.`);
+      return checkAfterAction(ctx, await shot(ctx, `Opened ${a.url}.`), () => shot(ctx, `Opened ${a.url}.`));
+    },
+  },
+  {
+    name: 'request_captcha_help',
+    description: 'Ask the user to solve a CAPTCHA or "verify you are human" check you can see on your screen. Never try to solve or get around one yourself.',
+    parameters: obj({ what: { type: 'string', description: 'What you see, e.g. "an image CAPTCHA on example.com"' } }, ['what']),
+    activity: 'on_its_computer',
+    label: 'Asking for help with a check',
+    impl: async (a, ctx) => {
+      await handOff(ctx, String(a.what));
+      return { output: 'The user was asked to solve it on your screen. Stop here; continue when they reply.', endTurn: true };
     },
   },
   {

@@ -12,6 +12,7 @@ import { maybeCompact, noteUsage } from './memory.js';
 import { moveToolImages } from './tool-images.js';
 import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
+import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 
 const llm = llmClient(360_000);
 
@@ -42,6 +43,7 @@ const queues = new Map<string, Promise<void>>();
 const aborts = new Map<string, AbortController>();
 
 export function enqueue(botId: string, trigger: Trigger): Promise<void> {
+  if (trigger.type === 'user') clearCaptchaWait(botId);
   const prev = queues.get(botId) ?? Promise.resolve();
   const next = prev.then(() => runTurn(botId, trigger)).catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
@@ -166,7 +168,7 @@ async function runTurn(botId: string, trigger: Trigger) {
   } finally {
     aborts.delete(botId);
     const stillPending = db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId);
-    if (!stillPending) setLive(botId, { isRunning: false, activity: null, awaiting: null, startedAt: null });
+    if (!stillPending) setLive(botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(botId), startedAt: null });
     emitBot(botId);
   }
 }
