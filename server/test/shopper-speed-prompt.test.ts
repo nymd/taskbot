@@ -34,6 +34,12 @@ test('systemPrompt is stable between calls and drops Current time', async () => 
   assert.match(a.split('\n').at(-1)!, /^Current date: \d{4}-\d{2}-\d{2}T\d{2}:00 UTC/);
 });
 
+test('style rules ask for occasional progress on long tasks', async () => {
+  const a = await systemPrompt('u-sp', 'sp-bot');
+  assert.ok(a.includes('about every 5 or 6 steps'));
+  assert.ok(!a.includes("Don't narrate tool use step by step; report outcomes."));
+});
+
 test('memoriesForPrompt scores only human messages', () => {
   const insert = (id: string, at: number) => db.prepare("INSERT INTO memories(id,bot_id,text,created_at) VALUES (?,?,?,?)").run(id, 'sp-bot', id === 'sp-mem-human' ? 'prefers zephyr zulu zebra summaries' : 'zephyr zulu zebra zulu', at);
   try {
