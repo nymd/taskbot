@@ -74,14 +74,18 @@
 
   function wrapGL(proto) {
     var orig = proto.getParameter;
+    function isSoftware(value) {
+      return typeof value === 'string' &&
+        (value.indexOf('SwiftShader') !== -1 || value.indexOf('llvmpipe') !== -1);
+    }
     function getParameter(p) {
       var r = Reflect.apply(orig, this, [p]);
       if (p === 37445) {
-        if (typeof r === 'string' && (r.indexOf('SwiftShader') !== -1 || r.indexOf('llvmpipe') !== -1 || r === 'Google Inc. (Google)')) {
+        if (isSoftware(Reflect.apply(orig, this, [37446]))) {
           return 'Google Inc. (NVIDIA Corporation)';
         }
       } else if (p === 37446) {
-        if (typeof r === 'string' && (r.indexOf('SwiftShader') !== -1 || r.indexOf('llvmpipe') !== -1)) {
+        if (isSoftware(r)) {
           return 'ANGLE (NVIDIA Corporation, NVIDIA GeForce GTX 1650/PCIe/SSE2, OpenGL 4.5.0)';
         }
       }

@@ -238,6 +238,37 @@ class RunTest(unittest.TestCase):
             t.join(timeout=10)
         self.assertEqual(started, [profile1, profile1])
 
+    def test_dead_watcher_restarted_after_backoff(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._write_port(root, 'bot1', 9222, 'uuid1')
+            stealth_path = os.path.join(root, 'stealth.js')
+            with open(stealth_path, 'w') as f:
+                f.write('SRC')
+            started = []
+
+            def watch(profile_dir, source, **kwargs):
+                started.append(profile_dir)
+
+            loops = {'n': 0}
+            clock = {'t': 0.0}
+
+            def should_stop():
+                loops['n'] += 1
+                if loops['n'] == 5:
+                    clock['t'] = 10.0
+                return loops['n'] > 8
+
+            def run_daemon():
+                with redirect_stderr(io.StringIO()):
+                    stealth.run(root=root, stealth_path=stealth_path, watch=watch,
+                                sleep=lambda s: None, should_stop=should_stop,
+                                clock=lambda: clock['t'])
+
+            t = threading.Thread(target=run_daemon, daemon=True)
+            t.start()
+            t.join(timeout=10)
+        self.assertEqual(len(started), 2)
+
     def test_no_stealth_js_starts_none(self):
         with tempfile.TemporaryDirectory() as root:
             self._write_port(root, 'bot1', 9222, 'uuid1')

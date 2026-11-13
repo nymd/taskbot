@@ -110,6 +110,18 @@ test('webgl non-software renderer passes through', () => {
   assert.equal(gl.getParameter(37446), 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)');
 });
 
+test('webgl vendor forced to NVIDIA for any original vendor when renderer is software', () => {
+  for (const vendor of ['Google Inc. (Mesa)', 'Google Inc. (Google)', 'Some Other Vendor']) {
+    const ctx = makeCtx();
+    ctx.__gl.vendor = vendor;
+    ctx.__gl.renderer = 'llvmpipe (LLVM 15.0, 256 bits)';
+    vm.runInContext(SRC, ctx);
+    const gl = new ctx.WebGLRenderingContext();
+    assert.equal(gl.getParameter(37445), 'Google Inc. (NVIDIA Corporation)');
+    assert.equal(gl.getParameter(37446), 'ANGLE (NVIDIA Corporation, NVIDIA GeForce GTX 1650/PCIe/SSE2, OpenGL 4.5.0)');
+  }
+});
+
 test('permissions query left untouched', async () => {
   const ctx = makeCtx();
   const before = ctx.Permissions.prototype.query;
