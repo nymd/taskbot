@@ -2,8 +2,18 @@ import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
 import net from 'node:net';
+import zlib from 'node:zlib';
+import type { Readable } from 'node:stream';
 import { env } from '../env.js';
 import type { ToolDef } from './tools.js';
+import {
+  MIN_SEARX_RESULTS,
+  browserRead,
+  browserSearch,
+  looksBlocked,
+  mergeResults,
+  type SearchHit,
+} from './browserfetch.js';
 
 /** True for any IPv4 quad (plain, mapped, compatible, NAT64 or 6to4 embedded) that must not be fetched. */
 function blockedV4(a: number, b: number, c: number, d: number): boolean {
@@ -160,15 +170,57 @@ export function setWebFetch(f: typeof fetch | null): void {
   webFetch = f;
 }
 
+interface BrowserSeam {
+  browserSearch?: typeof browserSearch;
+  browserRead?: typeof browserRead;
+}
+
+let testBrowser: BrowserSeam | null = null;
+
+/** Replace the browser fallbacks (tests); null restores the real ones. */
+export function setBrowserForTests(b: BrowserSeam | null): void {
+  testBrowser = b;
+}
+
+const SEARCH_CAPTCHA_NOTE =
+  'Google showed a bot check, so only partial results are available. Use open_browser if you need more.';
+
 function clampInt(v: unknown, d: number, lo: number, hi: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : d;
   return Math.min(Math.max(n, lo), hi);
 }
 
+type TimeRange = 'day' | 'month' | 'year';
+
+function validTimeRange(v: unknown): TimeRange | undefined {
+  return v === 'day' || v === 'month' || v === 'year' ? v : undefined;
+}
+
+type SearxOutcome = { results: SearchHit[] } | { error: string };
+
+async function searxSearch(query: string, max: number, timeRange?: TimeRange): Promise<SearxOutcome> {
+  const tr = timeRange ? `&time_range=${timeRange}` : '';
+  const url = `${env.searxngUrl}/search?q=${encodeURIComponent(query)}&format=json&safesearch=0${tr}`;
+  let res: Response;
+  try {
+    res = await (webFetch ?? fetch)(url, { signal: AbortSignal.timeout(15000) });
+  } catch (e: any) {
+    return { error: `Search failed: ${e?.message ?? e}` };
+  }
+  if (!res.ok) return { error: `Search failed: ${res.status}` };
+  let json: unknown;
+  try {
+    json = await res.json();
+  } catch (e: any) {
+    return { error: `Search failed: ${e?.message ?? e}` };
+  }
+  return { results: parseSearxResults(json, max) };
+}
+
 const searchWeb: ToolDef = {
   name: 'search_web',
   description:
-    'Search the web. Returns titles, URLs and snippets; open a result with read_webpage (or open_browser when you need to interact with the page).',
+    'Search the web. Returns titles, URLs and snippets; thin results are topped up from Google through your own browser automatically. Open a result with read_webpage (or open_browser when you need to interact with the page).',
   parameters: {
     type: 'object',
     properties: {
@@ -181,24 +233,27 @@ const searchWeb: ToolDef = {
   },
   activity: 'searching_web',
   label: 'Searching the web',
-  impl: async (a) => {
+  impl: async (a, ctx) => {
     const max = clampInt(a.max_results, 5, 1, 10);
-    const tr = a.time_range === 'day' || a.time_range === 'month' || a.time_range === 'year' ? `&time_range=${a.time_range}` : '';
-    const url = `${env.searxngUrl}/search?q=${encodeURIComponent(String(a.query))}&format=json&safesearch=0${tr}`;
-    let res: Response;
-    try {
-      res = await (webFetch ?? fetch)(url, { signal: AbortSignal.timeout(15000) });
-    } catch (e: any) {
-      return { output: `Search failed: ${e?.message ?? e}`, summary: 'Search failed' };
+    const timeRange = validTimeRange(a.time_range);
+    const searx = await searxSearch(String(a.query), max, timeRange);
+    const results: SearchHit[] = 'results' in searx ? searx.results : [];
+    const need = Math.min(MIN_SEARX_RESULTS, max);
+    if ('results' in searx && results.length >= need) {
+      return { output: JSON.stringify({ results }), summary: `${results.length} results` };
     }
-    if (!res.ok) return { output: `Search failed: ${res.status}`, summary: 'Search failed' };
-    let json: unknown;
-    try {
-      json = await res.json();
-    } catch (e: any) {
-      return { output: `Search failed: ${e?.message ?? e}`, summary: 'Search failed' };
+    const b = await (testBrowser?.browserSearch ?? browserSearch)(ctx, String(a.query), max, timeRange);
+    if (b.ok && b.value.length > 0) {
+      const merged = mergeResults(results, b.value, max);
+      return { output: JSON.stringify({ results: merged }), summary: `${merged.length} results (Google)` };
     }
-    const results = parseSearxResults(json, max);
+    if ('error' in searx) {
+      const note = !b.ok && b.reason === 'captcha' ? `\n${SEARCH_CAPTCHA_NOTE}` : '';
+      return { output: `${searx.error}${note}`, summary: 'Search failed' };
+    }
+    if (!b.ok && b.reason === 'captcha') {
+      return { output: JSON.stringify({ results, note: SEARCH_CAPTCHA_NOTE }), summary: `${results.length} results` };
+    }
     return { output: JSON.stringify({ results }), summary: `${results.length} results` };
   },
 };
@@ -258,6 +313,22 @@ function makeGuardedLookup(host: string): net.LookupFunction {
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_BODY = 3 * 1024 * 1024;
 
+/** Chrome 157 on Linux request headers: bots-hostile sites reject the old reader UA. */
+export const BROWSER_HEADERS: Record<string, string> = {
+  'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+  'Accept-Language': 'en-US,en;q=0.9',
+  'Accept-Encoding': 'gzip, deflate, br',
+  'Sec-CH-UA': '"Google Chrome";v="157", "Chromium";v="157", "Not=A?Brand";v="24"',
+  'Sec-CH-UA-Mobile': '?0',
+  'Sec-CH-UA-Platform': '"Linux"',
+  'Sec-Fetch-Dest': 'document',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Site': 'none',
+  'Sec-Fetch-User': '?1',
+  'Upgrade-Insecure-Requests': '1',
+};
+
 let pageDeadlineMs: number | null = null;
 
 /** Override the page-fetch deadline (tests); null restores 20000 ms. */
@@ -293,11 +364,7 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
         agent: false,
         lookup: guarded,
         timeout: Math.max(1, deadline - Date.now()),
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; GrokbotReader/1.0)',
-          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
-          'Accept-Encoding': 'identity',
-        },
+        headers: BROWSER_HEADERS,
       },
       (res) => {
         const status = res.statusCode ?? 0;
@@ -308,27 +375,44 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
         }
         if (status !== 200) {
           res.resume();
-          settle(() => resolve({ code: status, location: undefined, contentType: '', body: Buffer.alloc(0), truncated: false }));
+          settle(() => resolve({ code: status, location: undefined, contentType: res.headers['content-type'] ?? '', body: Buffer.alloc(0), truncated: false }));
           return;
         }
+        const enc = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
+        let src: Readable = res;
+        if (enc === 'gzip' || enc === 'x-gzip') src = res.pipe(zlib.createGunzip());
+        else if (enc === 'deflate') src = res.pipe(zlib.createInflate());
+        else if (enc === 'br') src = res.pipe(zlib.createBrotliDecompress());
+        else if (enc !== '' && enc !== 'identity') {
+          res.resume();
+          settle(() => reject(new Error(`unsupported content-encoding ${enc}`)));
+          return;
+        }
+        const contentType = res.headers['content-type'] ?? '';
         const chunks: Buffer[] = [];
         let size = 0;
-        res.on('data', (d: Buffer) => {
+        src.on('data', (d: Buffer) => {
           if (settled) return;
           size += d.length;
           if (size > MAX_BODY) {
+            src.destroy();
             res.destroy();
-            settle(() => resolve({ code: status, contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks).subarray(0, MAX_BODY), truncated: true }));
+            settle(() => resolve({ code: status, contentType, body: Buffer.concat(chunks).subarray(0, MAX_BODY), truncated: true }));
           } else {
             chunks.push(d);
           }
         });
-        res.on('end', () => {
-          settle(() => resolve({ code: status, contentType: res.headers['content-type'] ?? '', body: Buffer.concat(chunks), truncated: false }));
+        src.on('end', () => {
+          settle(() => resolve({ code: status, contentType, body: Buffer.concat(chunks), truncated: false }));
         });
-        res.on('error', (e) => {
+        src.on('error', (e) => {
           settle(() => reject(e));
         });
+        if (src !== res) {
+          res.on('error', (e) => {
+            settle(() => reject(e));
+          });
+        }
       },
     );
     timer = setTimeout(() => {
@@ -345,12 +429,41 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
   });
 }
 
-/** Fetch a public web page and return readable text (SSRF-guarded, redirects re-validated). */
-export async function fetchPage(url: string, maxChars: number): Promise<{ output: string; summary: string }> {
-  const refuse = (reason: string): { output: string; summary: string } => ({ output: reason, summary: 'Could not read page' });
-  const fail = (reason: string): { output: string; summary: string } => ({
+interface PageFetchResult {
+  output: string;
+  summary: string;
+  blocked: boolean;
+  status: number | null;
+  finalUrl: string | null;
+  isHtml: boolean;
+}
+
+const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
+const BLOCKISH_NETWORK = /ECONNRESET|socket hang up|timed out|EPROTO|ECONNABORTED/i;
+
+function isHtmlType(type: string): boolean {
+  return type === '' || HTML_TYPES.has(type);
+}
+
+/** Fetch a page like fetchPage but report the final status, URL and whether it looks bot-blocked. */
+export async function fetchPageDetailed(url: string, maxChars: number): Promise<PageFetchResult> {
+  let lastStatus: number | null = null;
+  let lastUrl: string | null = null;
+  const refuse = (reason: string): PageFetchResult => ({
+    output: reason,
+    summary: 'Could not read page',
+    blocked: false,
+    status: lastStatus,
+    finalUrl: lastUrl,
+    isHtml: false,
+  });
+  const fail = (reason: string, blocked = false, isHtml = false): PageFetchResult => ({
     output: `Could not read ${url}: ${reason}`,
     summary: 'Could not read page',
+    blocked,
+    status: lastStatus,
+    finalUrl: lastUrl,
+    isHtml,
   });
   let current: URL;
   try {
@@ -372,14 +485,16 @@ export async function fetchPage(url: string, maxChars: number): Promise<{ output
     if (net.isIP(host) !== 0 && isBlockedAddress(host)) {
       return refuse(`Refused: ${host} is a private or reserved address`);
     }
+    lastUrl = current.href;
     let part: PagePart;
     try {
       part = await oneHop(current, deadline);
     } catch (e: any) {
       const msg = String(e?.message ?? e);
       if (msg.startsWith('Refused:')) return refuse(msg);
-      return fail(msg);
+      return fail(msg, BLOCKISH_NETWORK.test(msg));
     }
+    lastStatus = part.code;
     if (REDIRECT_CODES.has(part.code)) {
       hops += 1;
       if (!part.location) return fail(`redirect without Location (status ${part.code})`);
@@ -391,28 +506,55 @@ export async function fetchPage(url: string, maxChars: number): Promise<{ output
       }
       continue;
     }
-    if (part.code !== 200) return fail(`server responded with status ${part.code}`);
     const type = (part.contentType.split(';')[0] ?? '').trim().toLowerCase();
-    if (type === 'text/html' || type === 'application/xhtml+xml') {
+    if (part.code !== 200) {
+      const html = isHtmlType(type);
+      return fail(`server responded with status ${part.code}`, html && looksBlocked(part.code, ''), html);
+    }
+    if (HTML_TYPES.has(type)) {
       const parsed = htmlToText(part.body.toString('utf8'));
       let text = part.truncated ? parsed.text + '\n[truncated]' : parsed.text;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
-      return { output: `Title: ${parsed.title}\nURL: ${current.href}\n\n${text}`, summary: host };
+      return {
+        output: `Title: ${parsed.title}\nURL: ${current.href}\n\n${text}`,
+        summary: host,
+        blocked: looksBlocked(200, parsed.text),
+        status: part.code,
+        finalUrl: current.href,
+        isHtml: true,
+      };
     }
     if (type.startsWith('text/') || type === 'application/json' || type === 'application/xml') {
       const decoded = new TextDecoder('utf-8', { fatal: false }).decode(part.body);
       let text = part.truncated ? decoded + '\n[truncated]' : decoded;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
-      return { output: `URL: ${current.href}\n\n${text}`, summary: host };
+      return { output: `URL: ${current.href}\n\n${text}`, summary: host, blocked: false, status: part.code, finalUrl: current.href, isHtml: false };
     }
     return fail(`Unsupported content type ${type || 'unknown'}`);
+  }
+}
+
+/** Fetch a public web page and return readable text (SSRF-guarded, redirects re-validated). */
+export async function fetchPage(url: string, maxChars: number): Promise<{ output: string; summary: string }> {
+  const r = await fetchPageDetailed(url, maxChars);
+  return { output: r.output, summary: r.summary };
+}
+
+const READ_CAPTCHA_NOTE =
+  '\nThe site showed a bot check even in the browser. Open it with open_browser and call request_captcha_help if a check shows.';
+
+function hostOf(u: string): string | null {
+  try {
+    return new URL(u).hostname;
+  } catch {
+    return null;
   }
 }
 
 const readWebpage: ToolDef = {
   name: 'read_webpage',
   description:
-    'Fetch a public web page and return its readable text (no JavaScript). Use open_browser for pages that need a login or scripts.',
+    'Fetch a web page and return its readable text (no JavaScript). Sites that block plain fetches are read through your own browser automatically, so prefer this over clicking through pages. Use open_browser for pages that need a login or interaction.',
   parameters: {
     type: 'object',
     properties: {
@@ -424,9 +566,20 @@ const readWebpage: ToolDef = {
   },
   activity: 'reading_web',
   label: 'Reading a page',
-  impl: async (a) => {
+  impl: async (a, ctx) => {
     const maxChars = clampInt(a.max_chars, 20000, 1000, 60000);
-    return fetchPage(String(a.url), maxChars);
+    const r = await fetchPageDetailed(String(a.url), maxChars);
+    if (!r.blocked || !r.isHtml || !r.finalUrl) return { output: r.output, summary: r.summary };
+    const b = await (testBrowser?.browserRead ?? browserRead)(ctx, r.finalUrl, maxChars);
+    if (b.ok) {
+      let text = b.value.text;
+      if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
+      const url = b.value.url !== '' ? b.value.url : r.finalUrl;
+      const host = hostOf(url) ?? hostOf(r.finalUrl) ?? '';
+      return { output: `Title: ${b.value.title}\nURL: ${url}\n\n${text}`, summary: `${host} (browser)` };
+    }
+    const note = b.reason === 'captcha' ? READ_CAPTCHA_NOTE : '';
+    return { output: `${r.output}${note}`, summary: r.summary };
   },
 };
 
