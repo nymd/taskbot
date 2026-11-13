@@ -84,6 +84,59 @@ test('createSubagent refuses when every subagent is running', () => {
   }
 });
 
+test('createSubagent never evicts a subagent waiting on approval or a pending turn', () => {
+  const ids = [1, 2, 3, 4].map((i) => createSubagent('sp-bot', `goal ${i}`, `sub ${i}`).id);
+  const ts = [1000, 2000, 3000, 4000];
+  ids.forEach((id, i) => db.prepare('UPDATE bots SET created_at=? WHERE id=?').run(ts[i], id));
+  db.prepare("INSERT INTO pending_turns(bot_id,state) VALUES (?, '{}')").run(ids[0]);
+  setLive(ids[1], { isRunning: false, awaiting: { reason: 'x', since: 1 } });
+  try {
+    const fifth = createSubagent('sp-bot', 'goal 5', 'sub 5');
+    const remaining = (db.prepare('SELECT id FROM bots WHERE parent_bot_id=? AND hidden=1 ORDER BY created_at, rowid').all('sp-bot') as any[]).map((r) => r.id);
+    assert.equal(remaining.length, MAX_SUBAGENTS);
+    assert.ok(remaining.includes(ids[0]));
+    assert.ok(remaining.includes(ids[1]));
+    assert.ok(!remaining.includes(ids[2]));
+    assert.ok(remaining.includes(fifth.id));
+  } finally {
+    for (const id of ids) db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
+    for (const r of db.prepare('SELECT id FROM bots WHERE parent_bot_id=?').all('sp-bot') as any[]) {
+      db.prepare('DELETE FROM bots WHERE id=?').run(r.id);
+      setLive(r.id, { isRunning: false, awaiting: null });
+    }
+  }
+});
+
+test('createSubagent refuses when every subagent is waiting', () => {
+  const ids = [1, 2, 3, 4].map((i) => createSubagent('sp-bot', `goal ${i}`, `sub ${i}`).id);
+  try {
+    for (const id of ids.slice(0, 2)) db.prepare("INSERT INTO pending_turns(bot_id,state) VALUES (?, '{}')").run(id);
+    for (const id of ids.slice(2)) setLive(id, { isRunning: false, awaiting: { reason: 'x', since: 1 } });
+    assert.throws(() => createSubagent('sp-bot', 'goal 5'), /subagents running; wait for one to finish or stop one first/);
+    assert.equal((db.prepare('SELECT COUNT(*) n FROM bots WHERE parent_bot_id=? AND hidden=1').get('sp-bot') as any).n, MAX_SUBAGENTS);
+  } finally {
+    for (const id of ids) db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
+    for (const r of db.prepare('SELECT id FROM bots WHERE parent_bot_id=?').all('sp-bot') as any[]) {
+      db.prepare('DELETE FROM bots WHERE id=?').run(r.id);
+      setLive(r.id, { isRunning: false, awaiting: null });
+    }
+  }
+});
+
+test('memoriesForPrompt counts voice user messages like human ones', () => {
+  try {
+    db.prepare("INSERT INTO memories(id,bot_id,text,created_at) VALUES (?,?,?,?)").run('sp-mem-voice', 'sp-bot', 'prefers zephyr zulu zebra summaries', t0);
+    db.prepare("INSERT INTO memories(id,bot_id,text,created_at) VALUES (?,?,?,?)").run('sp-mem-other', 'sp-bot', 'likes mango smoothies', t0 + 1);
+    db.prepare("INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES (?,?,?,?,?,?,?)")
+      .run('sp-bot', 1, 1, 0, 'message', JSON.stringify({ type: 'message', role: 'user', text: 'please send a zephyr zulu zebra summary', from: { kind: 'voice', id: 'c1', name: 'Voice call' } }), t0 + 2);
+    const r = memoriesForPrompt('sp-bot', 40);
+    assert.deepEqual(r.lines, ['- prefers zephyr zulu zebra summaries']);
+  } finally {
+    db.prepare("DELETE FROM rows WHERE bot_id='sp-bot' AND kind='message'").run();
+    db.prepare("DELETE FROM memories WHERE bot_id='sp-bot'").run();
+  }
+});
+
 test('send_to_bot asks for bot_name without throwing and lists only visible bots', async () => {
   const tool = TOOLS.find((t) => t.name === 'send_to_bot')!;
   const ctx = { userId: 'u-sp', botId: 'sp-bot', depth: 0, enqueueBotMessage: () => {} } as unknown as ToolCtx;
