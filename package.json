@@ -10,6 +10,7 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "test": "npm test -w server",
     "test:desktop": "python3 -B -m unittest discover -s desktop/tests -v",
+    "test:stealth": "node --test desktop/tests/stealth_test.js",
     "desktop:build": "docker build -t grokbot-desktop:latest desktop"
   },
   "engines": { "node": ">=22" }
