@@ -728,7 +728,7 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
             self._json(404, {'error': 'unknown screen'})
             return
         start = time.monotonic()
-        if not _CDP_SEMAPHORE.acquire(timeout=5):
+        if not _CDP_SEMAPHORE.acquire(timeout=12):
             self._json(200, {'ok': False, 'reason': 'timeout', 'detail': 'browser busy'})
             return
         try:

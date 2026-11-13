@@ -107,20 +107,36 @@ class FakeSock:
         return [params.get('expression') for params in self.calls_of('Runtime.evaluate')]
 
 
+STRINGIFY_EXPRS = frozenset({
+    cdpfetch.SEARCH_JS, cdpfetch.DDG_JS, cdpfetch.READ_JS, cdpfetch.PAGE_JS,
+    cdpfetch.SEARCH_PROBE_JS, cdpfetch.READY_JS,
+})
+
+
 class Evals:
-    """Runtime.evaluate answers keyed by expression; a list is consumed in order."""
+    """Runtime.evaluate answers keyed by expression; a list is consumed in order.
+
+    ``JSON.stringify`` expressions reply with the real CDP shape (a string value),
+    ``TEXT_LEN_JS`` with a number; error/exception replies pass through untouched.
+    """
 
     def __init__(self, table):
         self.table = dict(table)
 
     def handler(self, params, sock):
-        value = self.table.get((params or {}).get('expression'), None)
+        expr = (params or {}).get('expression')
+        value = self.table.get(expr, None)
         if isinstance(value, list):
             value = value.pop(0) if len(value) > 1 else value[0]
         if isinstance(value, dict) and 'error' in value:
             return value
         if isinstance(value, dict) and 'exceptionDetails' in value:
             return value
+        if expr == cdpfetch.TEXT_LEN_JS:
+            return {'result': {'type': 'number', 'value': value}}
+        if expr in STRINGIFY_EXPRS:
+            text = value if isinstance(value, str) else json.dumps(value)
+            return {'result': {'type': 'string', 'value': text}}
         return {'result': {'value': value}}
 
 
@@ -286,8 +302,7 @@ class SearchTest(unittest.TestCase):
         self.assertNotIn('Runtime.enable', methods)
         self.assertTrue(sock.closed)
         create = sock.params_for('Target.createTarget')
-        self.assertEqual(create, {'url': 'about:blank'})
-        self.assertNotIn('background', create)
+        self.assertEqual(create, {'url': 'about:blank', 'background': True})
         self.assertEqual(sock.params_for('Target.attachToTarget'),
                          {'targetId': 'T1', 'flatten': True})
         self.assertEqual(sock.params_for('Page.addScriptToEvaluateOnNewDocument'), {'source': 'X'})
@@ -312,6 +327,33 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(res['reason'], 'captcha')
         self.assertIn('/sorry/', res['url'])
         self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_google_sorry_falls_back_to_duckduckgo(self):
+        sorry = {'f': False, 'u': 'https://www.google.com/sorry/index?continue=x',
+                 't': 'https://www.google.com',
+                 'x': 'Our systems have detected unusual traffic from your computer network'}
+        ddg = [
+            {'title': 'First', 'url': 'https://duckduckgo.com/l/?uddg=https%3A%2F%2Fone.example%2Fx&rut=ab',
+             'snippet': 'one snippet'},
+            {'title': 'Second', 'url': 'https://two.example/y', 'snippet': 'two snippet'},
+        ]
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: sorry,
+            cdpfetch.DDG_JS: json.dumps(ddg),
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req(max_results=2), clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(res['mode'], 'search')
+        self.assertEqual(res['results'], [
+            {'title': 'First', 'url': 'https://one.example/x', 'snippet': 'one snippet'},
+            {'title': 'Second', 'url': 'https://two.example/y', 'snippet': 'two snippet'},
+        ])
+        navs = [params['url'] for params in sock.calls_of('Page.navigate')]
+        self.assertIn('html.duckduckgo.com/html/', navs[-1])
+        self.assertIn('q=a+b', navs[-1])
+        self.assertIn('kl=ca-en', navs[-1])
 
     def test_no_load_event_still_extracts(self):
         evals = Evals({

@@ -19,9 +19,10 @@ from __future__ import annotations
 import ipaddress
 import json
 import socket
+import threading
 import time
 from typing import Any, Callable, Optional
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import parse_qsl, quote_plus, urlsplit
 
 from cdp import CdpConnection, CdpError, browser_ws_url
 
@@ -81,6 +82,25 @@ SEARCH_JS = r"""(() => {
     }
     snippet = snippet.replace(/\s+/g, ' ').trim().slice(0, 300);
     out.push({ title: title, url: u.href, snippet: snippet });
+  }
+  return JSON.stringify(out);
+})()"""
+
+DDG_JS = r"""(() => {
+  const out = [];
+  for (const a of document.querySelectorAll('a.result__a')) {
+    const title = (a.innerText || '').trim();
+    if (!title) continue;
+    const href = a.href || '';
+    if (!href) continue;
+    let snippet = '';
+    const box = a.closest('.result, .result__body') || a.parentElement;
+    if (box) {
+      const s = box.querySelector('.result__snippet');
+      snippet = s ? (s.innerText || '') : '';
+    }
+    snippet = snippet.replace(/\s+/g, ' ').trim().slice(0, 300);
+    out.push({ title: title, url: href, snippet: snippet });
   }
   return JSON.stringify(out);
 })()"""
@@ -145,6 +165,46 @@ def _is_google_host(host: str) -> bool:
     return host.startswith('google.')
 
 
+RESOLVE_TIMEOUT = 2.0
+
+
+def _resolve_infos(resolve: Callable[..., Any], host: str,
+                   timeout: float = RESOLVE_TIMEOUT) -> Optional[list]:
+    """Run ``resolve(host, None)`` in a worker thread; None on timeout or error."""
+    box: dict = {}
+
+    def worker() -> None:
+        try:
+            box['infos'] = resolve(host, None)
+        except BaseException as exc:  # noqa: BLE001 - re-raised by the caller
+            box['error'] = exc
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        return None
+    if 'error' in box:
+        raise box['error']
+    return box.get('infos')
+
+
+def _ddg_search_url(req: dict) -> str:
+    query = quote_plus(str(req.get('query') or ''))
+    return f"https://html.duckduckgo.com/html/?q={query}&kl=ca-en"
+
+
+def _ddg_target(href: str) -> str:
+    """Real URL behind a DuckDuckGo /l/?uddg=<encoded> redirect, else the href."""
+    parts = _split(href)
+    if parts is None:
+        return href
+    for key, value in parse_qsl(parts.query):
+        if key == 'uddg' and value:
+            return value
+    return href
+
+
 def is_safe_url(url: str, resolve: Optional[Callable[..., Any]] = None) -> bool:
     """True only for http(s) URLs with a hostname, no userinfo and only public addresses."""
     if resolve is None:
@@ -173,8 +233,10 @@ def is_safe_url(url: str, resolve: Optional[Callable[..., Any]] = None) -> bool:
     except ValueError:
         pass
     try:
-        infos = resolve(host, None)
+        infos = _resolve_infos(resolve, host)
     except Exception:
+        return False
+    if infos is None:
         return False
     found = False
     for info in infos or []:
@@ -345,13 +407,19 @@ class _Page:
             pass
 
     def _next_event(self, timeout: float) -> Optional[dict]:
-        """Next event, answering every Fetch.requestPaused met on the way."""
+        """Next event, answering every Fetch.requestPaused met on the way.
+
+        The deadline is re-checked before every re-loop so a stream of paused
+        requests can never keep this spinning once the budget is spent.
+        """
         answered = True
         while answered:
             answered = False
             self.conn.pump_events(self.on_event)
             event = self.conn.next_event(timeout=timeout)
             if event is not None and self.on_event(event):
+                if self.remaining() <= 0:
+                    return event
                 answered = True
                 timeout = 0.01
         return event
@@ -401,6 +469,22 @@ class _Page:
         except (CdpError, OSError):
             return None
 
+    def evaluate_json(self, expression: str) -> Any:
+        """Evaluate a ``JSON.stringify(...)`` expression and parse its string value."""
+        value = self.evaluate(expression)
+        if not isinstance(value, str):
+            return None
+        try:
+            return json.loads(value)
+        except ValueError:
+            return None
+
+    def evaluate_json_safe(self, expression: str) -> Any:
+        try:
+            return self.evaluate_json(expression)
+        except (CdpError, OSError):
+            return None
+
     def wait_load(self, cap: float) -> bool:
         """Wait for Page.loadEventFired; a missing load event is not an error."""
         end = min(self.deadline, self.clock() + cap)
@@ -420,7 +504,7 @@ class _Page:
         end = min(self.deadline, self.clock() + cap)
         previous = None
         while self.clock() < end:
-            state = self.evaluate_safe(READY_JS)
+            state = self.evaluate_json_safe(READY_JS)
             if isinstance(state, dict):
                 try:
                     size = int(state.get('n') or 0)
@@ -432,11 +516,11 @@ class _Page:
             self.pump(POLL)
 
     def page_complete(self) -> bool:
-        state = self.evaluate_safe(READY_JS)
+        state = self.evaluate_json_safe(READY_JS)
         return isinstance(state, dict) and state.get('r') == 'complete'
 
     def page_info(self) -> Optional[dict]:
-        info = self.evaluate_safe(PAGE_JS)
+        info = self.evaluate_json_safe(PAGE_JS)
         if not isinstance(info, dict):
             return None
         return {'url': info.get('u') or '', 'title': info.get('t') or '', 'text': info.get('x') or ''}
@@ -473,14 +557,12 @@ class _Page:
             return {'ok': False, 'reason': 'timeout'}
         return {'ok': False, 'reason': 'captcha', 'url': url}
 
+    def navigate(self, url: str) -> dict:
+        return self.conn.call('Page.navigate', {'url': url}, session_id=self.session,
+                              timeout=self.call_timeout(), on_event=self.on_event)
+
     def extract(self, script: str) -> list:
-        raw = self.evaluate_safe(script)
-        if not isinstance(raw, str):
-            return []
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            return []
+        data = self.evaluate_json_safe(script)
         if not isinstance(data, list):
             return []
         hits = []
@@ -495,17 +577,49 @@ class _Page:
         return hits
 
 
+def _ddg_hits(page: _Page, max_results: int) -> list:
+    data = page.evaluate_json_safe(DDG_JS)
+    if not isinstance(data, list):
+        return []
+    hits = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get('title') or '').strip()
+        link = _ddg_target(str(item.get('url') or ''))
+        if not title or not link:
+            continue
+        hits.append({'title': title, 'url': link, 'snippet': str(item.get('snippet') or '')})
+    return hits[:max_results]
+
+
+def _ddg_fallback(page: _Page, req: dict, max_results: int, bad: dict) -> dict:
+    """Google is blocked: rerun the query on DuckDuckGo's HTML endpoint in the same tab."""
+    if page.remaining() <= 0:
+        return bad
+    try:
+        page.navigate(_ddg_search_url(req))
+    except (CdpError, OSError):
+        return bad
+    page.wait_load(LOAD_WAIT['search'])
+    page.settle()
+    hits = _ddg_hits(page, max_results)
+    if hits:
+        return {'ok': True, 'mode': 'search', 'results': hits}
+    return bad
+
+
 def _do_search(page: _Page, req: dict) -> dict:
     max_results = _clamp(req.get('max_results'), MAX_RESULTS_DEFAULT, 1, 10)
     found = False
     while page.remaining() > 0:
-        probe = page.evaluate_safe(SEARCH_PROBE_JS)
+        probe = page.evaluate_json_safe(SEARCH_PROBE_JS)
         if isinstance(probe, dict):
             current = {'url': probe.get('u') or '', 'title': probe.get('t') or '',
                        'text': probe.get('x') or ''}
             bad = page.interstitial(current)
             if bad is not None:
-                return bad
+                return _ddg_fallback(page, req, max_results, bad)
             if probe.get('f'):
                 found = True
                 break
@@ -531,7 +645,7 @@ def _do_read(page: _Page, req: dict) -> dict:
         if page.remaining() <= 0:
             return {'ok': False, 'reason': 'timeout'}
         page.pump(POLL)
-    data = page.evaluate_safe(READ_JS)
+    data = page.evaluate_json_safe(READ_JS)
     if not isinstance(data, dict):
         return {'ok': False, 'reason': 'error', 'detail': 'no page content'}
     url = data.get('url') or ''
@@ -595,17 +709,18 @@ def cdp_fetch(profile_dir: str, req: dict, *, stealth_js: Optional[str] = None,
         mode = (req or {}).get('mode')
         if mode not in ('search', 'read'):
             return {'ok': False, 'reason': 'error', 'detail': f'bad mode: {mode!r}'}
+
+        limit = SEARCH_BUDGET if mode == 'search' else READ_BUDGET
+        if budget is not None:
+            limit = min(limit, float(budget))
+        deadline = clock() + limit
+
         if mode == 'read':
             url = str((req or {}).get('url') or '')
             if not is_safe_url(url, resolve):
                 return {'ok': False, 'reason': 'unsafe_url', 'url': url}
         else:
             url = _search_url(req)
-
-        limit = SEARCH_BUDGET if mode == 'search' else READ_BUDGET
-        if budget is not None:
-            limit = min(limit, float(budget))
-        deadline = clock() + limit
 
         ws_url = browser_ws_url(profile_dir)
         if not ws_url:
@@ -614,7 +729,8 @@ def cdp_fetch(profile_dir: str, req: dict, *, stealth_js: Optional[str] = None,
         target_id = None
         try:
             try:
-                created = conn.call('Target.createTarget', {'url': 'about:blank'},
+                created = conn.call('Target.createTarget',
+                                    {'url': 'about:blank', 'background': True},
                                     timeout=min(EVAL_TIMEOUT, max(deadline - clock(), 0.01)))
             except (CdpError, OSError):
                 return {'ok': False, 'reason': 'no_chrome'}
@@ -628,8 +744,7 @@ def cdp_fetch(profile_dir: str, req: dict, *, stealth_js: Optional[str] = None,
         finally:
             if target_id is not None:
                 try:
-                    conn.call('Target.closeTarget', {'targetId': target_id},
-                              timeout=min(2.0, max(deadline - clock(), 0.01)))
+                    conn.call('Target.closeTarget', {'targetId': target_id}, timeout=2.0)
                 except Exception:
                     pass
             conn.close()
