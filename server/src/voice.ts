@@ -226,6 +226,9 @@ ${recent || '(no messages yet)'}`;
 interface ActiveCall { id: string; botId: string; userId: string; startedAt: number; startSeq: number; tasks: string[] }
 const calls = new Map<string, ActiveCall>();
 
+export function voiceActive(botId: string): boolean { for (const c of calls.values()) if (c.botId === botId) return true; return false; }
+export function setVoiceCallForTest(botId: string, active: boolean): void { if (active) calls.set(`test:${botId}`, { id: `test:${botId}`, botId, userId: '', startedAt: 0, startSeq: 0, tasks: [] }); else calls.delete(`test:${botId}`); }
+
 function callEvent(text: string, call: VoiceCallRecord): EventBody {
   return { type: 'event', event: 'voice-call', text, ref: call.id, call };
 }

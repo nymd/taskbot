@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import type { Bot, ComputerState, LiveState, Routine, Row, ServerEvent, User } from '@shared/types';
 import { api } from './lib/api';
 
-export type ModalKind = 'create' | 'search' | 'apps' | 'group' | null;
+export type ModalKind = 'create' | 'search' | 'apps' | 'group' | 'conversations' | null;
 
 interface Transcript { generation: number; bySeq: Record<number, Row>; loaded: boolean }
 
@@ -20,6 +20,7 @@ interface State {
   computer: ComputerState | null;
   /** Bumped on every `connections` event so open views can refetch. */
   connectionsVersion: number;
+  conversationsRev: number;
   sseConnected: boolean;
 
   detailsOpen: boolean;
@@ -143,6 +144,7 @@ export const useStore = create<State>((set, get) => ({
   routines: {},
   computer: null,
   connectionsVersion: 0,
+  conversationsRev: 0,
   sseConnected: false,
   detailsOpen: lsGet(LS_DETAILS) !== '0',
   sidebarCollapsed: lsGet(LS_SIDEBAR) === '1',

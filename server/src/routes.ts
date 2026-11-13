@@ -17,6 +17,8 @@ import { routineLimitError } from './routine-limits.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { voiceApi } from './voice.js';
+import { deleteConversation, listConversations, openConversation } from './conversations.js';
+import { kickConversationTitles } from './conversation-titles.js';
 import type { AppAccount, AvatarColor, AvatarShape, Toolkit } from './types.js';
 
 export const api = new Hono<AuthVars>();
@@ -213,6 +215,33 @@ api.post('/bots/:id/fresh', (c) => {
   interrupt(b.id);
   clearConversation(b.id);
   emitBot(b.id);
+  return c.json({ ok: true });
+});
+
+api.get('/bots/:id/conversations', (c) => {
+  const b = ownBot(c.get('user').id, c.req.param('id'));
+  if (!b) return c.json({ error: 'not found' }, 404);
+  kickConversationTitles();
+  return c.json({ conversations: listConversations(b.id) });
+});
+
+api.post('/bots/:id/conversations/:generation/open', (c) => {
+  const b = ownBot(c.get('user').id, c.req.param('id'));
+  if (!b) return c.json({ error: 'not found' }, 404);
+  const gen = Number(c.req.param('generation'));
+  if (!(Number.isInteger(gen) && gen > 0)) return c.json({ error: 'invalid generation' }, 400);
+  const r = openConversation(b.id, gen);
+  if (!r.ok) return c.json({ error: r.error }, r.status);
+  return c.json({ ok: true, generation: r.value.generation });
+});
+
+api.delete('/bots/:id/conversations/:generation', (c) => {
+  const b = ownBot(c.get('user').id, c.req.param('id'));
+  if (!b) return c.json({ error: 'not found' }, 404);
+  const gen = Number(c.req.param('generation'));
+  if (!(Number.isInteger(gen) && gen > 0)) return c.json({ error: 'invalid generation' }, 400);
+  const r = deleteConversation(b.id, gen);
+  if (!r.ok) return c.json({ error: r.error }, r.status);
   return c.json({ ok: true });
 });
 

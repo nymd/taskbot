@@ -20,6 +20,7 @@ import { configApi } from './routes-config.js';
 import { desktopFilesApi } from './desktop/files.js';
 import { startIdleWatcher } from './idle.js';
 import { startMemoryConsolidation } from './agent/memory.js';
+import { startConversationTitles } from './conversation-titles.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -55,3 +56,4 @@ initProactive(enqueue);
 } else console.log('[grokbot] scheduler disabled (GROKBOT_NO_SCHEDULER=1)');
 startIdleWatcher();
 startMemoryConsolidation();
+startConversationTitles();
