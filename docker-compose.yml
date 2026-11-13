@@ -1,0 +1,49 @@
+# Grokbot and its SearXNG search backend. Start: docker compose up -d --build
+services:
+  grokbot:
+    build: .
+    image: grokbot:latest
+    container_name: grokbot
+    # Host networking so the server keeps the exact same addresses as when run with npm:
+    # Strata on 127.0.0.1:8000, SearXNG on 127.0.0.1:8771, desktops by IP on the
+    # grokbot-desktops bridge, and existing host firewall rules all keep working unchanged.
+    network_mode: host
+    # 1000:1000 is the node user this image is built around.
+    user: "1000:1000"
+    # The socket gives the container control of Docker on the host (it starts desktop containers
+    # itself), so the user also needs the docker group: set DOCKER_GID in .env.
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID to the docker group id (getent group docker)}"
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8770)+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+  searxng:
+    image: searxng/searxng:2026.10.4-d48c4b555
+    container_name: grokbot-searxng
+    ports:
+      - "127.0.0.1:8771:8080"
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8771/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET (openssl rand -hex 32)}
+    volumes:
+      - ./local/searxng:/etc/searxng
+    restart: unless-stopped
+  desktop:
+    # Built only here for convenience; the server starts the desktop containers itself.
+    # Build it with: docker compose --profile build build desktop
+    build: ./desktop
+    image: grokbot-desktop:latest
+    profiles: ["build"]
