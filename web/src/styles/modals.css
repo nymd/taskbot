@@ -165,3 +165,8 @@
 .conv-row__delete { flex-shrink: 0; margin-right: 4px; }
 .conv-modal__error { font-size: 13px; color: var(--color-text-secondary); padding: 8px 16px; }
 .conv-modal__note { font-size: 12px; color: var(--color-text-tertiary); padding: 4px 12px; }
+
+@media (max-width: 700px) {
+  /* Phone tap targets: the Delete / Yes / No buttons. */
+  .conv-row__delete, .conv-row__confirm .btn { min-height: 40px; }
+}
