@@ -152,7 +152,7 @@ def is_safe_url(url: str, resolve: Optional[Callable[..., Any]] = None) -> bool:
     if parts is None or parts.scheme not in ('http', 'https'):
         return False
     try:
-        parts.port
+        _port = parts.port
         host = parts.hostname
     except ValueError:
         return False
@@ -398,6 +398,8 @@ class _Page:
                 return None
             if _check_kind(page['url'], page['title'], page['text']) is None:
                 return None
+        if self.remaining() <= 0:
+            return {'ok': False, 'reason': 'timeout'}
         return {'ok': False, 'reason': 'captcha', 'url': page['url']}
 
     def extract(self, script: str) -> list:
