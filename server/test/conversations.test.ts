@@ -108,14 +108,13 @@ test('list: an empty current generation shows New conversation with zero message
   assert.equal(cur.current, true);
 });
 
-test('list: an old generation holding only a non-message row still appears with zero messages', () => {
+test('list: an old generation holding only a non-message row is not listed', () => {
   seedBot('u_notice', 'b_notice');
   appendRow('b_notice', 'notice', { type: 'notice', text: 'just a notice' });
   clearConversation('b_notice');
   const list = listConversations('b_notice');
-  const old = list.find((s) => s.generation === 1)!;
-  assert.equal(old.current, false);
-  assert.equal(old.messageCount, 0);
+  assert.ok(!list.some((s) => s.generation === 1), 'a generation with no messages is not listed');
+  assert.ok(list.some((s) => s.generation === 2 && s.current), 'the current generation is always listed');
 });
 
 // ---------- 3. open ----------
@@ -221,6 +220,16 @@ test('open: refuses during a voice call', () => {
   } finally {
     setVoiceCallForTest('b_voice', false);
   }
+});
+
+test('open: refuses when the current generation has a pending question card', () => {
+  botWithTwoGens('u_q', 'b_q');
+  appendRow('b_q', 'card', { type: 'card', card: 'question', question: 'Pick one', options: [], status: 'pending' } as any);
+  const res = openConversation('b_q', 1);
+  assert.equal(res.ok, false);
+  assert.equal((res as any).status, 409);
+  assert.equal((res as any).error, 'Answer the open question first.');
+  assert.equal(getBotRow('b_q').generation, 2);
 });
 
 test('open: opening the current generation is a no-op with no switched event', () => {

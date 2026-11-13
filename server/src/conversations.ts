@@ -16,6 +16,14 @@ function fallbackTitleOf(text: string | undefined | null): string {
   return s.length > 80 ? `${s.slice(0, 80)}…` : s;
 }
 
+/** True when this generation has a question card still waiting on the user. */
+function hasPendingQuestionCard(botId: string, generation: number): boolean {
+  const rows = db.prepare("SELECT body FROM rows WHERE bot_id = ? AND generation = ? AND kind = 'card'").all(botId, generation) as { body: string }[];
+  return rows.some((r) => {
+    try { const b = JSON.parse(r.body); return b.type === 'card' && b.card === 'question' && b.status === 'pending'; } catch { return false; }
+  });
+}
+
 export function listConversations(botId: string): ConversationSummary[] {
   const bot = getBotRow(botId);
   if (!bot) return [];
@@ -49,21 +57,18 @@ export function listConversations(botId: string): ConversationSummary[] {
   }
 
   // Fallback titles: the first human-typed message, else the first message, else "New conversation".
+  // One pass ordered by (generation, seq): each row is parsed at most once, and a generation stops
+  // being parsed as soon as its first human message is found (a human message always wins).
+  const firstHuman = new Map<number, string>();
+  const firstMessage = new Map<number, string>();
   for (const m of db.prepare("SELECT generation, body FROM rows WHERE bot_id = ? AND kind = 'message' ORDER BY generation ASC, seq ASC").all(botId) as { generation: number; body: string }[]) {
-    const s = byGen.get(m.generation);
-    if (!s || s.fallbackTitle) continue;
+    if (!byGen.has(m.generation) || firstHuman.has(m.generation)) continue;
     let b: MessageBody;
     try { b = JSON.parse(m.body) as MessageBody; } catch { continue; }
-    if (b.role === 'user' && !b.from) s.fallbackTitle = fallbackTitleOf(b.text);
+    if (!firstMessage.has(m.generation)) firstMessage.set(m.generation, fallbackTitleOf(b.text));
+    if (b.role === 'user' && !b.from) firstHuman.set(m.generation, fallbackTitleOf(b.text));
   }
-  for (const m of db.prepare("SELECT generation, body FROM rows WHERE bot_id = ? AND kind = 'message' ORDER BY generation ASC, seq ASC").all(botId) as { generation: number; body: string }[]) {
-    const s = byGen.get(m.generation);
-    if (!s || s.fallbackTitle) continue;
-    let b: MessageBody;
-    try { b = JSON.parse(m.body) as MessageBody; } catch { continue; }
-    s.fallbackTitle = fallbackTitleOf(b.text);
-  }
-  for (const s of byGen.values()) if (!s.fallbackTitle) s.fallbackTitle = 'New conversation';
+  for (const s of byGen.values()) s.fallbackTitle = firstHuman.get(s.generation) ?? firstMessage.get(s.generation) ?? 'New conversation';
 
   // Only generations with at least one message are listed; the current one is always kept.
   for (const [gen, s] of [...byGen]) if (s.messageCount === 0 && !s.current) byGen.delete(gen);
@@ -82,6 +87,7 @@ export function openConversation(botId: string, generation: number): ConvResult<
   if (generation === b.generation) return { ok: true, value: { generation } };
   if (!(db.prepare("SELECT 1 FROM rows WHERE bot_id = ? AND generation = ? AND kind = 'message'").get(botId, generation))) return { ok: false, status: 404, error: 'not found' };
   if (isBotBusy(botId) || getLive(botId).isRunning) return { ok: false, status: 409, error: 'Stop the bot before switching conversations.' };
+  if (hasPendingQuestionCard(botId, b.generation)) return { ok: false, status: 409, error: 'Answer the open question first.' };
   if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id = ?').get(botId) || getLive(botId).awaiting != null) return { ok: false, status: 409, error: 'Answer or dismiss the pending approval first.' };
   if (voiceActive(botId)) return { ok: false, status: 409, error: 'End the voice call before switching conversations.' };
 

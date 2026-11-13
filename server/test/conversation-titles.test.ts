@@ -3,8 +3,14 @@ import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { appendRow } from '../src/store.js';
 import { runInBotQueue } from '../src/agent/loop.js';
+import { initSubagents } from '../src/agent/subagents.js';
+import { initRooms } from '../src/agent/rooms.js';
 import { sweepConversationTitles, setTitleGenerator, cleanTitle } from '../src/conversation-titles.js';
 import { listConversations } from '../src/conversations.js';
+
+// The sweep filters on bots.hidden / bots.kind; make sure those columns exist.
+initSubagents();
+initRooms();
 
 function seedUser(userId: string, botId: string) {
   const t = now();
@@ -147,7 +153,7 @@ test('failure backs off for 10 minutes; empty reply is a failure', async () => {
   assert.equal(getTitle(b2, 1), null, 'an empty cleaned title stores nothing');
 });
 
-test('titles oldest first and caps at 5 per sweep', async () => {
+test('titles oldest first, at most one per sweep', async () => {
   const order: string[] = [];
   setTitleGenerator(async (input) => { order.push(input.split('\n')[0]); return 'T'; });
 
@@ -161,10 +167,16 @@ test('titles oldest first and caps at 5 per sweep', async () => {
   setAge('b_t5a', 1, at - 300_000);
   setAge('b_t5b', 1, at - 200_000);
   setAge('b_t5a', 2, at - 100_000);
-  await sweepConversationTitles(at);
-  assert.deepEqual(order, ['user: oldest', 'user: middle', 'user: newest'], 'oldest conversation first');
 
-  // 7 qualifying generations: one sweep titles 5
+  await sweepConversationTitles(at);
+  assert.equal(order.length, 1, 'a sweep titles at most one conversation');
+  assert.equal(order[0], 'user: oldest', 'the oldest conversation is titled first');
+
+  await sweepConversationTitles(at);
+  await sweepConversationTitles(at);
+  assert.deepEqual(order, ['user: oldest', 'user: middle', 'user: newest'], 'oldest conversation first across sweeps');
+
+  // 7 qualifying generations: a single sweep still titles only one
   const b = 'b_t5c';
   seedUser('u_t5c', b);
   for (let g = 1; g <= 7; g++) {
@@ -173,7 +185,7 @@ test('titles oldest first and caps at 5 per sweep', async () => {
   }
   await sweepConversationTitles(at);
   const titled = (db.prepare('SELECT COUNT(*) n FROM conversation_titles WHERE bot_id=?').get(b) as any).n;
-  assert.equal(titled, 5, 'a sweep titles at most 5 conversations');
+  assert.equal(titled, 1, 'a sweep titles at most one conversation');
 });
 
 test('cleanTitle', () => {
@@ -197,4 +209,64 @@ test('the stored title is returned by listConversations', async () => {
   const gen1 = convs.find((c) => c.generation === 1);
   assert.ok(gen1, 'generation 1 is listed');
   assert.equal(gen1!.title, 'Fix my router');
+});
+
+test('a generation recreated during the model call is not titled', async () => {
+  const b = 'b_t8';
+  seedUser('u_t8', b);
+  const at = now();
+  setTitleGenerator(async () => {
+    // the conversation is cleared and rebuilt under the same generation number mid-call
+    db.prepare('DELETE FROM rows WHERE bot_id=? AND generation=1').run(b);
+    db.prepare('UPDATE bots SET generation=1, next_seq=1 WHERE id=?').run(b);
+    appendRow(b, 'message', { type: 'message', role: 'user', text: 'fresh a' });
+    appendRow(b, 'message', { type: 'message', role: 'assistant', text: 'fresh b' });
+    appendRow(b, 'message', { type: 'message', role: 'user', text: 'fresh c' });
+    return 'Stale title';
+  });
+  seedGen(b, 1, [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }]);
+  setAge(b, 1, at - 60_000);
+  await sweepConversationTitles(at);
+  assert.equal(getTitle(b, 1), null, 'a title for a recreated generation is not stored');
+});
+
+test('hidden subagents and rooms are never titled', async () => {
+  const at = now();
+  setTitleGenerator(async () => 'T');
+
+  seedUser('u_t9', 'b_t9h');
+  db.prepare('UPDATE bots SET hidden=1 WHERE id=?').run('b_t9h');
+  seedGen('b_t9h', 1, [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }]);
+  setAge('b_t9h', 1, at - 60_000);
+
+  seedUser('u_t9', 'b_t9r');
+  db.prepare("UPDATE bots SET kind='room' WHERE id=?").run('b_t9r');
+  seedGen('b_t9r', 1, [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }]);
+  setAge('b_t9r', 1, at - 60_000);
+
+  await sweepConversationTitles(at);
+  assert.equal(getTitle('b_t9h', 1), null, 'a hidden subagent is not titled');
+  assert.equal(getTitle('b_t9r', 1), null, 'a room is not titled');
+});
+
+test('any busy bot skips the whole tick', async () => {
+  const at = now();
+  setTitleGenerator(async () => 'T');
+  seedUser('u_t10', 'b_t10');
+  seedGen('b_t10', 1, [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }]);
+  setAge('b_t10', 1, at - 60_000);
+
+  seedUser('u_t10b', 'b_t10b');
+  let release!: () => void;
+  const held = runInBotQueue('b_t10b', () => new Promise<void>((r) => { release = r; }));
+  try {
+    await sweepConversationTitles(at);
+    assert.equal(getTitle('b_t10', 1), null, 'a busy bot elsewhere skips the whole tick');
+  } finally {
+    release();
+    await held;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  await sweepConversationTitles(at);
+  assert.equal(getTitle('b_t10', 1), 'T', 'once no bot is busy the tick runs');
 });
