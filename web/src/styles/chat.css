@@ -37,7 +37,7 @@
 
 .group { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .group.is-right { align-items: flex-end; padding-top: 4px; }
-.group.is-left { align-items: flex-start; gap: 12px; }
+.group.is-left { align-items: flex-start; gap: 20px; }
 .group.is-from { padding-left: 12px; border-left: 2px solid var(--color-border-secondary); }
 
 .bubble-wrap { position: relative; display: flex; align-items: flex-end; gap: 8px; max-width: 100%; }
@@ -48,7 +48,7 @@
   padding-bottom: 9px; opacity: 0; transform: translateX(-4px); transition: opacity 160ms, transform 160ms var(--ease-out); white-space: nowrap; user-select: none;
 }
 .bubble-wrap.is-right .bubble__time { transform: translateX(4px); }
-.bubble-wrap.is-left .bubble__time { position: absolute; right: 0; bottom: -18px; padding: 0; }
+.bubble-wrap.is-left .bubble__time { position: absolute; right: 0; bottom: -17px; padding: 0; }
 .bubble-wrap:hover .bubble__time { opacity: 1; transform: none; }
 
 .bubble {

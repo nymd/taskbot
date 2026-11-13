@@ -169,7 +169,7 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
               return <SystemRow key={it.key} row={it.row} />;
             case 'group':
               return (
-                <div key={it.key} className={`group is-${it.side}${it.from ? ' is-from' : ''}`}>
+                <div key={it.key} className={`group is-${it.side}${it.from && it.side === 'left' ? ' is-from' : ''}`}>
                   {it.from && <SenderLabel from={it.from} />}
                   {it.rows.map((r) => (
                     <Fragment key={r.seq}><Bubble row={r} side={it.side} /></Fragment>
