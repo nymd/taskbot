@@ -14,7 +14,8 @@ import { isBotBusy } from './agent/loop.js';
 const TITLE_PROMPT = 'Write a 4 to 8 word title for this conversation. Reply with the title only, no quotes or punctuation at the end.';
 const BACKOFF_MS = 600_000;
 const IDLE_MS = 10_000;
-const MAX_PER_TICK = 5;
+const MAX_PER_TICK = 1;
+const CANDIDATE_LIMIT = 20;
 
 let customGenerator: ((input: string) => Promise<string>) | null = null;
 let defaultClient: ReturnType<typeof llmClient> | null = null;
@@ -51,20 +52,23 @@ export function cleanTitle(raw: string): string {
   return s;
 }
 
-function buildInput(botId: string, generation: number): string {
+/** Builds the model input (first 6 non-streaming messages, each cut to 400 chars) and counts non-streaming message rows. */
+function buildInput(botId: string, generation: number): { input: string; count: number } {
   const rows = db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='message' ORDER BY seq ASC").all(botId, generation) as any[];
   const lines: string[] = [];
+  let count = 0;
   for (const r of rows) {
-    if (lines.length >= 6) break;
     let b: any;
     try { b = JSON.parse(r.body); } catch { continue; }
     if (b?.streaming) continue;
+    count++;
+    if (lines.length >= 6) continue;
     const text = String(b?.text ?? '');
     if (!text) continue;
     const role = b.role === 'assistant' ? 'assistant' : 'user';
     lines.push(`${role}: ${text.slice(0, 400)}`);
   }
-  return lines.join('\n');
+  return { input: lines.join('\n'), count };
 }
 
 let running = false;
@@ -75,15 +79,23 @@ export async function sweepConversationTitles(at: number = now()): Promise<void>
   if (running) return;
   running = true;
   try {
+    // The model server has a single slot for grokbot: never title while any bot is mid-turn.
+    for (const { id } of db.prepare('SELECT id FROM bots').all() as { id: string }[]) {
+      if (isBotBusy(id) || getLive(id).isRunning) return;
+    }
+
+    // Cheap candidate scan: only visible bots, no title yet, at least 3 message rows.
+    // Streaming rows are filtered in JS for the single candidate we actually title.
     const candidates = db.prepare(`
       SELECT r.bot_id AS botId, r.generation AS generation, MAX(r.created_at) AS lastAt
       FROM rows r
+      JOIN bots b ON b.id = r.bot_id AND COALESCE(b.hidden, 0) = 0 AND COALESCE(b.kind, 'agent') <> 'room'
       LEFT JOIN conversation_titles t ON t.bot_id = r.bot_id AND t.generation = r.generation
       GROUP BY r.bot_id, r.generation
-      HAVING SUM(r.kind = 'message' AND COALESCE(json_extract(r.body, '$.streaming'), 0) <> 1) >= 3
-         AND t.bot_id IS NULL
+      HAVING SUM(r.kind = 'message') >= 3 AND t.bot_id IS NULL
       ORDER BY lastAt ASC
-    `).all() as { botId: string; generation: number; lastAt: number }[];
+      LIMIT ?
+    `).all(CANDIDATE_LIMIT) as { botId: string; generation: number; lastAt: number }[];
 
     let titled = 0;
     let attempts = 0;
@@ -92,11 +104,14 @@ export async function sweepConversationTitles(at: number = now()): Promise<void>
       const key = `${c.botId}:${c.generation}`;
       const retryAt = backoff.get(key);
       if (retryAt !== undefined && at < retryAt) continue;
-      if (isBotBusy(c.botId) || getLive(c.botId).isRunning) continue;
       const newest = (db.prepare('SELECT MAX(created_at) AS m FROM rows WHERE bot_id=?').get(c.botId) as any).m ?? 0;
       if (at - newest < IDLE_MS) continue;
 
-      const input = buildInput(c.botId, c.generation);
+      const { input, count } = buildInput(c.botId, c.generation);
+      if (count < 3) continue;
+
+      // Guard against a generation that is cleared and recreated under the same number while we wait on the model.
+      const firstAt = (db.prepare('SELECT MIN(created_at) AS m FROM rows WHERE bot_id=? AND generation=?').get(c.botId, c.generation) as any).m;
       attempts++;
       let title = '';
       try {
@@ -113,8 +128,8 @@ export async function sweepConversationTitles(at: number = now()): Promise<void>
       }
       db.prepare(`
         INSERT OR IGNORE INTO conversation_titles(bot_id, generation, title, created_at)
-        SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM rows WHERE bot_id = ? AND generation = ?)
-      `).run(c.botId, c.generation, title, now(), c.botId, c.generation);
+        SELECT ?, ?, ?, ? WHERE (SELECT MIN(created_at) FROM rows WHERE bot_id = ? AND generation = ?) IS ?
+      `).run(c.botId, c.generation, title, now(), c.botId, c.generation, firstAt);
       titled++;
     }
   } finally {
