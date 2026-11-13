@@ -1,0 +1,545 @@
+"""Unit tests for the CDP search/read fetcher (desktop/cdpfetch.py)."""
+
+import json
+import os
+import socket
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+import cdpfetch
+
+SESSION = 'S1'
+PUBLIC_INFO = [(2, 1, 6, '', ('93.184.216.34', 0))]
+
+_PROFILE = None
+
+
+def setUpModule():
+    global _PROFILE
+    _PROFILE = tempfile.mkdtemp()
+    with open(os.path.join(_PROFILE, 'DevToolsActivePort'), 'w') as handle:
+        handle.write('9222\n/devtools/browser/abc\n')
+
+
+def public_resolve(host, port=None):
+    return list(PUBLIC_INFO)
+
+
+def private_resolve(host, port=None):
+    return [(2, 1, 6, '', ('192.168.1.5', 0))]
+
+
+def broken_resolve(host, port=None):
+    raise OSError('dns down')
+
+
+class FakeClock:
+    """List-driven counter: pops the scripted values, then counts by step."""
+
+    def __init__(self, values=(0.0,), step=1.0):
+        self.values = list(values)
+        self.step = step
+        self.last = self.values[0] if self.values else 0.0
+
+    def __call__(self):
+        if self.values:
+            self.last = self.values.pop(0)
+        else:
+            self.last += self.step
+        return self.last
+
+
+class FakeSock:
+    """Answers CDP frames from a {method: handler} map and records every request."""
+
+    def __init__(self, handlers=None):
+        self.handlers = dict(handlers or {})
+        self.sent = []
+        self.out = []
+        self.closed = False
+
+    def queue(self, *frames):
+        self.out.extend(json.dumps(frame) for frame in frames)
+
+    def send(self, data):
+        frame = json.loads(data)
+        self.sent.append(frame)
+        handler = self.handlers.get(frame['method'])
+        answer = handler(frame.get('params'), self) if handler else {}
+        if isinstance(answer, dict) and 'error' in answer:
+            self.out.append(json.dumps({'id': frame['id'], 'error': answer['error']}))
+        else:
+            self.out.append(json.dumps({'id': frame['id'], 'result': answer or {}}))
+
+    def recv(self):
+        if self.out:
+            return self.out.pop(0)
+        raise socket.timeout()
+
+    def settimeout(self, value):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    def methods(self):
+        return [frame['method'] for frame in self.sent]
+
+    def params_for(self, method):
+        for frame in self.sent:
+            if frame['method'] == method:
+                return frame.get('params') or {}
+        return None
+
+    def calls_of(self, method):
+        return [frame.get('params') or {} for frame in self.sent if frame['method'] == method]
+
+    def evaluates(self):
+        return [params.get('expression') for params in self.calls_of('Runtime.evaluate')]
+
+
+class Evals:
+    """Runtime.evaluate answers keyed by expression; a list is consumed in order."""
+
+    def __init__(self, table):
+        self.table = dict(table)
+
+    def handler(self, params, sock):
+        value = self.table.get((params or {}).get('expression'), None)
+        if isinstance(value, list):
+            value = value.pop(0) if len(value) > 1 else value[0]
+        if isinstance(value, dict) and 'error' in value:
+            return value
+        return {'result': {'value': value}}
+
+
+def base_handlers(evals, load_event=True, navigate_result=None):
+    def navigate(params, sock):
+        if load_event:
+            sock.queue({'method': 'Page.loadEventFired', 'sessionId': SESSION, 'params': {}})
+        return dict(navigate_result or {'frameId': 'F1'})
+
+    return {
+        'Target.createTarget': lambda params, sock: {'targetId': 'T1'},
+        'Target.attachToTarget': lambda params, sock: {'sessionId': SESSION},
+        'Page.navigate': navigate,
+        'Runtime.evaluate': evals.handler,
+    }
+
+
+def run_fetch(sock, req, clock=None, resolve=public_resolve, profile=None, **kwargs):
+    return cdpfetch.cdp_fetch(profile if profile is not None else _PROFILE, req,
+                              connect=lambda url, timeout: sock, resolve=resolve,
+                              clock=clock or FakeClock(), **kwargs)
+
+
+def search_req(**over):
+    req = {'mode': 'search', 'bot_id': 'b1', 'query': 'a b', 'time_range': 'month'}
+    req.update(over)
+    return req
+
+
+def read_req(url='https://example.com/a', **over):
+    req = {'mode': 'read', 'bot_id': 'b1', 'url': url}
+    req.update(over)
+    return req
+
+
+def results_probe(url='https://www.google.com/search?q=a+b&hl=en&gl=ca&pws=0&tbs=qdr:m'):
+    return {'f': True, 'u': url, 't': 'a b - Google Search', 'x': 'ten blue links'}
+
+
+HITS = [
+    {'title': 'First', 'url': 'https://one.example/x', 'snippet': 'one snippet'},
+    {'title': 'Second', 'url': 'https://two.example/y', 'snippet': 'two snippet'},
+    {'title': 'Third', 'url': 'https://three.example/z', 'snippet': 'three snippet'},
+]
+
+
+class SafeUrlTest(unittest.TestCase):
+    def test_public_host(self):
+        self.assertTrue(cdpfetch.is_safe_url('https://example.com/a?b=1', public_resolve))
+
+    def test_public_literal_ip(self):
+        self.assertTrue(cdpfetch.is_safe_url('http://93.184.216.34/a', public_resolve))
+
+    def test_not_http(self):
+        self.assertFalse(cdpfetch.is_safe_url('file:///etc/passwd', public_resolve))
+        self.assertFalse(cdpfetch.is_safe_url('ftp://x', public_resolve))
+
+    def test_loopback(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://127.0.0.1', public_resolve))
+        self.assertFalse(cdpfetch.is_safe_url('http://[::1]/', public_resolve))
+
+    def test_private(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://10.0.0.5/', public_resolve))
+
+    def test_link_local_and_metadata(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://169.254.169.254/', public_resolve))
+        self.assertFalse(cdpfetch.is_safe_url('http://169.254.1.1/', public_resolve))
+
+    def test_cgnat(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://100.64.0.1/', public_resolve))
+
+    def test_localhost_names(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://localhost/', public_resolve))
+        self.assertFalse(cdpfetch.is_safe_url('http://x.localhost/', public_resolve))
+        self.assertFalse(cdpfetch.is_safe_url('http://box.local/', public_resolve))
+        self.assertFalse(cdpfetch.is_safe_url('http://build.internal/', public_resolve))
+
+    def test_userinfo(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://user:pw@example.com/', public_resolve))
+
+    def test_resolves_private(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://intranet.example/', private_resolve))
+
+    def test_resolution_error(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://gone.example/', broken_resolve))
+
+    def test_bad_port(self):
+        self.assertFalse(cdpfetch.is_safe_url('http://example.com:abc/', public_resolve))
+        self.assertFalse(cdpfetch.is_safe_url('http://example.com:99999/', public_resolve))
+
+    def test_no_host(self):
+        self.assertFalse(cdpfetch.is_safe_url('http:///x', public_resolve))
+
+
+class ClassifyPageTest(unittest.TestCase):
+    def test_google_sorry(self):
+        self.assertEqual(
+            cdpfetch.classify_page('https://www.google.com/sorry/index?continue=x',
+                                   'https://www.google.com', 'unusual traffic'),
+            'captcha')
+
+    def test_captcha_delivery_host(self):
+        self.assertEqual(
+            cdpfetch.classify_page('https://cts.cloudflare.com/captcha-delivery.com/tpl',
+                                   'Check', 'checking'),
+            'captcha')
+
+    def test_cloudflare_title(self):
+        self.assertEqual(cdpfetch.classify_page('https://shop.example/', 'Just a moment...', 'please wait'),
+                         'captcha')
+        self.assertEqual(cdpfetch.classify_page('https://shop.example/', 'Just a moment…', 'please wait'),
+                         'captcha')
+        self.assertEqual(
+            cdpfetch.classify_page('https://shop.example/', 'Attention Required! | Cloudflare', 'wait'),
+            'captcha')
+
+    def test_short_text_marker(self):
+        self.assertEqual(cdpfetch.classify_page('https://shop.example/', 'Hold', 'Press & Hold to confirm'),
+                         'captcha')
+        self.assertEqual(
+            cdpfetch.classify_page('https://shop.example/', 'Robot',
+                                   'Sorry, we have detected unusual traffic from your computer network.'),
+            'captcha')
+
+    def test_long_article_with_captcha_word(self):
+        self.assertIsNone(cdpfetch.classify_page('https://news.example/a', 'News', 'captcha ' * 1000))
+
+    def test_normal_results(self):
+        self.assertIsNone(cdpfetch.classify_page(
+            'https://www.google.com/search?q=a+b&hl=en', 'a b - Google Search', 'ten links ' * 400))
+
+    def test_consent_page(self):
+        self.assertTrue(cdpfetch.is_consent_page('https://consent.google.com/s?m=abc',
+                                                 'Before you continue to Google',
+                                                 'Before you continue we need your consent'))
+        self.assertTrue(cdpfetch.is_consent_page('https://www.google.com/search?q=a',
+                                                 'Google', 'Before you continue'))
+        self.assertFalse(cdpfetch.is_consent_page('https://example.com/', 'Page', 'plain article'))
+
+
+class SearchTest(unittest.TestCase):
+    def test_happy_path(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: results_probe(),
+            cdpfetch.SEARCH_JS: json.dumps(HITS),
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req(max_results=2), stealth_js='X')
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(res['mode'], 'search')
+        self.assertEqual(res['results'], [{'title': h['title'], 'url': h['url'],
+                                           'snippet': h['snippet']} for h in HITS[:2]])
+        methods = sock.methods()
+        self.assertIn('Target.createTarget', methods)
+        self.assertIn('Target.attachToTarget', methods)
+        self.assertIn('Page.enable', methods)
+        self.assertIn('Emulation.setFocusEmulationEnabled', methods)
+        self.assertIn('Fetch.enable', methods)
+        self.assertIn('Page.addScriptToEvaluateOnNewDocument', methods)
+        self.assertIn('Page.navigate', methods)
+        self.assertEqual(methods[-1], 'Target.closeTarget')
+        self.assertNotIn('Runtime.enable', methods)
+        self.assertTrue(sock.closed)
+        create = sock.params_for('Target.createTarget')
+        self.assertEqual(create, {'url': 'about:blank'})
+        self.assertNotIn('background', create)
+        self.assertEqual(sock.params_for('Target.attachToTarget'),
+                         {'targetId': 'T1', 'flatten': True})
+        self.assertEqual(sock.params_for('Page.addScriptToEvaluateOnNewDocument'), {'source': 'X'})
+        self.assertEqual(sock.params_for('Emulation.setFocusEmulationEnabled'), {'enabled': True})
+        self.assertEqual(sock.params_for('Fetch.enable'),
+                         {'patterns': [{'urlPattern': '*', 'requestStage': 'Request'}]})
+        nav = sock.params_for('Page.navigate')['url']
+        self.assertIn('q=a+b', nav)
+        self.assertIn('hl=en', nav)
+        self.assertIn('gl=ca', nav)
+        self.assertIn('tbs=qdr:m', nav)
+
+    def test_captcha_closes_target(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 300},
+            cdpfetch.SEARCH_PROBE_JS: {'f': False, 'u': 'https://www.google.com/sorry/index?continue=x',
+                                       't': 'https://www.google.com', 'x': 'unusual traffic'},
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'captcha')
+        self.assertIn('/sorry/', res['url'])
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_no_load_event_still_extracts(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: results_probe(),
+            cdpfetch.SEARCH_JS: json.dumps(HITS),
+        })
+        sock = FakeSock(base_handlers(evals, load_event=False))
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(len(res['results']), 3)
+
+    def test_budget_exhausted_while_polling(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'loading', 'n': 10},
+            cdpfetch.SEARCH_PROBE_JS: {'f': False, 'u': 'https://www.google.com/search?q=a+b',
+                                       't': 'a b - Google Search', 'x': 'still loading'},
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req(), clock=FakeClock(step=1.0))
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'timeout')
+
+    def test_short_budget_shortens_the_deadline(self):
+        def build():
+            evals = Evals({
+                cdpfetch.READY_JS: {'r': 'loading', 'n': 10},
+                cdpfetch.SEARCH_PROBE_JS: {'f': False, 'u': 'https://www.google.com/search?q=a+b',
+                                           't': 'a b - Google Search', 'x': 'still loading'},
+            })
+            return FakeSock(base_handlers(evals))
+
+        short_sock = build()
+        short = run_fetch(short_sock, search_req(), clock=FakeClock(step=1.0), budget=3)
+        self.assertEqual(short['reason'], 'timeout')
+        full_sock = build()
+        full = run_fetch(full_sock, search_req(), clock=FakeClock(step=1.0))
+        self.assertEqual(full['reason'], 'timeout')
+        self.assertEqual(short_sock.evaluates().count(cdpfetch.SEARCH_PROBE_JS), 0)
+        self.assertGreater(full_sock.evaluates().count(cdpfetch.SEARCH_PROBE_JS), 1)
+
+    def test_evaluate_retried_on_lost_context(self):
+        lost = {'error': {'code': -32000, 'message': 'Cannot find context with specified id'}}
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: [lost, results_probe()],
+            cdpfetch.SEARCH_JS: json.dumps(HITS),
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(sock.evaluates().count(cdpfetch.SEARCH_PROBE_JS), 2)
+
+    def test_navigate_error_text(self):
+        evals = Evals({cdpfetch.READY_JS: {'r': 'complete', 'n': 10}})
+        sock = FakeSock(base_handlers(evals, navigate_result={
+            'frameId': 'F1', 'errorText': 'net::ERR_NAME_NOT_RESOLVED'}))
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'error')
+        self.assertIn('ERR_NAME_NOT_RESOLVED', res['detail'])
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_fetch_interception(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: results_probe(),
+            cdpfetch.SEARCH_JS: json.dumps(HITS),
+        })
+        handlers = base_handlers(evals)
+
+        def navigate(params, sock):
+            sock.queue(
+                {'method': 'Fetch.requestPaused', 'sessionId': SESSION,
+                 'params': {'requestId': 'r1', 'request': {'url': 'http://169.254.169.254/'}}},
+                {'method': 'Fetch.requestPaused', 'sessionId': SESSION,
+                 'params': {'requestId': 'r2', 'request': {'url': 'http://127.0.0.1:9/'}}},
+                {'method': 'Fetch.requestPaused', 'sessionId': SESSION,
+                 'params': {'requestId': 'r3', 'request': {'url': 'https://example.com/a.css'}}},
+                {'method': 'Page.loadEventFired', 'sessionId': SESSION, 'params': {}})
+            return {'frameId': 'F1'}
+
+        handlers['Page.navigate'] = navigate
+        sock = FakeSock(handlers)
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['ok'], True)
+        failed = sock.calls_of('Fetch.failRequest')
+        self.assertEqual([params['requestId'] for params in failed], ['r1', 'r2'])
+        for params in failed:
+            self.assertEqual(params['errorReason'], 'BlockedByClient')
+        for frame in sock.sent:
+            if frame['method'] in ('Fetch.failRequest', 'Fetch.continueRequest'):
+                self.assertEqual(frame.get('sessionId'), SESSION)
+        continued = sock.calls_of('Fetch.continueRequest')
+        self.assertEqual([params['requestId'] for params in continued], ['r3'])
+
+    def test_consent_wall_accepted_once(self):
+        consent = {'f': False, 'u': 'https://consent.google.com/s?continue=x',
+                   't': 'Before you continue to Google', 'x': 'Before you continue'}
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: [consent, results_probe()],
+            cdpfetch.SEARCH_JS: json.dumps(HITS),
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(sock.evaluates().count(cdpfetch.ACCEPT_JS), 1)
+
+    def test_cloudflare_title_clears(self):
+        challenge = {'f': False, 'u': 'https://shop.example/', 't': 'Just a moment...',
+                     'x': 'Checking your browser'}
+        cleared = {'f': True, 'u': 'https://www.google.com/search?q=a+b',
+                   't': 'a b - Google Search', 'x': 'ten links'}
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: [challenge, cleared],
+            cdpfetch.PAGE_JS: [challenge, cleared],
+            cdpfetch.SEARCH_JS: json.dumps(HITS),
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(len(res['results']), 3)
+
+    def test_cloudflare_title_persists(self):
+        challenge = {'f': False, 'u': 'https://shop.example/', 't': 'Just a moment...',
+                     'x': 'Checking your browser'}
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 4000},
+            cdpfetch.SEARCH_PROBE_JS: challenge,
+            cdpfetch.PAGE_JS: challenge,
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, search_req())
+        self.assertEqual(res['reason'], 'captcha')
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+
+class ReadTest(unittest.TestCase):
+    def test_happy_path_truncates(self):
+        body = 'Intro   line\n\n\n\n' + ('word ' * 400) + '\n\n\n\nTail\tline'
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': len(body)},
+            cdpfetch.TEXT_LEN_JS: len(body),
+            cdpfetch.READ_JS: {'url': 'https://example.com/final', 'title': 'Page title',
+                               'text': body},
+        })
+        sock = FakeSock(base_handlers(evals))
+        res = run_fetch(sock, read_req(max_chars=1000))
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(res['mode'], 'read')
+        self.assertEqual(res['title'], 'Page title')
+        self.assertEqual(res['url'], 'https://example.com/final')
+        self.assertTrue(res['text'].endswith('\n[truncated]'))
+        self.assertEqual(len(res['text']), 1000 + len('\n[truncated]'))
+        self.assertTrue(res['text'].startswith('Intro line\n\nword word'))
+        self.assertNotIn('\n\n\n', res['text'])
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_short_url_is_refused_before_connecting(self):
+        attempts = []
+
+        def connect(url, timeout):
+            attempts.append(url)
+            raise AssertionError('connect must not be used')
+
+        res = cdpfetch.cdp_fetch(_PROFILE, read_req(url='http://127.0.0.1/'),
+                                 connect=connect, resolve=public_resolve,
+                                 clock=FakeClock())
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'unsafe_url')
+        self.assertEqual(res['url'], 'http://127.0.0.1/')
+        self.assertEqual(attempts, [])
+
+    def test_captcha_page(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 500},
+            cdpfetch.TEXT_LEN_JS: 500,
+            cdpfetch.PAGE_JS: {'u': 'https://shop.example/', 't': 'Just a moment...',
+                               'x': 'Checking your browser'},
+            cdpfetch.READ_JS: {'url': 'https://shop.example/', 'title': 'Just a moment...',
+                               'text': 'Checking your browser before accessing'},
+        })
+        handlers = base_handlers(evals)
+
+        def navigate(params, sock):
+            sock.queue({'method': 'Page.loadEventFired', 'sessionId': SESSION, 'params': {}})
+            return {'frameId': 'F1'}
+
+        handlers['Page.navigate'] = navigate
+        sock = FakeSock(handlers)
+        res = run_fetch(sock, read_req())
+        self.assertEqual(res['reason'], 'captcha')
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+
+class NoChromeTest(unittest.TestCase):
+    def test_missing_devtools_active_port(self):
+        empty = tempfile.mkdtemp()
+        attempts = []
+
+        def connect(url, timeout):
+            attempts.append(url)
+            raise AssertionError('connect must not be used')
+
+        res = cdpfetch.cdp_fetch(empty, search_req(), connect=connect,
+                                 resolve=public_resolve, clock=FakeClock())
+        self.assertEqual(res, {'ok': False, 'reason': 'no_chrome'})
+        self.assertEqual(attempts, [])
+
+    def test_refused_connection(self):
+        def connect(url, timeout):
+            raise ConnectionRefusedError('stale port file')
+
+        res = cdpfetch.cdp_fetch(_PROFILE, search_req(), connect=connect,
+                                 resolve=public_resolve, clock=FakeClock())
+        self.assertEqual(res, {'ok': False, 'reason': 'no_chrome'})
+
+    def test_bad_mode(self):
+        res = cdpfetch.cdp_fetch(_PROFILE, {'mode': 'nope'}, connect=lambda u, t: FakeSock(),
+                                 resolve=public_resolve, clock=FakeClock())
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'error')
+
+
+class StealthJsTest(unittest.TestCase):
+    def test_missing_file(self):
+        self.assertIsNone(cdpfetch.load_stealth_js(os.path.join(tempfile.mkdtemp(), 'nope.js')))
+
+    def test_reads_file(self):
+        path = os.path.join(tempfile.mkdtemp(), 'stealth.js')
+        with open(path, 'w') as handle:
+            handle.write('window.x = 1;')
+        self.assertEqual(cdpfetch.load_stealth_js(path), 'window.x = 1;')
+
+
+if __name__ == '__main__':
+    unittest.main()
