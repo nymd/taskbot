@@ -99,9 +99,9 @@ class Humanizer:
                 remaining = length - index
                 size = remaining if remaining <= 9 else rng.randint(3, 9)
                 if not args:
-                    args += ['type', '--delay', str(rng.randint(8, 18)), '--', text[index:index + size]]
+                    args += ['type', '--delay', str(rng.randint(8, 18)), '--args', '1', '--', text[index:index + size]]
                 else:
                     args += ['sleep', f'{rng.uniform(0.005, 0.03):.3f}',
-                             'type', '--delay', str(rng.randint(8, 18)), '--', text[index:index + size]]
+                             'type', '--delay', str(rng.randint(8, 18)), '--args', '1', '--', text[index:index + size]]
                 index += size
             return args

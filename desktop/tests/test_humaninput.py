@@ -164,6 +164,18 @@ class TypeArgsTest(unittest.TestCase):
             self.assertGreaterEqual(sleep, 0.005)
             self.assertLessEqual(sleep, 0.03)
 
+    def test_every_type_takes_args_1(self):
+        h = humaninput.Humanizer(rng=random.Random(1))
+        args = h.type_args('hello world, hello world!')
+        self.assertGreater(args.count('type'), 1)
+        for i, token in enumerate(args):
+            if token == 'type':
+                self.assertEqual(args[i + 1], '--delay')
+                self.assertEqual(args[i + 3], '--args')
+                self.assertEqual(args[i + 4], '1')
+                self.assertEqual(args[i + 5], '--')
+        self.assertEqual(''.join(self.pieces(args)), 'hello world, hello world!')
+
     def test_long_text_is_plain(self):
         h = humaninput.Humanizer(rng=random.Random(1))
         text = 'a' * 500
