@@ -195,6 +195,44 @@ test('websearch browser fallbacks', async (t) => {
     setBrowserForTests(null);
   });
 
+  await t.test('read_webpage reads a network-blocked page through the browser', async () => {
+    setBrowserForTests({
+      browserRead: async () => ({ ok: true, value: { title: 'T', url: 'https://x/y', text: 'browser text' } }),
+    });
+    const r = await WEB_TOOLS[1].impl({ url: `http://status.test:${statusPort}/destroy` }, {} as any);
+    assert.ok(String(r.output).startsWith('Title: T\nURL: https://x/y'), String(r.output));
+    assert.ok(String(r.output).includes('browser text'), String(r.output));
+    assert.ok(String(r.summary).endsWith('(browser)'), String(r.summary));
+    setBrowserForTests(null);
+  });
+
+  await t.test('a throwing browserRead seam degrades to the original output', async () => {
+    setBrowserForTests({
+      browserRead: async () => {
+        throw new Error('seam exploded');
+      },
+    });
+    const r = await WEB_TOOLS[1].impl({ url: `http://status.test:${statusPort}/403` }, {} as any);
+    assert.ok(String(r.output).includes('Could not read'), String(r.output));
+    assert.ok(!String(r.output).includes('seam exploded'), String(r.output));
+    setBrowserForTests(null);
+  });
+
+  await t.test('a throwing browserSearch seam keeps the SearXNG results', async () => {
+    setWebFetch(async () => searxResponse([{ title: 'S1', url: 'https://s1', content: 'c' }]));
+    setBrowserForTests({
+      browserSearch: async () => {
+        throw new Error('seam exploded');
+      },
+    });
+    const r = await WEB_TOOLS[0].impl({ query: 'q' }, {} as any);
+    const parsed = JSON.parse(String(r.output)) as { results: SearchHit[] };
+    assert.equal(parsed.results.length, 1);
+    assert.equal(r.summary, '1 results');
+    setWebFetch(null);
+    setBrowserForTests(null);
+  });
+
   await t.test('read_webpage does not call the browser for a normal page', async () => {
     let calls = 0;
     setBrowserForTests({

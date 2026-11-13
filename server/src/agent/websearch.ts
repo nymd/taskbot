@@ -5,13 +5,14 @@ import net from 'node:net';
 import zlib from 'node:zlib';
 import type { Readable } from 'node:stream';
 import { env } from '../env.js';
-import type { ToolDef } from './tools.js';
+import type { ToolCtx, ToolDef } from './tools.js';
 import {
   MIN_SEARX_RESULTS,
   browserRead,
   browserSearch,
   looksBlocked,
   mergeResults,
+  type BrowserOutcome,
   type SearchHit,
 } from './browserfetch.js';
 
@@ -182,6 +183,31 @@ export function setBrowserForTests(b: BrowserSeam | null): void {
   testBrowser = b;
 }
 
+async function callBrowserSearch(
+  ctx: ToolCtx,
+  query: string,
+  max: number,
+  timeRange?: TimeRange,
+): Promise<BrowserOutcome<SearchHit[]>> {
+  try {
+    return await (testBrowser?.browserSearch ?? browserSearch)(ctx, query, max, timeRange);
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+}
+
+async function callBrowserRead(
+  ctx: ToolCtx,
+  url: string,
+  maxChars: number,
+): Promise<BrowserOutcome<{ title: string; url: string; text: string }>> {
+  try {
+    return await (testBrowser?.browserRead ?? browserRead)(ctx, url, maxChars);
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+}
+
 const SEARCH_CAPTCHA_NOTE =
   'Google showed a bot check, so only partial results are available. Use open_browser if you need more.';
 
@@ -242,7 +268,7 @@ const searchWeb: ToolDef = {
     if ('results' in searx && results.length >= need) {
       return { output: JSON.stringify({ results }), summary: `${results.length} results` };
     }
-    const b = await (testBrowser?.browserSearch ?? browserSearch)(ctx, String(a.query), max, timeRange);
+    const b = await callBrowserSearch(ctx, String(a.query), max, timeRange);
     if (b.ok && b.value.length > 0) {
       const merged = mergeResults(results, b.value, max);
       return { output: JSON.stringify({ results: merged }), summary: `${merged.length} results (Google)` };
@@ -380,9 +406,9 @@ function oneHop(u: URL, deadline: number): Promise<PagePart> {
         }
         const enc = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
         let src: Readable = res;
-        if (enc === 'gzip' || enc === 'x-gzip') src = res.pipe(zlib.createGunzip());
-        else if (enc === 'deflate') src = res.pipe(zlib.createInflate());
-        else if (enc === 'br') src = res.pipe(zlib.createBrotliDecompress());
+        if (enc === 'gzip' || enc === 'x-gzip') src = res.pipe(zlib.createGunzip({ finishFlush: zlib.constants.Z_SYNC_FLUSH }));
+        else if (enc === 'deflate') src = res.pipe(zlib.createInflate({ finishFlush: zlib.constants.Z_SYNC_FLUSH }));
+        else if (enc === 'br') src = res.pipe(zlib.createBrotliDecompress({ finishFlush: zlib.constants.BROTLI_OPERATION_FLUSH }));
         else if (enc !== '' && enc !== 'identity') {
           res.resume();
           settle(() => reject(new Error(`unsupported content-encoding ${enc}`)));
@@ -569,8 +595,8 @@ const readWebpage: ToolDef = {
   impl: async (a, ctx) => {
     const maxChars = clampInt(a.max_chars, 20000, 1000, 60000);
     const r = await fetchPageDetailed(String(a.url), maxChars);
-    if (!r.blocked || !r.isHtml || !r.finalUrl) return { output: r.output, summary: r.summary };
-    const b = await (testBrowser?.browserRead ?? browserRead)(ctx, r.finalUrl, maxChars);
+    if (!r.blocked || !(r.isHtml || r.status === null) || !r.finalUrl) return { output: r.output, summary: r.summary };
+    const b = await callBrowserRead(ctx, r.finalUrl, maxChars);
     if (b.ok) {
       let text = b.value.text;
       if (text.length > maxChars) text = text.slice(0, maxChars) + '\n[truncated]';
