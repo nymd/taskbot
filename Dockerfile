@@ -2,7 +2,9 @@
 FROM node:24.11.1-bookworm-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY package.json package-lock.json server/package.json web/package.json ./
+COPY package.json package-lock.json ./
+COPY server/package.json ./server/
+COPY web/package.json ./web/
 RUN npm ci
 COPY server/ ./server/
 COPY web/ ./web/
