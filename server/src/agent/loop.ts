@@ -53,6 +53,12 @@ export function enqueue(botId: string, trigger: Trigger): Promise<void> {
 
 export function interrupt(botId: string) {
   aborts.get(botId)?.abort();
+  clearCaptchaWait(botId);
+}
+
+/** True when the running turn for this bot has been aborted (Stop / New conversation). */
+export function isTurnAborted(botId: string): boolean {
+  return aborts.get(botId)?.signal.aborted === true;
 }
 
 /** Run a job in the bot's serial queue, after any running turn (e.g. a manual compaction). */

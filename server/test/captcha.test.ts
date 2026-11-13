@@ -4,7 +4,8 @@ import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { orgo } from '../src/orgo.js';
 import { listRows } from '../src/store.js';
-import { classifyTargets, screenLink, handOff, captchaAwaiting, clearCaptchaWait, pageCaptcha, captchaTick, setCaptchaEnqueueForTest } from '../src/agent/captcha.js';
+import { classifyTargets, screenLink, handOff, captchaAwaiting, clearCaptchaWait, pageCaptcha, probePage, captchaTick, setCaptchaEnqueueForTest } from '../src/agent/captcha.js';
+import { interrupt } from '../src/agent/loop.js';
 import { TOOLS, policyFor } from '../src/agent/tools.js';
 import type { ToolCtx } from '../src/agent/tools.js';
 
@@ -21,6 +22,7 @@ test('classifyTargets finds page-level checks', () => {
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: 'unusual traffic', url: 'https://www.google.com/sorry/index?continue=x' }])?.kind, "Google's unusual-traffic check");
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: 'unusual traffic', url: 'https://google.co.uk/sorry/' }])?.kind, "Google's unusual-traffic check");
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' }])?.kind, 'DataDome check');
+  assert.equal(classifyTargets([{ id: '1', type: 'iframe', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' }])?.kind, 'DataDome check');
   assert.equal(classifyTargets([]), null);
 });
 
@@ -102,35 +104,117 @@ test('pageCaptcha returns null when the bash call throws or prints non-JSON', as
   }
 });
 
-test('overlapping watcher ticks enqueue the "gone" system message only once', async () => {
-  seedUser('u_cap4', 'bot_4', 'Scout');
+function seedScreen(userId: string, botId: string, screenId: string, status = 'running') {
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_cap4', 'c_cap4', 'running', t);
-  db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('bot_4', 'u_cap4', 'screen-4', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, status, t);
+  db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, screenId, t);
+}
+
+const CLEAR_PAGE = JSON.stringify([{ id: '1', type: 'page', title: 'Home', url: 'https://example.com/' }]);
+
+test('probePage distinguishes clear, captcha and unknown', async () => {
+  seedUser('u_probe', 'bot_p', 'Scout');
+  seedScreen('u_probe', 'bot_p', 'screen-p');
   const savedBash = orgo.bash;
-  const savedGetComputer = orgo.getComputer;
-  const savedGetScreen = orgo.getScreen;
-  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
-  orgo.getScreen = async () => ({ id: 'screen-4', display: ':1', width: 1280, height: 800, default: false });
-  // The bash call outlives the tick interval, so two ticks can be in flight at once.
-  orgo.bash = async () => {
-    await new Promise((r) => setTimeout(r, 50));
-    return { success: true, output: '[]', exit_code: 0 };
-  };
-  const enqueued: string[] = [];
-  setCaptchaEnqueueForTest((_botId, text) => enqueued.push(text));
   try {
-    const ctx: ToolCtx = { userId: 'u_cap4', botId: 'bot_4', enqueueBotMessage: () => {}, depth: 0 };
+    const ctx: ToolCtx = { userId: 'u_probe', botId: 'bot_p', enqueueBotMessage: () => {}, depth: 0 };
+    orgo.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
+    assert.equal((await probePage(ctx)).state, 'unknown');
+    orgo.bash = async () => ({ success: true, output: '[]', exit_code: 0 });
+    assert.equal((await probePage(ctx)).state, 'unknown');
+    orgo.bash = async () => {
+      throw new Error('box unreachable');
+    };
+    assert.equal((await probePage(ctx)).state, 'unknown');
+    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    assert.equal((await probePage(ctx)).state, 'clear');
+    orgo.bash = async () => ({ success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Just a moment...', url: 'https://x.com/' }]), exit_code: 0 });
+    assert.equal((await probePage(ctx)).state, 'captcha');
+  } finally {
+    orgo.bash = savedBash;
+  }
+});
+
+test('the watcher resumes only after two consecutive clear probes', async () => {
+  seedUser('u_w1', 'bot_w1', 'Scout');
+  seedScreen('u_w1', 'bot_w1', 'screen-w1');
+  const savedBash = orgo.bash;
+  const enqueued: string[] = [];
+  setCaptchaEnqueueForTest((_b, text) => enqueued.push(text));
+  try {
+    const ctx: ToolCtx = { userId: 'u_w1', botId: 'bot_w1', enqueueBotMessage: () => {}, depth: 0 };
+    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     await handOff(ctx, 'a Cloudflare check');
-    await Promise.all([captchaTick(ctx, 'example.com'), captchaTick(ctx, 'example.com')]);
+    await captchaTick(ctx, 'example.com');
+    assert.equal(enqueued.length, 0, 'one clear must not resume');
+    await captchaTick(ctx, 'example.com');
     assert.equal(enqueued.length, 1, JSON.stringify(enqueued));
     assert.ok(enqueued[0].includes('is gone'), enqueued[0]);
-    assert.equal(captchaAwaiting('bot_4'), null);
+    assert.equal(captchaAwaiting('bot_w1'), null);
   } finally {
     setCaptchaEnqueueForTest(null);
     orgo.bash = savedBash;
-    orgo.getComputer = savedGetComputer;
-    orgo.getScreen = savedGetScreen;
-    clearCaptchaWait('bot_4');
+    clearCaptchaWait('bot_w1');
   }
+});
+
+test('an unknown probe resets the consecutive-clear count', async () => {
+  seedUser('u_w2', 'bot_w2', 'Scout');
+  seedScreen('u_w2', 'bot_w2', 'screen-w2');
+  const savedBash = orgo.bash;
+  const enqueued: string[] = [];
+  setCaptchaEnqueueForTest((_b, text) => enqueued.push(text));
+  try {
+    const ctx: ToolCtx = { userId: 'u_w2', botId: 'bot_w2', enqueueBotMessage: () => {}, depth: 0 };
+    await handOff(ctx, 'a Cloudflare check');
+    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    await captchaTick(ctx, 'example.com'); // clear -> 1
+    orgo.bash = async () => ({ success: true, output: '[]', exit_code: 0 });
+    await captchaTick(ctx, 'example.com'); // unknown -> reset
+    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    await captchaTick(ctx, 'example.com'); // clear -> 1, still waiting
+    assert.equal(enqueued.length, 0, JSON.stringify(enqueued));
+    await captchaTick(ctx, 'example.com'); // clear -> 2, resume
+    assert.equal(enqueued.length, 1, JSON.stringify(enqueued));
+  } finally {
+    setCaptchaEnqueueForTest(null);
+    orgo.bash = savedBash;
+    clearCaptchaWait('bot_w2');
+  }
+});
+
+test('the watcher stops for a deleted bot or a non-running computer, with no enqueue', async () => {
+  const enqueued: string[] = [];
+  setCaptchaEnqueueForTest((_b, text) => enqueued.push(text));
+  try {
+    seedUser('u_w3', 'bot_w3', 'Scout');
+    seedScreen('u_w3', 'bot_w3', 'screen-w3');
+    const ctx: ToolCtx = { userId: 'u_w3', botId: 'bot_w3', enqueueBotMessage: () => {}, depth: 0 };
+    await handOff(ctx, 'an image CAPTCHA');
+    db.prepare('DELETE FROM bots WHERE id=?').run('bot_w3');
+    assert.equal(await captchaTick(ctx, 'example.com'), false);
+    assert.equal(enqueued.length, 0);
+    assert.equal(captchaAwaiting('bot_w3'), null);
+
+    seedUser('u_w4', 'bot_w4', 'Scout');
+    seedScreen('u_w4', 'bot_w4', 'screen-w4', 'suspended');
+    const ctx4: ToolCtx = { userId: 'u_w4', botId: 'bot_w4', enqueueBotMessage: () => {}, depth: 0 };
+    await handOff(ctx4, 'an image CAPTCHA');
+    assert.equal(await captchaTick(ctx4, 'example.com'), false);
+    assert.equal(enqueued.length, 0);
+    assert.equal(captchaAwaiting('bot_w4'), null);
+  } finally {
+    setCaptchaEnqueueForTest(null);
+    clearCaptchaWait('bot_w3');
+    clearCaptchaWait('bot_w4');
+  }
+});
+
+test('interrupt clears an existing captcha wait', async () => {
+  seedUser('u_int', 'bot_int', 'Scout');
+  const ctx: ToolCtx = { userId: 'u_int', botId: 'bot_int', enqueueBotMessage: () => {}, depth: 0 };
+  await handOff(ctx, 'an image CAPTCHA');
+  assert.ok(captchaAwaiting('bot_int'));
+  interrupt('bot_int');
+  assert.equal(captchaAwaiting('bot_int'), null);
 });
