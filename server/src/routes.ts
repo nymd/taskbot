@@ -10,6 +10,7 @@ import { enqueue, interrupt, resolveApproval } from './agent/loop.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
 import { orgo } from './orgo.js';
 import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, narrowAlwaysAllowForSecondAccount, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
+import { filterByCategory, groupsFor, sortPopularFirst } from './app-catalog.js';
 import { LIVE_STATUSES, validAlias } from './app-accounts.js';
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { deleteEventTrigger } from './triggers.js';
@@ -357,11 +358,12 @@ api.get('/apps', async (c) => {
     if (byToolkit[t.slug]?.length) item.accounts = byToolkit[t.slug];
     return item;
   });
+  items = sortPopularFirst(items);
   if (search) items = items.filter((t) => t.name.toLowerCase().includes(search) || t.slug.includes(search) || t.description?.toLowerCase().includes(search));
-  if (category) items = items.filter((t) => t.categories.some((x) => x.toLowerCase() === category.toLowerCase()));
+  if (category) items = filterByCategory(items, category);
   const categories = [...new Set(all.flatMap((t) => t.categories))].sort();
   const connectedApps = all.filter((t) => byToolkit[t.slug]?.length).map((t) => ({ ...t, connected: true, accounts: byToolkit[t.slug] }));
-  return c.json({ apps: items.slice(0, Number(c.req.query('limit') ?? 120)), connected: [...connected], connectedApps, categories, total: items.length, accounts: byToolkit });
+  return c.json({ apps: items.slice(0, Number(c.req.query('limit') ?? 120)), connected: [...connected], connectedApps, categories, groups: groupsFor(new Set(all.map((t) => t.slug))), total: items.length, accounts: byToolkit });
 });
 
 api.post('/apps/:slug/connect', async (c) => {
