@@ -36,6 +36,16 @@ interface PendingState {
 
 const MAX_STEPS = 60;
 const KEEP_IMAGES = 3;
+const PRUNE_BATCH = 4;
+
+const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'recall', 'list_subagents']);
+
+/** Number of consecutive read-only calls at the head of `calls`. */
+export function parallelHeadCount(calls: { name: string }[]): number {
+  let n = 0;
+  while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) n++;
+  return n;
+}
 
 // ---------- per-bot serial queue ----------
 
@@ -82,7 +92,14 @@ function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, dep
 // ---------- history helpers ----------
 
 /** Keep only the most recent screenshots inline; older ones become a short caption. */
-function pruneImages(items: any[]): any[] {
+export function pruneImages(items: any[]): any[] {
+  let total = 0;
+  for (const it of items) {
+    const content = it?.type === 'function_call_output' ? it.output : it?.role === 'user' ? it.content : null;
+    if (Array.isArray(content) && content.some((c: any) => c?.type === 'input_image')) total++;
+  }
+  const omit = Math.floor(Math.max(0, total - KEEP_IMAGES) / PRUNE_BATCH) * PRUNE_BATCH;
+  const keepInline = total - omit;
   let seen = 0;
   const out = [...items];
   for (let i = out.length - 1; i >= 0; i--) {
@@ -91,7 +108,7 @@ function pruneImages(items: any[]): any[] {
     if (!Array.isArray(content)) continue;
     if (!content.some((c: any) => c?.type === 'input_image')) continue;
     seen++;
-    if (seen > KEEP_IMAGES) {
+    if (seen > keepInline) {
       const replaced = content.map((c: any) => (c?.type === 'input_image' ? { type: 'input_text', text: '[older screenshot omitted]' } : c));
       out[i] = it.type === 'function_call_output' ? { ...it, output: replaced } : { ...it, content: replaced };
     }
@@ -146,9 +163,11 @@ async function runTurn(botId: string, trigger: Trigger) {
       ...builtinTools(),
     ];
 
+    const system = await systemPrompt(userId, botId);
+
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) throw new Error('interrupted');
-      const result = await callModel(ctx, tools, ctrl.signal);
+      const result = await callModel(ctx, tools, system, ctrl.signal);
       appendHistory(botId, result.output);
       const calls = result.output.filter((o: any) => o.type === 'function_call');
       if (!calls.length) break;
@@ -179,6 +198,24 @@ async function runTurn(botId: string, trigger: Trigger) {
   }
 }
 
+/** Run one allowed call: impl, row update, result. A throwing impl becomes an error ToolResult. */
+async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls'][number], body: ToolCallBody, args: any): Promise<ToolResult> {
+  try {
+    const impl = toolMap.get(c.name);
+    const res = impl ? await impl.impl(args, { ...ctx, depth: st.depth }) : await runComposioTool(ctx, c.name, args);
+    updateRow(ctx.botId, c.rowSeq, { ...body, status: 'done', summary: res.summary });
+    return res;
+  } catch (e: any) {
+    updateRow(ctx.botId, c.rowSeq, { ...body, status: 'error', summary: String(e?.message ?? e).slice(0, 200) });
+    return { output: `Tool error: ${e?.message ?? e}` };
+  }
+}
+
+function outputItem(c: { call_id: string }, res: ToolResult): any {
+  const out: any = { type: 'function_call_output', call_id: c.call_id, output: res.output };
+  return res.endTurn ? { ...out, __endTurn: true } : out;
+}
+
 /** Run function calls in order. Returns true if the turn paused for approval. */
 async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
   const { botId, userId } = ctx;
@@ -187,6 +224,21 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     const args = safeParse(c.arguments) ?? {};
     const row = getRow(botId, c.rowSeq);
     const body = (row?.body ?? {}) as ToolCallBody;
+
+    // A run of read-only calls at the head of the batch is safe to run concurrently.
+    const head = st.approvalId ? 0 : parallelHeadCount(st.calls);
+    if (head >= 2) {
+      const batch = st.calls.slice(0, head);
+      const act = activityFor(batch[0].name);
+      setLive(botId, { isRunning: true, activity: { kind: act.kind, since: now() }, awaiting: null });
+      const results = await Promise.all(batch.map(async (b) => {
+        const bbody = (getRow(botId, b.rowSeq)?.body ?? {}) as ToolCallBody;
+        return execCall(ctx, st, b, bbody, safeParse(b.arguments) ?? {});
+      }));
+      for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i]));
+      st.calls.splice(0, head);
+      continue;
+    }
 
     // Was this call just approved/denied?
     const ap = st.approvalId ? (db.prepare('SELECT * FROM approvals WHERE id=?').get(st.approvalId) as any) : null;
@@ -221,17 +273,9 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       const pol = policyFor(userId, c.name, args);
       const detail = c.name === 'send_to_bot' ? String(args.bot_name ?? '') : !toolMap.has(c.name) && pol.toolkit ? (await toolkitInfo(pol.toolkit))?.name ?? pol.toolkit : undefined;
       setLive(botId, { isRunning: true, activity: { kind: c.name === 'send_to_bot' ? 'messaging_named' : act.kind, detail, since: now() }, awaiting: null });
-      try {
-        const impl = toolMap.get(c.name);
-        res = impl ? await impl.impl(args, { ...ctx, depth: st.depth }) : await runComposioTool(ctx, c.name, args);
-        updateRow(botId, c.rowSeq, { ...body, status: 'done', summary: res.summary });
-      } catch (e: any) {
-        res = { output: `Tool error: ${e?.message ?? e}` };
-        updateRow(botId, c.rowSeq, { ...body, status: 'error', summary: String(e?.message ?? e).slice(0, 200) });
-      }
+      res = await execCall(ctx, st, c, body, args);
     }
-    const out: any = { type: 'function_call_output', call_id: c.call_id, output: res.output };
-    st.outputs.push(res.endTurn ? { ...out, __endTurn: true } : out);
+    st.outputs.push(outputItem(c, res));
     st.calls.shift();
   }
   // Batch complete: persist outputs (strip internal markers).
@@ -263,13 +307,13 @@ async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string) {
 
 // ---------- model call with streaming into a message row ----------
 
-async function callModel(ctx: ToolCtx, tools: any[], signal: AbortSignal): Promise<{ output: any[] }> {
+async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal): Promise<{ output: any[] }> {
   const { botId, userId } = ctx;
   const bot = getBotRow(botId);
   // Runs inside the bot's serial queue, so compaction can't race a turn.
   const history = await maybeCompact(botId, loadHistory(botId)).catch(() => loadHistory(botId));
   // The model is only called when no approval is pending, so every orphaned call can be repaired.
-  const input = [{ role: 'system', content: await systemPrompt(userId, botId) }, ...pruneImages(repairHistory(history))];
+  const input = [{ role: 'system', content: system }, ...pruneImages(repairHistory(history))];
   const sent = env.llmToolImages === 'message' ? moveToolImages(input) : input;
 
   const body: any = {
