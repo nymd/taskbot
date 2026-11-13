@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AppAccount, Toolkit } from '@shared/types';
+import type { AppAccount, AppGroup, Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { api, openPopup, type AppsResponse } from '../../lib/api';
 import { useStore } from '../../store';
@@ -8,16 +8,8 @@ import { Menu } from '../Menu';
 import { ToolkitLogo } from '../ToolkitLogo';
 import { Modal } from './Modal';
 
-/** Design pill → backend (Composio) category. */
-const PILLS: { label: string; category: string }[] = [
-  { label: 'Password Managers', category: 'security & identity tools' },
-  { label: 'Productivity', category: 'productivity' },
-  { label: 'Communication', category: 'communication' },
-  { label: 'Design', category: 'images & design' },
-  { label: 'Code', category: 'developer tools' },
-];
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bAi\b/g, 'AI').replace(/\bCrm\b/g, 'CRM').replace(/\bSeo\b/g, 'SEO').replace(/\bIt\b/g, 'IT').replace(/\bHr\b/g, 'HR').replace(/\bSms\b/g, 'SMS').replace(/\bUrl\b/g, 'URL').replace(/\bOcr\b/g, 'OCR');
-const pillLabel = (cat: string) => PILLS.find((p) => p.category === cat)?.label ?? titleCase(cat);
+const pillLabel = (cat: string, groups: AppGroup[]) => groups.find((g) => g.id === cat)?.label ?? titleCase(cat);
 
 type View = { kind: 'all' } | { kind: 'category'; category: string } | { kind: 'connected' };
 
@@ -248,9 +240,11 @@ export function ConnectAppsModal() {
 
   const apps = data?.apps ?? [];
   const searching = debounced.length > 0;
-  const moreCategories = useMemo(() => (data?.categories ?? []).filter((c) => !PILLS.some((p) => p.category === c)), [data?.categories]);
+  const groups = data?.groups ?? [];
+  const pills = useMemo(() => groups.map((g) => ({ label: g.label, category: g.id })), [groups]);
+  const moreCategories = useMemo(() => (data?.categories ?? []).filter((c) => !groups.some((g) => g.id === c)), [data?.categories, groups]);
   const activeCategory = view.kind === 'category' ? view.category : null;
-  const moreActive = activeCategory !== null && !PILLS.some((p) => p.category === activeCategory);
+  const moreActive = activeCategory !== null && !groups.some((g) => g.id === activeCategory);
 
   let body: React.ReactNode;
   if (error) body = <div className="apps-empty">Couldn’t load apps. {error}</div>;
@@ -258,17 +252,18 @@ export function ConnectAppsModal() {
   else if (view.kind === 'connected') body = connectedApps.length ? <Section title="Connected" apps={connectedApps} onChanged={refresh} /> : <div className="apps-empty">No apps connected yet.</div>;
   else if (searching || view.kind === 'category') {
     body = apps.length ? (
-      <Section title={searching ? `Results${activeCategory ? ` in ${pillLabel(activeCategory)}` : ''}` : pillLabel(activeCategory!)} apps={apps} onChanged={refresh} />
+      <Section title={searching ? `Results${activeCategory ? ` in ${pillLabel(activeCategory, groups)}` : ''}` : pillLabel(activeCategory!, groups)} apps={apps} onChanged={refresh} />
     ) : <div className="apps-empty">No apps match “{debounced}”.</div>;
   } else {
-    body = (
+    body = groups.length ? (
       <>
-        <Section title="Picked for you" apps={apps.slice(0, 6)} onChanged={refresh} />
-        {PILLS.map((p) => {
-          const list = apps.filter((a) => a.categories.includes(p.category));
-          return <Section key={p.category} title={p.label} apps={list.slice(0, 4)} onViewAll={list.length > 2 ? () => setView({ kind: 'category', category: p.category }) : undefined} onChanged={refresh} />;
+        {groups.map((g) => {
+          const list = g.slugs.map((s) => apps.find((a) => a.slug === s)).filter((a): a is Toolkit => !!a);
+          return <Section key={g.id} title={g.label} apps={list.slice(0, 4)} onViewAll={list.length > 4 ? () => setView({ kind: 'category', category: g.id }) : undefined} onChanged={refresh} />;
         })}
       </>
+    ) : (
+      <Section title="Popular" apps={apps.slice(0, 12)} onChanged={refresh} />
     );
   }
 
@@ -304,12 +299,12 @@ export function ConnectAppsModal() {
           </div>
           <div className="cat-pills">
             <button type="button" className={`cat-pill${view.kind === 'all' ? ' is-active' : ''}`} onClick={() => setView({ kind: 'all' })}>All</button>
-            {PILLS.map((p) => (
+            {pills.map((p) => (
               <button key={p.category} type="button" className={`cat-pill${activeCategory === p.category ? ' is-active' : ''}`} onClick={() => setView({ kind: 'category', category: p.category })}>{p.label}</button>
             ))}
             <span className="cat-pill-anchor">
               <button type="button" className={`cat-pill${moreActive ? ' is-active' : ''}`} onClick={() => setMore(!more)} aria-expanded={more}>
-                {moreActive ? pillLabel(activeCategory!) : 'More'}
+                {moreActive ? pillLabel(activeCategory!, groups) : 'More'}
                 <Icon name="chev_down" size={10} opacity={0.66} />
               </button>
               {more && (

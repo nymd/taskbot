@@ -176,6 +176,8 @@ export interface ComputerState {
   screens: { botId: string; screenId: string }[];
 }
 
+export interface AppGroup { id: string; label: string; slugs: string[] }
+
 export interface Toolkit {
   slug: string; name: string; logo?: string; description?: string; categories: string[];
   managedAuth: boolean; noAuth: boolean; connected: boolean;

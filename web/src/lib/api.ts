@@ -1,4 +1,4 @@
-import type { AppAccount, Bot, ComputerState, LiveState, Routine, Row, Toolkit, User } from '@shared/types';
+import type { AppAccount, AppGroup, Bot, ComputerState, LiveState, Routine, Row, Toolkit, User } from '@shared/types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -20,7 +20,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>;
 }
 
-export interface AppsResponse { apps: Toolkit[]; connected: string[]; categories: string[]; total: number; accounts: Record<string, AppAccount[]>; connectedApps?: Toolkit[] }
+export interface AppsResponse { apps: Toolkit[]; connected: string[]; categories: string[]; total: number; accounts: Record<string, AppAccount[]>; connectedApps?: Toolkit[]; groups?: AppGroup[] }
 
 export interface RoomMember { id: string; name: string; label: string; avatarShape: string; avatarColor: string }
 
