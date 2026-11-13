@@ -149,3 +149,19 @@
 .group-pick__opt:hover { background: var(--color-bg-hover); }
 .group-pick__opt.is-active { background: var(--color-bg-active, var(--color-bg-hover)); }
 .group-pick__name { flex: 1; font-size: 13px; line-height: 18px; color: var(--color-ink); }
+
+/* Conversations */
+.conv-modal { width: 520px; max-width: 100%; max-height: min(640px, 100%); }
+.conv-modal__list { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; overflow-y: auto; min-height: 120px; }
+.conv-row { display: flex; align-items: center; gap: 8px; border-radius: var(--radius-md); }
+.conv-row:hover { background: var(--color-bg-hover); }
+.conv-row.is-current { background: var(--color-bg-active); }
+.conv-row__main { display: flex; flex-direction: column; min-width: 0; flex: 1; padding: 8px 12px; text-align: left; background: transparent; border: 0; cursor: pointer; }
+.conv-row__main:disabled { cursor: default; opacity: 0.5; }
+.conv-row__title { font-size: 14px; line-height: 20px; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-row__sub { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-row__tag { font-size: 12px; color: var(--color-text-secondary); background: var(--color-bg-tertiary); padding: 2px 8px; border-radius: var(--radius-full); flex-shrink: 0; }
+.conv-row__confirm { display: flex; align-items: center; gap: 6px; padding-right: 8px; flex-shrink: 0; font-size: 12px; color: var(--color-text-secondary); }
+.conv-row__delete { flex-shrink: 0; margin-right: 4px; }
+.conv-modal__error { font-size: 13px; color: var(--color-text-secondary); padding: 8px 16px; }
+.conv-modal__note { font-size: 12px; color: var(--color-text-tertiary); padding: 4px 12px; }
