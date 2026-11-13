@@ -10,4 +10,6 @@ mkdir -p /etc/grokbot /root/grokbot/profiles /root/grokbot/files
 x11vnc -storepasswd "$VNC_PASSWORD" /etc/grokbot/vncpasswd >/dev/null
 chmod 600 /etc/grokbot/vncpasswd
 
+[ -f /opt/grokbot/stealth.py ] && python3 /opt/grokbot/stealth.py >/dev/null 2>&1 &
+
 exec python3 /opt/grokbot/agent.py
