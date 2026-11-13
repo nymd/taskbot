@@ -117,9 +117,12 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
 
 export function clearConversation(botId: string) {
   const b = getBotRow(botId);
-  db.prepare('UPDATE bots SET generation = generation + 1, next_seq = 1 WHERE id=?').run(botId);
+  const rowsGen = (db.prepare('SELECT MAX(generation) g FROM rows WHERE bot_id=?').get(botId) as any).g ?? 0;
+  const llmGen = (db.prepare('SELECT MAX(generation) g FROM llm_items WHERE bot_id=?').get(botId) as any).g ?? 0;
+  const generation = Math.max(b.generation, rowsGen, llmGen) + 1;
+  db.prepare('UPDATE bots SET generation = ?, next_seq = 1 WHERE id=?').run(generation, botId);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
-  hub.emit(b.user_id, { type: 'cleared', botId, generation: b.generation + 1 });
+  hub.emit(b.user_id, { type: 'cleared', botId, generation });
 }
 
 // ---------- LLM history (Responses API input items) ----------
