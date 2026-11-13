@@ -14,7 +14,7 @@ export function CreateBotModal() {
   const setModal = useStore((s) => s.setModal);
   const [name, setName] = useState('');
   const [shape, setShape] = useState<AvatarShape>('heart');
-  const [color, setColor] = useState<AvatarColor>('orange');
+  const [color, setColor] = useState<AvatarColor>('blue');
   const [mode, setMode] = useState<Bot['mode']>('personal');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
