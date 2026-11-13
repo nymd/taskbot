@@ -12,6 +12,7 @@ import { orgo } from './orgo.js';
 import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, narrowAlwaysAllowForSecondAccount, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
 import { LIVE_STATUSES, validAlias } from './app-accounts.js';
 import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
+import { routineLimitError } from './routine-limits.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
 import { voiceApi } from './voice.js';
@@ -257,6 +258,10 @@ api.patch('/routines/:id', async (c) => {
   const r = db.prepare('SELECT r.* FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
   if (!r) return c.json({ error: 'not found' }, 404);
   const { enabled } = await c.req.json<{ enabled: boolean }>();
+  if (enabled && !r.enabled) {
+    const err = routineLimitError(c.get('user').id, r.bot_id, r.schedule, r.timezone, { excludeRoutineId: r.id, checkCounts: true });
+    if (err) return c.json({ error: err }, 409);
+  }
   db.prepare('UPDATE routines SET enabled=? WHERE id=?').run(enabled ? 1 : 0, r.id);
   const next = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(r.id));
   enabled ? scheduleRoutine(next) : unscheduleRoutine(r.id);
@@ -267,7 +272,10 @@ api.patch('/routines/:id', async (c) => {
 api.post('/routines/:id/run', (c) => {
   const r = db.prepare('SELECT r.* FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
   if (!r) return c.json({ error: 'not found' }, 404);
-  runRoutine(r.id);
+  const res = runRoutine(r.id, { manual: true });
+  if (!res.ok) {
+    return c.json({ error: res.reason === 'already running' ? 'This routine is already running.' : `Can't run now: ${res.reason}.` }, 409);
+  }
   return c.json({ ok: true });
 });
 

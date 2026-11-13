@@ -62,6 +62,13 @@ export const env = {
   desktopResolution: str('DESKTOP_RESOLUTION', '1280x800x24'),
   /** SearXNG base URL for local web search (empty = web search off). */
   searxngUrl: url('SEARXNG_URL'),
+  /** Routine guardrails: minutes between runs, routines per bot / per user, runs per user per day,
+   *  and the seconds of app events folded into one run. 0 turns a limit off. */
+  routineMinIntervalMin: num(process.env.ROUTINE_MIN_INTERVAL_MIN, 5),
+  routineMaxPerBot: num(process.env.ROUTINE_MAX_PER_BOT, 10),
+  routineMaxPerUser: num(process.env.ROUTINE_MAX_PER_USER, 30),
+  routineMaxRunsPerDay: num(process.env.ROUTINE_MAX_RUNS_PER_DAY, 200),
+  routineEventWindowSec: num(process.env.ROUTINE_EVENT_WINDOW_SEC, 60),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
