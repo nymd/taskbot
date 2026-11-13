@@ -18,6 +18,7 @@ export function ChatView() {
   const detailsOpen = useDetailsOpen();
   const formFactor = useFormFactor();
   const set = useStore((s) => s.set);
+  const setModal = useStore((s) => s.setModal);
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const rows = useMemo(() => sortedRows(transcript), [transcript]);
@@ -56,6 +57,7 @@ export function ChatView() {
                 { label: detailsOpen ? 'Hide details' : 'Show details', hint: '⇧⌘,', onSelect: () => setDetailsOpen(!detailsOpen) },
                 { label: 'Open computer', onSelect: () => set({ viewerOpen: true }) },
                 { label: 'New conversation', onSelect: () => api.fresh(bot.id).then(() => flash('Started a new conversation')).catch((e) => flash(e.message)) },
+                { label: 'Conversations', onSelect: () => setModal('conversations') },
                 { label: 'Bot settings', onSelect: () => useConfigUI.getState().openBotSettings(bot.id) },
               ]}
             />
