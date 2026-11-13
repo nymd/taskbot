@@ -8,3 +8,18 @@ search:
   formats:
     - html
     - json
+# 2026-11-13: brave, google cse and duckduckgo were rate-limiting or CAPTCHA-blocking every query; bing and yandex answered.
+engines:
+  - name: bing
+    disabled: false
+  - name: yandex
+    disabled: false
+  - name: mojeek
+    inactive: false
+    disabled: false
+  - name: google
+    disabled: true
+  - name: qwant
+    disabled: true
+  - name: yahoo
+    disabled: true
