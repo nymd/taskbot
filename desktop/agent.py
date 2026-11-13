@@ -34,6 +34,9 @@ MAX_OUTPUT_CHARS = 200000
 SECRET_ENV = ('DESKTOP_TOKEN', 'VNC_PASSWORD')
 HUMAN = humaninput.Humanizer(enabled=humaninput.enabled())
 
+import chromeproc
+import cdpfetch
+
 
 class NoFreeScreen(Exception):
     """Raised when all extra screens are already active."""
@@ -486,11 +489,13 @@ _ROUTES: dict[str, frozenset[str]] = {
     '/scroll': frozenset({'POST'}),
     '/bash': frozenset({'POST'}),
     '/files': frozenset({'GET'}),
+    '/cdp-fetch': frozenset({'POST'}),
 }
-_BODY_ROUTES = frozenset({'/click', '/mouse-move', '/drag', '/type', '/key', '/scroll', '/bash'})
+_BODY_ROUTES = frozenset({'/click', '/mouse-move', '/drag', '/type', '/key', '/scroll', '/bash', '/cdp-fetch'})
 _SCREEN_ROUTE = '/screens/<id>'
 _SCREEN_METHODS = frozenset({'GET', 'DELETE'})
 _BUTTONS = ('left', 'middle', 'right')
+_CDP_SEMAPHORE = threading.BoundedSemaphore(3)
 
 
 def _match_route(path: str) -> tuple[str | None, str | None, frozenset[str] | None]:
@@ -623,6 +628,8 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
             self._screen_route(method, path_screen)
         elif route == '/files':
             self._files_route(query)
+        elif route == '/cdp-fetch':
+            self._cdp_fetch_route(query, body)
         else:
             self._screen_api(route, query, body)
 
@@ -678,6 +685,65 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+
+    def _cdp_request(self, body: dict) -> dict:
+        mode = body.get('mode')
+        if mode not in ('search', 'read'):
+            raise ValidationError("mode must be 'search' or 'read'")
+        bot_id = _require_str(body, 'bot_id')
+        chromeproc.profile_dir(bot_id)
+        req: dict = {'mode': mode, 'bot_id': bot_id}
+        if mode == 'search':
+            query = _require_str(body, 'query', non_empty=True)
+            if len(query) > 500:
+                raise ValidationError('query too long')
+            req['query'] = query
+        else:
+            url = _require_str(body, 'url', non_empty=True)
+            if len(url) > 2048:
+                raise ValidationError('url too long')
+            req['url'] = url
+        req['max_results'] = min(max(_optional_int(body, 'max_results', 5), 1), 10)
+        req['max_chars'] = min(max(_optional_int(body, 'max_chars', 20000), 1000), 60000)
+        time_range = body.get('time_range')
+        if time_range in ('day', 'month', 'year'):
+            req['time_range'] = time_range
+        return req
+
+    def _cdp_fetch_route(self, query: dict[str, list[str]], body: dict) -> None:
+        screen = (query.get('screen') or [''])[0] or DEFAULT_SCREEN
+        try:
+            screen_display(screen)
+        except ValueError:
+            self._json(404, {'error': 'unknown screen'})
+            return
+        try:
+            req = self._cdp_request(body)
+        except (ValidationError, ValueError, TypeError) as exc:
+            self._json(400, {'error': str(exc)})
+            return
+        try:
+            display = self.desktop.display_for(screen)
+        except KeyError:
+            self._json(404, {'error': 'unknown screen'})
+            return
+        start = time.monotonic()
+        if not _CDP_SEMAPHORE.acquire(timeout=5):
+            self._json(200, {'ok': False, 'reason': 'timeout', 'detail': 'browser busy'})
+            return
+        try:
+            bot_id = req['bot_id']
+            if not chromeproc.ensure_chrome(bot_id, display, timeout=8.0):
+                self._json(200, {'ok': False, 'reason': 'no_chrome'})
+                return
+            budget = 40.0 - (time.monotonic() - start)
+            try:
+                result = cdpfetch.cdp_fetch(chromeproc.profile_dir(bot_id), req, budget=budget)
+            except Exception as exc:
+                result = {'ok': False, 'reason': 'error', 'detail': str(exc)[:200]}
+            self._json(200, result)
+        finally:
+            _CDP_SEMAPHORE.release()
 
     def _screen_api(self, route: str, query: dict[str, list[str]], body: dict) -> None:
         screen = (query.get('screen') or [''])[0] or DEFAULT_SCREEN
