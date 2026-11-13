@@ -1,3 +1,4 @@
+import { db } from '../db.js';
 import { screenFor } from '../computer.js';
 import { orgo } from '../orgo.js';
 import type { CdpFetchRequest, CdpFetchResponse } from '../provider-types.js';
@@ -25,6 +26,16 @@ function clampInt(v: number, lo: number, hi: number): number {
   return Math.min(Math.max(Math.trunc(v), lo), hi);
 }
 
+const DEFAULT_BROWSER_TIMEOUT_MS = 50_000;
+let browserTimeoutMs = DEFAULT_BROWSER_TIMEOUT_MS;
+
+/** Override the whole-call timeout for tests; pass null to restore the default. */
+export function setBrowserTimeoutForTests(ms: number | null): void {
+  browserTimeoutMs = typeof ms === 'number' && ms >= 0 ? ms : DEFAULT_BROWSER_TIMEOUT_MS;
+}
+
+const BROWSER_TIMEOUT = Symbol('browser_timeout');
+
 async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: CdpFetchRequest['mode']; query?: string; url?: string; max_results?: number; max_chars?: number; time_range?: CdpFetchRequest['time_range'] }): Promise<BrowserOutcome<never>> {
   if (typeof ctx?.userId !== 'string' || ctx.userId === '' || typeof ctx?.botId !== 'string' || ctx.botId === '') {
     return { ok: false, reason: 'unavailable' };
@@ -32,9 +43,28 @@ async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: Cdp
   if (typeof orgo.cdpFetch !== 'function') {
     return { ok: false, reason: 'unavailable' };
   }
+  // Never create a desktop just to search: require an existing computer row with an orgo_id.
+  // A suspended box is fine (screenFor wakes it); a missing/empty row is not.
+  const comp = db.prepare('SELECT orgo_id FROM computers WHERE user_id=?').get(ctx.userId) as any;
+  if (!comp || !comp.orgo_id) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  const userId = ctx.userId;
+  const botId = ctx.botId;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { computerId, screenId } = await screenFor(ctx.userId, ctx.botId);
-    const res: CdpFetchResponse = await orgo.cdpFetch(computerId, screenId, { ...body, bot_id: ctx.botId });
+    const work = (async (): Promise<CdpFetchResponse> => {
+      const { computerId, screenId } = await screenFor(userId, botId);
+      return orgo.cdpFetch!(computerId, screenId, { ...body, bot_id: botId });
+    })();
+    const guard = new Promise<typeof BROWSER_TIMEOUT>((resolve) => {
+      timer = setTimeout(() => resolve(BROWSER_TIMEOUT), browserTimeoutMs);
+    });
+    const raced = await Promise.race([work, guard]);
+    if (raced === BROWSER_TIMEOUT) {
+      return { ok: false, reason: 'timeout' };
+    }
+    const res = raced;
     if (res && res.ok === true) {
       if (res.mode === 'search' && Array.isArray(res.results)) {
         const hits: SearchHit[] = [];
@@ -64,6 +94,8 @@ async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: Cdp
     return { ok: false, reason: 'error' };
   } catch (e: any) {
     return { ok: false, reason: 'unavailable', detail: String(e?.message ?? e) };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

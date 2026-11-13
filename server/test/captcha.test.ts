@@ -22,7 +22,7 @@ test('classifyTargets finds page-level checks', () => {
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: 'unusual traffic', url: 'https://www.google.com/sorry/index?continue=x' }])?.kind, "Google's unusual-traffic check");
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: 'unusual traffic', url: 'https://google.co.uk/sorry/' }])?.kind, "Google's unusual-traffic check");
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' }])?.kind, 'DataDome check');
-  assert.equal(classifyTargets([{ id: '1', type: 'iframe', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' }])?.kind, 'DataDome check');
+  assert.equal(classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://shop.example.com/' }, { id: '2', type: 'iframe', parentId: '1', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' }])?.kind, 'DataDome check');
   assert.equal(classifyTargets([]), null);
 });
 
@@ -41,6 +41,24 @@ test('classifyTargets ignores embedded widgets, normal pages and non-active page
     ]),
     null,
   );
+});
+
+test('classifyTargets ignores DataDome iframes from a hidden fetch tab, keeps the active page\'s', () => {
+  const active = { id: 'page-active', type: 'page', title: 'Shop', url: 'https://shop.example.com/checkout' };
+  const hiddenTab = { id: 'page-fetch', type: 'page', title: 'Search', url: 'https://search.example.com/' };
+  const ignored = classifyTargets([
+    active,
+    hiddenTab,
+    { id: 'if-1', type: 'iframe', parentId: 'page-fetch', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' },
+  ]);
+  assert.equal(ignored, null);
+  const reported = classifyTargets([
+    active,
+    hiddenTab,
+    { id: 'if-2', type: 'iframe', parentId: 'page-active', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=2' },
+  ]);
+  assert.equal(reported?.kind, 'DataDome check');
+  assert.equal(reported?.url, 'https://geo.captcha-delivery.com/captcha/?initialCid=2');
 });
 
 test('screenLink uses env.appUrl with any trailing slash', () => {
