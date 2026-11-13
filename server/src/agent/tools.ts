@@ -7,6 +7,7 @@ import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../
 import { composioEnabled, executeComposio, isReadOnlySlug, toolkitInfo, listAccounts } from '../composio.js';
 import { innerToolCalls, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
+import { routineLimitError } from '../routine-limits.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
 import { setCheckins } from '../proactive.js';
 import { createSubagent, deleteSubagent, listSubagents } from './subagents.js';
@@ -230,6 +231,8 @@ export const TOOLS: ToolDef[] = [
     label: 'Setting up a routine',
     impl: async (a, ctx) => {
       try { assertCronInterval(a.schedule, a.timezone || 'UTC'); } catch (e: any) { return { output: `Invalid schedule: ${e.message}` }; }
+      const limit = routineLimitError(ctx.userId, ctx.botId, a.schedule, a.timezone || 'UTC', { checkCounts: true });
+      if (limit) return { output: limit };
       const id = newId('rt');
       db.prepare('INSERT INTO routines(id,bot_id,name,prompt,schedule,timezone,enabled,created_at) VALUES (?,?,?,?,?,?,1,?)').run(id, ctx.botId, a.name, a.prompt, a.schedule, a.timezone || 'UTC', now());
       const r = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(id));
@@ -256,6 +259,8 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       let config: Record<string, unknown> = {};
       try { config = a.config_json ? JSON.parse(a.config_json) : {}; } catch { return { output: 'config_json must be a JSON object string.' }; }
+      const limit = routineLimitError(ctx.userId, ctx.botId, 'event:x', 'UTC', { checkCounts: true });
+      if (limit) return { output: limit };
       try {
         const r = await createEventRoutine(ctx.userId, ctx.botId, { name: a.name, prompt: a.prompt, trigger_slug: a.trigger_slug, config, account: a.account });
         appendRow(ctx.botId, 'event', { type: 'event', event: 'routine-created', text: `Routine created: ${a.name} · ${describeEvent(`event:${String(a.trigger_slug).toUpperCase()}`)}`, ref: r.id });
@@ -308,6 +313,11 @@ export const TOOLS: ToolDef[] = [
       if (!cur) return { output: 'No such routine.' };
       const next = { ...cur, name: a.name ?? cur.name, prompt: a.prompt ?? cur.prompt, schedule: a.schedule ?? cur.schedule, timezone: a.timezone ?? cur.timezone, enabled: a.enabled === undefined ? cur.enabled : a.enabled ? 1 : 0 };
       try { assertCronInterval(next.schedule, next.timezone); } catch (e: any) { return { output: `Invalid schedule: ${e.message}` }; }
+      const enabling = !cur.enabled && !!next.enabled;
+      if (next.schedule !== cur.schedule || next.timezone !== cur.timezone || enabling) {
+        const limit = routineLimitError(ctx.userId, ctx.botId, next.schedule, next.timezone, { excludeRoutineId: cur.id, checkCounts: enabling });
+        if (limit) return { output: limit };
+      }
       db.prepare('UPDATE routines SET name=?,prompt=?,schedule=?,timezone=?,enabled=? WHERE id=?').run(next.name, next.prompt, next.schedule, next.timezone, next.enabled, cur.id);
       const r = toRoutine(db.prepare('SELECT * FROM routines WHERE id=?').get(cur.id));
       r.enabled ? scheduleRoutine(r) : unscheduleRoutine(r.id);

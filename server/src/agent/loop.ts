@@ -41,11 +41,12 @@ const KEEP_IMAGES = 3;
 const queues = new Map<string, Promise<void>>();
 const aborts = new Map<string, AbortController>();
 
-export function enqueue(botId: string, trigger: Trigger) {
+export function enqueue(botId: string, trigger: Trigger): Promise<void> {
   const prev = queues.get(botId) ?? Promise.resolve();
   const next = prev.then(() => runTurn(botId, trigger)).catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
   next.finally(() => { if (queues.get(botId) === next) queues.delete(botId); });
+  return next;
 }
 
 export function interrupt(botId: string) {
