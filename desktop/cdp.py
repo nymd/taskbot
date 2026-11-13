@@ -58,7 +58,7 @@ class CdpConnection:
         self._timeout = timeout
         self._connect = connect
         self._sock = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._events: collections.deque = collections.deque()
         self._next_id = 1
 
@@ -90,12 +90,31 @@ class CdpConnection:
             raise CdpError(f"{prefix}bad frame")
         return obj
 
+    def send(
+        self,
+        method: str,
+        params: Optional[dict] = None,
+        session_id: Optional[str] = None,
+    ) -> int:
+        """Write a frame without waiting for the reply; returns its id."""
+        with self._lock:
+            msg_id = self._next_id
+            self._next_id += 1
+            frame = {"id": msg_id, "method": method}
+            if params is not None:
+                frame["params"] = params
+            if session_id is not None:
+                frame["sessionId"] = session_id
+            self._send(frame)
+            return msg_id
+
     def call(
         self,
         method: str,
         params: Optional[dict] = None,
         session_id: Optional[str] = None,
         timeout: Optional[float] = None,
+        on_event: Optional[Callable[[dict], bool]] = None,
     ) -> dict:
         with self._lock:
             msg_id = self._next_id
@@ -115,6 +134,8 @@ class CdpConnection:
                         raise CdpError(f"{method}: timeout")
                     obj = self._parse(self._recv(remaining), f"{method}: ")
                     if "id" not in obj:
+                        if on_event is not None and on_event(obj):
+                            continue
                         self._events.append(obj)
                         continue
                     if obj["id"] != msg_id:
@@ -147,18 +168,34 @@ class CdpConnection:
                 self._events.append(obj)
                 return obj
 
+    def pump_events(self, on_event: Callable[[dict], bool]) -> None:
+        """Hand every queued event to on_event; keep the ones it refuses."""
+        with self._lock:
+            kept = collections.deque()
+            while self._events:
+                event = self._events.popleft()
+                if not on_event(event):
+                    kept.append(event)
+            self._events = kept
+
     def wait_event(
         self,
         method: str,
         session_id: Optional[str] = None,
         timeout: float = 10.0,
+        on_event: Optional[Callable[[dict], bool]] = None,
     ) -> Optional[dict]:
         with self._lock:
-            for i in range(len(self._events)):
-                if self._matches(self._events[i], method, session_id):
-                    event = self._events[i]
+            i = 0
+            while i < len(self._events):
+                event = self._events[i]
+                if on_event is not None and on_event(event):
+                    del self._events[i]
+                    continue
+                if self._matches(event, method, session_id):
                     del self._events[i]
                     return event
+                i += 1
             deadline = time.monotonic() + timeout
             while True:
                 remaining = deadline - time.monotonic()
@@ -171,6 +208,8 @@ class CdpConnection:
                 except ConnectionError:
                     raise CdpError("connection closed")
                 if "id" in obj:
+                    continue
+                if on_event is not None and on_event(obj):
                     continue
                 if self._matches(obj, method, session_id):
                     return obj

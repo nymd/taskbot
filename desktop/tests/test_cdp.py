@@ -181,6 +181,81 @@ class WaitEventTest(unittest.TestCase):
         self.assertEqual(conn.wait_event('Page.x', session_id='S1', timeout=0.05)['method'], 'Page.x')
 
 
+class SendTest(unittest.TestCase):
+    def test_send_returns_increasing_ids_and_does_not_read(self):
+        sock = FakeSock([], on_empty='raise')
+        conn = conn_for(sock)
+        first = conn.send('Fetch.continueRequest', {'requestId': 'r1'})
+        second = conn.send('Fetch.failRequest', {'requestId': 'r2'}, session_id='S1')
+        self.assertLess(first, second)
+        self.assertEqual(json.loads(sock.sent[0]),
+                         {'id': first, 'method': 'Fetch.continueRequest', 'params': {'requestId': 'r1'}})
+        self.assertEqual(json.loads(sock.sent[1]),
+                         {'id': second, 'method': 'Fetch.failRequest', 'params': {'requestId': 'r2'},
+                          'sessionId': 'S1'})
+        self.assertEqual(sock.timeouts, [])
+
+    def test_send_ids_do_not_collide_with_call(self):
+        sock = FakeSock([json.dumps({'id': 2, 'result': {}})])
+        conn = conn_for(sock)
+        sent_id = conn.send('Fetch.continueRequest', {'requestId': 'r1'})
+        conn.call('Page.enable')
+        self.assertEqual(sent_id, 1)
+        self.assertEqual(json.loads(sock.sent[1])['id'], 2)
+
+
+class OnEventTest(unittest.TestCase):
+    def test_event_before_reply_goes_to_on_event_not_queued(self):
+        paused = json.dumps({'method': 'Fetch.requestPaused', 'sessionId': 'S1',
+                             'params': {'requestId': 'r1', 'request': {'url': 'http://x/'}}})
+        other = json.dumps({'method': 'Page.frameNavigated', 'params': {}})
+        reply = json.dumps({'id': 1, 'result': {'frameId': 'F'}})
+        sock = FakeSock([paused, other, reply])
+        conn = conn_for(sock)
+        seen = []
+
+        def on_event(event):
+            seen.append(event['method'])
+            return event['method'] == 'Fetch.requestPaused'
+
+        self.assertEqual(conn.call('Page.navigate', params={'url': 'u'}, on_event=on_event),
+                         {'frameId': 'F'})
+        self.assertEqual(seen, ['Fetch.requestPaused', 'Page.frameNavigated'])
+        self.assertEqual(conn.next_event(timeout=0.05)['method'], 'Page.frameNavigated')
+
+    def test_wait_event_hands_events_to_on_event(self):
+        paused = json.dumps({'method': 'Fetch.requestPaused', 'sessionId': 'S1',
+                             'params': {'requestId': 'r1', 'request': {'url': 'http://x/'}}})
+        load = json.dumps({'method': 'Page.loadEventFired', 'sessionId': 'S1', 'params': {}})
+        sock = FakeSock([paused, load], on_empty='timeout')
+        conn = conn_for(sock)
+        handled = []
+
+        def on_event(event):
+            handled.append(event['method'])
+            return event['method'] == 'Fetch.requestPaused'
+
+        got = conn.wait_event('Page.loadEventFired', session_id='S1', timeout=0.05,
+                              on_event=on_event)
+        self.assertEqual(got['method'], 'Page.loadEventFired')
+        self.assertEqual(handled, ['Fetch.requestPaused', 'Page.loadEventFired'])
+        self.assertIsNone(conn.next_event(timeout=0.05))
+
+    def test_pump_events_answers_queued_paused(self):
+        paused = json.dumps({'method': 'Fetch.requestPaused', 'sessionId': 'S1',
+                             'params': {'requestId': 'r1', 'request': {'url': 'http://x/'}}})
+        load = json.dumps({'method': 'Page.loadEventFired', 'sessionId': 'S1', 'params': {}})
+        sock = FakeSock([paused, load], on_empty='timeout')
+        conn = conn_for(sock)
+        self.assertEqual(conn.next_event(timeout=0.05)['method'], 'Fetch.requestPaused')
+
+        def on_event(event):
+            return event['method'] == 'Fetch.requestPaused'
+
+        conn.pump_events(on_event)
+        self.assertEqual(conn.next_event(timeout=0.05)['method'], 'Page.loadEventFired')
+
+
 class CloseTest(unittest.TestCase):
     def test_idempotent(self):
         sock = FakeSock([json.dumps({'id': 1, 'result': {}})])

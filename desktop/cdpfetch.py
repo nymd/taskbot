@@ -8,6 +8,10 @@ never touched and never activated. ``Runtime.enable`` is deliberately never call
 
 Page problems are never raised: every failure leaves this module as a wire response
 ``{"ok": False, "reason": ...}``.
+
+Known gap: the ``Fetch`` interception only covers requests of this target's own
+page. Out-of-process iframes and workers are not intercepted here; their requests
+reach the network unchecked.
 """
 
 from __future__ import annotations
@@ -34,7 +38,6 @@ CONSENT_SETTLE = 1.0
 READ_TEXT_WAIT = 2.0
 READ_TEXT_MIN = 200
 EVAL_TIMEOUT = 5.0
-INTERCEPT_TIMEOUT = 2.0
 RETRY_WAIT = 0.25
 
 MAX_RESULTS_DEFAULT = 5
@@ -265,7 +268,14 @@ def _normalize_text(text: str) -> str:
 
 
 class _Page:
-    """One CDP session plus the deadline and the event pumping for one fetch."""
+    """One CDP session plus the deadline and the event pumping for one fetch.
+
+    While ``Fetch`` interception is on, the main document and every subresource
+    stall until answered, so no blocking call may wait without the paused handler
+    attached: ``on_event`` answers ``Fetch.requestPaused`` frames with a plain
+    ``send`` (never a blocking ``call``), and every wait routes events through
+    ``pump``. Out-of-process iframes and workers are not intercepted (known gap).
+    """
 
     def __init__(self, conn, session, resolve, clock, deadline) -> None:
         self.conn = conn
@@ -275,9 +285,40 @@ class _Page:
         self.deadline = deadline
         self.blocked = 0
         self.consent_done = False
+        self.loaded = False
+        self.host_cache: dict = {}
 
     def remaining(self) -> float:
         return self.deadline - self.clock()
+
+    def call_timeout(self) -> float:
+        return min(EVAL_TIMEOUT, max(self.remaining(), 0.01))
+
+    def safe_cached(self, url: str) -> bool:
+        """is_safe_url with a per-fetch host -> bool cache (each host resolved once)."""
+        parts = _split(url)
+        if parts is None or parts.scheme not in ('http', 'https'):
+            return is_safe_url(url, self.resolve)
+        try:
+            host = (parts.hostname or '').lower().rstrip('.')
+            if parts.username is not None or parts.password is not None or not host:
+                return False
+        except ValueError:
+            return False
+        if host in self.host_cache:
+            return self.host_cache[host]
+        verdict = is_safe_url(url, self.resolve)
+        self.host_cache[host] = verdict
+        return verdict
+
+    def on_event(self, event: dict) -> bool:
+        """Handle one event; True when consumed (a paused request of this session)."""
+        if event.get('method') != 'Fetch.requestPaused':
+            return False
+        if event.get('sessionId') != self.session:
+            return False
+        self._answer_paused(event)
+        return True
 
     def _answer_paused(self, event: dict) -> None:
         params = event.get('params') or {}
@@ -285,27 +326,48 @@ class _Page:
         if request_id is None:
             return
         url = (params.get('request') or {}).get('url') or ''
+        if url.startswith(('data:', 'blob:', 'about:')):
+            allowed = True
+        elif url.startswith(('http://', 'https://')):
+            allowed = self.safe_cached(url)
+        else:
+            allowed = False
         try:
-            if is_safe_url(url, self.resolve):
-                self.conn.call('Fetch.continueRequest', {'requestId': request_id},
-                               session_id=self.session, timeout=INTERCEPT_TIMEOUT)
+            if allowed:
+                self.conn.send('Fetch.continueRequest', {'requestId': request_id},
+                               session_id=self.session)
             else:
                 self.blocked += 1
-                self.conn.call('Fetch.failRequest',
+                self.conn.send('Fetch.failRequest',
                                {'requestId': request_id, 'errorReason': 'BlockedByClient'},
-                               session_id=self.session, timeout=INTERCEPT_TIMEOUT)
+                               session_id=self.session)
         except (CdpError, OSError):
             pass
 
-    def pump(self, timeout: float) -> Optional[dict]:
-        """Wait for the next event, answering Fetch.requestPaused on the way."""
-        if timeout <= 0:
-            return None
-        event = self.conn.next_event(timeout=timeout)
-        while event is not None and event.get('method') == 'Fetch.requestPaused':
-            self._answer_paused(event)
-            event = self.conn.next_event(timeout=0.01)
+    def _next_event(self, timeout: float) -> Optional[dict]:
+        """Next event, answering every Fetch.requestPaused met on the way."""
+        answered = True
+        while answered:
+            answered = False
+            self.conn.pump_events(self.on_event)
+            event = self.conn.next_event(timeout=timeout)
+            if event is not None and self.on_event(event):
+                answered = True
+                timeout = 0.01
         return event
+
+    def pump(self, timeout: float) -> Optional[dict]:
+        """Drain queued Fetch.requestPaused events, then wait for the next event."""
+        if timeout <= 0:
+            self.conn.pump_events(self.on_event)
+            return None
+        deadline = self.clock() + timeout
+        while True:
+            event = self._next_event(POLL)
+            if event is not None:
+                return event
+            if self.clock() >= deadline:
+                return None
 
     def evaluate(self, expression: str) -> Any:
         """Runtime.evaluate with returnByValue, retrying a lost execution context."""
@@ -315,7 +377,8 @@ class _Page:
                 reply = self.conn.call(
                     'Runtime.evaluate',
                     {'expression': expression, 'returnByValue': True, 'awaitPromise': False},
-                    session_id=self.session, timeout=EVAL_TIMEOUT)
+                    session_id=self.session, timeout=self.call_timeout(),
+                    on_event=self.on_event)
             except CdpError as exc:
                 if attempts > 1 and self.remaining() > 0 and _context_lost(str(exc)):
                     attempts -= 1
@@ -324,11 +387,12 @@ class _Page:
                 raise
             details = reply.get('exceptionDetails')
             if details:
-                if attempts > 1 and self.remaining() > 0 and _context_lost(json.dumps(details, default=str)):
+                text = json.dumps(details, default=str)
+                if attempts > 1 and self.remaining() > 0 and _context_lost(text):
                     attempts -= 1
                     self.pump(RETRY_WAIT)
                     continue
-                return None
+                raise CdpError(f"Runtime.evaluate: {text[:200]}")
             return (reply.get('result') or {}).get('value')
 
     def evaluate_safe(self, expression: str) -> Any:
@@ -348,6 +412,7 @@ class _Page:
             if event is None:
                 continue
             if event.get('method') == 'Page.loadEventFired':
+                self.loaded = True
                 return True
 
     def settle(self, cap: float = SETTLE_SECONDS) -> None:
@@ -365,6 +430,10 @@ class _Page:
                     return
                 previous = size
             self.pump(POLL)
+
+    def page_complete(self) -> bool:
+        state = self.evaluate_safe(READY_JS)
+        return isinstance(state, dict) and state.get('r') == 'complete'
 
     def page_info(self) -> Optional[dict]:
         info = self.evaluate_safe(PAGE_JS)
@@ -391,19 +460,21 @@ class _Page:
         if kind != 'challenge':
             return {'ok': False, 'reason': 'captcha', 'url': url}
         end = min(self.deadline, self.clock() + CHECK_WAIT)
+        cleared = False
         while self.clock() < end:
             self.pump(POLL)
             page = self.page_info()
-            if page is None:
-                return None
-            if _check_kind(page['url'], page['title'], page['text']) is None:
-                return None
+            if page is not None and _check_kind(page['url'], page['title'], page['text']) is None:
+                cleared = True
+                break
+        if cleared:
+            return None
         if self.remaining() <= 0:
             return {'ok': False, 'reason': 'timeout'}
-        return {'ok': False, 'reason': 'captcha', 'url': page['url']}
+        return {'ok': False, 'reason': 'captcha', 'url': url}
 
     def extract(self, script: str) -> list:
-        raw = self.evaluate(script)
+        raw = self.evaluate_safe(script)
         if not isinstance(raw, str):
             return []
         try:
@@ -426,10 +497,9 @@ class _Page:
 
 def _do_search(page: _Page, req: dict) -> dict:
     max_results = _clamp(req.get('max_results'), MAX_RESULTS_DEFAULT, 1, 10)
-    while True:
-        if page.remaining() <= 0:
-            return {'ok': False, 'reason': 'timeout'}
-        probe = page.evaluate(SEARCH_PROBE_JS)
+    found = False
+    while page.remaining() > 0:
+        probe = page.evaluate_safe(SEARCH_PROBE_JS)
         if isinstance(probe, dict):
             current = {'url': probe.get('u') or '', 'title': probe.get('t') or '',
                        'text': probe.get('x') or ''}
@@ -437,10 +507,13 @@ def _do_search(page: _Page, req: dict) -> dict:
             if bad is not None:
                 return bad
             if probe.get('f'):
+                found = True
                 break
-            if page.remaining() <= 0:
-                return {'ok': False, 'reason': 'timeout'}
+            if not page.loaded and page.page_complete():
+                break
         page.pump(POLL)
+    if not found and not page.page_complete():
+        return {'ok': False, 'reason': 'timeout'}
     hits = page.extract(SEARCH_JS)
     if not hits and page.remaining() > 1.0:
         page.pump(1.0)
@@ -452,19 +525,19 @@ def _do_read(page: _Page, req: dict) -> dict:
     max_chars = _clamp(req.get('max_chars'), MAX_CHARS_DEFAULT, 1000, 60000)
     end = min(page.deadline, page.clock() + READ_TEXT_WAIT)
     while page.clock() < end:
-        size = page.evaluate(TEXT_LEN_JS)
+        size = page.evaluate_safe(TEXT_LEN_JS)
         if isinstance(size, (int, float)) and size >= READ_TEXT_MIN:
             break
         if page.remaining() <= 0:
             return {'ok': False, 'reason': 'timeout'}
         page.pump(POLL)
-    data = page.evaluate(READ_JS)
+    data = page.evaluate_safe(READ_JS)
     if not isinstance(data, dict):
         return {'ok': False, 'reason': 'error', 'detail': 'no page content'}
     url = data.get('url') or ''
     title = data.get('title') or ''
     text = data.get('text') or ''
-    if not is_safe_url(url, page.resolve):
+    if not page.safe_cached(url):
         return {'ok': False, 'reason': 'unsafe_url', 'url': url}
     if classify_page(url, title, text):
         return {'ok': False, 'reason': 'captcha', 'url': url}
@@ -475,20 +548,24 @@ def _do_read(page: _Page, req: dict) -> dict:
 
 
 def _fetch(conn, target_id: str, mode: str, url: str, req: dict,
-           stealth_js: Optional[str], resolve, clock, limit: float) -> dict:
-    attached = conn.call('Target.attachToTarget', {'targetId': target_id, 'flatten': True})
+           stealth_js: Optional[str], resolve, clock, deadline: float) -> dict:
+    attached = conn.call('Target.attachToTarget', {'targetId': target_id, 'flatten': True},
+                         timeout=min(EVAL_TIMEOUT, max(deadline - clock(), 0.01)))
     session = attached.get('sessionId')
     if not session:
         raise CdpError('attachToTarget: no sessionId')
-    page = _Page(conn, session, resolve, clock, clock() + limit)
-    conn.call('Page.enable', session_id=session)
-    conn.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session_id=session)
+    page = _Page(conn, session, resolve, clock, deadline)
+    conn.call('Page.enable', session_id=session, timeout=page.call_timeout())
+    conn.call('Emulation.setFocusEmulationEnabled', {'enabled': True}, session_id=session,
+              timeout=page.call_timeout())
     conn.call('Fetch.enable', {'patterns': [{'urlPattern': '*', 'requestStage': 'Request'}]},
-              session_id=session)
+              session_id=session, timeout=page.call_timeout())
     source = stealth_js if stealth_js is not None else load_stealth_js()
     if source:
-        conn.call('Page.addScriptToEvaluateOnNewDocument', {'source': source}, session_id=session)
-    nav = conn.call('Page.navigate', {'url': url}, session_id=session)
+        conn.call('Page.addScriptToEvaluateOnNewDocument', {'source': source}, session_id=session,
+                  timeout=page.call_timeout(), on_event=page.on_event)
+    nav = conn.call('Page.navigate', {'url': url}, session_id=session,
+                    timeout=page.call_timeout(), on_event=page.on_event)
     error_text = nav.get('errorText')
     if error_text:
         page.pump(0.5)
@@ -510,41 +587,51 @@ def cdp_fetch(profile_dir: str, req: dict, *, stealth_js: Optional[str] = None,
               resolve: Optional[Callable[..., Any]] = None,
               clock: Callable[[], float] = time.monotonic,
               budget: Optional[float] = None) -> dict:
-    """Search Google or read a page in a throwaway tab of the bot's Chrome."""
-    mode = (req or {}).get('mode')
-    if mode not in ('search', 'read'):
-        return {'ok': False, 'reason': 'error', 'detail': f'bad mode: {mode!r}'}
-    if mode == 'read':
-        url = str((req or {}).get('url') or '')
-        if not is_safe_url(url, resolve):
-            return {'ok': False, 'reason': 'unsafe_url', 'url': url}
-    else:
-        url = _search_url(req)
+    """Search Google or read a page in a throwaway tab of the bot's Chrome.
 
-    ws_url = browser_ws_url(profile_dir)
-    if not ws_url:
-        return {'ok': False, 'reason': 'no_chrome'}
-    conn = CdpConnection(ws_url, timeout=5.0, connect=connect)
-    target_id = None
+    Never raises: any unexpected exception becomes ``{'ok': False, 'reason': 'error'}``.
+    """
     try:
-        try:
-            created = conn.call('Target.createTarget', {'url': 'about:blank'})
-        except (CdpError, OSError):
-            return {'ok': False, 'reason': 'no_chrome'}
-        target_id = created.get('targetId')
-        if not target_id:
-            return {'ok': False, 'reason': 'no_chrome'}
+        mode = (req or {}).get('mode')
+        if mode not in ('search', 'read'):
+            return {'ok': False, 'reason': 'error', 'detail': f'bad mode: {mode!r}'}
+        if mode == 'read':
+            url = str((req or {}).get('url') or '')
+            if not is_safe_url(url, resolve):
+                return {'ok': False, 'reason': 'unsafe_url', 'url': url}
+        else:
+            url = _search_url(req)
+
         limit = SEARCH_BUDGET if mode == 'search' else READ_BUDGET
         if budget is not None:
             limit = min(limit, float(budget))
+        deadline = clock() + limit
+
+        ws_url = browser_ws_url(profile_dir)
+        if not ws_url:
+            return {'ok': False, 'reason': 'no_chrome'}
+        conn = CdpConnection(ws_url, timeout=5.0, connect=connect)
+        target_id = None
         try:
-            return _fetch(conn, target_id, mode, url, req, stealth_js, resolve, clock, limit)
-        except (CdpError, OSError) as exc:
-            return {'ok': False, 'reason': 'error', 'detail': str(exc)[:200]}
-    finally:
-        if target_id is not None:
             try:
-                conn.call('Target.closeTarget', {'targetId': target_id}, timeout=2.0)
-            except Exception:
-                pass
-        conn.close()
+                created = conn.call('Target.createTarget', {'url': 'about:blank'},
+                                    timeout=min(EVAL_TIMEOUT, max(deadline - clock(), 0.01)))
+            except (CdpError, OSError):
+                return {'ok': False, 'reason': 'no_chrome'}
+            target_id = created.get('targetId')
+            if not target_id:
+                return {'ok': False, 'reason': 'no_chrome'}
+            try:
+                return _fetch(conn, target_id, mode, url, req, stealth_js, resolve, clock, deadline)
+            except (CdpError, OSError) as exc:
+                return {'ok': False, 'reason': 'error', 'detail': str(exc)[:200]}
+        finally:
+            if target_id is not None:
+                try:
+                    conn.call('Target.closeTarget', {'targetId': target_id},
+                              timeout=min(2.0, max(deadline - clock(), 0.01)))
+                except Exception:
+                    pass
+            conn.close()
+    except Exception as exc:
+        return {'ok': False, 'reason': 'error', 'detail': str(exc)[:200]}
