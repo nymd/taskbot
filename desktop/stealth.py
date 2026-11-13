@@ -12,6 +12,7 @@ import cdp
 PROFILES_ROOT = '/root/grokbot/profiles'
 STEALTH_JS_PATH = '/opt/grokbot/stealth.js'
 POLL_SECONDS = 2.0
+RESTART_BACKOFF_SECONDS = 10.0
 
 _AUTO_ATTACH = {
     'autoAttach': True,
@@ -73,7 +74,8 @@ def watch_profile(profile_dir, source, *, connect=None, conn=None,
 def run(root=PROFILES_ROOT, stealth_path=STEALTH_JS_PATH, *,
         watch=watch_profile, sleep=time.sleep, should_stop=lambda: False,
         listdir=os.listdir,
-        read_port=cdp.read_devtools_active_port) -> None:
+        read_port=cdp.read_devtools_active_port,
+        clock=time.monotonic) -> None:
     watchers = {}
     logged = set()
     while not should_stop():
@@ -103,9 +105,12 @@ def run(root=PROFILES_ROOT, stealth_path=STEALTH_JS_PATH, *,
                 if entry is not None:
                     if entry['port'] == parsed and entry['thread'].is_alive():
                         continue
-                    # (port, path) unchanged but watcher died: back off one poll.
                     if entry['port'] == parsed:
-                        continue
+                        # (port, path) unchanged but watcher died: restart after backoff.
+                        if entry.get('died') is None:
+                            entry['died'] = clock()
+                        if clock() - entry['died'] < RESTART_BACKOFF_SECONDS:
+                            continue
                     entry['thread'].join(timeout=0)
 
                 def body(profile_dir=profile_dir, parsed=parsed, source=source):
