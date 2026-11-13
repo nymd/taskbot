@@ -379,7 +379,7 @@ export function memoriesForPrompt(botId: string, budget = memoryConfig.promptMem
   const bot = getBotRow(botId);
   const recent = (db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='message' ORDER BY seq DESC LIMIT 12").all(botId, bot.generation) as any[])
     .map((r) => JSON.parse(r.body))
-    .filter((b) => b.role === 'user')
+    .filter((b) => b.role === 'user' && !b.from)
     .slice(0, 3)
     .map((b) => String(b.text ?? ''))
     .join(' ');

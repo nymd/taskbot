@@ -10,7 +10,7 @@ import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { routineLimitError } from '../routine-limits.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
 import { setCheckins } from '../proactive.js';
-import { createSubagent, deleteSubagent, listSubagents } from './subagents.js';
+import { createSubagent, deleteSubagent, listSubagents, MAX_SUBAGENTS } from './subagents.js';
 import { createRoom, postToRoom } from './rooms.js';
 import { WEB_TOOLS } from './websearch.js';
 import { checkAfterAction, handOff } from './captcha.js';
@@ -385,8 +385,10 @@ export const TOOLS: ToolDef[] = [
     activity: 'messaging_named',
     label: 'Messaging a Bot',
     impl: async (a, ctx) => {
+      const names = (db.prepare('SELECT name FROM bots WHERE user_id=? AND id<>? AND COALESCE(hidden,0)=0').all(ctx.userId, ctx.botId) as any[]).map((b) => b.name).join(', ');
+      if (typeof a.bot_name !== 'string' || !a.bot_name.trim()) return { output: `bot_name is required. Team: ${names}` };
       const target = botByName(ctx.userId, a.bot_name);
-      if (!target) return { output: `No bot named "${a.bot_name}". Team: ${(db.prepare('SELECT name FROM bots WHERE user_id=?').all(ctx.userId) as any[]).map((b) => b.name).join(', ')}` };
+      if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
       if (target.id === ctx.botId) return { output: 'That is you.' };
       if (target.kind === 'room') return { output: `"${target.name}" is a group chat; use post_to_group instead.` };
       if (ctx.depth >= 3) return { output: 'Too many hops between bots; answer the user directly instead.' };
@@ -396,7 +398,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'spawn_subagent',
-    description: 'Start a subagent: a helper copy of you with its own context and its own computer screen, to work on one goal in parallel (e.g. research one company each). It reports back to you as a message when done. Max 4 at a time.',
+    description: `Start a subagent: a helper copy of you with its own context and its own computer screen, to work on one goal in parallel (e.g. research one company each). It reports back to you as a message when done. Up to ${MAX_SUBAGENTS} at a time; the oldest finished one is removed to make room.`,
     parameters: obj({ goal: { type: 'string', description: 'Self-contained task with everything the subagent needs to know' }, label: { type: 'string', description: 'Short name, e.g. "Acme research"' } }, ['goal']),
     activity: 'messaging_named',
     label: 'Starting a helper',
