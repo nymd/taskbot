@@ -377,9 +377,9 @@ export function memoriesForPrompt(botId: string, budget = memoryConfig.promptMem
   const all = db.prepare('SELECT text, created_at FROM memories WHERE bot_id=? ORDER BY created_at DESC LIMIT 500').all(botId) as any[];
   if (!all.length) return { lines: [], omitted: 0 };
   const bot = getBotRow(botId);
-  const recent = (db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='message' ORDER BY seq DESC LIMIT 12").all(botId, bot.generation) as any[])
+  const recent = (db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='message' ORDER BY seq DESC LIMIT 60").all(botId, bot.generation) as any[])
     .map((r) => JSON.parse(r.body))
-    .filter((b) => b.role === 'user' && !b.from)
+    .filter((b) => b.role === 'user' && b.from?.kind !== 'bot')
     .slice(0, 3)
     .map((b) => String(b.text ?? ''))
     .join(' ');

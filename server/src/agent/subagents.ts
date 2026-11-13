@@ -17,13 +17,24 @@ export function initSubagents() {
 
 export const MAX_SUBAGENTS = 4;
 
+/**
+ * A subagent can be dropped to make room only when it is neither running nor waiting on
+ * something the user still owes it: a paused turn (approval/CAPTCHA, live `awaiting`) or an
+ * unfinished turn (`pending_turns`) would otherwise lose its card and never report back.
+ */
+function isEvictable(id: string) {
+  const live = getLive(id);
+  if (live.isRunning || live.awaiting != null) return false;
+  return !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(id);
+}
+
 export function createSubagent(parentId: string, goal: string, label?: string) {
   const p = db.prepare('SELECT * FROM bots WHERE id=?').get(parentId) as any;
   if (!p) throw new Error('parent not found');
   // A removed idle subagent has already reported back, so dropping it keeps the cap from sticking.
   while ((db.prepare('SELECT COUNT(*) n FROM bots WHERE parent_bot_id=? AND hidden=1').get(parentId) as any).n >= MAX_SUBAGENTS) {
     const idle = (db.prepare('SELECT id FROM bots WHERE parent_bot_id=? AND hidden=1 ORDER BY created_at, rowid').all(parentId) as any[])
-      .find((s) => !getLive(s.id).isRunning);
+      .find((s) => isEvictable(s.id));
     if (!idle) throw new Error(`This Bot already has ${MAX_SUBAGENTS} subagents running; wait for one to finish or stop one first.`);
     deleteSubagent(parentId, idle.id);
   }
