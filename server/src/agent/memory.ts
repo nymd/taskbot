@@ -6,6 +6,7 @@ import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { getBotRow, getLive } from '../store.js';
 import { compactionMethod } from './llm-compat.js';
+import { archiveItems } from './history-archive.js';
 
 /**
  * Memory over time:
@@ -174,10 +175,17 @@ async function compactWithSummary(old: any[]): Promise<any[]> {
   if (!text) throw new Error('summary was empty');
   // Earlier xAI compaction items can't be read back as text, so carry them over unchanged.
   const carried = old.filter((it) => it?.type === 'compaction');
-  return [...carried, { role: 'user', content: `[Automatic summary of the earlier conversation, made to save space. Treat it as your own notes.]\n${text}` }];
+  return [...carried, { role: 'user', content: `[Automatic summary of the earlier conversation, made to save space. Treat it as your own notes. Full detail is kept: use search_history to find it.]\n${text}` }];
 }
 
 const compactCooldown = new Map<string, number>();
+
+/** Test hook: replaces the call that produces the compaction output (`replaced`). */
+export type CompactorForTests = (old: any[]) => Promise<any[]>;
+let compactorForTests: CompactorForTests | null = null;
+export function setCompactorForTests(fn: CompactorForTests | null): void {
+  compactorForTests = fn;
+}
 
 /**
  * Compact a bot's history if it is over budget. Must run inside the bot's serial queue
@@ -206,7 +214,10 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
   const t0 = Date.now();
   let method = 'xai-compact';
   let replaced: any[];
-  if (compactionMethod({ isXai: env.llmIsXai, configured: memoryConfig.compactMethod }) === 'summary') {
+  if (compactorForTests) {
+    method = 'summary';
+    replaced = await compactorForTests(old);
+  } else if (compactionMethod({ isXai: env.llmIsXai, configured: memoryConfig.compactMethod }) === 'summary') {
     method = 'summary';
     try {
       replaced = await compactWithSummary(old);
@@ -232,13 +243,16 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
   }
 
   const next = [...replaced, ...keep];
+  let archived = 0;
   const ok = db.transaction(() => {
     // Guard: history must be exactly what we compacted (nothing appended meanwhile).
     const cur = db.prepare('SELECT COUNT(*) n FROM llm_items WHERE bot_id=? AND generation=?').get(botId, bot.generation) as any;
     if (cur.n !== items.length) return false;
+    const times = (db.prepare('SELECT created_at FROM llm_items WHERE bot_id=? AND generation=? ORDER BY idx').all(botId, bot.generation) as any[]).map((r) => r.created_at ?? null);
+    archived = archiveItems(botId, bot.generation, old.map((item, i) => ({ item, createdAt: times[i] ?? null })));
     db.prepare('DELETE FROM llm_items WHERE bot_id=? AND generation=?').run(botId, bot.generation);
-    const ins = db.prepare('INSERT INTO llm_items(bot_id,generation,idx,item) VALUES (?,?,?,?)');
-    next.forEach((it, i) => ins.run(botId, bot.generation, i, JSON.stringify(it)));
+    const ins = db.prepare('INSERT INTO llm_items(bot_id,generation,idx,item,created_at) VALUES (?,?,?,?,?)');
+    next.forEach((it, i) => ins.run(botId, bot.generation, i, JSON.stringify(it), i < replaced.length ? now() : times[split + (i - replaced.length)] ?? null));
     db.prepare('INSERT INTO compactions(bot_id,generation,method,items_before,items_after,chars_before,chars_after,created_at) VALUES (?,?,?,?,?,?,?,?)')
       .run(botId, bot.generation, method, items.length, next.length, before, estimateChars(next), now());
     return true;
@@ -246,7 +260,7 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
   if (!ok) return items;
   usage.delete(botId); // indices changed; the next model call measures the compacted history
   lastCompaction.set(botId, { generation: bot.generation, items: next.length });
-  console.log(`[memory] compacted ${bot.name} (${botId}) via ${method}: ${items.length} items/${before} chars -> ${next.length} items/${estimateChars(next)} chars, kept ${keep.length} recent, ${Date.now() - t0}ms`);
+  console.log(`[memory] compacted ${bot.name} (${botId}) via ${method}: ${items.length} items/${before} chars -> ${next.length} items/${estimateChars(next)} chars, kept ${keep.length} recent, archived ${archived}, ${Date.now() - t0}ms`);
   return next;
 }
 
