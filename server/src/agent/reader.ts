@@ -19,15 +19,13 @@ export function parseReaderReply(raw: string): ReaderResult {
   const s = raw.trim();
   const first = s.indexOf('{');
   const last = s.lastIndexOf('}');
-  let obj: { relevant?: unknown; unreadable?: unknown; summary?: unknown; price?: unknown; shipping?: unknown; stock?: unknown };
+  let obj: { relevant?: unknown; unreadable?: unknown; summary?: unknown; price?: unknown; shipping?: unknown; stock?: unknown } | undefined;
   if (first >= 0 && last > first) {
     try {
       obj = JSON.parse(s.slice(first, last + 1)) as typeof obj;
     } catch {
-      obj = undefined as never;
+      obj = undefined;
     }
-  } else {
-    obj = undefined as never;
   }
   let r: ReaderResult;
   if (obj && typeof obj === 'object') {
