@@ -292,6 +292,119 @@ test('transcriber error 3x -> failed at transcribing, audio kept; retry resumes'
   assert.equal(m.status, 'done');
 });
 
+test('transcriber submit fails twice then succeeds -> done', async () => {
+  login('u_sub1');
+  makeBot('u_sub1', 'b_sub1', 1);
+  const id = seedMeeting('mtg_20260305-130000', 'u_sub1');
+  const dir = path.join(env.meetingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  let submits = 0;
+  setTranscriberForTests({
+    async submit() { submits++; if (submits <= 2) throw new Error('connection refused'); },
+    async status(mid) {
+      const d = path.join(env.meetingsDir, mid);
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, 'transcript.json'), JSON.stringify(FIXTURE));
+      return { status: 'done' };
+    },
+  });
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [{ label: 'S2', name: 'Bo', evidence: 'Bo?' }] }, NOTES));
+  setAppToolRunnerForTests(publishRunner());
+  await runMeetingOnce(id);
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(submits, 3);
+});
+
+test('transcriber submit always fails -> failed at transcribing after 3 attempts', async () => {
+  login('u_sub2');
+  const id = seedMeeting('mtg_20260305-130001', 'u_sub2');
+  const dir = path.join(env.meetingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  let submits = 0;
+  setTranscriberForTests({
+    async submit() { submits++; throw new Error('connection refused'); },
+    async status() { return null; },
+  });
+  await runMeetingOnce(id);
+  const m = meetingRow(id);
+  assert.equal(m.status, 'failed');
+  assert.equal(m.failed_step, 'transcribing');
+  assert.equal(m.attempts, 3);
+  assert.equal(submits, 3);
+});
+
+// ---------- crash window: segments stored, audio gone ----------
+
+test('crash window: segments stored and no audio -> skips transcription, ends done', async () => {
+  login('u_crash');
+  makeBot('u_crash', 'b_crash', 1);
+  const id = seedMeeting('mtg_20260305-130002', 'u_crash', {
+    status: 'transcribing',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: null, source: null, seconds: 120, embedding: [1, 0] }, S2: { name: null, source: null, seconds: 40, embedding: [0, 1] } }),
+  });
+  let submitCalls = 0;
+  setTranscriberForTests({
+    async submit() { submitCalls++; },
+    async status() { return null; },
+  });
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [{ label: 'S2', name: 'Bo', evidence: 'Bo?' }] }, NOTES));
+  setAppToolRunnerForTests(publishRunner());
+  await runMeetingOnce(id);
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(submitCalls, 0);
+});
+
+// ---------- naming keeps a user rename made during naming ----------
+
+test('naming keeps a user rename made during the naming step', async () => {
+  login('u_rename');
+  makeBot('u_rename', 'b_rename', 1);
+  const id = seedMeeting('mtg_20260305-130003', 'u_rename', {
+    status: 'naming',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: null, source: null, seconds: 120, embedding: [1, 0] }, S2: { name: null, source: null, seconds: 40, embedding: [0, 1] } }),
+  });
+  setTranscriberForTests(runTranscriber(FIXTURE, { fail: false }));
+  setMeetingsLlmForTests(((_s: string, _u: string, schemaName: string) => {
+    if (schemaName === 'speaker_names') {
+      const row = db.prepare('SELECT speakers FROM meetings WHERE id=?').get(id) as any;
+      const sp = JSON.parse(row.speakers);
+      sp.S1.name = 'Real User Name';
+      sp.S1.source = 'user';
+      db.prepare('UPDATE meetings SET speakers=? WHERE id=?').run(JSON.stringify(sp), id);
+      return { speakers: [{ label: 'S1', name: 'LLM Guess', evidence: 'x' }, { label: 'S2', name: 'Bo', evidence: 'Bo?' }] };
+    }
+    return NOTES;
+  }) as MeetingsLlm);
+  setAppToolRunnerForTests(publishRunner());
+  await runMeetingOnce(id);
+  const speakers = JSON.parse(meetingRow(id).speakers);
+  assert.deepEqual({ name: speakers.S1.name, source: speakers.S1.source }, { name: 'Real User Name', source: 'user' });
+  assert.deepEqual({ name: speakers.S2.name, source: speakers.S2.source }, { name: 'Bo', source: 'llm' });
+});
+
+// ---------- detail speaker ordering ----------
+
+test('detail sorts speakers by the number in S<n> (S1, S2, S10)', async () => {
+  const cookie = login('u_sort');
+  const id = seedMeeting('mtg_20260305-130004', 'u_sort', {
+    speakers: JSON.stringify({
+      S10: { name: null, source: null, seconds: 1, embedding: [] },
+      S2: { name: null, source: null, seconds: 1, embedding: [] },
+      S1: { name: null, source: null, seconds: 1, embedding: [] },
+    }),
+  });
+  const res = await app.request(`/api/meetings/${id}`, { headers: { cookie } });
+  assert.equal(res.status, 200);
+  const detail = (await res.json() as any).meeting;
+  assert.deepEqual(detail.speakers.map((s: any) => s.label), ['S1', 'S2', 'S10']);
+});
+
 // ---------- publishing failure + retry (no duplicate tasks) ----------
 
 test('publishing fails -> failed at publishing; retry does not duplicate tasks/memories', async () => {

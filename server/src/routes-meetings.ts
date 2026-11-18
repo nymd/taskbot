@@ -9,7 +9,7 @@ import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import type { MeetingAttendee, MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, MeetingSummary } from './types.js';
-import { kickMeetings } from './meetings/pipeline.js';
+import { kickMeetings, type StoredSpeaker } from './meetings/pipeline.js';
 
 /**
  * Meeting HTTP surface:
@@ -77,8 +77,6 @@ export const meetingsApi = new Hono<AuthVars>();
 
 for (const p of ['/meetings', '/meetings/*']) meetingsApi.use(p, requireUser);
 
-type StoredSpeaker = { name: string | null; source: MeetingSpeaker['source']; seconds: number; embedding: number[] };
-
 function toSummary(r: any): MeetingSummary {
   const notes = r.notes ? (JSON.parse(r.notes) as MeetingNotes) : null;
   const todoCount = notes ? notes.actionItems.filter((a) => a.mine).length : 0;
@@ -96,9 +94,18 @@ function toSummary(r: any): MeetingSummary {
   };
 }
 
+function speakerLabelCompare(a: string, b: string): number {
+  const na = /^S(\d+)$/.exec(a);
+  const nb = /^S(\d+)$/.exec(b);
+  if (na && nb) return Number(na[1]) - Number(nb[1]);
+  if (na) return -1;
+  if (nb) return 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function toDetail(r: any): MeetingDetail {
   const speakersObj = JSON.parse(r.speakers) as Record<string, StoredSpeaker>;
-  const speakers: MeetingSpeaker[] = Object.keys(speakersObj).sort().map((label) => ({
+  const speakers: MeetingSpeaker[] = Object.keys(speakersObj).sort(speakerLabelCompare).map((label) => ({
     label,
     name: speakersObj[label].name,
     source: speakersObj[label].source,

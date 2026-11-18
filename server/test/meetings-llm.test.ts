@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { env } from '../src/env.js';
 import {
   setMeetingsLlmForTests,
   nameSpeakers,
@@ -145,6 +146,29 @@ test('extractNotes empty model title with empty input -> Meeting', async () => {
     assert.equal(notes.title, 'Meeting');
   } finally {
     setMeetingsLlmForTests(null);
+  }
+});
+
+test('extractNotes DATE uses the desktop timezone, not UTC', async () => {
+  const savedTz = env.desktopTimezone;
+  env.desktopTimezone = 'America/Vancouver';
+  let usr = '';
+  setMeetingsLlmForTests(((_s: string, user: string) => {
+    usr = user;
+    return { title: 'T', summary: 's', decisions: [], facts: [], actionItems: [] };
+  }) as MeetingsLlm);
+  try {
+    await extractNotes({
+      transcript: 'x',
+      userName: 'Me',
+      title: 'T',
+      attendees,
+      startedAt: Date.parse('2026-11-18T02:00:00.000Z'),
+    });
+    assert.ok(usr.includes('DATE: 2026-11-17'));
+  } finally {
+    setMeetingsLlmForTests(null);
+    env.desktopTimezone = savedTz;
   }
 });
 

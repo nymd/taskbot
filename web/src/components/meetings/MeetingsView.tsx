@@ -25,6 +25,16 @@ function durationLabel(ms: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
 }
 
+function formatTime(start: number): string {
+  const total = Math.floor(start);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 function speakerName(s: MeetingSpeaker): string {
   return s.name ?? `Speaker ${s.label.replace(/^S/, '')}`;
 }
@@ -60,25 +70,27 @@ function useMeeting(id: string | null): MeetingDetail | null {
 
 function MeetingRow({ m, selected, onOpen }: { m: MeetingSummary; selected: boolean; onOpen: () => void }) {
   return (
-    <button type="button" className={`meeting-row${selected ? ' is-selected' : ''}`} onClick={onOpen}>
-      <span className="meeting-row__text">
-        <span className="meeting-row__title">{m.title || 'Untitled meeting'}</span>
-        <span className="meeting-row__meta">
-          <span>{shortDate(m.startedAt)}</span>
-          <span aria-hidden>·</span>
-          <span>{clock(m.startedAt)}</span>
-          <span aria-hidden>·</span>
-          <span>{durationLabel(m.endedAt - m.startedAt)}</span>
-          <span aria-hidden>·</span>
-          <span>{m.app}</span>
-          {m.todoCount > 0 && <><span aria-hidden>·</span><span>{m.todoCount} to-dos</span></>}
+    <div className={`meeting-row${selected ? ' is-selected' : ''}`}>
+      <button type="button" className="meeting-row__open" onClick={onOpen}>
+        <span className="meeting-row__text">
+          <span className="meeting-row__title">{m.title || 'Untitled meeting'}</span>
+          <span className="meeting-row__meta">
+            <span>{shortDate(m.startedAt)}</span>
+            <span aria-hidden>·</span>
+            <span>{clock(m.startedAt)}</span>
+            <span aria-hidden>·</span>
+            <span>{durationLabel(m.endedAt - m.startedAt)}</span>
+            <span aria-hidden>·</span>
+            <span>{m.app}</span>
+            {m.todoCount > 0 && <><span aria-hidden>·</span><span>{m.todoCount} to-dos</span></>}
+          </span>
         </span>
-      </span>
-      <span className={`meeting-chip is-${m.status}`}>{STATUS_LABEL[m.status]}</span>
+        <span className={`meeting-chip is-${m.status}`}>{STATUS_LABEL[m.status]}</span>
+      </button>
       {m.docUrl && (
-        <a className="link-btn link-btn--small meeting-row__doc" href={m.docUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Open doc</a>
+        <a className="link-btn link-btn--small meeting-row__doc" href={m.docUrl} target="_blank" rel="noreferrer">Open doc</a>
       )}
-    </button>
+    </div>
   );
 }
 
@@ -188,7 +200,7 @@ function Transcript({ meeting }: { meeting: MeetingDetail }) {
         <div className="meeting-transcript__lines">
           {meeting.segments.map((seg, i) => (
             <div key={i} className="meeting-transcript__line">
-              <span className="meeting-transcript__time">[{Math.floor(seg.start / 60)}:{String(Math.floor(seg.start % 60)).padStart(2, '0')}]</span>{' '}
+              <span className="meeting-transcript__time">[{formatTime(seg.start)}]</span>{' '}
               <span className="meeting-transcript__who">{seg.stream === 'mic' ? 'You' : (names.get(seg.speaker) ?? seg.speaker)}:</span>{' '}
               {seg.text}
             </div>
@@ -196,6 +208,28 @@ function Transcript({ meeting }: { meeting: MeetingDetail }) {
         </div>
       </details>
     </section>
+  );
+}
+
+function RetryControl({ meetingId }: { meetingId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const retry = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.retryMeeting(meetingId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="meeting-retry">
+      <button type="button" className="cfg-btn cfg-btn--secondary" onClick={retry} disabled={busy}>{busy ? 'Retrying…' : 'Retry'}</button>
+      {error && <span className="meeting-retry__error">{error}</span>}
+    </span>
   );
 }
 
@@ -216,7 +250,7 @@ function MeetingDetailPane({ id, onBack, onDelete }: { id: string; onBack?: () =
           {meeting.status === 'failed' && (
             <>
               {meeting.error && <div className="cfg-error meeting-detail__error">{meeting.error}</div>}
-              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => api.retryMeeting(meeting.id).catch(() => {})}>Retry</button>
+              <RetryControl meetingId={meeting.id} />
             </>
           )}
           <button
