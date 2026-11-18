@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   findCalendarEvent,
+  findDocumentId,
   publishNotes,
   moveToNotesFolder,
   unwrapAppResult,
@@ -127,6 +128,26 @@ test('findCalendarEvent tie on overlap prefers more attendees', async () => {
   assert.equal(m!.account, 'work');
 });
 
+test('findDocumentId finds the id wherever it is nested', () => {
+  assert.equal(findDocumentId({ document_id: 'a' }), 'a');
+  assert.equal(findDocumentId({ data: { document_id: 'b' } }), 'b');
+  assert.equal(findDocumentId({ response_data: { documentId: 'c' } }), 'c');
+  assert.equal(findDocumentId({ data: { data: { document_id: 'd' } } }), 'd');
+  assert.equal(findDocumentId({ x: 1 }), null);
+});
+
+test('publishNotes finds the id in a doubly nested response', async () => {
+  const { runner } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { data: { data: { document_id: 'docN' } } };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderN' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docN' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_pubN', 'work', 'Title', 'body');
+  assert.deepEqual(r, { docId: 'docN', url: 'https://docs.google.com/document/d/docN/edit' });
+});
+
 test('publishNotes creates the doc, finds the folder and moves it', async () => {
   const { runner, calls } = makeRunner((slug) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'doc1' };
@@ -161,7 +182,7 @@ test('publishNotes creates the folder when missing', async () => {
 
 test('publishNotes still returns the URL when the move fails', async () => {
   const { runner } = makeRunner((slug) => {
-    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { id: 'doc3' };
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'doc3' };
     if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folder3' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') throw new Error('move boom');
     return {};

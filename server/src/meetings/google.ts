@@ -26,6 +26,29 @@ async function defaultAppToolRunner(userId: string, slug: string, args: Record<s
   return unwrapAppResult(slug, r);
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Find the first string value under a key named `document_id` or `documentId`, breadth-first, up to depth 4. */
+export function findDocumentId(data: unknown): string | null {
+  const queue: Array<{ obj: Record<string, unknown>; depth: number }> = [];
+  if (isPlainObject(data)) queue.push({ obj: data, depth: 1 });
+  while (queue.length > 0) {
+    const { obj, depth } = queue.shift()!;
+    const id = obj.document_id;
+    if (typeof id === 'string' && id) return id;
+    const alt = obj.documentId;
+    if (typeof alt === 'string' && alt) return alt;
+    if (depth < 4) {
+      for (const v of Object.values(obj)) {
+        if (isPlainObject(v)) queue.push({ obj: v, depth: depth + 1 });
+      }
+    }
+  }
+  return null;
+}
+
 let runnerForTests: AppToolRunner | null = null;
 
 export function setAppToolRunnerForTests(fn: AppToolRunner | null): void {
@@ -120,8 +143,15 @@ async function ensureNotesFolder(userId: string, account?: string): Promise<stri
 export async function publishNotes(userId: string, account: string | null, title: string, markdown: string): Promise<{ docId: string; url: string }> {
   const acct = account ?? undefined;
   const doc = await run(userId, 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN', { title, markdown_text: markdown }, acct);
-  const docId = doc?.document_id ?? doc?.documentId ?? doc?.id ?? doc?.response_data?.documentId;
-  if (!docId) throw new Error('no document id');
+  const docId = findDocumentId(doc);
+  if (!docId) {
+    const topKeys = isPlainObject(doc) ? Object.keys(doc) : [];
+    const nestedKeys = isPlainObject(doc)
+      ? Object.values(doc).filter(isPlainObject).flatMap((v) => Object.keys(v))
+      : [];
+    console.warn(`[meetings] create doc: no document id in response; top-level keys: ${topKeys.join(', ')}; nested keys: ${nestedKeys.join(', ')}`);
+    throw new Error('no document id');
+  }
   try {
     const folderId = await ensureNotesFolder(userId, acct);
     await run(userId, 'GOOGLEDRIVE_MOVE_FILE', { file_id: docId, add_parents: folderId, remove_parents: 'root' }, acct);
