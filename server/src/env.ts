@@ -88,6 +88,8 @@ export const env = {
   readerVision: (process.env.READER_VISION ?? '1').trim() !== '0',
   /** Top search results pre-read on the reader per search_web call (0 = off). */
   readerPreread: Math.max(0, Math.trunc(num(process.env.READER_PREREAD, 5))),
+  /** Most seconds search_web waits for its pre-reads before returning (0 = do not wait). */
+  readerPrereadWaitSec: Math.min(30, Math.max(0, num(process.env.READER_PREREAD_WAIT_SEC, 8))),
   /** Routine guardrails: minutes between runs, routines per bot / per user, runs per user per day,
    *  and the seconds of app events folded into one run. 0 turns a limit off. */
   routineMinIntervalMin: num(process.env.ROUTINE_MIN_INTERVAL_MIN, 5),

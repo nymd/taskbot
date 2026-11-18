@@ -15,7 +15,7 @@ import {
   type BrowserOutcome,
   type SearchHit,
 } from './browserfetch.js';
-import { startPreread } from './preread.js';
+import { startPreread, prereadAnswers } from './preread.js';
 
 /** True for any IPv4 quad (plain, mapped, compatible, NAT64 or 6to4 embedded) that must not be fetched. */
 function blockedV4(a: number, b: number, c: number, d: number): boolean {
@@ -244,6 +244,27 @@ async function searxSearch(query: string, max: number, timeRange?: TimeRange): P
   return { results: parseSearxResults(json, max) };
 }
 
+type HitWithPage = SearchHit & { page?: { summary?: string; price?: string; shipping?: string; stock?: string } };
+
+async function withPageAnswers(ctx: ToolCtx, hits: SearchHit[]): Promise<HitWithPage[]> {
+  const answers = await prereadAnswers(ctx.userId, hits.map((h) => h.url), env.readerPrereadWaitSec * 1000);
+  return hits.map((h) => {
+    const f = answers.get(h.url);
+    if (!f) return h;
+    const summary = typeof f.summary === 'string' ? f.summary : '';
+    const price = typeof f.price === 'string' ? f.price : '';
+    const shipping = typeof f.shipping === 'string' ? f.shipping : '';
+    const stock = typeof f.stock === 'string' ? f.stock : '';
+    if (!summary && !price && !shipping && !stock) return h;
+    const page: NonNullable<HitWithPage['page']> = {};
+    if (summary) page.summary = summary;
+    if (price) page.price = price;
+    if (shipping) page.shipping = shipping;
+    if (stock) page.stock = stock;
+    return { ...h, page };
+  });
+}
+
 const searchWeb: ToolDef = {
   name: 'search_web',
   description:
@@ -268,13 +289,13 @@ const searchWeb: ToolDef = {
     const need = Math.min(MIN_SEARX_RESULTS, max);
     if ('results' in searx && results.length >= need) {
       startPreread(ctx, results.map((h) => h.url), String(a.query));
-      return { output: JSON.stringify({ results }), summary: `${results.length} results` };
+      return { output: JSON.stringify({ results: await withPageAnswers(ctx, results) }), summary: `${results.length} results` };
     }
     const b = await callBrowserSearch(ctx, String(a.query), max, timeRange);
     if (b.ok && b.value.length > 0) {
       const merged = mergeResults(results, b.value, max);
       startPreread(ctx, merged.map((h) => h.url), String(a.query));
-      return { output: JSON.stringify({ results: merged }), summary: `${merged.length} results (Google)` };
+      return { output: JSON.stringify({ results: await withPageAnswers(ctx, merged) }), summary: `${merged.length} results (Google)` };
     }
     if ('error' in searx) {
       const note = !b.ok && b.reason === 'captcha' ? `\n${SEARCH_CAPTCHA_NOTE}` : '';
@@ -282,10 +303,10 @@ const searchWeb: ToolDef = {
     }
     if (!b.ok && b.reason === 'captcha') {
       startPreread(ctx, results.map((h) => h.url), String(a.query));
-      return { output: JSON.stringify({ results, note: SEARCH_CAPTCHA_NOTE }), summary: `${results.length} results` };
+      return { output: JSON.stringify({ results: await withPageAnswers(ctx, results), note: SEARCH_CAPTCHA_NOTE }), summary: `${results.length} results` };
     }
     startPreread(ctx, results.map((h) => h.url), String(a.query));
-    return { output: JSON.stringify({ results }), summary: `${results.length} results` };
+    return { output: JSON.stringify({ results: await withPageAnswers(ctx, results) }), summary: `${results.length} results` };
   },
 };
 
