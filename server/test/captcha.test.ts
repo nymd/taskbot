@@ -4,7 +4,7 @@ import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { orgo } from '../src/orgo.js';
 import { listRows } from '../src/store.js';
-import { classifyTargets, screenLink, handOff, captchaAwaiting, clearCaptchaWait, pageCaptcha, probePage, captchaTick, setCaptchaEnqueueForTest } from '../src/agent/captcha.js';
+import { classifyTargets, screenLink, handOff, captchaAwaiting, clearCaptchaWait, pageCaptcha, probePage, captchaTick, setCaptchaEnqueueForTest, checkAfterAction } from '../src/agent/captcha.js';
 import { interrupt } from '../src/agent/loop.js';
 import { TOOLS, policyFor } from '../src/agent/tools.js';
 import type { ToolCtx } from '../src/agent/tools.js';
@@ -24,6 +24,12 @@ test('classifyTargets finds page-level checks', () => {
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' }])?.kind, 'DataDome check');
   assert.equal(classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://shop.example.com/' }, { id: '2', type: 'iframe', parentId: '1', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1' }])?.kind, 'DataDome check');
   assert.equal(classifyTargets([]), null);
+  const block = classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://shop.example.com/' }, { id: '2', type: 'iframe', parentId: '1', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1&t=bv&hash=x' }]);
+  assert.deepEqual(block, { kind: 'DataDome block', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1&t=bv&hash=x', blocked: true });
+  assert.equal(classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1&t=bv' }])?.blocked, true);
+  const challenge = classifyTargets([{ id: '1', type: 'page', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1&t=fe' }]);
+  assert.equal(challenge?.kind, 'DataDome check');
+  assert.equal(challenge?.blocked, undefined);
 });
 
 test('classifyTargets ignores embedded widgets, normal pages and non-active pages', () => {
@@ -290,4 +296,29 @@ test('interrupt clears an existing captcha wait', async () => {
   assert.ok(captchaAwaiting('bot_int'));
   interrupt('bot_int');
   assert.equal(captchaAwaiting('bot_int'), null);
+});
+
+test('checkAfterAction skips a DataDome block page instead of handing it to the user', async () => {
+  seedUser('u_block', 'bot_block', 'Blocky');
+  seedScreen('u_block', 'bot_block', 'screen-b');
+  const ctx: ToolCtx = { userId: 'u_block', botId: 'bot_block', depth: 0, enqueueBotMessage: () => {} };
+  const savedBash = orgo.bash;
+  const blockPage = JSON.stringify([
+    { id: '1', type: 'page', title: 'shop', url: 'https://shop.example.com/' },
+    { id: '2', type: 'iframe', parentId: '1', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1&t=bv' },
+  ]);
+  try {
+    orgo.bash = async () => ({ success: true, output: blockPage, exit_code: 0 });
+    const before = listRows('bot_block').length;
+    let retakes = 0;
+    const res = await checkAfterAction(ctx, { output: 'clicked' }, async () => { retakes++; return { output: 'fresh screenshot' }; });
+    assert.equal(retakes, 1);
+    assert.ok(!res.endTurn, 'the turn goes on');
+    assert.match(JSON.stringify(res.output), /skip this site/);
+    assert.equal(captchaAwaiting('bot_block'), null, 'no wait on the user');
+    assert.equal(listRows('bot_block').length, before, 'no handoff message posted');
+  } finally {
+    orgo.bash = savedBash;
+    clearCaptchaWait('bot_block');
+  }
 });

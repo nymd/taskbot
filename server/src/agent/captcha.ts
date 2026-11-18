@@ -17,6 +17,19 @@ export interface CdpTarget {
 export interface Captcha {
   kind: string;
   url: string;
+  /** A hard block page with nothing to solve (DataDome `t=bv`): skip the site, never hand it to the user. */
+  blocked?: true;
+}
+
+/** DataDome marks a hard block ("blocked visitor") with t=bv in its URL; t=fe is a solvable challenge. */
+function dataDome(url: string): Captcha {
+  let t = '';
+  try {
+    t = new URL(url).searchParams.get('t') ?? '';
+  } catch {
+    t = '';
+  }
+  return t === 'bv' ? { kind: 'DataDome block', url, blocked: true } : { kind: 'DataDome check', url };
 }
 
 /** The active page is the first `type === 'page'` target in Chrome's DevTools list. */
@@ -53,14 +66,14 @@ export function classifyTargets(targets: CdpTarget[]): Captcha | null {
       return { kind: 'Cloudflare check', url: page.url };
     }
     if (host && GOOGLE_HOST.test(host) && path.startsWith('/sorry/')) return { kind: "Google's unusual-traffic check", url: page.url };
-    if (host.endsWith(DATADOME_HOST)) return { kind: 'DataDome check', url: page.url };
+    if (host.endsWith(DATADOME_HOST)) return dataDome(page.url);
   }
   // DataDome is served in an iframe; the other checks stay page-only. Only iframes parented to the
   // active page count: the browser fetch runs in a hidden background tab of the same Chrome, and a
   // DataDome iframe there must not be handed to the user.
   if (page) {
     for (const t of targets) {
-      if (t?.type === 'iframe' && t.parentId === page.id && urlHost(t.url).endsWith(DATADOME_HOST)) return { kind: 'DataDome check', url: t.url };
+      if (t?.type === 'iframe' && t.parentId === page.id && urlHost(t.url).endsWith(DATADOME_HOST)) return dataDome(t.url);
     }
   }
   return null;
@@ -268,6 +281,13 @@ function appendText(res: ToolResult, note: string): ToolResult {
 export async function checkAfterAction(ctx: ToolCtx, result: ToolResult, retake: () => Promise<ToolResult>): Promise<ToolResult> {
   const found = await pageCaptcha(ctx);
   if (!found) return result;
+  if (found.blocked) {
+    // A block page has no puzzle: asking the user only stalls the run.
+    return replaceText(
+      await retake(),
+      `This site blocked your browser outright (${found.kind}: a block page with nothing to solve). Do not ask the user about it; skip this site and continue with other shops or sources.`,
+    );
+  }
   const deadline = Date.now() + env.captchaAutopassSec * 1000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 2000));
