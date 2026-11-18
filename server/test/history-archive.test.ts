@@ -77,7 +77,7 @@ test('renderArchiveItem: function_call, function_call_output (string and array),
   assert.equal(renderArchiveItem({ role: 'user', content: '' }), null);
 });
 
-test('archiveItems: a tool call text is name(arguments), and FTS finds a word from the arguments', () => {
+test('archiveItems: a tool call text is (arguments), and FTS finds a word from the arguments', () => {
   seedBot('b_args');
   const n = archiveItems('b_args', 1, [
     { item: { type: 'function_call', name: 'search_web', call_id: 'c_a1', arguments: '{"query":"cheap flights to reykjavik"}' }, createdAt: 10 },
@@ -197,6 +197,41 @@ test('maybeCompact archives the old items in order, keeps kept-item timestamps, 
       .all('"zebrafish*"', 'b_mc1', gen) as any[];
     assert.equal(hits.length, 1);
     assert.match(hits[0].text, /zebrafish/);
+  } finally {
+    setCompactorForTests(null);
+  }
+});
+
+test('maybeCompact: the count guard fails when history grows during compaction', async () => {
+  seedBot('b_mc_guard');
+  const gen = getBotRow('b_mc_guard').generation;
+  const items = [
+    { role: 'user', content: 'first ask about widgets' },
+    { type: 'function_call', name: 'shell', call_id: 'call_1', arguments: '{"cmd":"ls"}' },
+    { type: 'function_call_output', call_id: 'call_1', output: 'a zebrafish was listed' },
+    { role: 'user', content: 'second turn' },
+    { role: 'user', content: 'third turn' },
+    { role: 'user', content: 'fourth turn' },
+    { role: 'user', content: 'fifth turn' },
+    { role: 'user', content: 'sixth turn' },
+  ];
+  appendHistory('b_mc_guard', items);
+  const hist = loadHistory('b_mc_guard');
+  assert.equal(hist.length, items.length);
+  const before = (db.prepare('SELECT item FROM llm_items WHERE bot_id=? AND generation=? ORDER BY idx').all('b_mc_guard', gen) as any[]).map((r) => r.item);
+
+  setCompactorForTests(async () => {
+    appendHistory('b_mc_guard', [{ role: 'user', content: 'appended during compaction' }]);
+    return [{ role: 'user', content: `${SUMMARY_PREFIX}, made to save space.]\nsummary of the earlier turns` }];
+  });
+  try {
+    const next = await maybeCompact('b_mc_guard', hist, { force: true });
+    assert.equal(next.length, items.length, 'returns the original items, not the compacted form');
+    assert.ok(!next.some((it: any) => String(it.content ?? '').includes('summary of the earlier turns')), 'no summary in the returned history');
+    assert.equal(archiveRows('b_mc_guard', gen).length, 0, 'nothing archived');
+    const after = (db.prepare('SELECT item FROM llm_items WHERE bot_id=? AND generation=? ORDER BY idx').all('b_mc_guard', gen) as any[]).map((r) => r.item);
+    assert.deepEqual(after.slice(0, items.length), before, 'llm_items not rewritten by maybeCompact');
+    assert.ok(!after.some((it) => String(it).includes('summary of the earlier turns')), 'the compacted summary was never written');
   } finally {
     setCompactorForTests(null);
   }

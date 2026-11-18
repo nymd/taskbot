@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { db } from '../src/db.js';
+import { db, rebuildRowsFtsIfStale } from '../src/db.js';
 import { ftsQuery, parseWhen, searchHistory, readHistory, readHistoryEntry } from '../src/agent/history-search.js';
 
 function makeBot(id: string, generation = 1) {
@@ -74,18 +74,17 @@ test('searchHistory: AND, OR fallback, dedupe, current, time filters, isolation'
   // isolation: no b_s2 rows
   assert.ok(and.every((h) => !h.snippet.includes('elsewhere')));
 
-  // OR fallback: AND finds nothing, OR finds the synthetic + summary
-  const or = searchHistory('b_s1', { query: 'synthetic summary zebra' });
+  // OR fallback: AND finds nothing, OR finds the tool_result (example) + summary
+  const or = searchHistory('b_s1', { query: 'example summary zebra' });
   const orRefs = or.map((h) => h.ref);
-  assert.ok(or.some((h) => h.snippet.includes('synthetic')), 'OR finds synthetic');
-  assert.ok(or.some((h) => h.snippet.includes('summary')), 'OR finds summary');
+  assert.ok(or.some((h) => h.snippet.includes('example')), 'OR finds the tool_result via example');
+  assert.ok(or.some((h) => h.snippet.includes('summary')), 'OR finds the summary');
   assert.ok(orRefs.length > 0);
 
-  // duplicate user entry not a hit, synthetic is (query 'staging')
+  // archive hits are only tool_call/tool_result/summary; user/assistant archive entries never appear (query 'staging')
   const s = searchHistory('b_s1', { query: 'staging' });
-  const archiveUserSnips = s.filter((h) => h.source === 'archive' && h.who === 'user').map((h) => h.snippet);
-  assert.ok(archiveUserSnips.some((x) => x.includes('synthetic')), 'synthetic user entry is a hit');
-  assert.ok(!archiveUserSnips.some((x) => x.includes('deploy the staging cluster')), 'duplicate user entry excluded');
+  const archiveUserHits = s.filter((h) => h.source === 'archive' && h.who === 'user');
+  assert.equal(archiveUserHits.length, 0, 'no user archive hits: user text lives in rows');
 
   // time filter excludes NULL at and out-of-range
   const ranged = searchHistory('b_s1', { query: 'staging', after: 2_500, before: 6_500 });
@@ -175,7 +174,7 @@ test('readHistory: tool-call row includes the summary', () => {
   insertRow('b_tc', 1, 2, 'tool-call', { type: 'tool-call', callId: 'c', name: 'shell', label: 'Running', status: 'done', args: { cmd: 'ls' }, summary: 'Listed the dir' }, t);
   const rows = readHistory('b_tc', 'c:1:2', 1)!;
   const tc = rows.find((e) => e.ref === 'c:1:2')!;
-  assert.equal(tc.text, 'Running: {"cmd":"ls"} Listed the dir');
+  assert.equal(tc.text, 'Running: Listed the dir {"cmd":"ls"}');
 });
 
 test('readHistoryEntry pages a long tool result', () => {
@@ -192,4 +191,73 @@ test('readHistoryEntry pages a long tool result', () => {
   assert.equal(p2.text.length, 4000);
   assert.equal(p2.nextOffset, null);
   assert.equal(readHistoryEntry('b_p1', 'c:9:9'), null);
+});
+
+test('searchHistory: limit caps to the best-ranked chat hits', () => {
+  makeBot('b_lim', 1);
+  const t = 1_000;
+  const texts = [
+    'alpha',
+    'alpha alpha beta',
+    'alpha gamma delta epsilon zeta eta theta',
+    'alpha alpha alpha',
+    'alpha one more word here to lengthen the document a bit more',
+  ];
+  texts.forEach((tx, i) => insertRow('b_lim', 1, i + 1, 'message', { type: 'message', role: 'user', text: tx }, t + i));
+  const two = searchHistory('b_lim', { query: 'alpha', limit: 2 });
+  assert.equal(two.length, 2, 'capped at 2');
+  const all = searchHistory('b_lim', { query: 'alpha', limit: 30 });
+  assert.equal(all.length, 5, 'all five match');
+  assert.deepEqual(two.map((h) => h.ref), all.slice(0, 2).map((h) => h.ref), 'the two are the best-ranked');
+});
+
+test('searchHistory: time-range-only search returns newest first', () => {
+  makeBot('b_time', 1);
+  for (let i = 1; i <= 4; i++) insertRow('b_time', 1, i, 'message', { type: 'message', role: 'user', text: `note ${i}` }, 100 * i);
+  const hits = searchHistory('b_time', { after: 0, before: 100_000 });
+  assert.equal(hits.length, 4);
+  assert.deepEqual(hits.map((h) => h.at as number), [400, 300, 200, 100], 'newest first');
+});
+
+test('searchHistory: an archived user item is not a hit but its tool_result neighbour is', () => {
+  makeBot('b_kind', 1);
+  const t = 5_000;
+  insertArchive('b_kind', 1, 0, 'user', '', 'quantum flux capacitor', t);
+  insertArchive('b_kind', 1, 1, 'tool_result', 'web', 'quantum flux capacitor reading', t);
+  const hits = searchHistory('b_kind', { query: 'quantum flux capacitor' });
+  const archiveHits = hits.filter((h) => h.source === 'archive');
+  assert.equal(archiveHits.length, 1, 'only the tool_result is a hit');
+  assert.equal(archiveHits[0].who, 'tool web result');
+});
+
+test('rebuildRowsFtsIfStale rebuilds when a rows_fts rowid no longer maps to its row', () => {
+  makeBot('b_fts', 1);
+  const t = 7_000;
+  insertRow('b_fts', 1, 1, 'message', { type: 'message', role: 'user', text: 'plankton census results' }, t);
+  insertRow('b_fts', 1, 2, 'message', { type: 'message', role: 'user', text: 'krabby patty formula' }, t);
+  db.prepare('UPDATE rows_fts SET rowid = rowid + 100000 WHERE bot_id=? AND seq=1').run('b_fts');
+  assert.equal(rebuildRowsFtsIfStale(), true, 'a broken rowid mapping triggers a rebuild');
+  const hits = searchHistory('b_fts', { query: 'plankton' });
+  assert.ok(hits.some((h) => h.snippet.includes('plankton')), 'search works again after the rebuild');
+});
+
+test('readHistoryEntry normalizes a negative or NaN offset to 0', () => {
+  makeBot('b_off', 1);
+  const id = insertArchive('b_off', 1, 0, 'tool_result', 'shell', 'abcdefghij', 1_000);
+  const neg = readHistoryEntry('b_off', `a:${id}`, -5)!;
+  assert.equal(neg.offset, 0);
+  assert.equal(neg.text, 'abcdefghij');
+  const nan = readHistoryEntry('b_off', `a:${id}`, NaN)!;
+  assert.equal(nan.offset, 0);
+  assert.equal(nan.text, 'abcdefghij');
+});
+
+test('parseWhen: date-only with an offset and end rolls to the next day', () => {
+  assert.equal(parseWhen('2026-11-03Z', 'UTC', { end: true }), Date.UTC(2026, 10, 4));
+});
+
+test('parseWhen rejects impossible dates', () => {
+  assert.throws(() => parseWhen('2026-13-01', 'UTC'), /Use a date like 2026-11-03 or 2026-11-03T14:00/);
+  assert.throws(() => parseWhen('2026-02-30', 'UTC'), /Use a date like 2026-11-03 or 2026-11-03T14:00/);
+  assert.throws(() => parseWhen('2026-11-03T24:00', 'UTC'), /Use a date like 2026-11-03 or 2026-11-03T14:00/);
 });

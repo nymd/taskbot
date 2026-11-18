@@ -202,7 +202,14 @@ export function rebuildRowsFtsIfStale(): boolean {
   const final = (
     db.prepare("SELECT count(*) AS n FROM rows WHERE kind='message' AND coalesce(json_extract(body,'$.streaming'),0)=0").get() as { n: number }
   ).n;
-  if (indexed === final) return false;
+  const mapped = (
+    db
+      .prepare(
+        'SELECT count(*) AS n FROM rows_fts f JOIN rows r ON r.rowid = f.rowid AND r.bot_id = f.bot_id AND r.generation = f.generation AND r.seq = f.seq'
+      )
+      .get() as { n: number }
+  ).n;
+  if (indexed === final && mapped === indexed) return false;
   db.exec('DELETE FROM rows_fts');
   db.prepare(
     `INSERT INTO rows_fts(rowid, text, bot_id, generation, seq)
