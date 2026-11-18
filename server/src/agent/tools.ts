@@ -13,6 +13,7 @@ import { setCheckins } from '../proactive.js';
 import { createSubagent, deleteSubagent, listSubagents, MAX_SUBAGENTS } from './subagents.js';
 import { createRoom, postToRoom } from './rooms.js';
 import { WEB_TOOLS } from './websearch.js';
+import { readPagesTool, readPagesEnabled } from './readpages.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
@@ -521,6 +522,7 @@ export const TOOLS: ToolDef[] = [
     },
   },
   ...WEB_TOOLS,
+  ...(readPagesEnabled() ? [readPagesTool] : []),
 ];
 
 export const toolMap = new Map(TOOLS.map((t) => [t.name, t]));
