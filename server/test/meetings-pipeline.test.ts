@@ -1,0 +1,382 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Hono } from 'hono';
+import { db, now } from '../src/db.js';
+import { env } from '../src/env.js';
+import { meetingsApi, meetingsIngestApi } from '../src/routes-meetings.js';
+import { kickMeetings, runMeetingOnce, setPollMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
+import { setMeetingsLlmForTests, type MeetingsLlm } from '../src/meetings/llm.js';
+import { setAppToolRunnerForTests, type AppToolRunner } from '../src/meetings/google.js';
+import { setAccountsApiForTests, type AccountsApi } from '../src/composio.js';
+
+const app = new Hono().route('/api/meetings-ingest', meetingsIngestApi).route('/api', meetingsApi);
+
+const DAY = 24 * 3600_000;
+const START = Date.parse('2026-03-05T10:00:00.000Z');
+const END = START + 45 * 60_000;
+const DATE = '2026-03-05';
+
+env.meetingsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'meetings-test-'));
+env.meetingsUserEmail = 'owner@example.test';
+env.meetingsToken = 'sekret';
+db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_ingest', 'owner@example.test', 'Owner', now());
+setPollMsForTests(0);
+// Keep the background runner off for every case except the explicit no-spin test.
+void stopMeetingsForTests();
+
+const noAccounts: AccountsApi = {
+  async list() { return []; },
+  async authorize() { throw new Error('unused'); },
+  async setAlias() {},
+  async remove() {},
+  async refresh() { return { redirectUrl: '' }; },
+};
+setAccountsApiForTests(noAccounts);
+
+function login(userId: string, name = 'Ada'): string {
+  const t = now();
+  db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, name, t);
+  db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * DAY);
+  return `grokbot_session=tok_${userId}`;
+}
+
+function makeBot(userId: string, id: string, primary = 1) {
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(id, userId, 'B', primary, t, t);
+}
+
+function seedMeeting(id: string, userId: string, over: Record<string, unknown> = {}) {
+  const t = now();
+  const row = {
+    id, user_id: userId, app: 'zoom', trigger: 'auto', started_at: START, ended_at: END,
+    title: '', status: 'queued', attendees: '[]', speakers: '{}', segments: '[]', notes: null, saved: 0,
+    created_at: t, updated_at: t, ...over,
+  };
+  const cols = Object.keys(row);
+  db.prepare(`INSERT INTO meetings(${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((k) => (row as any)[k]));
+  return id;
+}
+
+const meetingRow = (id: string) => db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+const hangTranscriber = { submit: () => new Promise<void>(() => {}), status: async () => null as any };
+
+function runTranscriber(fixture: unknown, state: { fail: boolean }) {
+  return {
+    async submit(_id: string) {},
+    async status(id: string) {
+      if (state.fail) return { status: 'error', error: 'boom' };
+      const dir = path.join(env.meetingsDir, id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'transcript.json'), JSON.stringify(fixture));
+      return { status: 'done' };
+    },
+  };
+}
+
+const FIXTURE = {
+  id: 'x',
+  segments: [
+    { stream: 'mic', speaker: 'me', start: 0, end: 3, text: "I'll send the deck Friday." },
+    { stream: 'remote', speaker: 'S1', start: 3.2, end: 6, text: 'Great, looking forward to it.' },
+    { stream: 'remote', speaker: 'S2', start: 6.5, end: 9, text: 'Sounds good to me.' },
+  ],
+  speakers: { S1: { seconds: 120, embedding: [1, 0] }, S2: { seconds: 40, embedding: [0, 1] } },
+};
+
+const NOTES = {
+  title: 'Weekly sync',
+  summary: 'We planned the deck.',
+  decisions: ['Ship on Monday', 'Hire a designer'],
+  facts: ['The budget is 40k'],
+  actionItems: [
+    { owner: 'Ada', task: 'Send the deck', due: 'Friday', mine: true, evidence: "I'll send the deck Friday" },
+    { owner: 'Bo', task: 'Review the deck', due: null, mine: false, evidence: 'I will review it' },
+  ],
+};
+
+function meetingsLlm(naming: unknown, notes: unknown): MeetingsLlm {
+  return (async (_s: string, _u: string, schemaName: string) => {
+    if (schemaName === 'speaker_names') return naming;
+    return notes;
+  }) as MeetingsLlm;
+}
+
+let capturedMarkdown = '';
+function publishRunner(impl?: (slug: string) => any): AppToolRunner {
+  return (async (_u: string, slug: string, args: any) => {
+    if (impl) return impl(slug);
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') { capturedMarkdown = String(args.markdown_text ?? ''); return { document_id: 'docX' }; }
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderX' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docX' };
+    return {};
+  }) as AppToolRunner;
+}
+
+// ---------- ingest ----------
+
+test('ingest: no token configured -> 404', async () => {
+  const saved = env.meetingsToken;
+  env.meetingsToken = '';
+  try {
+    const res = await app.request('/api/meetings-ingest', { method: 'POST', headers: { authorization: 'Bearer x', 'content-type': 'application/json' }, body: JSON.stringify({ id: 'mtg_20260305-100000', startedAt: START, endedAt: END }) });
+    assert.equal(res.status, 404);
+  } finally {
+    env.meetingsToken = saved;
+  }
+});
+
+test('ingest: wrong token -> 401', async () => {
+  const res = await app.request('/api/meetings-ingest', { method: 'POST', headers: { authorization: 'Bearer nope', 'content-type': 'application/json' }, body: JSON.stringify({ id: 'mtg_20260305-100000', startedAt: START, endedAt: END }) });
+  assert.equal(res.status, 401);
+});
+
+test('ingest: bad id -> 400', async () => {
+  const res = await app.request('/api/meetings-ingest', { method: 'POST', headers: { authorization: 'Bearer sekret', 'content-type': 'application/json' }, body: JSON.stringify({ id: 'nope', startedAt: START, endedAt: END }) });
+  assert.equal(res.status, 400);
+});
+
+test('ingest: missing audio -> 400', async () => {
+  const res = await app.request('/api/meetings-ingest', { method: 'POST', headers: { authorization: 'Bearer sekret', 'content-type': 'application/json' }, body: JSON.stringify({ id: 'mtg_20260305-100001', startedAt: START, endedAt: END }) });
+  assert.equal(res.status, 400);
+});
+
+test('ingest: 30s -> 422 and dir gone', async () => {
+  const id = 'mtg_20260305-100002';
+  const dir = path.join(env.meetingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  const res = await app.request('/api/meetings-ingest', { method: 'POST', headers: { authorization: 'Bearer sekret', 'content-type': 'application/json' }, body: JSON.stringify({ id, startedAt: START, endedAt: START + 30_000 }) });
+  assert.equal(res.status, 422);
+  assert.equal(fs.existsSync(dir), false);
+});
+
+test('ingest: good -> 202 and a queued row', async () => {
+  setTranscriberForTests(hangTranscriber);
+  const id = 'mtg_20260305-100003';
+  const dir = path.join(env.meetingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  const res = await app.request('/api/meetings-ingest', { method: 'POST', headers: { authorization: 'Bearer sekret', 'content-type': 'application/json' }, body: JSON.stringify({ id, startedAt: START, endedAt: END, app: 'zoom', trigger: 'auto' }) });
+  assert.equal(res.status, 202);
+  assert.equal((await res.json() as any).id, id);
+  assert.equal(meetingRow(id).status, 'queued');
+});
+
+test('ingest: same id again -> 200 with status', async () => {
+  const id = 'mtg_20260305-100003';
+  const res = await app.request('/api/meetings-ingest', { method: 'POST', headers: { authorization: 'Bearer sekret', 'content-type': 'application/json' }, body: JSON.stringify({ id, startedAt: START, endedAt: END }) });
+  assert.equal(res.status, 200);
+  const body = await res.json() as any;
+  assert.equal(body.id, id);
+  assert.equal(body.status, meetingRow(id).status);
+});
+
+// ---------- full run ----------
+
+test('full run: transcribe, name, extract, save, publish', async () => {
+  const cookie = login('u_run');
+  makeBot('u_run', 'b_run', 1);
+  db.prepare('INSERT INTO voiceprints(id,user_id,name,embedding,created_at) VALUES (?,?,?,?,?)').run('vp_run', 'u_run', 'Ana', JSON.stringify([1, 0]), now());
+  const id = seedMeeting('mtg_20260305-110000', 'u_run');
+  setTranscriberForTests(runTranscriber(FIXTURE, { fail: false }));
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [{ label: 'S2', name: 'Bo', evidence: 'Bo, thoughts?' }, { label: 'S1', name: 'Wrong', evidence: 'x' }] }, NOTES));
+  capturedMarkdown = '';
+  setAppToolRunnerForTests(publishRunner());
+
+  await runMeetingOnce(id);
+
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(fs.existsSync(path.join(env.meetingsDir, id)), false);
+  const speakers = JSON.parse(m.speakers);
+  assert.deepEqual({ name: speakers.S1.name, source: speakers.S1.source }, { name: 'Ana', source: 'voiceprint' });
+  assert.deepEqual({ name: speakers.S2.name, source: speakers.S2.source }, { name: 'Bo', source: 'llm' });
+
+  const tasks = db.prepare("SELECT * FROM tasks WHERE bot_id='b_run'").all() as any[];
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].state, 'todo');
+  assert.equal(tasks[0].title, 'Send the deck');
+  assert.equal(tasks[0].note, `From "Weekly sync" (${DATE}), due Friday: "I'll send the deck Friday"`);
+
+  const mems = db.prepare("SELECT * FROM memories WHERE bot_id='b_run'").all() as any[];
+  assert.equal(mems.length, 3);
+  assert.ok(mems.every((x) => x.source === 'meeting'));
+
+  const events = (db.prepare("SELECT body FROM rows WHERE bot_id='b_run' AND kind='event'").all() as any[]).map((r) => JSON.parse(r.body));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].event, 'meeting');
+  assert.equal(events[0].ref, id);
+
+  assert.equal(m.doc_url, 'https://docs.google.com/document/d/docX/edit');
+  assert.ok(capturedMarkdown.includes("I'll send the deck Friday"));
+  void cookie;
+});
+
+test('LLM naming does not overwrite a voiceprint name', async () => {
+  login('u_ovr');
+  makeBot('u_ovr', 'b_ovr', 1);
+  db.prepare('INSERT INTO voiceprints(id,user_id,name,embedding,created_at) VALUES (?,?,?,?,?)').run('vp_ovr', 'u_ovr', 'Ana', JSON.stringify([1, 0]), now());
+  const id = seedMeeting('mtg_20260305-110001', 'u_ovr', {
+    status: 'naming',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: null, source: null, seconds: 120, embedding: [1, 0] }, S2: { name: null, source: null, seconds: 40, embedding: [0, 1] } }),
+  });
+  setTranscriberForTests(runTranscriber(FIXTURE, { fail: false }));
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [{ label: 'S1', name: 'Impostor', evidence: 'x' }, { label: 'S2', name: 'Bo', evidence: 'Bo?' }] }, NOTES));
+  setAppToolRunnerForTests(publishRunner());
+  await runMeetingOnce(id);
+  const speakers = JSON.parse(meetingRow(id).speakers);
+  assert.deepEqual({ name: speakers.S1.name, source: speakers.S1.source }, { name: 'Ana', source: 'voiceprint' });
+  assert.deepEqual({ name: speakers.S2.name, source: speakers.S2.source }, { name: 'Bo', source: 'llm' });
+});
+
+// ---------- transcriber failure + retry ----------
+
+test('transcriber error 3x -> failed at transcribing, audio kept; retry resumes', async () => {
+  const cookie = login('u_err');
+  makeBot('u_err', 'b_err', 1);
+  const id = seedMeeting('mtg_20260305-110002', 'u_err');
+  const dir = path.join(env.meetingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  const state = { fail: true };
+  setTranscriberForTests(runTranscriber(FIXTURE, state));
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [{ label: 'S2', name: 'Bo', evidence: 'Bo?' }] }, NOTES));
+  setAppToolRunnerForTests(publishRunner());
+
+  await runMeetingOnce(id);
+  let m = meetingRow(id);
+  assert.equal(m.status, 'failed');
+  assert.equal(m.failed_step, 'transcribing');
+  assert.equal(m.attempts, 3);
+  assert.ok(fs.existsSync(path.join(dir, 'mic.wav')));
+
+  state.fail = false;
+  const res = await app.request(`/api/meetings/${id}/retry`, { method: 'POST', headers: { cookie } });
+  assert.equal(res.status, 200);
+  await runMeetingOnce(id);
+  m = meetingRow(id);
+  assert.equal(m.status, 'done');
+});
+
+// ---------- publishing failure + retry (no duplicate tasks) ----------
+
+test('publishing fails -> failed at publishing; retry does not duplicate tasks/memories', async () => {
+  const cookie = login('u_pub');
+  makeBot('u_pub', 'b_pub', 1);
+  const id = seedMeeting('mtg_20260305-110003', 'u_pub', {
+    status: 'saving',
+    title: 'Weekly sync',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: 'Ana', source: 'voiceprint', seconds: 120, embedding: [1, 0] }, S2: { name: 'Bo', source: 'llm', seconds: 40, embedding: [0, 1] } }),
+    notes: JSON.stringify(NOTES),
+  });
+  let docCalls = 0;
+  setAppToolRunnerForTests(publishRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') {
+      docCalls++;
+      if (docCalls === 1) throw new Error('GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN: create boom');
+      return { document_id: 'docY' };
+    }
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderY' }] };
+    return { id: 'docY' };
+  }));
+
+  await runMeetingOnce(id);
+  let m = meetingRow(id);
+  assert.equal(m.status, 'failed');
+  assert.equal(m.failed_step, 'publishing');
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM tasks WHERE bot_id='b_pub'").get() as any).n, 1);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM memories WHERE bot_id='b_pub'").get() as any).n, 3);
+
+  const res = await app.request(`/api/meetings/${id}/retry`, { method: 'POST', headers: { cookie } });
+  assert.equal(res.status, 200);
+  await runMeetingOnce(id);
+  m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(m.doc_url, 'https://docs.google.com/document/d/docY/edit');
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM tasks WHERE bot_id='b_pub'").get() as any).n, 1);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM memories WHERE bot_id='b_pub'").get() as any).n, 3);
+});
+
+// ---------- PATCH speakers ----------
+
+test('PATCH speaker renames, stores a voiceprint and prunes to 10', async () => {
+  const cookie = login('u_patch');
+  const id = seedMeeting('mtg_20260305-110004', 'u_patch', {
+    speakers: JSON.stringify({ S2: { name: null, source: null, seconds: 30, embedding: [0, 1] } }),
+  });
+  const res = await app.request(`/api/meetings/${id}/speakers/S2`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Bo Lee' }) });
+  assert.equal(res.status, 200);
+  const detail = (await res.json() as any).meeting;
+  const s2 = detail.speakers.find((s: any) => s.label === 'S2');
+  assert.deepEqual({ name: s2.name, source: s2.source }, { name: 'Bo Lee', source: 'user' });
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM voiceprints WHERE user_id='u_patch' AND name='Bo Lee'").get() as any).n, 1);
+
+  for (let i = 0; i < 10; i++) {
+    const r = await app.request(`/api/meetings/${id}/speakers/S2`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Bo Lee' }) });
+    assert.equal(r.status, 200);
+  }
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM voiceprints WHERE user_id='u_patch' AND name='Bo Lee'").get() as any).n, 10);
+});
+
+// ---------- ownership ----------
+
+test("another user's meeting -> 404 on GET/PATCH/DELETE", async () => {
+  login('u_owner2');
+  const cookie = login('u_intruder');
+  const id = seedMeeting('mtg_20260305-110005', 'u_owner2');
+  const get = await app.request(`/api/meetings/${id}`, { headers: { cookie } });
+  assert.equal(get.status, 404);
+  const patch = await app.request(`/api/meetings/${id}/speakers/S1`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'X' }) });
+  assert.equal(patch.status, 404);
+  const del = await app.request(`/api/meetings/${id}`, { method: 'DELETE', headers: { cookie } });
+  assert.equal(del.status, 404);
+  assert.notEqual(meetingRow(id), undefined);
+});
+
+// ---------- sweep ----------
+
+test('sweep deletes the dir of a meeting failed 8 days ago and keeps one failed 1 day ago', () => {
+  login('u_sweep');
+  const old = seedMeeting('mtg_20260305-110006', 'u_sweep', { status: 'failed', failed_step: 'transcribing', failed_at: now() - 8 * DAY });
+  const fresh = seedMeeting('mtg_20260305-110007', 'u_sweep', { status: 'failed', failed_step: 'transcribing', failed_at: now() - 1 * DAY });
+  for (const id of [old, fresh]) {
+    const dir = path.join(env.meetingsDir, id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  }
+  startMeetings();
+  assert.equal(fs.existsSync(path.join(env.meetingsDir, old)), false);
+  assert.ok(fs.existsSync(path.join(env.meetingsDir, fresh)));
+});
+
+// ---------- runner must not spin ----------
+
+test('kickMeetings does not spin when the only candidate makes no progress', async () => {
+  login('u_spin');
+  db.prepare("UPDATE meetings SET status='done' WHERE status NOT IN ('done','failed')").run();
+  const id = seedMeeting('mtg_20260305-120000', 'u_spin');
+  let release!: () => void;
+  let released = false;
+  setTranscriberForTests({
+    submit: () => (released ? Promise.resolve() : new Promise<void>((r) => { release = () => { released = true; r(); }; })),
+    status: async () => ({ status: 'error', error: 'stopped' }),
+  });
+  // Hold the meeting in flight: runMeetingOnce is running but its submit never resolves,
+  // so the loop can neither run it (in flight) nor make progress on it.
+  const held = runMeetingOnce(id);
+  resumeMeetingsForTests();
+  kickMeetings();
+  await new Promise((r) => setImmediate(r));
+  const outcome = await Promise.race([
+    stopMeetingsForTests().then(() => 'stopped'),
+    new Promise((r) => setTimeout(() => r('timeout'), 1000)),
+  ]);
+  release();
+  await held;
+  assert.equal(outcome, 'stopped');
+});

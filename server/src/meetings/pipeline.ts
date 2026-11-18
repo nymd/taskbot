@@ -1,21 +1,386 @@
-/** The meeting pipeline runner: transcribe, name, extract, save, publish. Implemented in task 7. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, now } from '../db.js';
+import '../db-config.js';
+import { env } from '../env.js';
+import { newId } from '../lib/ids.js';
+import { hub } from '../lib/hub.js';
+import { appendRow } from '../store.js';
+import { similar } from '../agent/memory.js';
+import type { MeetingAttendee, MeetingNotes, MeetingSegment, MeetingSpeaker, MeetingStatus } from '../types.js';
+import { matchVoiceprints, mergeSegments, notesMarkdown, transcriptText } from './transcript.js';
+import { extractNotes, nameSpeakers } from './llm.js';
+import { findCalendarEvent, moveToNotesFolder, publishNotes } from './google.js';
 
-export function startMeetings(): void {
-  throw new Error('not implemented');
+/** The meeting pipeline runner: transcribe, name, extract, save, publish. */
+
+type StoredSpeaker = { name: string | null; source: MeetingSpeaker['source']; seconds: number; embedding: number[] };
+
+interface Transcriber {
+  submit(id: string): Promise<void>;
+  status(id: string): Promise<{ status: string; error?: string } | null>;
 }
 
-export function kickMeetings(): void {
-  throw new Error('not implemented');
-}
-
-export function setTranscriberForTests(t: { submit(id: string): Promise<void>; status(id: string): Promise<{ status: string; error?: string } | null> } | null): void {
-  throw new Error('not implemented');
-}
+let pollMs = 15_000;
 
 export function setPollMsForTests(ms: number): void {
-  throw new Error('not implemented');
+  pollMs = ms;
 }
 
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const defaultTranscriber: Transcriber = {
+  async submit(id) {
+    const res = await fetch(`${env.transcriberUrl}/jobs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.status !== 200 && res.status !== 202) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`transcriber submit ${res.status}: ${text}`);
+    }
+  },
+  async status(id) {
+    const res = await fetch(`${env.transcriberUrl}/jobs/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(15_000) });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`transcriber status ${res.status}: ${text}`);
+    }
+    return (await res.json()) as { status: string; error?: string };
+  },
+};
+
+let transcriber: Transcriber = defaultTranscriber;
+
+export function setTranscriberForTests(t: { submit(id: string): Promise<void>; status(id: string): Promise<{ status: string; error?: string } | null> } | null): void {
+  transcriber = t ?? defaultTranscriber;
+}
+
+// ---------- runner (single flight) ----------
+
+let running = false;
+let started = false;
+let stopped = false;
+
+export function kickMeetings(): void {
+  if (stopped) return;
+  if (!running) setImmediate(() => { if (!running && !stopped) void runLoop(); });
+}
+
+async function runLoop(): Promise<void> {
+  running = true;
+  // id -> "status|updated_at" observed before the last attempt this pass.
+  const attempted = new Map<string, string>();
+  try {
+    for (;;) {
+      await new Promise((r) => setImmediate(r));
+      if (stopped) break;
+      const rows = db.prepare("SELECT id, status, updated_at FROM meetings WHERE status NOT IN ('done','failed') ORDER BY started_at ASC").all() as any[];
+      let picked: any = null;
+      for (const r of rows) {
+        if (inFlight.has(r.id)) continue;
+        const key = `${r.status}|${r.updated_at}`;
+        if (attempted.get(r.id) === key) continue;
+        attempted.set(r.id, key);
+        picked = r;
+        break;
+      }
+      if (!picked) break;
+      try {
+        await runMeetingOnce(picked.id);
+      } catch (e: any) {
+        console.warn(`[meetings] runner ${picked.id}: ${e?.message ?? e}`);
+      }
+    }
+  } finally {
+    running = false;
+  }
+}
+
+export function startMeetings(): void {
+  kickMeetings();
+  if (!started) {
+    started = true;
+    const timer = setInterval(() => { try { sweep(); } catch (e: any) { console.warn(`[meetings] sweep: ${e?.message ?? e}`); } }, 3600_000);
+    timer.unref?.();
+  }
+  try { sweep(); } catch (e: any) { console.warn(`[meetings] sweep: ${e?.message ?? e}`); }
+}
+
+/** Test hook: stop the runner and ignore future kicks until resumed. */
+export async function stopMeetingsForTests(): Promise<void> {
+  stopped = true;
+  while (running) await new Promise((r) => setImmediate(r));
+}
+
+/** Test hook: re-enable kicks after stopMeetingsForTests. */
+export function resumeMeetingsForTests(): void {
+  stopped = false;
+}
+
+const inFlight = new Set<string>();
+
 export async function runMeetingOnce(id: string): Promise<void> {
-  throw new Error('not implemented');
+  if (inFlight.has(id)) return;
+  inFlight.add(id);
+  try {
+    await runMeeting(id);
+  } finally {
+    inFlight.delete(id);
+  }
+}
+
+// ---------- helpers ----------
+
+const dirOf = (id: string) => path.join(env.meetingsDir, id);
+
+function userNameOf(userId: string): string {
+  const u = db.prepare('SELECT name, email FROM users WHERE id=?').get(userId) as any;
+  const name = (u?.name ?? '').trim();
+  return name || String(u?.email ?? '').split('@')[0];
+}
+
+function bumpAttempts(id: string): number {
+  db.prepare('UPDATE meetings SET attempts = attempts + 1, updated_at=? WHERE id=?').run(now(), id);
+  return (db.prepare('SELECT attempts FROM meetings WHERE id=?').get(id) as any).attempts as number;
+}
+
+// ---------- steps ----------
+
+async function doTranscribe(id: string): Promise<void> {
+  const dir = dirOf(id);
+  await transcriber.submit(id);
+  for (;;) {
+    await sleep(pollMs);
+    let st: { status: string; error?: string } | null;
+    try {
+      st = await transcriber.status(id);
+    } catch (e: any) {
+      const attempts = bumpAttempts(id);
+      if (attempts >= 3) throw new Error(`transcriber: ${e?.message ?? e}`);
+      await sleep(pollMs);
+      await transcriber.submit(id);
+      continue;
+    }
+    if (st == null) {
+      await transcriber.submit(id);
+      continue;
+    }
+    if (st.status === 'done') break;
+    if (st.status === 'error') {
+      const attempts = bumpAttempts(id);
+      if (attempts >= 3) throw new Error(`transcriber: ${st.error ?? 'error'}`);
+      await sleep(pollMs);
+      await transcriber.submit(id);
+      continue;
+    }
+    // queued / running: keep polling
+  }
+  const transcript = JSON.parse(fs.readFileSync(path.join(dir, 'transcript.json'), 'utf8'));
+  const segments = mergeSegments((Array.isArray(transcript.segments) ? transcript.segments : []) as MeetingSegment[]);
+  const speakers: Record<string, StoredSpeaker> = {};
+  const rawSpeakers = transcript.speakers && typeof transcript.speakers === 'object' ? transcript.speakers : {};
+  for (const label of Object.keys(rawSpeakers)) {
+    const s = rawSpeakers[label] ?? {};
+    speakers[label] = { name: null, source: null, seconds: Number(s.seconds) || 0, embedding: Array.isArray(s.embedding) ? s.embedding : [] };
+  }
+  db.prepare('UPDATE meetings SET segments=?, speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(segments), JSON.stringify(speakers), now(), id);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+async function doNaming(id: string): Promise<void> {
+  const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+  const userId = m.user_id as string;
+  const userName = userNameOf(userId);
+  const segments = JSON.parse(m.segments) as MeetingSegment[];
+  const speakers = JSON.parse(m.speakers) as Record<string, StoredSpeaker>;
+
+  const prints = (db.prepare('SELECT name, embedding FROM voiceprints WHERE user_id=?').all(userId) as any[])
+    .map((p) => ({ name: p.name as string, embedding: JSON.parse(p.embedding) as number[] }));
+  const matches = matchVoiceprints(speakers, prints, env.meetingsVoiceMatch);
+  for (const [label, match] of Object.entries(matches)) {
+    if (speakers[label] && !speakers[label].name) {
+      speakers[label].name = match.name;
+      speakers[label].source = 'voiceprint';
+    }
+  }
+
+  let attendees = JSON.parse(m.attendees) as MeetingAttendee[];
+  let calendarAccount = (m.calendar_account ?? null) as string | null;
+  let title = m.title as string;
+  try {
+    const cal = await findCalendarEvent(userId, m.started_at, m.ended_at);
+    if (cal) {
+      if (!title) title = cal.title;
+      attendees = cal.attendees;
+      calendarAccount = cal.account;
+    }
+  } catch (e: any) {
+    console.warn(`[meetings] calendar ${id}: ${e?.message ?? e}`);
+  }
+  db.prepare('UPDATE meetings SET title=?, attendees=?, calendar_account=?, updated_at=? WHERE id=?').run(title, JSON.stringify(attendees), calendarAccount, now(), id);
+
+  const labels = Object.keys(speakers).filter((l) => !speakers[l].name);
+  if (labels.length) {
+    const known: Record<string, string> = {};
+    for (const [l, s] of Object.entries(speakers)) if (s.name) known[l] = s.name;
+    try {
+      const named = await nameSpeakers({
+        transcript: transcriptText(segments, speakers, userName),
+        labels,
+        attendees: attendees.filter((a) => !a.self),
+        userName,
+        known,
+      });
+      for (const [l, name] of Object.entries(named)) {
+        if (name && speakers[l] && !speakers[l].name) {
+          speakers[l].name = name;
+          speakers[l].source = 'llm';
+        }
+      }
+    } catch (e: any) {
+      console.warn(`[meetings] naming ${id}: ${e?.message ?? e}`);
+    }
+  }
+  db.prepare('UPDATE meetings SET speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(speakers), now(), id);
+}
+
+async function doExtract(id: string): Promise<void> {
+  const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+  const userId = m.user_id as string;
+  const userName = userNameOf(userId);
+  const segments = JSON.parse(m.segments) as MeetingSegment[];
+  const speakers = JSON.parse(m.speakers) as Record<string, StoredSpeaker>;
+  const attendees = JSON.parse(m.attendees) as MeetingAttendee[];
+  const notes = await extractNotes({ transcript: transcriptText(segments, speakers, userName), userName, title: m.title, attendees, startedAt: m.started_at });
+  const title = (m.title as string) || notes.title;
+  db.prepare('UPDATE meetings SET notes=?, title=?, updated_at=? WHERE id=?').run(JSON.stringify(notes), title, now(), id);
+}
+
+function doSave(id: string): void {
+  const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+  if (m.saved === 1) return;
+  const userId = m.user_id as string;
+  const notes = JSON.parse(m.notes) as MeetingNotes;
+  const title = m.title as string;
+  const date = new Date(m.started_at).toISOString().slice(0, 10);
+
+  let bot = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1 LIMIT 1').get(userId) as any;
+  if (!bot) bot = db.prepare('SELECT id FROM bots WHERE user_id=? ORDER BY created_at ASC LIMIT 1').get(userId) as any;
+  if (!bot) {
+    console.warn(`[meetings] save ${id}: user ${userId} has no bot`);
+    db.prepare('UPDATE meetings SET saved=1, updated_at=? WHERE id=?').run(now(), id);
+    return;
+  }
+  const botId = bot.id as string;
+
+  const mine = notes.actionItems.filter((a) => a.mine);
+  const tx = db.transaction(() => {
+    for (const item of mine) {
+      const note = `From "${title}" (${date})${item.due ? `, due ${item.due}` : ''}: "${item.evidence}"`;
+      db.prepare('INSERT INTO tasks(id,bot_id,title,state,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+        .run(newId('task'), botId, item.task.slice(0, 200), 'todo', note, now(), now());
+    }
+    const existing = (db.prepare('SELECT text FROM memories WHERE bot_id=? ORDER BY created_at DESC LIMIT 500').all(botId) as any[]).map((r) => r.text as string);
+    const added: string[] = [];
+    const texts = [...notes.decisions, ...notes.facts].map((t) => `${date} ${title}: ${t}`);
+    for (const text of texts.slice(0, 12)) {
+      if ([...existing, ...added].some((e) => similar(e, text))) continue;
+      db.prepare("INSERT INTO memories(id,bot_id,text,created_at,source) VALUES (?,?,?,?,'meeting')").run(newId('mem'), botId, text, now());
+      added.push(text);
+    }
+    db.prepare('UPDATE meetings SET saved=1, updated_at=? WHERE id=?').run(now(), id);
+  });
+  tx();
+
+  appendRow(botId, 'event', { type: 'event', event: 'meeting', text: `Meeting notes ready: ${title}. ${mine.length} to-dos for you.`, ref: id });
+  hub.emit(userId, { type: 'tasks', botId });
+  hub.emit(userId, { type: 'memories', botId });
+}
+
+async function doPublish(id: string): Promise<void> {
+  const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+  const userId = m.user_id as string;
+  const userName = userNameOf(userId);
+  const account = env.meetingsNotesAccount || (m.calendar_account as string | null) || null;
+  if (!m.doc_id) {
+    const notes = JSON.parse(m.notes) as MeetingNotes;
+    const segments = JSON.parse(m.segments) as MeetingSegment[];
+    const speakers = JSON.parse(m.speakers) as Record<string, StoredSpeaker>;
+    const attendees = JSON.parse(m.attendees) as MeetingAttendee[];
+    const markdown = notesMarkdown({
+      title: m.title,
+      startedAt: m.started_at,
+      endedAt: m.ended_at,
+      app: m.app,
+      attendees,
+      notes,
+      transcript: transcriptText(segments, speakers, userName),
+      timeZone: env.desktopTimezone,
+    });
+    const { docId, url } = await publishNotes(userId, account, m.title, markdown);
+    db.prepare('UPDATE meetings SET doc_id=?, doc_url=?, updated_at=? WHERE id=?').run(docId, url, now(), id);
+  } else {
+    try {
+      await moveToNotesFolder(userId, account, m.doc_id);
+    } catch (e: any) {
+      console.warn(`[meetings] move ${id}: ${e?.message ?? e}`);
+    }
+  }
+}
+
+// ---------- runner body ----------
+
+async function runMeeting(id: string): Promise<void> {
+  const m0 = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+  if (!m0) return;
+  const userId = m0.user_id as string;
+  let step = m0.status as MeetingStatus;
+  if (step === 'queued') step = 'transcribing';
+  if (step === 'done' || step === 'failed') return;
+
+  const save = (s: MeetingStatus) => {
+    db.prepare('UPDATE meetings SET status=?, updated_at=? WHERE id=?').run(s, now(), id);
+    hub.emit(userId, { type: 'meetings' });
+  };
+
+  let current: MeetingStatus = step;
+  try {
+    if (step === 'transcribing') { current = 'transcribing'; save('transcribing'); await doTranscribe(id); step = 'naming'; }
+    if (step === 'naming') { current = 'naming'; save('naming'); await doNaming(id); step = 'extracting'; }
+    if (step === 'extracting') { current = 'extracting'; save('extracting'); await doExtract(id); step = 'saving'; }
+    if (step === 'saving') { current = 'saving'; save('saving'); doSave(id); step = 'publishing'; }
+    if (step === 'publishing') { current = 'publishing'; save('publishing'); await doPublish(id); }
+    db.prepare("UPDATE meetings SET status='done', error=NULL, updated_at=? WHERE id=?").run(now(), id);
+    hub.emit(userId, { type: 'meetings' });
+  } catch (e: any) {
+    const msg = String(e?.message ?? e).slice(0, 500);
+    db.prepare("UPDATE meetings SET status='failed', failed_step=?, error=?, failed_at=?, updated_at=? WHERE id=?").run(current, msg, now(), now(), id);
+    hub.emit(userId, { type: 'meetings' });
+  }
+}
+
+// ---------- retention sweep ----------
+
+function sweep(): void {
+  const cutoff = now() - 7 * 24 * 3600_000;
+  const failed = db.prepare("SELECT id FROM meetings WHERE status='failed' AND failed_at < ?").all(cutoff) as any[];
+  for (const r of failed) {
+    try { fs.rmSync(dirOf(r.id), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  const ids = new Set((db.prepare('SELECT id FROM meetings').all() as any[]).map((r) => r.id as string));
+  let entries: string[];
+  try { entries = fs.readdirSync(env.meetingsDir); } catch { return; }
+  for (const name of entries) {
+    if (ids.has(name)) continue;
+    const dir = path.join(env.meetingsDir, name);
+    try {
+      if (fs.existsSync(path.join(dir, 'ingest.pending'))) continue;
+      const st = fs.statSync(dir);
+      if (st.mtimeMs < cutoff) fs.rmSync(dir, { recursive: true, force: true });
+    } catch { /* ignore */ }
+  }
 }
