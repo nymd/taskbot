@@ -1,0 +1,186 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  mergeSegments,
+  cosine,
+  matchVoiceprints,
+  displayName,
+  transcriptText,
+  notesMarkdown,
+} from '../src/meetings/transcript.js';
+import type { MeetingSegment } from '../src/types.js';
+
+const seg = (stream: 'mic' | 'remote', speaker: string, start: number, end: number, text: string): MeetingSegment => ({
+  stream,
+  speaker,
+  start,
+  end,
+  text,
+});
+
+test('mergeSegments drops an echoing mic segment', () => {
+  const segments = [
+    seg('mic', 'me', 10, 12, "I'll send the deck Friday"),
+    seg('remote', 'S1', 10.2, 12.1, "I'll send the deck on Friday"),
+  ];
+  const merged = mergeSegments(segments);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].stream, 'remote');
+});
+
+test('mergeSegments keeps a mic segment whose remote echo does not match', () => {
+  const segments = [
+    seg('mic', 'me', 10, 12, "I'll send the deck Friday"),
+    seg('remote', 'S1', 10.2, 12.1, 'Sounds good'),
+  ];
+  const merged = mergeSegments(segments);
+  assert.equal(merged.length, 2);
+});
+
+test('mergeSegments keeps a mic segment overlapping a matching remote for under half its duration', () => {
+  const segments = [
+    seg('mic', 'me', 10, 12, "I'll send the deck Friday"),
+    seg('remote', 'S1', 11.5, 13.5, "I'll send the deck Friday"),
+  ];
+  const merged = mergeSegments(segments);
+  assert.equal(merged.length, 2);
+});
+
+test('mergeSegments sorts, drops empty text, and does not mutate input', () => {
+  const segments = [
+    seg('remote', 'S1', 20, 21, 'later'),
+    seg('mic', 'me', 5, 6, '   '),
+    seg('mic', 'me', 10, 11, 'first'),
+  ];
+  const copy = JSON.parse(JSON.stringify(segments));
+  const merged = mergeSegments(segments);
+  assert.deepEqual(segments, copy);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(
+    merged.map((s) => [s.start, s.text]),
+    [
+      [10, 'first'],
+      [20, 'later'],
+    ],
+  );
+});
+
+test('cosine basics', () => {
+  assert.equal(cosine([1, 0], [1, 0]), 1);
+  assert.equal(cosine([1, 0], [0, 1]), 0);
+  assert.equal(cosine([1], [1, 2]), 0);
+  assert.equal(cosine([0, 0], [1, 1]), 0);
+});
+
+// Perpendicular offset by angle a (cosine 1 - a^2/2 to second order).
+const rotated = (a: number) => [Math.cos(a), Math.sin(a)];
+
+test('matchVoiceprints assigns greedily', () => {
+  const ana = [1, 0];
+  const bo = [0, 1];
+  const s1 = rotated(0.45); // cos = 0.9004
+  const s2 = rotated(0.55); // cos = 0.8525
+  const result = matchVoiceprints({ S1: { embedding: s1 }, S2: { embedding: s2 } }, [{ name: 'Ana', embedding: ana }, { name: 'Bo', embedding: bo }], 0.8);
+  assert.equal(result.S1.name, 'Ana');
+  assert.ok(Math.abs(result.S1.score - 0.9) < 0.005, `S1 score ${result.S1.score}`);
+  assert.ok(!('S2' in result), 'S2 must not be assigned (Ana taken, Bo below threshold)');
+});
+
+test('matchVoiceprints uses the best of multiple prints and applies threshold', () => {
+  const s1 = rotated(0.4); // cos = 0.9211
+  let r = matchVoiceprints({ S1: { embedding: s1 } }, [
+    { name: 'Bo', embedding: [1, 0.2] }, // cos = 0.9806
+    { name: 'Bo', embedding: [1, 0.5] }, // cos = 0.8944
+  ], 0.8);
+  assert.ok(r.S1, 'S1 should match Bo');
+  assert.ok(r.S1.score >= 0.98, `best-print score ${r.S1.score}`);
+
+  const off = rotated(0.82); // cos = 0.682
+  r = matchVoiceprints({ S1: { embedding: off } }, [{ name: 'Ana', embedding: [1, 0] }], 0.7);
+  assert.deepEqual(r, {}, '0.68 must be excluded by a 0.7 threshold');
+});
+
+test('transcriptText merges runs, resolves names, and formats timestamps', () => {
+  const segments = [
+    seg('mic', 'me', 10, 12, 'hi'),
+    seg('mic', 'me', 12, 13, 'there'),
+    seg('remote', 'S3', 65, 66, 'hello'),
+    seg('remote', 'Ana', 3725, 3726, 'bye'),
+  ];
+  const speakers = { Ana: { name: 'Ana' } as any, S3: { name: null } as any };
+  const text = transcriptText(mergeSegments(segments), speakers as any, 'Riley');
+  assert.equal(text, '[0:10] Riley: hi there\n[1:05] Speaker 3: hello\n[1:02:05] Ana: bye');
+});
+
+test('displayName', () => {
+  const speakers = { S1: { name: 'Ana' }, S2: { name: '' }, S3: { name: null }, X9: { name: null } };
+  assert.equal(displayName('me', speakers, 'Riley'), 'Riley');
+  assert.equal(displayName('S1', speakers, 'Riley'), 'Ana');
+  assert.equal(displayName('S2', speakers, 'Riley'), 'Speaker 2');
+  assert.equal(displayName('X9', speakers, 'Riley'), 'X9');
+});
+
+test('notesMarkdown renders the full layout', () => {
+  const out = notesMarkdown({
+    title: 'Weekly sync',
+    startedAt: Date.UTC(2026, 0, 15, 14, 30),
+    endedAt: Date.UTC(2026, 0, 15, 15, 0),
+    app: 'Zoom',
+    attendees: [{ name: 'Riley', email: 'riley@example.com', self: true }, { name: null, email: 'ana@example.com', self: false }],
+    notes: {
+      title: 'Weekly sync',
+      summary: 'We synced on the launch.',
+      decisions: ['Ship on Friday.'],
+      facts: ['The deck has 12 slides.'],
+      actionItems: [
+        { owner: 'Riley', task: 'Send the deck', due: '2026-01-16', mine: true, evidence: 'I will send it.' },
+        { owner: 'Ana', task: 'Update the site', due: null, mine: false, evidence: 'Ana will do it.' },
+      ],
+    },
+    transcript: '[0:00] Riley: hi\n[0:05] Ana: hello',
+    timeZone: 'America/Vancouver',
+  });
+  assert.equal(
+    out,
+    '# Weekly sync\n' +
+      '\n' +
+      '2026-01-15 · 06:30–07:00 · Zoom\n' +
+      '\n' +
+      'Attendees: Riley, ana@example.com\n' +
+      '\n' +
+      '## Summary\n' +
+      'We synced on the launch.\n' +
+      '\n' +
+      '## Decisions\n' +
+      '- Ship on Friday.\n' +
+      '\n' +
+      '## Action items\n' +
+      '- **Riley**: Send the deck (due 2026-01-16)\n' +
+      '- **Ana**: Update the site\n' +
+      '\n' +
+      '## Facts\n' +
+      '- The deck has 12 slides.\n' +
+      '\n' +
+      '## Transcript\n' +
+      '[0:00] Riley: hi  \n' +
+      '[0:05] Ana: hello  \n',
+  );
+});
+
+test('notesMarkdown omits empty sections and app', () => {
+  const out = notesMarkdown({
+    title: 'T',
+    startedAt: Date.UTC(2026, 0, 15, 14, 30),
+    endedAt: Date.UTC(2026, 0, 15, 15, 0),
+    app: '',
+    attendees: [],
+    notes: { title: 'T', summary: 'S', decisions: [], facts: [], actionItems: [] },
+    transcript: 'x',
+    timeZone: 'America/Vancouver',
+  });
+  assert.ok(!out.includes('## Decisions'));
+  assert.ok(!out.includes('## Facts'));
+  assert.ok(!out.includes('## Action items'));
+  assert.ok(!out.includes('Attendees:'));
+  assert.equal(out, '# T\n\n2026-01-15 · 06:30–07:00\n\n## Summary\nS\n\n## Transcript\nx  \n');
+});

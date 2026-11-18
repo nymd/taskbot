@@ -1,13 +1,55 @@
 import type { MeetingAttendee, MeetingNotes, MeetingSegment } from '../types.js';
 
-/** Pure transcript helpers: merging, voiceprint matching, display names, rendering. Implemented in task 4. */
+/** Pure transcript helpers: merging, voiceprint matching, display names, rendering. */
+
+function words(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (w) out.add(w);
+  }
+  return out;
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 && b.size === 0) return 1;
+  let inter = 0;
+  for (const w of a) if (b.has(w)) inter++;
+  return inter / (a.size + b.size - inter);
+}
+
+function overlap(a: MeetingSegment, b: MeetingSegment): number {
+  return Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+}
 
 export function mergeSegments(segments: MeetingSegment[]): MeetingSegment[] {
-  throw new Error('not implemented');
+  const kept = segments.filter((s) => s.text.trim() !== '');
+  const sorted = [...kept].sort((a, b) => a.start - b.start);
+  const remotes = sorted.filter((s) => s.stream === 'remote');
+  return sorted.filter((s) => {
+    if (s.stream !== 'mic') return true;
+    const duration = s.end - s.start;
+    const minOverlap = duration > 0 ? 0.5 * duration : 0;
+    const micWords = words(s.text);
+    return !remotes.some((r) => {
+      const ov = overlap(s, r);
+      if (duration > 0 ? ov < minOverlap : ov <= 0) return false;
+      return jaccard(micWords, words(r.text)) >= 0.6;
+    });
+  });
 }
 
 export function cosine(a: number[], b: number[]): number {
-  throw new Error('not implemented');
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  if (na === 0 || nb === 0) return 0;
+  return dot / (Math.sqrt(na) * Math.sqrt(nb));
 }
 
 export function matchVoiceprints(
@@ -15,15 +57,65 @@ export function matchVoiceprints(
   prints: { name: string; embedding: number[] }[],
   threshold: number,
 ): Record<string, { name: string; score: number }> {
-  throw new Error('not implemented');
+  const names: Record<string, number[][]> = {};
+  for (const p of prints) {
+    (names[p.name] ??= []).push(p.embedding);
+  }
+  const candidates: { label: string; name: string; score: number }[] = [];
+  for (const label of Object.keys(speakers)) {
+    for (const name of Object.keys(names)) {
+      let best = 0;
+      for (const emb of names[name]) {
+        const score = cosine(speakers[label].embedding, emb);
+        if (score > best) best = score;
+      }
+      if (best >= threshold) candidates.push({ label, name, score: best });
+    }
+  }
+  candidates.sort((x, y) => y.score - x.score || x.label.localeCompare(y.label) || x.name.localeCompare(y.name));
+  const usedLabels = new Set<string>();
+  const usedNames = new Set<string>();
+  const result: Record<string, { name: string; score: number }> = {};
+  for (const c of candidates) {
+    if (usedLabels.has(c.label) || usedNames.has(c.name)) continue;
+    usedLabels.add(c.label);
+    usedNames.add(c.name);
+    result[c.label] = { name: c.name, score: c.score };
+  }
+  return result;
 }
 
 export function displayName(label: string, speakers: Record<string, { name: string | null }>, userName: string): string {
-  throw new Error('not implemented');
+  if (label === 'me') return userName;
+  const name = speakers[label]?.name;
+  if (name) return name;
+  const m = /^S(\d+)$/.exec(label);
+  if (m) return `Speaker ${m[1]}`;
+  return label;
+}
+
+function formatTime(start: number): string {
+  const total = Math.floor(start);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 export function transcriptText(segments: MeetingSegment[], speakers: Record<string, { name: string | null }>, userName: string): string {
-  throw new Error('not implemented');
+  const lines: string[] = [];
+  let i = 0;
+  while (i < segments.length) {
+    let j = i;
+    while (j + 1 < segments.length && segments[j + 1].speaker === segments[i].speaker) j++;
+    const run = segments.slice(i, j + 1);
+    const name = displayName(run[0].speaker, speakers, userName);
+    lines.push(`[${formatTime(run[0].start)}] ${name}: ${run.map((s) => s.text.trim()).join(' ')}`);
+    i = j + 1;
+  }
+  return lines.join('\n');
 }
 
 export function notesMarkdown(m: {
@@ -36,5 +128,43 @@ export function notesMarkdown(m: {
   transcript: string;
   timeZone: string;
 }): string {
-  throw new Error('not implemented');
+  const start = new Date(m.startedAt);
+  const end = new Date(m.endedAt);
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: m.timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(start);
+  const time = (d: Date) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: m.timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(d);
+  const blocks: string[] = [];
+  blocks.push(`# ${m.title}`);
+  let meta = `${date} · ${time(start)}–${time(end)}`;
+  if (m.app) meta += ` · ${m.app}`;
+  blocks.push(meta);
+  if (m.attendees.length > 0) {
+    blocks.push(`Attendees: ${m.attendees.map((a) => a.name ?? a.email).join(', ')}`);
+  }
+  blocks.push(`## Summary\n${m.notes.summary}`);
+  if (m.notes.decisions.length > 0) {
+    blocks.push(`## Decisions\n${m.notes.decisions.map((d) => `- ${d}`).join('\n')}`);
+  }
+  if (m.notes.actionItems.length > 0) {
+    blocks.push(
+      `## Action items\n${m.notes.actionItems
+        .map((a) => `- **${a.owner}**: ${a.task}${a.due ? ` (due ${a.due})` : ''}`)
+        .join('\n')}`,
+    );
+  }
+  if (m.notes.facts.length > 0) {
+    blocks.push(`## Facts\n${m.notes.facts.map((f) => `- ${f}`).join('\n')}`);
+  }
+  blocks.push(`## Transcript\n${m.transcript.split('\n').map((l) => `${l}  `).join('\n')}`);
+  return blocks.join('\n\n') + '\n';
 }
