@@ -688,8 +688,8 @@ class _RequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _cdp_request(self, body: dict) -> dict:
         mode = body.get('mode')
-        if mode not in ('search', 'read'):
-            raise ValidationError("mode must be 'search' or 'read'")
+        if mode not in ('search', 'read', 'shot'):
+            raise ValidationError("mode must be 'search', 'read' or 'shot'")
         bot_id = _require_str(body, 'bot_id')
         chromeproc.profile_dir(bot_id)
         req: dict = {'mode': mode, 'bot_id': bot_id}

@@ -31,7 +31,11 @@ STEALTH_JS_PATH = '/opt/grokbot/stealth.js'
 SEARCH_BUDGET = 20.0
 READ_BUDGET = 25.0
 
-LOAD_WAIT = {'search': 10.0, 'read': 15.0}
+LOAD_WAIT = {'search': 10.0, 'read': 15.0, 'shot': 15.0}
+SHOT_TIMEOUT = 10.0
+SHOT_WIDTH = 1280
+SHOT_HEIGHT = 1600
+SHOT_QUALITY = 60
 SETTLE_SECONDS = 1.5
 POLL = 0.25
 CHECK_WAIT = 6.0
@@ -673,6 +677,52 @@ def _do_read(page: _Page, req: dict) -> dict:
     return {'ok': True, 'mode': 'read', 'title': title, 'url': url, 'text': text}
 
 
+def _do_shot(page: _Page, conn, session: str) -> dict:
+    start = page.clock()
+    end = min(page.deadline, start + READ_TEXT_WAIT)
+    last_size = -1
+    last_growth = start
+    while page.clock() < end:
+        size = page.evaluate_safe(TEXT_LEN_JS)
+        size = int(size) if isinstance(size, (int, float)) else 0
+        now = page.clock()
+        if size > last_size:
+            last_size = size
+            last_growth = now
+        if size >= READ_TEXT_MIN and now - last_growth >= READ_STABLE:
+            break
+        if page.remaining() <= 0:
+            break
+        page.pump(POLL)
+    data = page.evaluate_json_safe(READ_JS)
+    if not isinstance(data, dict):
+        return {'ok': False, 'reason': 'error', 'detail': 'no page content'}
+    url = data.get('url') or ''
+    title = data.get('title') or ''
+    text = data.get('text') or ''
+    if not page.safe_cached(url):
+        return {'ok': False, 'reason': 'unsafe_url', 'url': url}
+    if classify_page(url, title, text):
+        return {'ok': False, 'reason': 'captcha', 'url': url}
+    conn.call('Emulation.setDeviceMetricsOverride',
+              {'width': SHOT_WIDTH, 'height': SHOT_HEIGHT, 'deviceScaleFactor': 1, 'mobile': False},
+              session_id=session, timeout=page.call_timeout(), on_event=page.on_event)
+    page.pump(min(1.0, max(page.remaining(), 0)))
+    args = {'format': 'jpeg', 'quality': SHOT_QUALITY}
+    try:
+        shot = conn.call('Page.captureScreenshot', args, session_id=session,
+                         timeout=min(SHOT_TIMEOUT, page.call_timeout()), on_event=page.on_event)
+    except CdpError:
+        conn.call('Page.bringToFront', session_id=session, timeout=page.call_timeout(),
+                  on_event=page.on_event)
+        shot = conn.call('Page.captureScreenshot', args, session_id=session,
+                         timeout=min(SHOT_TIMEOUT, page.call_timeout()), on_event=page.on_event)
+    image = (shot or {}).get('data')
+    if not isinstance(image, str) or not image:
+        return {'ok': False, 'reason': 'error', 'detail': 'empty screenshot'}
+    return {'ok': True, 'mode': 'shot', 'title': title, 'url': url, 'image': image}
+
+
 def _fetch(conn, target_id: str, mode: str, url: str, req: dict,
            stealth_js: Optional[str], resolve, clock, deadline: float) -> dict:
     attached = conn.call('Target.attachToTarget', {'targetId': target_id, 'flatten': True},
@@ -705,6 +755,8 @@ def _fetch(conn, target_id: str, mode: str, url: str, req: dict,
     bad = page.interstitial(page.page_info())
     if bad is not None:
         return bad
+    if mode == 'shot':
+        return _do_shot(page, conn, session)
     return _do_read(page, req)
 
 
@@ -713,13 +765,13 @@ def cdp_fetch(profile_dir: str, req: dict, *, stealth_js: Optional[str] = None,
               resolve: Optional[Callable[..., Any]] = None,
               clock: Callable[[], float] = time.monotonic,
               budget: Optional[float] = None) -> dict:
-    """Search Google or read a page in a throwaway tab of the bot's Chrome.
+    """Search Google, read a page or screenshot it in a throwaway tab of the bot's Chrome.
 
     Never raises: any unexpected exception becomes ``{'ok': False, 'reason': 'error'}``.
     """
     try:
         mode = (req or {}).get('mode')
-        if mode not in ('search', 'read'):
+        if mode not in ('search', 'read', 'shot'):
             return {'ok': False, 'reason': 'error', 'detail': f'bad mode: {mode!r}'}
 
         limit = SEARCH_BUDGET if mode == 'search' else READ_BUDGET
@@ -727,7 +779,7 @@ def cdp_fetch(profile_dir: str, req: dict, *, stealth_js: Optional[str] = None,
             limit = min(limit, float(budget))
         deadline = clock() + limit
 
-        if mode == 'read':
+        if mode in ('read', 'shot'):
             url = str((req or {}).get('url') or '')
             if not is_safe_url(url, resolve):
                 return {'ok': False, 'reason': 'unsafe_url', 'url': url}
