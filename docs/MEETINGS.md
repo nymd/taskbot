@@ -17,12 +17,13 @@ Add these to grokbot's `.env`:
 | Variable | Purpose |
 | --- | --- |
 | `MEETINGS_TOKEN` | Token the recorder uses to talk to grokbot |
-| `MEETINGS_USER_EMAIL` | Your Google account, used to recognise you in the call |
+| `MEETINGS_USER_EMAIL` | The email of the grokbot user that owns the recorded meetings (the account you sign in to grokbot with) |
 | `MEETINGS_NOTES_ACCOUNT` | Google account whose Drive holds the notes (connect it in Apps with the same label) |
 | `MEETINGS_NOTES_FOLDER` | Drive folder the notes go into (default `Meeting notes`) |
 | `MEETINGS_VOICE_MATCH` | Voice-match confidence threshold (default `0.6`) |
 | `HF_TOKEN` | Hugging Face token for the speaker-separation model |
-| `TRANSCRIBE_DEVICE` | `cuda` for GPU or `cpu` for transcription |
+| `TRANSCRIBE_DEVICE` | `auto` (default: the GPU with the most free memory when it has enough, else CPU), `cpu`, or `cuda:N` |
+| `TRANSCRIBE_MIN_FREE_MB` | Free GPU memory needed for `auto` to use a GPU (default `7000`) |
 
 The speaker-separation model on Hugging Face is gated: open its page with your `HF_TOKEN` account, accept its terms, and make sure the token is allowed to download it.
 
@@ -32,7 +33,7 @@ The speaker-separation model on Hugging Face is gated: open its page with your `
 docker compose up -d --build transcriber
 ```
 
-On a GPU the call is transcribed well under real time. Roughly real time or slower on CPU; check the transcriber log for the measured time.
+The transcriber listens on `127.0.0.1:8772`. Roughly real time or slower on CPU; check the transcriber log for the measured time.
 
 ### 3. Google Docs and Drive
 
@@ -62,7 +63,7 @@ With the daemon running, a meeting also starts by itself when a supported call a
 
 ## How detection works
 
-The recorder watches PipeWire. `MEETREC_APPS` lists the app names that count as a call (default: `zoom`, `chrome`, `chromium`, `firefox`, `brave`); a meeting starts when one of those apps opens the default microphone.
+The recorder watches PipeWire. `MEETREC_APPS` lists the app names that count as a call (default: `zoom`, `chrome`, `chromium`, `firefox`, `brave`); a meeting starts when one of those apps opens a microphone (any input device, not only the default). The recorder records the microphone that app uses and the output device it plays to, falling back to the defaults.
 
 Its limits:
 

@@ -3,7 +3,7 @@ import type { MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, Meetin
 import { api } from '../../lib/api';
 import { clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
-import { useFormFactor, useStore } from '../../store';
+import { useFormFactor } from '../../store';
 import { Glyph } from '../config/glyphs';
 import { shortDate } from '../config/ui';
 import '../../styles/meetings.css';
@@ -252,15 +252,13 @@ export function MeetingsView() {
 
   const openDetail = (id: string) => {
     setSelectedId(id);
-    if (phone) useStore.getState().set({ mobilePane: 'chat' });
   };
   const backToList = () => {
     setSelectedId(null);
-    useStore.getState().set({ mobilePane: 'list' });
   };
   const remove = (id: string) => {
     api.deleteMeeting(id)
-      .then(() => { setSelectedId(null); if (phone) useStore.getState().set({ mobilePane: 'list' }); })
+      .then(() => { setSelectedId(null); })
       .catch(() => {});
   };
 
@@ -277,7 +275,7 @@ export function MeetingsView() {
             <div className="tasks-empty">
               <Glyph name="doc" size={28} opacity={0.35} />
               <div className="tasks-empty__title">No meetings yet</div>
-              <div className="tasks-empty__sub">No meetings yet. Start one with "python3 -m meetrec start", or join a Zoom or Meet call and it starts by itself.</div>
+              <div className="tasks-empty__sub">Start one with "python3 -m meetrec start", or join a Zoom or Meet call and it starts by itself.</div>
             </div>
           ) : (
             <div className="meeting-list">{sorted.map((m) => <MeetingRow key={m.id} m={m} selected={m.id === selectedId} onOpen={() => openDetail(m.id)} />)}</div>
