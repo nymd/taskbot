@@ -30,6 +30,7 @@ Grokbot Clone recreates the Grok Bot experience with a runtime you can run and m
 - **Keep work moving.** Schedule routines, react to app events, and let your primary Bot check in proactively.
 - **Keep context.** Bots retain durable memories, recall earlier facts, and compact long conversations.
 - **Talk it through.** Realtime voice calls hand tasks to the same Bot runtime. Voice selection, speed, previews, and push-to-talk dictation are included.
+- **Take meeting notes.** Grokbot listens to your calls, names the speakers, writes the notes to a Google Doc, and adds your to-dos to your tasks — nothing joins the meeting. See [Meeting notes](docs/MEETINGS.md).
 
 Each user's Bots share one Orgo VM, with up to four separate Bot desktops active at once. Idle computers can sleep and wake when needed.
 
