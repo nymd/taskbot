@@ -1,0 +1,13 @@
+[Unit]
+Description=meetrec meeting recorder
+After=pipewire.service wireplumber.service
+
+[Service]
+EnvironmentFile=-%h/.config/meetrec.env
+Environment=PYTHONPATH=/home/alex/repos/grokbot/meetrec
+ExecStart=/usr/bin/python3 -m meetrec run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
