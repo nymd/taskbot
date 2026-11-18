@@ -109,12 +109,14 @@ export function deleteConversation(botId: string, generation: number): ConvResul
   if (generation === b.generation) return { ok: false, status: 409, error: "Can't delete the open conversation." };
   const hasRows = !!db.prepare('SELECT 1 FROM rows WHERE bot_id = ? AND generation = ?').get(botId, generation);
   const hasLlm = !!db.prepare('SELECT 1 FROM llm_items WHERE bot_id = ? AND generation = ?').get(botId, generation);
-  if (!hasRows && !hasLlm) return { ok: false, status: 404, error: 'not found' };
+  const hasArchive = !!db.prepare('SELECT 1 FROM history_archive WHERE bot_id = ? AND generation = ?').get(botId, generation);
+  if (!hasRows && !hasLlm && !hasArchive) return { ok: false, status: 404, error: 'not found' };
   db.transaction(() => {
     db.prepare('DELETE FROM rows WHERE bot_id = ? AND generation = ?').run(botId, generation);
     db.prepare('DELETE FROM llm_items WHERE bot_id = ? AND generation = ?').run(botId, generation);
     db.prepare('DELETE FROM compactions WHERE bot_id = ? AND generation = ?').run(botId, generation);
     db.prepare('DELETE FROM conversation_titles WHERE bot_id = ? AND generation = ?').run(botId, generation);
+    db.prepare('DELETE FROM history_archive WHERE bot_id = ? AND generation = ?').run(botId, generation);
   })();
   return { ok: true, value: null };
 }

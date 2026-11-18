@@ -142,8 +142,8 @@ export function appendHistory(botId: string, items: any[]) {
   if (!items.length) return;
   const b = getBotRow(botId);
   const start = ((db.prepare('SELECT MAX(idx) m FROM llm_items WHERE bot_id=? AND generation=?').get(botId, b.generation) as any).m ?? -1) + 1;
-  const ins = db.prepare('INSERT INTO llm_items(bot_id,generation,idx,item) VALUES (?,?,?,?)');
-  db.transaction(() => items.forEach((it, i) => ins.run(botId, b.generation, start + i, JSON.stringify(it))))();
+  const ins = db.prepare('INSERT INTO llm_items(bot_id,generation,idx,item,created_at) VALUES (?,?,?,?,?)');
+  db.transaction(() => items.forEach((it, i) => ins.run(botId, b.generation, start + i, JSON.stringify(it), now())))();
 }
 
 // ---------- live state ----------
