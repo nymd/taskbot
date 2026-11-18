@@ -39,6 +39,7 @@ export function activityPhrase(live: LiveState, rows: Row[], tick: number): stri
     return name ? `Checking with ${name}` : 'Checking with another Bot';
   }
   if (kind === 'connecting_service') return nice(a.detail) ? `Working in ${a.detail}` : 'Working in a connected app';
+  if (kind === 'reading_web' && typeof a.detail === 'string' && /^\d+ of \d+ pages$/.test(a.detail)) return `Reading pages (${a.detail})`;
   const list = PHRASES[kind] ?? PHRASES.working;
   return list[tick % list.length];
 }
