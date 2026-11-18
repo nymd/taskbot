@@ -49,7 +49,7 @@ export function nextSilentSteps(prev: number, output: any[]): number {
   return acted ? prev + 1 : prev;
 }
 
-const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'recall', 'list_subagents']);
+const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'read_pages', 'recall', 'list_subagents']);
 
 /** Number of consecutive read-only calls at the head of `calls`. */
 export function parallelHeadCount(calls: { name: string }[]): number {
