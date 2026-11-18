@@ -5,7 +5,7 @@ import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { getBotRow, getLive } from '../store.js';
-import { compactionMethod } from './llm-compat.js';
+import { compactionMethod, buildStructuredRequest, parseLlmJson } from './llm-compat.js';
 import { archiveItems } from './history-archive.js';
 
 /**
@@ -297,6 +297,23 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
+export type ConsolidateLlm = (system: string, user: string, schemaName: string, schema: object) => Promise<string>;
+
+let consolidateLlmForTests: ConsolidateLlm | null = null;
+export function setConsolidateLlmForTests(fn: ConsolidateLlm | null): void {
+  consolidateLlmForTests = fn;
+}
+
+const defaultConsolidateLlm: ConsolidateLlm = async (system, user, schemaName, schema) => {
+  const { api, body } = buildStructuredRequest(env.llmIsXai, env.llmModel, system, user, schemaName, schema);
+  if (api === 'responses') {
+    const res: any = await llm.responses.create(body as any);
+    return String(res.output_text ?? '');
+  }
+  const res: any = await llm.chat.completions.create(body as any);
+  return String(res.choices?.[0]?.message?.content ?? '');
+};
+
 export interface ConsolidateResult { added: string[]; skipped: number; considered: number }
 
 /** Extract durable facts from messages newer than the bot's last consolidation. */
@@ -323,18 +340,18 @@ export async function consolidateBot(botId: string, opts: { upTo?: number } = {}
   if (transcript.length > 24_000) transcript = transcript.slice(-24_000);
 
   const existing = (db.prepare('SELECT text FROM memories WHERE bot_id=? ORDER BY created_at DESC LIMIT 200').all(botId) as any[]).map((m) => m.text as string);
-  const res: any = await llm.responses.create({
-    model: env.llmModel,
-    input: [
-      { role: 'system', content: CONSOLIDATE_PROMPT },
-      { role: 'user', content: `EXISTING MEMORIES:\n${existing.length ? existing.map((t) => `- ${t}`).join('\n') : '(none)'}\n\nRECENT CONVERSATION:\n${transcript}` },
-    ],
-    text: { format: { type: 'json_schema', name: 'memories', schema: SCHEMA, strict: true } },
-    reasoning: { effort: 'low' },
-    store: false,
-  } as any);
-  let proposed: string[] = [];
-  try { proposed = (JSON.parse(String(res.output_text ?? '{}')).memories ?? []).map((m: any) => String(m.text ?? '').trim()).filter(Boolean); } catch { /* bad json → nothing */ }
+  const user = `EXISTING MEMORIES:\n${existing.length ? existing.map((t) => `- ${t}`).join('\n') : '(none)'}\n\nRECENT CONVERSATION:\n${transcript}`;
+  const text = await (consolidateLlmForTests ?? defaultConsolidateLlm)(CONSOLIDATE_PROMPT, user, 'memories', SCHEMA);
+  let proposed: string[] | null = null;
+  try {
+    const parsed: any = parseLlmJson(text);
+    if (Array.isArray(parsed?.memories)) proposed = parsed.memories.map((m: any) => String(m.text ?? '').trim()).filter(Boolean);
+  } catch { /* bad json → handled below */ }
+  if (proposed === null) {
+    console.warn(`[memory] consolidation for ${bot.name} (${botId}) returned no usable JSON: ${text.slice(0, 200)}`);
+    mark({ added: 0, skipped: 0, at: now(), error: 'bad json' }, lastAt);
+    return { added: [], skipped: 0, considered: msgs.length };
+  }
 
   const added: string[] = [];
   let skipped = 0;

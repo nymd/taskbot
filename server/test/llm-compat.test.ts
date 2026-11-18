@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { builtinToolsFor, compactionMethod, toolImagesMode, xaiBodyFields } from '../src/agent/llm-compat.js';
+import { builtinToolsFor, buildStructuredRequest, compactionMethod, parseLlmJson, toolImagesMode, xaiBodyFields } from '../src/agent/llm-compat.js';
 import { selectProvider } from '../src/provider-types.js';
 
 test('builtinToolsFor: xAI without SearXNG gets both built-in tools', () => {
@@ -56,6 +56,34 @@ test('toolImagesMode: only "message" (trimmed) means message', () => {
   assert.equal(toolImagesMode('output'), 'output');
   assert.equal(toolImagesMode('bogus'), 'output');
   assert.equal(toolImagesMode(' message '), 'message');
+});
+
+test('buildStructuredRequest: local gets a chat-completions body with response_format', () => {
+  const schema = { type: 'object' };
+  const { api, body } = buildStructuredRequest(false, 'local-model', 'sys', 'usr', 'my_schema', schema);
+  assert.equal(api, 'chat');
+  assert.equal(body.model, 'local-model');
+  assert.deepEqual(body.messages, [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'usr' },
+  ]);
+  assert.equal((body.response_format as any).json_schema.name, 'my_schema');
+  assert.equal((body.response_format as any).json_schema.schema, schema);
+  assert.ok(!('text' in body));
+});
+
+test('buildStructuredRequest: xAI keeps the Responses body with text.format', () => {
+  const schema = { type: 'object' };
+  const { api, body } = buildStructuredRequest(true, 'grok', 'sys', 'usr', 'my_schema', schema);
+  assert.equal(api, 'responses');
+  assert.equal(body.model, 'grok');
+  assert.equal((body.text as any).format.type, 'json_schema');
+  assert.equal((body.text as any).format.name, 'my_schema');
+});
+
+test('parseLlmJson handles a fenced block and prose around an object', () => {
+  assert.deepEqual(parseLlmJson('```json\n{"a":1}\n```'), { a: 1 });
+  assert.deepEqual(parseLlmJson('Sure! Here you go:\n{"a":1}\nHope that helps.'), { a: 1 });
 });
 
 test('selectProvider: orgo picks cloud, local picks local', () => {
