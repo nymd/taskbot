@@ -237,7 +237,7 @@ class Daemon:
         self._hits = 0
         self._notify(
             f"Recording meeting ({app})",
-            'Run "python3 -m meetrec discard" to drop it.',
+            'Run "PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard" to drop it.',
         )
         return self._status_reply()
 

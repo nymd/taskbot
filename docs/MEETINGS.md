@@ -23,13 +23,12 @@ Add these to grokbot's `.env`:
 | `MEETINGS_VOICE_MATCH` | Voice-match confidence threshold (default `0.6`) |
 | `HF_TOKEN` | Hugging Face token for the speaker-separation model |
 | `TRANSCRIBER_URL` | Where the server talks to the transcriber (default `http://127.0.0.1:8772`) |
-| `MEETINGS_DIR` | Where the recorded meetings live (default `data/meetings` in the repo) |
 | `TRANSCRIBE_DEVICE` | `auto` (default: the GPU with the most free memory when it has enough, else CPU), `cpu`, or `cuda:N` |
 | `TRANSCRIBE_MIN_FREE_MB` | Free GPU memory needed for `auto` to use a GPU (default `7000`) |
 | `TRANSCRIBE_MODEL` | Whisper model the transcriber uses (default `large-v3-turbo`) |
 | `TRANSCRIBE_CPU_THREADS` | CPU threads for transcription when running on CPU (default `16`) |
 
-The `TRANSCRIBE_*` and `HF_TOKEN` values are read by the transcriber container from the same `.env`, passed through docker compose.
+The recordings live in `data/meetings` in the repo. The `TRANSCRIBE_*` and `HF_TOKEN` values are read by the transcriber container from the same `.env`, passed through docker compose.
 
 The speaker-separation model on Hugging Face is gated: open its page with your `HF_TOKEN` account, accept its terms, and make sure the token is allowed to download it.
 

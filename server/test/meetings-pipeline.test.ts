@@ -432,6 +432,30 @@ test('naming keeps a user rename made during the naming step', async () => {
   assert.deepEqual({ name: speakers.S2.name, source: speakers.S2.source }, { name: 'Bo', source: 'llm' });
 });
 
+test('no segments: extract skips the LLM and stores placeholder notes', async () => {
+  login('u_noseg');
+  makeBot('u_noseg', 'b_noseg', 1);
+  const id = seedMeeting('mtg_20260305-150003', 'u_noseg', {
+    status: 'extracting',
+    title: 'Quiet call',
+    segments: '[]',
+    speakers: JSON.stringify({ S1: { name: 'Bo', source: 'llm', seconds: 30, embedding: [1, 0] } }),
+  });
+  let extractCalls = 0;
+  setMeetingsLlmForTests(((_s: string, _u: string, schemaName: string) => {
+    if (schemaName === 'meeting_notes') extractCalls++;
+    return { speakers: [{ label: 'S1', name: 'Bo', evidence: 'x' }] };
+  }) as MeetingsLlm);
+  setAppToolRunnerForTests(publishRunner());
+  await runMeetingOnce(id);
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(extractCalls, 0);
+  assert.deepEqual(JSON.parse(m.notes), { title: 'Quiet call', summary: 'No speech recorded.', decisions: [], facts: [], actionItems: [] });
+  assert.equal(m.title, 'Quiet call');
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM tasks WHERE bot_id='b_noseg'").get() as any).n, 0);
+});
+
 // ---------- detail speaker ordering ----------
 
 test('detail sorts speakers by the number in S<n> (S1, S2, S10)', async () => {
@@ -490,6 +514,32 @@ test('publishing fails -> failed at publishing; retry does not duplicate tasks/m
   assert.equal((db.prepare("SELECT COUNT(*) n FROM memories WHERE bot_id='b_pub'").get() as any).n, 3);
 });
 
+test('publishing: the meeting deleted before publish is not published', async () => {
+  login('u_del');
+  makeBot('u_del', 'b_del', 1);
+  const id = seedMeeting('mtg_20260305-150004', 'u_del', {
+    status: 'publishing',
+    title: 'Weekly sync',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: 'Ana', source: 'voiceprint', seconds: 120, embedding: [1, 0] } }),
+    notes: JSON.stringify(NOTES),
+  });
+  let docCalls = 0;
+  setAppToolRunnerForTests(publishRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') {
+      docCalls++;
+      return { document_id: 'docZ' };
+    }
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderZ' }] };
+    return { id: 'docZ' };
+  }));
+  // The user deletes the meeting after the pipeline marked it 'publishing' but before
+  // publishNotes runs: it must not create the doc.
+  db.prepare('DELETE FROM meetings WHERE id=?').run(id);
+  await runMeetingOnce(id);
+  assert.equal(docCalls, 0);
+});
+
 // ---------- PATCH speakers ----------
 
 test('PATCH speaker renames, stores a voiceprint and prunes to 10', async () => {
@@ -529,6 +579,20 @@ test('PATCH rename twice replaces this meeting\'s voiceprint (typo fix)', async 
   assert.equal((db.prepare("SELECT COUNT(*) n FROM voiceprints WHERE user_id='u_patch2' AND name='Bo'").get() as any).n, 0);
 });
 
+test('PATCH speaker label that is not S<n> -> 404 and nothing changed', async () => {
+  const cookie = login('u_patch3');
+  const id = seedMeeting('mtg_20260305-150005', 'u_patch3', {
+    speakers: JSON.stringify({ S1: { name: null, source: null, seconds: 30, embedding: [1, 0] } }),
+  });
+  for (const label of ['__proto__', 'constructor', 'S', 'S1x']) {
+    const res = await app.request(`/api/meetings/${id}/speakers/${label}`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Evil' }) });
+    assert.equal(res.status, 404, label);
+  }
+  const speakers = JSON.parse(meetingRow(id).speakers);
+  assert.deepEqual(speakers, { S1: { name: null, source: null, seconds: 30, embedding: [1, 0] } });
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM voiceprints WHERE user_id='u_patch3'").get() as any).n, 0);
+});
+
 // ---------- ownership ----------
 
 test("another user's meeting -> 404 on GET/PATCH/DELETE", async () => {
@@ -558,6 +622,22 @@ test('sweep deletes the dir of a meeting failed 8 days ago and keeps one failed 
   startMeetings();
   assert.equal(fs.existsSync(path.join(env.meetingsDir, old)), false);
   assert.ok(fs.existsSync(path.join(env.meetingsDir, fresh)));
+});
+
+test('sweep removes the dir of a meeting that is past transcribing (crash between UPDATE and rmSync)', () => {
+  login('u_sweep2');
+  const naming = seedMeeting('mtg_20260305-150000', 'u_sweep2', { status: 'naming', segments: '[]', speakers: '{}' });
+  const done = seedMeeting('mtg_20260305-150001', 'u_sweep2', { status: 'done' });
+  const transcribing = seedMeeting('mtg_20260305-150002', 'u_sweep2');
+  for (const id of [naming, done, transcribing]) {
+    const dir = path.join(env.meetingsDir, id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  }
+  startMeetings();
+  assert.equal(fs.existsSync(path.join(env.meetingsDir, naming)), false);
+  assert.equal(fs.existsSync(path.join(env.meetingsDir, done)), false);
+  assert.ok(fs.existsSync(path.join(env.meetingsDir, transcribing)));
 });
 
 test('sweep leaves stray entries that are not meeting dirs alone', () => {

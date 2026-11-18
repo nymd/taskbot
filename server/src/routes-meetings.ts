@@ -138,6 +138,9 @@ meetingsApi.patch('/meetings/:id/speakers/:label', async (c) => {
   const m = ownMeeting(userId, c.req.param('id'));
   if (!m) return c.json({ error: 'not found' }, 404);
   const label = c.req.param('label');
+  // Labels are S<n>; anything else (__proto__, constructor, ...) must 404,
+  // not reach Object.prototype or a prototype-key write.
+  if (!/^S\d+$/.test(label)) return c.json({ error: 'not found' }, 404);
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'bad request' }, 400); }
   const name = typeof body?.name === 'string' ? body.name.trim() : '';

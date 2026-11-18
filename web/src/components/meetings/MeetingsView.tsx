@@ -323,7 +323,7 @@ export function MeetingsView() {
             <div className="tasks-empty">
               <Glyph name="doc" size={28} opacity={0.35} />
               <div className="tasks-empty__title">No meetings yet</div>
-              <div className="tasks-empty__sub">Start one with "python3 -m meetrec start", or join a Zoom or Meet call and it starts by itself.</div>
+              <div className="tasks-empty__sub">Start one with "PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec start", or join a Zoom or Meet call and it starts by itself.</div>
             </div>
           ) : (
             <div className="meeting-list">{sorted.map((m) => <MeetingRow key={m.id} m={m} selected={m.id === selectedId} onOpen={() => openDetail(m.id)} />)}</div>

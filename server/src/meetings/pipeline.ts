@@ -9,6 +9,7 @@ import { similar } from '../agent/memory.js';
 import type { MeetingAttendee, MeetingNotes, MeetingSegment, MeetingSpeaker, MeetingStatus, Row, RowBody } from '../types.js';
 import { matchVoiceprints, mergeSegments, notesMarkdown, transcriptText } from './transcript.js';
 import { extractNotes, nameSpeakers } from './llm.js';
+import { insertRow } from '../store.js';
 import { findCalendarEvent, moveToNotesFolder, publishNotes } from './google.js';
 
 /** The meeting pipeline runner: transcribe, name, extract, save, publish. */
@@ -299,7 +300,12 @@ async function doExtract(id: string): Promise<void> {
   const segments = JSON.parse(m.segments) as MeetingSegment[];
   const speakers = JSON.parse(m.speakers) as Record<string, StoredSpeaker>;
   const attendees = JSON.parse(m.attendees) as MeetingAttendee[];
-  const notes = await extractNotes({ transcript: transcriptText(segments, speakers, userName), userName, title: m.title, attendees, startedAt: m.started_at });
+  let notes: MeetingNotes;
+  if (segments.length === 0) {
+    notes = { title: (m.title as string) || 'Meeting', summary: 'No speech recorded.', decisions: [], facts: [], actionItems: [] };
+  } else {
+    notes = await extractNotes({ transcript: transcriptText(segments, speakers, userName), userName, title: m.title, attendees, startedAt: m.started_at });
+  }
   const title = (m.title as string) || notes.title;
   db.prepare('UPDATE meetings SET notes=?, title=?, updated_at=? WHERE id=?').run(JSON.stringify(notes), title, now(), id);
 }
@@ -340,13 +346,7 @@ function doSave(id: string): void {
     // The hub row is written in the same transaction as the tasks/memories it announces,
     // so a crash cannot leave tasks with no event (or the reverse). `saved=1` in this same
     // transaction keeps exactly one event row per meeting across retries.
-    const b = db.prepare('SELECT generation, next_seq FROM bots WHERE id=?').get(botId) as any;
-    const seq = b.next_seq as number;
-    const t = now();
-    db.prepare('UPDATE bots SET next_seq = next_seq + 1, rev = rev + 1, updated_at=? WHERE id=?').run(t, botId);
-    const rev = (db.prepare('SELECT rev FROM bots WHERE id=?').get(botId) as any).rev as number;
-    db.prepare('INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES (?,?,?,?,?,?,?)').run(botId, b.generation, seq, rev, 'event', JSON.stringify(body), t);
-    const row: Row = { botId, generation: b.generation as number, seq, updatedSeq: rev, kind: 'event', body, createdAt: t };
+    const { row } = insertRow(botId, 'event', body);
     db.prepare('UPDATE meetings SET saved=1, updated_at=? WHERE id=?').run(now(), id);
     return row;
   });
@@ -358,7 +358,9 @@ function doSave(id: string): void {
 }
 
 async function doPublish(id: string): Promise<void> {
+  // The user may have deleted the meeting while the pipeline ran.
   const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+  if (!m) return;
   const userId = m.user_id as string;
   const userName = userNameOf(userId);
   const account = env.meetingsNotesAccount || (m.calendar_account as string | null) || null;
@@ -425,6 +427,12 @@ function sweep(): void {
   const cutoff = now() - 7 * 24 * 3600_000;
   const failed = db.prepare("SELECT id FROM meetings WHERE status='failed' AND failed_at < ?").all(cutoff) as any[];
   for (const r of failed) {
+    try { fs.rmSync(dirOf(r.id), { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  // A meeting past 'transcribing' keeps no audio (doTranscribe deletes the dir); if a crash
+  // happened between that UPDATE and rmSync the dir is still here.
+  const past = db.prepare("SELECT id FROM meetings WHERE status IN ('naming','extracting','saving','publishing','done')").all() as any[];
+  for (const r of past) {
     try { fs.rmSync(dirOf(r.id), { recursive: true, force: true }); } catch { /* ignore */ }
   }
   const ids = new Set((db.prepare('SELECT id FROM meetings').all() as any[]).map((r) => r.id as string));
