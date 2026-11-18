@@ -64,6 +64,17 @@ test('search_history no query and no time -> message', async () => {
   assert.equal(String(r.output), 'Give words to search for, or a time range.');
 });
 
+test('search_history after as a number does not throw a TypeError', async () => {
+  const r = await searchTool.impl({ query: 'staging', after: 20261103 }, ctx);
+  assert.equal(String(r.output), 'Use a date like 2026-11-03 or 2026-11-03T14:00');
+});
+
+test('search_history limit as a non-number falls back to the default of 10', async () => {
+  const r = await searchTool.impl({ query: 'staging', limit: 'abc' }, ctx);
+  const j = JSON.parse(String(r.output));
+  assert.ok(Array.isArray(j.hits) && j.hits.length > 0 && j.hits.length <= 10, 'up to 10 hits');
+});
+
 test('search_history before date-only includes that whole day', async () => {
   const r = await searchTool.impl({ query: 'staging', before: '2026-11-03' }, ctx);
   const j = JSON.parse(String(r.output));

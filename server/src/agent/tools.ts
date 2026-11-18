@@ -250,19 +250,22 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'search_history',
-    description: 'Search everything in your past with this user, including earlier conversations and tool results that were compacted out of your context. Give words to search for, a time range (after/before), or both.',
+    description: 'Search your whole past, including earlier conversations and tool results that were compacted out of your context. Give words to search for, a time range (after/before), or both.',
     parameters: obj({ query: { type: 'string' }, after: { type: 'string', description: 'ISO date or date-time, e.g. 2026-11-03 or 2026-11-03T14:00' }, before: { type: 'string', description: 'ISO date or date-time; a date-only value includes that whole day' }, limit: { type: 'integer', minimum: 1, maximum: 30 } }),
     activity: 'remembering',
     label: 'Searching past conversations',
     impl: async (a, ctx) => {
       try {
-        const after = parseWhen(a.after, env.desktopTimezone);
-        const before = parseWhen(a.before, env.desktopTimezone, { end: true });
+        const afterStr = a.after === undefined || a.after === null ? undefined : String(a.after);
+        const beforeStr = a.before === undefined || a.before === null ? undefined : String(a.before);
+        const after = parseWhen(afterStr, env.desktopTimezone);
+        const before = parseWhen(beforeStr, env.desktopTimezone, { end: true });
+        const limitNum = a.limit === undefined || a.limit === null ? undefined : Number(a.limit);
         const hits: HistoryHit[] = searchHistory(ctx.botId, {
           query: a.query === undefined ? undefined : String(a.query),
           after,
           before,
-          limit: a.limit === undefined ? undefined : Number(a.limit),
+          limit: limitNum !== undefined && Number.isFinite(limitNum) ? limitNum : undefined,
         });
         const out = hits.map((h) => ({
           ref: h.ref,
@@ -286,13 +289,15 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const ref = String(a.ref);
       try {
-        const around = a.around === undefined ? 5 : Number(a.around);
+        const aroundNum = a.around === undefined || a.around === null ? undefined : Number(a.around);
+        const around = aroundNum !== undefined && Number.isFinite(aroundNum) ? aroundNum : 5;
         if (around > 0) {
           const entries = readHistory(ctx.botId, ref, around);
           if (!entries) return { output: 'Unknown ref.' };
           return { output: JSON.stringify({ entries: entries.map((e) => ({ ref: e.ref, at: historyAt(e.at), who: e.who, text: e.text, hit: e.hit })) }) };
         }
-        const page = readHistoryEntry(ctx.botId, ref, a.offset === undefined ? undefined : Number(a.offset));
+        const offsetNum = a.offset === undefined || a.offset === null ? undefined : Number(a.offset);
+        const page = readHistoryEntry(ctx.botId, ref, offsetNum !== undefined && Number.isFinite(offsetNum) ? offsetNum : undefined);
         if (!page) return { output: 'Unknown ref.' };
         return { output: JSON.stringify({ ref: page.ref, at: historyAt(page.at), who: page.who, text: page.text, offset: page.offset, next_offset: page.nextOffset, total: page.total }) };
       } catch (e: any) {

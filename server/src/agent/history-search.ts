@@ -80,15 +80,34 @@ export function parseWhen(
   const d = Number(m[3]);
   const hasTime = m[4] !== undefined;
   const offset = m[7];
+  const bad = () => new Error('Use a date like 2026-11-03 or 2026-11-03T14:00');
+  if (mo < 1 || mo > 12) throw bad();
+  const dayCheck = new Date(Date.UTC(y, mo - 1, d));
+  if (dayCheck.getUTCFullYear() !== y || dayCheck.getUTCMonth() !== mo - 1 || dayCheck.getUTCDate() !== d) throw bad();
+  if (hasTime) {
+    const h = Number(m[4]);
+    const mi = Number(m[5]);
+    const sec = m[6] !== undefined ? Number(m[6]) : 0;
+    if (h > 23 || mi > 59 || sec > 59) throw bad();
+  }
   if (offset !== undefined) {
+    let off = offset;
+    if (off !== 'Z') off = `${off.slice(0, 3)}${off.length === 5 ? ':' : ''}${off.slice(3)}`;
+    let yy = m[1];
+    let mm = m[2];
+    let dd = m[3];
+    if (opts?.end && !hasTime) {
+      const next = new Date(Date.UTC(y, mo - 1, d + 1));
+      yy = String(next.getUTCFullYear()).padStart(4, '0');
+      mm = String(next.getUTCMonth() + 1).padStart(2, '0');
+      dd = String(next.getUTCDate()).padStart(2, '0');
+    }
     const hh = m[4] ?? '00';
     const mi = m[5] ?? '00';
     const ss = m[6] ?? '00';
-    let off = offset;
-    if (off !== 'Z') off = `${off.slice(0, 3)}${off.length === 5 ? ':' : ''}${off.slice(3)}`;
-    const iso = `${m[1]}-${m[2]}-${m[3]}T${hh}:${mi}:${ss}${off}`;
+    const iso = `${yy}-${mm}-${dd}T${hh}:${mi}:${ss}${off}`;
     const t = Date.parse(iso);
-    if (Number.isNaN(t)) throw new Error('Use a date like 2026-11-03 or 2026-11-03T14:00');
+    if (Number.isNaN(t)) throw bad();
     return t;
   }
   if (hasTime) {
@@ -145,7 +164,7 @@ interface ArchiveHit {
   rank: number;
 }
 
-function searchChat(botId: string, match: string | null, after: number | undefined, before: number | undefined): ChatHit[] {
+function searchChat(botId: string, match: string | null, after: number | undefined, before: number | undefined, cap: number): ChatHit[] {
   const where: string[] = ['rows_fts.bot_id = ?'];
   const params: any[] = [botId];
   if (match) {
@@ -163,13 +182,16 @@ function searchChat(botId: string, match: string | null, after: number | undefin
   const select = match
     ? `bm25(rows_fts) AS rank, snippet(rows_fts, 0, '[', ']', '…', 24) AS snippet`
     : `0 AS rank, substr(coalesce(json_extract(r.body, '$.text'), ''), 1, 200) AS snippet`;
+  const order = match ? 'rank' : 'r.created_at DESC';
+  params.push(cap);
   const rows = db
     .prepare(
       `SELECT r.generation AS generation, r.seq AS seq, r.created_at AS created_at, r.body AS body, ${select}
        FROM rows_fts
        JOIN rows r ON r.bot_id = rows_fts.bot_id AND r.generation = rows_fts.generation AND r.seq = rows_fts.seq
        WHERE ${where.join(' AND ')}
-       ORDER BY rank`
+       ORDER BY ${order}
+       LIMIT ?`
     )
     .all(...params) as any[];
   return rows.map((r) => ({
@@ -182,8 +204,8 @@ function searchChat(botId: string, match: string | null, after: number | undefin
   }));
 }
 
-function searchArchive(botId: string, match: string | null, after: number | undefined, before: number | undefined): ArchiveHit[] {
-  const where: string[] = ['ha.bot_id = ?', "(ha.kind NOT IN ('user','assistant') OR NOT EXISTS (SELECT 1 FROM rows r2 WHERE r2.bot_id = ha.bot_id AND r2.generation = ha.generation AND r2.kind = 'message' AND json_extract(r2.body, '$.text') = ha.text))"];
+function searchArchive(botId: string, match: string | null, after: number | undefined, before: number | undefined, cap: number): ArchiveHit[] {
+  const where: string[] = ['ha.bot_id = ?', "ha.kind IN ('tool_call','tool_result','summary')"];
   const params: any[] = [botId];
   if (match) {
     where.unshift('history_archive_fts MATCH ?');
@@ -200,13 +222,16 @@ function searchArchive(botId: string, match: string | null, after: number | unde
   const select = match
     ? `bm25(history_archive_fts) AS rank, snippet(history_archive_fts, 0, '[', ']', '…', 24) AS snippet`
     : `0 AS rank, substr(ha.text, 1, 200) AS snippet`;
+  const order = match ? 'rank' : 'ha.at DESC';
+  params.push(cap);
   const rows = db
     .prepare(
       `SELECT ha.id AS id, ha.generation AS generation, ha.kind AS kind, ha.name AS name, ha.at AS at, ${select}
        FROM history_archive_fts
        JOIN history_archive ha ON ha.id = history_archive_fts.rowid
        WHERE ${where.join(' AND ')}
-       ORDER BY rank`
+       ORDER BY ${order}
+       LIMIT ?`
     )
     .all(...params) as any[];
   return rows.map((r) => ({
@@ -224,8 +249,12 @@ export function searchHistory(
   opts: { query?: string; after?: number; before?: number; limit?: number }
 ): HistoryHit[] {
   let limit = opts.limit ?? 10;
-  if (limit > 30) limit = 30;
-  if (limit < 1) limit = 1;
+  if (!Number.isFinite(limit)) limit = 10;
+  else {
+    limit = Math.floor(limit);
+    if (limit > 30) limit = 30;
+    if (limit < 1) limit = 1;
+  }
   const gen = botGeneration(botId);
   const current = (g: number) => gen !== undefined && g === gen;
 
@@ -234,8 +263,8 @@ export function searchHistory(
 
   if (andQ === null) {
     if (!hasTime) throw new Error('Give words to search for, or a time range.');
-    const chat = searchChat(botId, null, opts.after, opts.before);
-    const archive = searchArchive(botId, null, opts.after, opts.before);
+    const chat = searchChat(botId, null, opts.after, opts.before, limit);
+    const archive = searchArchive(botId, null, opts.after, opts.before, limit);
     const merged: HistoryHit[] = [
       ...chat.map((c) => ({ ref: c.ref, at: c.at, source: 'chat' as const, generation: c.generation, current: current(c.generation), who: c.who, snippet: c.snippet })),
       ...archive.map((a) => ({ ref: a.ref, at: a.at, source: 'archive' as const, generation: a.generation, current: current(a.generation), who: a.who, snippet: a.snippet })),
@@ -244,13 +273,13 @@ export function searchHistory(
     return merged.slice(0, limit);
   }
 
-  let chat = searchChat(botId, andQ, opts.after, opts.before);
-  let archive = searchArchive(botId, andQ, opts.after, opts.before);
+  let chat = searchChat(botId, andQ, opts.after, opts.before, limit);
+  let archive = searchArchive(botId, andQ, opts.after, opts.before, limit);
   if (chat.length === 0 && archive.length === 0) {
     const orQ = ftsQuery(opts.query ?? '', 'or');
     if (orQ) {
-      chat = searchChat(botId, orQ, opts.after, opts.before);
-      archive = searchArchive(botId, orQ, opts.after, opts.before);
+      chat = searchChat(botId, orQ, opts.after, opts.before, limit);
+      archive = searchArchive(botId, orQ, opts.after, opts.before, limit);
     }
   }
 
@@ -275,15 +304,21 @@ function clipText(text: string): string {
 }
 
 function toolCallText(body: any): string {
-  const args = body.args !== undefined ? JSON.stringify(body.args) : '';
+  const label = String(body.label ?? body.name ?? '');
   const summary = String(body.summary ?? '').trim();
-  return `${body.label ?? body.name ?? ''}: ${args.slice(0, 300)}${summary ? ` ${summary}` : ''}`.trim();
+  const args = body.args !== undefined ? JSON.stringify(body.args).slice(0, 300) : '';
+  const head = label ? `${label}:` : '';
+  return [head, summary, args].filter((p) => p !== '').join(' ').trim();
 }
 
 export function readHistory(botId: string, ref: string, around?: number): HistoryEntry[] | null {
   let a = around ?? 5;
-  if (a < 1) a = 1;
-  if (a > 20) a = 20;
+  if (!Number.isFinite(a)) a = 5;
+  else {
+    a = Math.floor(a);
+    if (a < 1) a = 1;
+    if (a > 20) a = 20;
+  }
 
   if (ref.startsWith('c:')) {
     const parts = ref.slice(2).split(':');
@@ -353,7 +388,9 @@ function capEntries(entries: (HistoryEntry & { _d: number })[]): HistoryEntry[] 
 }
 
 export function readHistoryEntry(botId: string, ref: string, offset?: number): HistoryPage | null {
-  const off = offset ?? 0;
+  let off = offset ?? 0;
+  if (!Number.isFinite(off)) off = 0;
+  else off = Math.max(0, Math.floor(off));
   if (ref.startsWith('c:')) {
     const parts = ref.slice(2).split(':');
     if (parts.length !== 2) return null;
