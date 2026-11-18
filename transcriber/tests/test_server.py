@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import pickle
 import tempfile
 import threading
 import time
@@ -8,6 +9,8 @@ import unittest
 
 from app import server
 from app.device import pick_device
+from app.engine import WhisperXEngine
+from fake_engine import FailFactory, OkFactory
 
 
 def make_wav(path, size=100):
@@ -66,7 +69,7 @@ class ServerTest(unittest.TestCase):
         self.stats = Stats()
         self.server = server.make_server(
             self.dir, 0, engine_factory=lambda dev: FakeEngine(self.stats),
-            device_setting="cpu",
+            device_setting="cpu", isolate=False,
         )
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -180,6 +183,89 @@ class ServerTest(unittest.TestCase):
     def test_pick_device(self):
         self.assertEqual(pick_device("cpu", 7000), "cpu")
         self.assertEqual(pick_device("auto", 7000), "cpu")
+
+
+class IsolatedServerBase(unittest.TestCase):
+    factory = None
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.server = server.make_server(
+            self.dir, 0, engine_factory=self.factory(),
+            device_setting="cpu", isolate=True,
+        )
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def _req(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        data = None
+        headers = {}
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=data, headers=headers)
+        resp = conn.getresponse()
+        payload = resp.read()
+        conn.close()
+        return resp.status, json.loads(payload) if payload else {}
+
+    def _meeting(self, mid):
+        d = os.path.join(self.dir, mid)
+        os.makedirs(d, exist_ok=True)
+        make_meta(d)
+        make_wav(os.path.join(d, "mic.wav"))
+        make_wav(os.path.join(d, "remote.wav"))
+        return d
+
+    def _wait(self, mid, timeout=60):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            status, body = self._req("GET", "/jobs/" + mid)
+            if status == 200 and body.get("status") in ("done", "error"):
+                return body
+            time.sleep(0.1)
+        self.fail("job %s did not finish" % mid)
+
+
+class IsolatedDoneTest(IsolatedServerBase):
+    factory = OkFactory
+
+    def test_job_runs_in_child_process(self):
+        d = self._meeting("mtg_20260101-000010")
+        self.assertEqual(self._req("POST", "/jobs", {"id": "mtg_20260101-000010"})[0], 202)
+        body = self._wait("mtg_20260101-000010")
+        self.assertEqual(body["status"], "done")
+        with open(os.path.join(d, "transcript.json"), encoding="utf-8") as f:
+            out = json.load(f)
+        self.assertEqual([s["text"] for s in out["segments"]], ["from child", "from child"])
+        with open(os.path.join(d, "child_pid.txt"), encoding="utf-8") as f:
+            child_pid = int(f.read().strip())
+        self.assertNotEqual(child_pid, os.getpid())
+
+
+class IsolatedErrorTest(IsolatedServerBase):
+    factory = FailFactory
+
+    def test_child_failure_reports_error(self):
+        self._meeting("mtg_20260101-000011")
+        self.assertEqual(self._req("POST", "/jobs", {"id": "mtg_20260101-000011"})[0], 202)
+        body = self._wait("mtg_20260101-000011")
+        self.assertEqual(body["status"], "error")
+        self.assertIn("child kaboom", body.get("error", ""))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "mtg_20260101-000011", "transcript.json")))
+
+
+class DefaultEngineFactoryTest(unittest.TestCase):
+    def test_default_factory_is_picklable_without_torch(self):
+        factory = server.default_engine_factory("large-v3-turbo", 8)
+        restored = pickle.loads(pickle.dumps(factory))
+        self.assertIs(restored.func, WhisperXEngine)
 
 
 if __name__ == "__main__":

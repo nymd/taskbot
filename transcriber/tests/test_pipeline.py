@@ -265,6 +265,24 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(res[1]["speaker"], "SPEAKER_01")
         self.assertEqual(res[1]["text"], "b")
 
+    def test_nan_embedding_empty_and_json_stays_valid(self):
+        d = self._dir()
+        make_meta(d)
+        make_wav(os.path.join(d, "remote.wav"))
+        eng = FakeEngine(
+            remote=[{"start": 0.0, "end": 2.0, "text": "a"}],
+            turns=[{"start": 0.0, "end": 2.0, "speaker": "SPEAKER_00"}],
+            embeddings={"SPEAKER_00": [float("nan"), 1.0]},
+        )
+        out = pipeline.run(d, eng, {"model": "m", "device": "cpu"})
+        self.assertEqual(out["speakers"]["S1"]["embedding"], [])
+        p = os.path.join(d, "transcript.json")
+        pipeline.write_atomic(p, out)
+        with open(p, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["speakers"]["S1"]["embedding"], [])
+        self.assertEqual(pipeline._normalize([float("nan")]), [])
+        self.assertEqual(pipeline._normalize([float("inf")]), [])
+
     def test_write_atomic(self):
         d = self._dir()
         p = os.path.join(d, "out.json")

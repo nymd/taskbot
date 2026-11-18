@@ -1,8 +1,11 @@
+import functools
 import json
 import logging
+import multiprocessing
 import os
 import queue
 import re
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +18,66 @@ log = logging.getLogger("transcriber")
 ID_RE = re.compile(r"^mtg_\d{8}-\d{6}$")
 
 
-def make_server(meetings_dir, port, engine_factory=None, device_setting=None, min_free_mb=None):
+def default_engine_factory(model, cpu_threads):
+    from .engine import WhisperXEngine
+
+    return functools.partial(WhisperXEngine, model_name=model, cpu_threads=cpu_threads)
+
+
+def _child_entry(result_q, meetings_dir, job_id, device, engine_factory, model):
+    try:
+        meeting_dir = os.path.join(meetings_dir, job_id)
+        engine = engine_factory(device)
+        try:
+            result = run(meeting_dir, engine, {"model": model, "device": device})
+            write_atomic(os.path.join(meeting_dir, "transcript.json"), result)
+        finally:
+            engine.close()
+    except BaseException as e:
+        try:
+            result_q.put(("error", str(e)[:500]))
+        except Exception:
+            pass
+        sys.exit(1)
+    result_q.put(("ok", None))
+
+
+def _run_isolated(meetings_dir, job_id, device, engine_factory, model):
+    ctx = multiprocessing.get_context("spawn")
+    result_q = ctx.Queue()
+    proc = ctx.Process(
+        target=_child_entry,
+        args=(result_q, meetings_dir, job_id, device, engine_factory, model),
+    )
+    proc.start()
+    msg = None
+    while msg is None and proc.is_alive():
+        try:
+            msg = result_q.get(timeout=0.1)
+        except queue.Empty:
+            continue
+    proc.join()
+    if msg is None:
+        try:
+            msg = result_q.get(timeout=5)
+        except queue.Empty:
+            msg = None
+    result_q.close()
+    if msg is not None and msg[0] == "ok":
+        return
+    if msg is not None and msg[0] == "error":
+        raise RuntimeError(msg[1])
+    raise RuntimeError(f"worker exited with code {proc.exitcode}")
+
+
+def make_server(
+    meetings_dir,
+    port,
+    engine_factory=None,
+    device_setting=None,
+    min_free_mb=None,
+    isolate=True,
+):
     if device_setting is None:
         device_setting = os.environ.get("TRANSCRIBE_DEVICE", "auto")
     if min_free_mb is None:
@@ -23,10 +85,7 @@ def make_server(meetings_dir, port, engine_factory=None, device_setting=None, mi
     model = os.environ.get("TRANSCRIBE_MODEL", "large-v3-turbo")
     cpu_threads = int(os.environ.get("TRANSCRIBE_CPU_THREADS", "16"))
     if engine_factory is None:
-        from .engine import WhisperXEngine
-
-        def engine_factory(device, _model=model, _threads=cpu_threads):
-            return WhisperXEngine(device, model_name=_model, cpu_threads=_threads)
+        engine_factory = default_engine_factory(model, cpu_threads)
 
     jobs: dict[str, dict] = {}
     lock = threading.Lock()
@@ -46,13 +105,16 @@ def make_server(meetings_dir, port, engine_factory=None, device_setting=None, mi
             try:
                 device = pick_device(device_setting, min_free_mb)
                 job["device"] = device
-                log.info("job %s start device=%s", job_id, device)
-                engine = engine_factory(device)
-                try:
-                    result = run(meeting_dir, engine, {"model": model, "device": device})
-                    write_atomic(os.path.join(meeting_dir, "transcript.json"), result)
-                finally:
-                    engine.close()
+                log.info("job %s start device=%s isolate=%s", job_id, device, isolate)
+                if isolate:
+                    _run_isolated(meetings_dir, job_id, device, engine_factory, model)
+                else:
+                    engine = engine_factory(device)
+                    try:
+                        result = run(meeting_dir, engine, {"model": model, "device": device})
+                        write_atomic(os.path.join(meeting_dir, "transcript.json"), result)
+                    finally:
+                        engine.close()
                 job["status"] = "done"
                 log.info("job %s done device=%s duration=%.1fs", job_id, device, time.time() - started)
             except Exception as e:
