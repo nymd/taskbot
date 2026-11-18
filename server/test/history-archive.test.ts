@@ -54,6 +54,12 @@ test('renderArchiveItem: function_call, function_call_output (string and array),
     kind: 'tool_call',
     name: 'shell',
     callId: 'c1',
+    text: `({"cmd":"ls"})`,
+  });
+  assert.deepEqual(renderArchiveItem({ type: 'function_call', name: 'shell', call_id: 'c9' }), {
+    kind: 'tool_call',
+    name: 'shell',
+    callId: 'c9',
     text: '()',
   });
   assert.deepEqual(renderArchiveItem({ type: 'function_call_output', call_id: 'c1', output: 'file list' }), {
@@ -71,6 +77,25 @@ test('renderArchiveItem: function_call, function_call_output (string and array),
   assert.equal(renderArchiveItem({ role: 'user', content: '' }), null);
 });
 
+test('archiveItems: a tool call text is name(arguments), and FTS finds a word from the arguments', () => {
+  seedBot('b_args');
+  const n = archiveItems('b_args', 1, [
+    { item: { type: 'function_call', name: 'search_web', call_id: 'c_a1', arguments: '{"query":"cheap flights to reykjavik"}' }, createdAt: 10 },
+  ]);
+  assert.equal(n, 1);
+  const [r] = archiveRows('b_args', 1);
+  assert.equal(r.kind, 'tool_call');
+  assert.equal(r.name, 'search_web');
+  assert.equal(r.text, `({"query":"cheap flights to reykjavik"})`);
+  const hits = db
+    .prepare(
+      'SELECT ha.text FROM history_archive_fts f JOIN history_archive ha ON ha.id=f.rowid WHERE history_archive_fts MATCH ? AND ha.bot_id=? AND ha.generation=?'
+    )
+    .all('"reykjavik*"', 'b_args', 1) as any[];
+  assert.equal(hits.length, 1);
+  assert.match(hits[0].text, /reykjavik/);
+});
+
 // ---------- archiveItems ----------
 
 test('archiveItems: a tool result gets the name of the call in the same batch', () => {
@@ -82,9 +107,9 @@ test('archiveItems: a tool result gets the name of the call in the same batch', 
   assert.equal(n, 2);
   const rows = archiveRows('b_ar1', 1);
   assert.deepEqual(rows.map((r) => r.kind), ['tool_call', 'tool_result']);
-  assert.equal(rows[0].name, 'shell');
-  assert.equal(rows[0].text, '()');
-  assert.equal(rows[1].name, 'shell');
+   assert.equal(rows[0].name, 'shell');
+   assert.equal(rows[0].text, '({})');
+   assert.equal(rows[1].name, 'shell');
   assert.deepEqual(rows.map((r) => r.at), [100, 100]);
 });
 
@@ -155,7 +180,7 @@ test('maybeCompact archives the old items in order, keeps kept-item timestamps, 
 
     const arch = archiveRows('b_mc1', gen);
     assert.deepEqual(arch.map((r) => r.kind), ['user', 'tool_call', 'tool_result', 'user']);
-    assert.deepEqual(arch.map((r) => r.text), ['first ask about widgets', '()', 'a zebrafish was listed', 'second turn']);
+    assert.deepEqual(arch.map((r) => r.text), ['first ask about widgets', `({"cmd":"ls"})`, 'a zebrafish was listed', 'second turn']);
     assert.equal(arch[1].name, 'shell');
     assert.equal(arch[2].name, 'shell');
     assert.deepEqual(arch.map((r) => r.at), [1000, 1001, 1002, 1003]);

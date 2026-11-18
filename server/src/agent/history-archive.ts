@@ -24,11 +24,12 @@ export function renderArchiveItem(
   const role = item.role;
   if (type === 'reasoning' || type === 'compaction') return null;
   if (type === 'function_call') {
+    const args = typeof item.arguments === 'string' ? item.arguments : '';
     return {
       kind: 'tool_call',
       name: String(item.name ?? ''),
       callId: item.call_id != null ? String(item.call_id) : null,
-      text: '()',
+      text: `(${args})`,
     };
   }
   if (type === 'function_call_output') {
