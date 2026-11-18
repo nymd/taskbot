@@ -51,7 +51,7 @@ The transcriber listens on `127.0.0.1:8772`. Roughly real time or slower on CPU;
 
 ### 3. Google Docs and Drive
 
-In grokbot's **Apps**, connect **Google Docs** and **Google Drive** to the account that should hold the notes (`MEETINGS_NOTES_ACCOUNT`), with the same label as that account.
+In grokbot's **Apps**, connect **Google Docs** and **Google Drive** with the label set in `MEETINGS_NOTES_ACCOUNT`. When that is empty, the notes go to the account whose calendar had the meeting, so Docs and Drive need that same label.
 
 ### 4. Recorder daemon
 
@@ -73,7 +73,7 @@ PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec stop
 PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard
 ```
 
-With the daemon running, a meeting also starts by itself when a supported call app opens the microphone. A meeting ends 30 seconds after the call app releases the microphone. Recordings stop after 4 hours; a call still running then continues in a new recording.
+With the daemon running, a meeting also starts by itself when a supported call app opens the microphone. A meeting ends 30 seconds after the call app releases the microphone. Recordings stop after 4 hours; a call still running then continues in a new recording only when the call app is detected, a manual recording just stops at 4 hours.
 
 ## How detection works
 
