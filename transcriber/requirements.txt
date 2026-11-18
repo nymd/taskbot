@@ -1,2 +1,5 @@
 # Check pins at image build; speaker embeddings are only comparable across meetings with the same pyannote model.
 whisperx==3.7.4
+pyannote.audio==3.4.0
+huggingface_hub<1.0
+transformers<5

@@ -34,7 +34,9 @@ EOF
 
 COPY app/ /srv/app/
 
-ENV HF_HOME=/cache \
+# torch>=2.6 refuses pyannote's checkpoints (omegaconf objects) under weights_only; they are the official Hugging Face models.
+ENV TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 \
+    HF_HOME=/cache \
     TORCH_HOME=/cache/torch \
     XDG_CACHE_HOME=/cache \
     HOME=/cache \
