@@ -161,5 +161,57 @@ function addColumn(table: string, col: string, ddl: string) {
 addColumn('bots', 'voice', "TEXT NOT NULL DEFAULT 'luna'");
 addColumn('bots', 'voice_speed', 'REAL NOT NULL DEFAULT 1');
 addColumn('bots', 'voice_language', "TEXT NOT NULL DEFAULT 'auto'");
+addColumn('llm_items', 'created_at', 'INTEGER');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS history_archive (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  generation INTEGER NOT NULL,
+  ord INTEGER NOT NULL,
+  kind TEXT NOT NULL,            -- 'user' | 'assistant' | 'tool_call' | 'tool_result' | 'summary'
+  name TEXT NOT NULL DEFAULT '', -- tool name for tool_call/tool_result
+  call_id TEXT,
+  text TEXT NOT NULL,
+  at INTEGER,
+  archived_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS history_archive_pos ON history_archive(bot_id, generation, ord);
+CREATE VIRTUAL TABLE IF NOT EXISTS history_archive_fts USING fts5(text, content='history_archive', content_rowid='id', tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS history_archive_ai AFTER INSERT ON history_archive BEGIN
+  INSERT INTO history_archive_fts(rowid, text) VALUES (new.id, new.text); END;
+CREATE TRIGGER IF NOT EXISTS history_archive_ad AFTER DELETE ON history_archive BEGIN
+  INSERT INTO history_archive_fts(history_archive_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
+CREATE VIRTUAL TABLE IF NOT EXISTS rows_fts USING fts5(text, bot_id UNINDEXED, generation UNINDEXED, seq UNINDEXED, tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS rows_fts_ai AFTER INSERT ON rows
+  WHEN new.kind = 'message' AND coalesce(json_extract(new.body, '$.streaming'), 0) = 0 BEGIN
+  INSERT INTO rows_fts(rowid, text, bot_id, generation, seq)
+    VALUES (new.rowid, coalesce(json_extract(new.body, '$.text'), ''), new.bot_id, new.generation, new.seq); END;
+CREATE TRIGGER IF NOT EXISTS rows_fts_au AFTER UPDATE OF body ON rows WHEN new.kind = 'message' BEGIN
+  DELETE FROM rows_fts WHERE rowid = old.rowid;
+  INSERT INTO rows_fts(rowid, text, bot_id, generation, seq)
+    SELECT new.rowid, coalesce(json_extract(new.body, '$.text'), ''), new.bot_id, new.generation, new.seq
+    WHERE coalesce(json_extract(new.body, '$.streaming'), 0) = 0; END;
+CREATE TRIGGER IF NOT EXISTS rows_fts_ad AFTER DELETE ON rows WHEN old.kind = 'message' BEGIN
+  DELETE FROM rows_fts WHERE rowid = old.rowid; END;
+`);
+
+// The rows_fts triggers only cover writes made after they were created, so rebuild the
+// chat-message index once at startup when it drifted from the rows table.
+export function rebuildRowsFtsIfStale(): boolean {
+  const indexed = (db.prepare('SELECT count(*) AS n FROM rows_fts').get() as { n: number }).n;
+  const final = (
+    db.prepare("SELECT count(*) AS n FROM rows WHERE kind='message' AND coalesce(json_extract(body,'$.streaming'),0)=0").get() as { n: number }
+  ).n;
+  if (indexed === final) return false;
+  db.exec('DELETE FROM rows_fts');
+  db.prepare(
+    `INSERT INTO rows_fts(rowid, text, bot_id, generation, seq)
+     SELECT rowid, coalesce(json_extract(body, '$.text'), ''), bot_id, generation, seq
+     FROM rows
+     WHERE kind='message' AND coalesce(json_extract(body,'$.streaming'),0)=0`
+  ).run();
+  return true;
+}
+rebuildRowsFtsIfStale();
 
 export const now = () => Date.now();
