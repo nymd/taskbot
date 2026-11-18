@@ -1,6 +1,7 @@
 import { memo, useCallback, useState } from 'react';
 import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
+import { MeetingsIsland } from './meetings/MeetingsView';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
@@ -50,8 +51,8 @@ export function Sidebar() {
   const bots = useStore((s) => s.bots);
   const live = useStore((s) => s.live);
   const storeSelectedBotId = useStore((s) => s.selectedBotId);
-  const inTasks = useConfigUI((s) => s.view === 'tasks');
-  const selectedBotId = inTasks ? null : storeSelectedBotId; // nothing highlighted while the Tasks view is open
+  const inChat = useConfigUI((s) => s.view === 'chat');
+  const selectedBotId = inChat ? storeSelectedBotId : null; // nothing highlighted while Tasks/Meetings is open
   const user = useStore((s) => s.user);
   const collapsed = useSidebarCollapsed();
   const formFactor = useFormFactor();
@@ -90,6 +91,7 @@ export function Sidebar() {
 
       <div className="sidebar__scroll">
         <TasksIsland />
+        <MeetingsIsland />
         {primary && (
           <div className="pinned">
             <button type="button" className={`pinned__tile${selectedBotId === primary.id ? ' is-selected' : ''}`} onClick={() => selectBot(primary.id)} title={displayName(primary)}>

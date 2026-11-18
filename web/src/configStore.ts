@@ -11,15 +11,15 @@ export type AppSection = 'general' | 'computer' | 'permissions' | 'apps' | 'acco
 interface ConfigUI {
   botSettings: { botId: string; tab: BotSettingsTab } | null;
   appSettings: AppSection | null;
-  view: 'chat' | 'tasks';
+  view: 'chat' | 'tasks' | 'meetings';
   theme: Theme;
-  /** Bumped by server events (tasks, memories) so open views refetch. Keys: 'tasks', 'memories:<botId>'. */
+  /** Bumped by server events (tasks, memories, meetings) so open views refetch. Keys: 'tasks', 'meetings', 'memories:<botId>'. */
   versions: Record<string, number>;
   openBotSettings(botId: string, tab?: BotSettingsTab): void;
   closeBotSettings(): void;
   openAppSettings(section?: AppSection): void;
   closeAppSettings(): void;
-  setView(v: 'chat' | 'tasks'): void;
+  setView(v: 'chat' | 'tasks' | 'meetings'): void;
   setTheme(t: Theme): void;
   bump(key: string): void;
 }
@@ -66,6 +66,7 @@ window.addEventListener('grokbot:event', (e) => {
   const { bump } = useConfigUI.getState();
   if (ev.type === 'tasks') { bump('tasks'); bump(`tasks:${ev.botId}`); }
   if (ev.type === 'memories') bump(`memories:${ev.botId}`);
+  if (ev.type === 'meetings') bump('meetings');
 });
 
 // Picking a bot anywhere (sidebar, search) goes back to its chat.

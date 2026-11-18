@@ -1,0 +1,315 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, MeetingSummary } from '@shared/types';
+import { api } from '../../lib/api';
+import { clock } from '../../lib/time';
+import { useConfigUI, useVersion } from '../../configStore';
+import { useFormFactor } from '../../store';
+import { Glyph } from '../config/glyphs';
+import { shortDate } from '../config/ui';
+import '../../styles/meetings.css';
+
+const STATUS_LABEL: Record<MeetingStatus, string> = {
+  queued: 'Queued',
+  transcribing: 'Transcribing',
+  naming: 'Naming speakers',
+  extracting: 'Writing notes',
+  saving: 'Saving',
+  publishing: 'Uploading',
+  done: 'Done',
+  failed: 'Failed',
+};
+
+function durationLabel(ms: number): string {
+  const m = Math.round(ms / 60000);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+}
+
+function speakerName(s: MeetingSpeaker): string {
+  return s.name ?? `Speaker ${s.label.replace(/^S/, '')}`;
+}
+
+const SOURCE_LABEL: Record<NonNullable<MeetingSpeaker['source']>, string> = {
+  voiceprint: 'voice match',
+  llm: 'from the conversation',
+  user: 'named by you',
+};
+
+function useMeetings(): MeetingSummary[] | null {
+  const v = useVersion('meetings');
+  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.meetings().then((r) => { if (alive) setMeetings(r.meetings); }).catch(() => { if (alive) setMeetings([]); });
+    return () => { alive = false; };
+  }, [v]);
+  return meetings;
+}
+
+function useMeeting(id: string | null): MeetingDetail | null {
+  const v = useVersion('meetings');
+  const [detail, setDetail] = useState<MeetingDetail | null>(null);
+  useEffect(() => {
+    if (!id) { setDetail(null); return; }
+    let alive = true;
+    api.meeting(id).then((r) => { if (alive) setDetail(r.meeting); }).catch(() => { if (alive) setDetail(null); });
+    return () => { alive = false; };
+  }, [id, v]);
+  return detail;
+}
+
+function MeetingRow({ m, selected, onOpen }: { m: MeetingSummary; selected: boolean; onOpen: () => void }) {
+  return (
+    <button type="button" className={`meeting-row${selected ? ' is-selected' : ''}`} onClick={onOpen}>
+      <span className="meeting-row__text">
+        <span className="meeting-row__title">{m.title || 'Untitled meeting'}</span>
+        <span className="meeting-row__meta">
+          <span>{shortDate(m.startedAt)}</span>
+          <span aria-hidden>·</span>
+          <span>{clock(m.startedAt)}</span>
+          <span aria-hidden>·</span>
+          <span>{durationLabel(m.endedAt - m.startedAt)}</span>
+          <span aria-hidden>·</span>
+          <span>{m.app}</span>
+          {m.todoCount > 0 && <><span aria-hidden>·</span><span>{m.todoCount} to-dos</span></>}
+        </span>
+      </span>
+      <span className={`meeting-chip is-${m.status}`}>{STATUS_LABEL[m.status]}</span>
+      {m.docUrl && (
+        <a className="link-btn link-btn--small meeting-row__doc" href={m.docUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Open doc</a>
+      )}
+    </button>
+  );
+}
+
+function RenameControl({ meeting, speaker }: { meeting: MeetingDetail; speaker: MeetingSpeaker }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const begin = () => { setName(speaker.name ?? ''); setError(null); setEditing(true); };
+  const cancel = () => { setEditing(false); setError(null); };
+  const submit = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) { cancel(); return; }
+    setBusy(true);
+    try {
+      await api.renameSpeaker(meeting.id, speaker.label, trimmed);
+      setEditing(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!editing) return <button type="button" className="link-btn link-btn--small" onClick={begin}>Rename</button>;
+  return (
+    <span className="speaker-rename">
+      <input
+        className="text-input speaker-rename__input"
+        value={name}
+        placeholder="Name"
+        autoFocus
+        onChange={(e) => { setName(e.target.value); setError(null); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } else if (e.key === 'Escape') cancel(); }}
+      />
+      <button type="button" className="cfg-btn cfg-btn--secondary speaker-rename__save" onClick={submit} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      <button type="button" className="cfg-btn cfg-btn--secondary speaker-rename__save" onClick={cancel} disabled={busy}>Cancel</button>
+      {error && <span className="speaker-rename__error">{error}</span>}
+    </span>
+  );
+}
+
+function Speakers({ meeting }: { meeting: MeetingDetail }) {
+  return (
+    <section className="meeting-section">
+      <div className="section-label">Speakers</div>
+      <div className="meeting-speakers">
+        {meeting.speakers.map((s) => (
+          <div key={s.label} className="meeting-speaker">
+            <span className="meeting-speaker__name">{speakerName(s)}</span>
+            <span className="meeting-speaker__source">{s.source ? SOURCE_LABEL[s.source] : 'unknown'}</span>
+            <span className="meeting-speaker__time">{durationLabel(s.seconds * 1000)}</span>
+            <RenameControl meeting={meeting} speaker={s} />
+          </div>
+        ))}
+        {meeting.speakers.length === 0 && <div className="cfg-empty cfg-empty--flat">No speakers.</div>}
+      </div>
+      <div className="cfg-field__hint">Renaming teaches grokbot this voice for future meetings. The Doc already in Drive is not changed.</div>
+    </section>
+  );
+}
+
+function Notes({ notes }: { notes: MeetingNotes }) {
+  return (
+    <section className="meeting-section">
+      <div className="section-label">Notes</div>
+      <div className="meeting-notes">
+        {notes.summary && <p className="meeting-notes__summary">{notes.summary}</p>}
+        {notes.decisions.length > 0 && (
+          <div>
+            <div className="meeting-notes__subhead">Decisions</div>
+            <ul className="meeting-list">{notes.decisions.map((d, i) => <li key={i}>{d}</li>)}</ul>
+          </div>
+        )}
+        {notes.actionItems.length > 0 && (
+          <div>
+            <div className="meeting-notes__subhead">Action items</div>
+            <ul className="meeting-list">
+              {notes.actionItems.map((a, i) => (
+                <li key={i}>
+                  <span className="meeting-item__owner">{a.mine ? 'You' : a.owner}</span>
+                  <span>{a.task}</span>
+                  {a.due && <span className="meeting-item__due">due {a.due}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {notes.facts.length > 0 && (
+          <div>
+            <div className="meeting-notes__subhead">Facts</div>
+            <ul className="meeting-list">{notes.facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Transcript({ meeting }: { meeting: MeetingDetail }) {
+  const names = useMemo(() => new Map(meeting.speakers.map((s) => [s.label, speakerName(s)])), [meeting.speakers]);
+  return (
+    <section className="meeting-section">
+      <details className="meeting-transcript">
+        <summary>Transcript</summary>
+        <div className="meeting-transcript__lines">
+          {meeting.segments.map((seg, i) => (
+            <div key={i} className="meeting-transcript__line">
+              <span className="meeting-transcript__time">[{Math.floor(seg.start / 60)}:{String(Math.floor(seg.start % 60)).padStart(2, '0')}]</span>{' '}
+              <span className="meeting-transcript__who">{seg.stream === 'mic' ? 'You' : (names.get(seg.speaker) ?? seg.speaker)}:</span>{' '}
+              {seg.text}
+            </div>
+          ))}
+        </div>
+      </details>
+    </section>
+  );
+}
+
+function MeetingDetailPane({ id, onBack, onDelete }: { id: string; onBack?: () => void; onDelete: () => void }) {
+  const meeting = useMeeting(id);
+  if (!meeting) return <div className="meeting-detail__empty">Loading…</div>;
+  return (
+    <div className="meeting-detail">
+      <div className="meeting-detail__head">
+        {onBack && (
+          <button type="button" className="back-btn" onClick={onBack} aria-label="Back to meetings" title="Back to meetings">
+            <Glyph name="arrow_left" size={18} opacity={0.8} />
+          </button>
+        )}
+        <div className="meeting-detail__title">{meeting.title || 'Untitled meeting'}</div>
+        {meeting.docUrl && <a className="link-btn" href={meeting.docUrl} target="_blank" rel="noreferrer">Open doc</a>}
+        <div className="meeting-detail__actions">
+          {meeting.status === 'failed' && (
+            <>
+              {meeting.error && <div className="cfg-error meeting-detail__error">{meeting.error}</div>}
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => api.retryMeeting(meeting.id).catch(() => {})}>Retry</button>
+            </>
+          )}
+          <button
+            type="button"
+            className="cfg-btn cfg-btn--ghost-danger"
+            onClick={() => { if (window.confirm('Delete this meeting? The Google Doc stays in Drive.')) onDelete(); }}
+          >
+            <Glyph name="trash" size={14} />Delete
+          </button>
+        </div>
+      </div>
+      <div className="meeting-detail__scroll">
+        <div className="meeting-detail__inner">
+          <Speakers meeting={meeting} />
+          {meeting.notes && <Notes notes={meeting.notes} />}
+          <Transcript meeting={meeting} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function MeetingsView() {
+  const formFactor = useFormFactor();
+  const phone = formFactor === 'phone';
+  const meetings = useMeetings();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const sorted = useMemo(
+    () => (meetings ?? []).slice().sort((a, b) => b.startedAt - a.startedAt),
+    [meetings],
+  );
+
+  const openDetail = (id: string) => {
+    setSelectedId(id);
+  };
+  const backToList = () => {
+    setSelectedId(null);
+  };
+  const remove = (id: string) => {
+    api.deleteMeeting(id)
+      .then(() => { setSelectedId(null); })
+      .catch(() => {});
+  };
+
+  const list = (
+    <div className="meetings-list-pane">
+      <header className="meetings-header">
+        <div className="tasks-view__title">Meetings</div>
+      </header>
+      <div className="meetings-list__scroll">
+        <div className="meetings-list__inner">
+          {meetings === null ? (
+            <div className="cfg-empty">Loading…</div>
+          ) : sorted.length === 0 ? (
+            <div className="tasks-empty">
+              <Glyph name="doc" size={28} opacity={0.35} />
+              <div className="tasks-empty__title">No meetings yet</div>
+              <div className="tasks-empty__sub">Start one with "python3 -m meetrec start", or join a Zoom or Meet call and it starts by itself.</div>
+            </div>
+          ) : (
+            <div className="meeting-list">{sorted.map((m) => <MeetingRow key={m.id} m={m} selected={m.id === selectedId} onOpen={() => openDetail(m.id)} />)}</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const detail = selectedId ? <MeetingDetailPane id={selectedId} onBack={phone ? backToList : undefined} onDelete={() => remove(selectedId)} /> : (
+    <div className="meeting-detail__placeholder">Select a meeting</div>
+  );
+
+  return (
+    <main className="chat meetings-view">
+      {phone ? (selectedId ? detail : list) : (
+        <>
+          {list}
+          <div className="meetings-detail-pane">{detail}</div>
+        </>
+      )}
+    </main>
+  );
+}
+
+export function MeetingsIsland() {
+  const view = useConfigUI((s) => s.view);
+  const meetings = useMeetings();
+  const working = meetings?.filter((m) => m.status !== 'done' && m.status !== 'failed').length ?? 0;
+  return (
+    <button type="button" className={`sidebar-island${view === 'meetings' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'meetings' ? 'chat' : 'meetings')} title="Meetings" aria-pressed={view === 'meetings'}>
+      <span className="sidebar-island__icon"><Glyph name="doc" size={18} /></span>
+      <span className="sidebar-island__label">Meetings</span>
+      {working > 0 && <span className="sidebar-island__count" aria-label={`${working} processing`}>{working}</span>}
+    </button>
+  );
+}

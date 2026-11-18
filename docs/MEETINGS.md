@@ -1,0 +1,76 @@
+# Meeting notes
+
+Grokbot can take notes of your calls. It listens to two streams at the same time — your microphone, and the audio coming through your headphones — and after the call it transcribes both, names the speakers, writes notes into a Google Doc, and adds your to-dos to your tasks. Nothing joins the meeting: grokbot only listens to the audio on your own machine, so the other participants see no bot and get no notification.
+
+## Privacy
+
+- The audio stays on this box. It is transcribed locally and the recordings are deleted after transcription.
+- The transcript and the notes stay in grokbot's local database; the notes are also published to a Google Doc in Drive.
+- grokbot does not announce that it is listening. Tell your participants you take notes — in some places (and under some rules) everyone on the call has to consent to being recorded.
+
+## Setup
+
+### 1. Environment
+
+Add these to grokbot's `.env`:
+
+| Variable | Purpose |
+| --- | --- |
+| `MEETINGS_TOKEN` | Token the recorder uses to talk to grokbot |
+| `MEETINGS_USER_EMAIL` | The email of the grokbot user that owns the recorded meetings (the account you sign in to grokbot with) |
+| `MEETINGS_NOTES_ACCOUNT` | Google account whose Drive holds the notes (connect it in Apps with the same label) |
+| `MEETINGS_NOTES_FOLDER` | Drive folder the notes go into (default `Meeting notes`) |
+| `MEETINGS_VOICE_MATCH` | Voice-match confidence threshold (default `0.6`) |
+| `HF_TOKEN` | Hugging Face token for the speaker-separation model |
+| `TRANSCRIBE_DEVICE` | `auto` (default: the GPU with the most free memory when it has enough, else CPU), `cpu`, or `cuda:N` |
+| `TRANSCRIBE_MIN_FREE_MB` | Free GPU memory needed for `auto` to use a GPU (default `7000`) |
+
+The speaker-separation model on Hugging Face is gated: open its page with your `HF_TOKEN` account, accept its terms, and make sure the token is allowed to download it.
+
+### 2. Transcriber
+
+```bash
+docker compose up -d --build transcriber
+```
+
+The transcriber listens on `127.0.0.1:8772`. Roughly real time or slower on CPU; check the transcriber log for the measured time.
+
+### 3. Google Docs and Drive
+
+In grokbot's **Apps**, connect **Google Docs** and **Google Drive** to the account that should hold the notes (`MEETINGS_NOTES_ACCOUNT`), with the same label as that account.
+
+### 4. Recorder daemon
+
+```bash
+cp meetrec/meetrec.service ~/.config/systemd/user/
+cp meetrec/meetrec.env.example ~/.config/meetrec.env
+chmod 0600 ~/.config/meetrec.env
+systemctl --user enable --now meetrec
+```
+
+Fill in `~/.config/meetrec.env` (copy of `meetrec/meetrec.env.example`) with the same values as your `.env`.
+
+### 5. Start and stop by hand
+
+```bash
+PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec start
+PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec status
+PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec stop
+PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard
+```
+
+With the daemon running, a meeting also starts by itself when a supported call app opens the microphone, and ends when it closes it.
+
+## How detection works
+
+The recorder watches PipeWire. `MEETREC_APPS` lists the app names that count as a call (default: `zoom`, `chrome`, `chromium`, `firefox`, `brave`); a meeting starts when one of those apps opens a microphone (any input device, not only the default). The recorder records the microphone that app uses and the output device it plays to, falling back to the defaults.
+
+Its limits:
+
+- While you are muted, what you say still counts as yours.
+- Other sounds that reach your headphones (a second call, the room) get recorded too.
+- Switching audio devices mid-call is not followed.
+
+## In the web app
+
+**Meetings** sits next to **Tasks** in the sidebar. Each row shows the title, when it happened, the app, its status, the to-dos it produced, and a link to the Doc. The detail pane lists the speakers — rename one there to teach grokbot that voice for future meetings (the Doc already in Drive is not changed) — the notes (summary, decisions, action items, facts), and the full transcript. A failed meeting shows its error and a **Retry**; **Delete** removes the meeting but leaves the Doc in Drive.

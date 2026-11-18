@@ -349,7 +349,7 @@ function MemoriesTab({ bot, data, onChange }: { bot: Bot; data: BotSettingsBundl
               <div className="cfg-item__text">
                 <div className="cfg-item__body">{m.text}</div>
                 <div className="cfg-item__meta">
-                  {m.source === 'learned' ? <span className="cfg-chip">Picked up</span> : <span className="cfg-chip cfg-chip--muted">Saved in chat</span>}
+                  {m.source === 'learned' ? <span className="cfg-chip">Picked up</span> : m.source === 'meeting' ? <span className="cfg-chip">From a meeting</span> : <span className="cfg-chip cfg-chip--muted">Saved in chat</span>}
                   <span>{shortDate(m.createdAt)}</span>
                 </div>
               </div>

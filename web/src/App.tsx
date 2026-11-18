@@ -13,6 +13,7 @@ import { SearchModal } from './components/modals/SearchModal';
 import { ConversationsModal } from './components/modals/ConversationsModal';
 import { ConfigLayer } from './components/config/ConfigLayer';
 import { TasksView } from './components/config/TasksView';
+import { MeetingsView } from './components/meetings/MeetingsView';
 import { useConfigUI } from './configStore';
 
 function Shell() {
@@ -52,7 +53,7 @@ function Shell() {
 
   // Opening Tasks on a phone replaces the chat pane, so the back button has somewhere to go.
   useEffect(() => {
-    if (view === 'tasks') useStore.getState().set({ mobilePane: 'chat' });
+    if (view !== 'chat') useStore.getState().set({ mobilePane: 'chat' });
   }, [view]);
 
   // Global shortcuts: ⌘K search, ⌘B sidebar, ⇧⌘, details, ⌘N new bot.
@@ -85,7 +86,7 @@ function Shell() {
   return (
     <div className={classes}>
       <Sidebar />
-      {view === 'tasks' ? <TasksView /> : <ChatView />}
+      {view === 'tasks' ? <TasksView /> : view === 'meetings' ? <MeetingsView /> : <ChatView />}
       {detailsOpen && hasBot && view === 'chat' && <DetailsPanel />}
       {modal === 'create' && <CreateBotModal />}
       {modal === 'group' && <CreateGroupModal />}
