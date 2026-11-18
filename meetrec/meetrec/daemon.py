@@ -365,7 +365,7 @@ class Daemon:
                 except OSError:
                     pass
                 log.info("ingested %s (%s)", meta.get("id"), code)
-            elif code in (400, 401, 404):
+            elif code in (400, 401, 404, 503):
                 self._warn_once(path, f"ingest of {meta.get('id')} rejected ({code})")
             else:
                 log.warning("ingest of %s refused with %s", meta.get("id"), code)

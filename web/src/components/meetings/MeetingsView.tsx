@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, MeetingSummary } from '@shared/types';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useFormFactor } from '../../store';
@@ -56,16 +56,33 @@ function useMeetings(): MeetingSummary[] | null {
   return meetings;
 }
 
-function useMeeting(id: string | null): MeetingDetail | null {
+function useMeeting(id: string | null): { meeting: MeetingDetail | null; error: string | null; notFound: boolean; refetch: () => void } {
   const v = useVersion('meetings');
-  const [detail, setDetail] = useState<MeetingDetail | null>(null);
+  const [meeting, setMeetingState] = useState<MeetingDetail | null>(null);
+  const meetingRef = useRef<MeetingDetail | null>(null);
+  const setMeeting = (m: MeetingDetail | null) => { meetingRef.current = m; setMeetingState(m); };
+  const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!id) { setDetail(null); return; }
+    setMeeting(null);
+    setError(null);
+    setNotFound(false);
+  }, [id]);
+  useEffect(() => {
+    if (!id) return;
     let alive = true;
-    api.meeting(id).then((r) => { if (alive) setDetail(r.meeting); }).catch(() => { if (alive) setDetail(null); });
+    api.meeting(id)
+      .then((r) => { if (alive) setMeeting(r.meeting); })
+      .catch((e) => {
+        if (!alive) return;
+        if (e instanceof ApiError && e.status === 404) setNotFound(true);
+        else if (meetingRef.current === null) setError(e instanceof Error ? e.message : String(e));
+      });
     return () => { alive = false; };
-  }, [id, v]);
-  return detail;
+  }, [id, v, attempt]);
+  const refetch = () => setAttempt((a) => a + 1);
+  return { meeting, error, notFound, refetch };
 }
 
 function MeetingRow({ m, selected, onOpen }: { m: MeetingSummary; selected: boolean; onOpen: () => void }) {
@@ -259,9 +276,23 @@ function DeleteControl({ meetingId, onDeleted }: { meetingId: string; onDeleted:
   );
 }
 
-function MeetingDetailPane({ id, onBack, onDeleted }: { id: string; onBack?: () => void; onDeleted: () => void }) {
-  const meeting = useMeeting(id);
-  if (!meeting) return <div className="meeting-detail__empty">Loading…</div>;
+function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; onBack?: () => void; onNotFound: () => void; onDeleted: () => void }) {
+  const { meeting, error, notFound, refetch } = useMeeting(id);
+  if (!meeting) {
+    if (notFound) return (
+      <div className="meeting-detail__empty">
+        Meeting not found.
+        <button type="button" className="link-btn" onClick={onNotFound}>Back to meetings</button>
+      </div>
+    );
+    if (error) return (
+      <div className="meeting-detail__empty">
+        {error}
+        <button type="button" className="link-btn" onClick={refetch}>Try again</button>
+      </div>
+    );
+    return <div className="meeting-detail__empty">Loading…</div>;
+  }
   return (
     <div className="meeting-detail">
       <div className="meeting-detail__head">
@@ -333,7 +364,7 @@ export function MeetingsView() {
     </div>
   );
 
-  const detail = selectedId ? <MeetingDetailPane id={selectedId} onBack={phone ? backToList : undefined} onDeleted={() => setSelectedId(null)} /> : (
+  const detail = selectedId ? <MeetingDetailPane id={selectedId} onBack={phone ? backToList : undefined} onNotFound={backToList} onDeleted={() => setSelectedId(null)} /> : (
     <div className="meeting-detail__placeholder">Select a meeting</div>
   );
 

@@ -441,6 +441,20 @@ class IngestTests(DaemonTestCase):
         self.assertTrue((path / "ingest.pending").exists())
         self.assertEqual(len(self.posts.calls), 2)
 
+    def test_503_warns_once_and_keeps_marker(self):
+        path = self._finished_dir("mtg_20260101-000000", 1795000120000)
+        daemon = self.make(lambda: empty_dump(), posts=[503, 503, 503])
+        with self.assertLogs(level="WARNING") as logs:
+            daemon.ingest_pending()
+            self.clock.advance(60)
+            daemon.ingest_pending()
+            self.clock.advance(60)
+            daemon.ingest_pending()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("503", logs.output[0])
+        self.assertTrue((path / "ingest.pending").exists())
+        self.assertEqual(len(self.posts.calls), 3)
+
     def test_skips_current_and_unended(self):
         daemon = self.make(lambda: zoom_dump(), posts=[202])
         daemon.tick()
