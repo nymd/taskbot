@@ -8,18 +8,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .device import pick_device
-from .pipeline import run, write_atomic
+from .pipeline import _readable_wav, run, write_atomic
 
 log = logging.getLogger("transcriber")
 
 ID_RE = re.compile(r"^mtg_\d{8}-\d{6}$")
-
-
-def _readable_wav(path: str) -> bool:
-    try:
-        return os.path.getsize(path) > 44
-    except OSError:
-        return False
 
 
 def make_server(meetings_dir, port, engine_factory=None, device_setting=None, min_free_mb=None):
