@@ -70,6 +70,10 @@ export const env = {
   captchaWaitMin: num(process.env.CAPTCHA_WAIT_MIN, 10),
   /** SearXNG base URL for local web search (empty = web search off). */
   searxngUrl: url('SEARXNG_URL'),
+  /** Serper.dev API key (Google results); when set, search_web asks Serper first and falls back to SearXNG. */
+  serperKey: (process.env.SERPER_API_KEY ?? '').trim(),
+  /** Two-letter country for search results (e.g. ca); empty = the search provider's default. */
+  searchCountry: /^[a-z]{2}$/.test((process.env.SEARCH_COUNTRY ?? '').trim().toLowerCase()) ? (process.env.SEARCH_COUNTRY ?? '').trim().toLowerCase() : '',
   /** OpenAI-compatible base URL of the page reader model (empty = read_pages off). */
   readerBaseUrl: url('READER_LLM_BASE_URL'),
   readerKey: (process.env.READER_LLM_API_KEY ?? '').trim(),

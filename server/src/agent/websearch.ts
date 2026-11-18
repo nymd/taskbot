@@ -225,6 +225,44 @@ function validTimeRange(v: unknown): TimeRange | undefined {
 
 type SearxOutcome = { results: SearchHit[] } | { error: string };
 
+export const SERPER_URL = 'https://google.serper.dev/search';
+const SERPER_TBS: Record<TimeRange, string> = { day: 'qdr:d', month: 'qdr:m', year: 'qdr:y' };
+
+/** Google results through Serper.dev (paid API): organic hits as SearchHits, or an error to fall back on. */
+async function serperSearch(query: string, max: number, timeRange?: TimeRange): Promise<SearxOutcome> {
+  const body: Record<string, unknown> = { q: query, num: max };
+  if (env.searchCountry) body.gl = env.searchCountry;
+  if (timeRange) body.tbs = SERPER_TBS[timeRange];
+  let res: Response;
+  try {
+    res = await (webFetch ?? fetch)(SERPER_URL, {
+      method: 'POST',
+      headers: { 'X-API-KEY': env.serperKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (e: any) {
+    return { error: `Serper failed: ${e?.message ?? e}` };
+  }
+  if (!res.ok) return { error: `Serper failed: ${res.status}` };
+  let json: any;
+  try {
+    json = await res.json();
+  } catch (e: any) {
+    return { error: `Serper failed: ${e?.message ?? e}` };
+  }
+  const out: SearchHit[] = [];
+  const seen = new Set<string>();
+  for (const r of Array.isArray(json?.organic) ? json.organic : []) {
+    const link = typeof r?.link === 'string' ? r.link.trim() : '';
+    if (!/^https?:\/\//i.test(link) || seen.has(link)) continue;
+    seen.add(link);
+    out.push({ title: typeof r.title === 'string' ? r.title : '', url: link, snippet: typeof r.snippet === 'string' ? r.snippet : '' });
+    if (out.length >= max) break;
+  }
+  return { results: out };
+}
+
 async function searxSearch(query: string, max: number, timeRange?: TimeRange): Promise<SearxOutcome> {
   const tr = timeRange ? `&time_range=${timeRange}` : '';
   const url = `${env.searxngUrl}/search?q=${encodeURIComponent(query)}&format=json&safesearch=0${tr}`;
@@ -286,6 +324,14 @@ const searchWeb: ToolDef = {
   impl: async (a, ctx) => {
     const max = clampInt(a.max_results, 5, 1, 10);
     const timeRange = validTimeRange(a.time_range);
+    if (env.serperKey) {
+      const s = await serperSearch(String(a.query), max, timeRange);
+      // Serper errors or empty answers fall through to SearXNG and the browser, as before.
+      if ('results' in s && s.results.length > 0) {
+        startPreread(ctx, s.results.map((h) => h.url), String(a.query));
+        return { output: JSON.stringify({ results: await withPageAnswers(ctx, s.results) }), summary: `${s.results.length} results` };
+      }
+    }
     const searx = await searxSearch(String(a.query), max, timeRange);
     const results: SearchHit[] = 'results' in searx ? searx.results : [];
     const need = Math.min(MIN_SEARX_RESULTS, max);

@@ -9,17 +9,24 @@ search:
     - html
     - json
 # 2026-11-13: brave, google cse and duckduckgo were rate-limiting or CAPTCHA-blocking every query; bing and yandex answered.
+# 2026-11-17: still so (duckduckgo answers this IP's automated requests with its anomaly page, mojeek denies access);
+# they are turned off so each query stops waiting on them. With SERPER_API_KEY set, SearXNG is only the fallback.
 engines:
   - name: bing
     disabled: false
   - name: yandex
     disabled: false
   - name: mojeek
-    inactive: false
-    disabled: false
+    disabled: true
+  - name: duckduckgo
+    disabled: true
+  - name: brave
+    disabled: true
   - name: google
     disabled: true
   - name: qwant
     disabled: true
   - name: yahoo
+    disabled: true
+  - name: google cse
     disabled: true
