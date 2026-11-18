@@ -60,6 +60,7 @@ services:
       - TRANSCRIBE_MIN_FREE_MB=${TRANSCRIBE_MIN_FREE_MB:-7000}
       - TRANSCRIBE_MODEL=${TRANSCRIBE_MODEL:-large-v3-turbo}
       - TRANSCRIBE_CPU_THREADS=${TRANSCRIBE_CPU_THREADS:-16}
+      - TRANSCRIBE_LANGUAGE=${TRANSCRIBE_LANGUAGE:-en}
     deploy:
       resources:
         reservations:

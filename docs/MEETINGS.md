@@ -27,10 +27,11 @@ Add these to grokbot's `.env`:
 | `TRANSCRIBE_MIN_FREE_MB` | Free GPU memory needed for `auto` to use a GPU (default `7000`) |
 | `TRANSCRIBE_MODEL` | Whisper model the transcriber uses (default `large-v3-turbo`) |
 | `TRANSCRIBE_CPU_THREADS` | CPU threads for transcription when running on CPU (default `16`) |
+| `TRANSCRIBE_LANGUAGE` | Spoken language for transcription (default `en`; empty = detect per recording, which can pick the wrong language when a call starts with silence) |
 
 The recordings live in `data/meetings` in the repo. The `TRANSCRIBE_*` and `HF_TOKEN` values are read by the transcriber container from the same `.env`, passed through docker compose.
 
-The speaker-separation model on Hugging Face is gated: open its page with your `HF_TOKEN` account, accept its terms, and make sure the token is allowed to download it.
+The speaker-separation models on Hugging Face are gated: `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`. Open each page with your `HF_TOKEN` account, accept its terms, and make sure the token is allowed to download it.
 
 ### 2. Transcriber
 
@@ -46,7 +47,7 @@ Then start it:
 docker compose up -d --build transcriber
 ```
 
-The transcriber listens on `127.0.0.1:8772`. Roughly real time or slower on CPU; check the transcriber log for the measured time.
+The transcriber listens on `127.0.0.1:8772`. Roughly real time or slower on CPU; check the transcriber log for the measured time. Each job runs in its own process pinned to the GPU it picked, so a transcription never lands on the GPU another model is already using.
 
 ### 3. Google Docs and Drive
 

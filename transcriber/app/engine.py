@@ -6,10 +6,13 @@ log = logging.getLogger("transcriber.engine")
 
 
 class WhisperXEngine:
-    def __init__(self, device: str, model_name: str = "large-v3-turbo", cpu_threads: int = 16):
+    def __init__(self, device: str, model_name: str = "large-v3-turbo", cpu_threads: int = 16, language: str = "en"):
         self.model_name = model_name
+        self.language = language
         self.is_cuda = device.startswith("cuda")
         if self.is_cuda:
+            # The child pins the job to one GPU via CUDA_VISIBLE_DEVICES, so the
+            # engine always runs on the only visible GPU (cuda:0).
             _, _, idx = device.partition(":")
             # whisperx.load_model (faster-whisper) wants "cuda" + device_index=N;
             # load_align_model, align and DiarizationPipeline want the full "cuda:N".
@@ -32,12 +35,16 @@ class WhisperXEngine:
         if self._model is None:
             import whisperx
 
+            kwargs = {}
+            if self.language:
+                kwargs["language"] = self.language
             self._model = whisperx.load_model(
                 self.model_name,
                 self.device,
                 compute_type=self.compute_type,
                 device_index=self.device_index,
                 threads=self.threads,
+                **kwargs,
             )
         return self._model
 

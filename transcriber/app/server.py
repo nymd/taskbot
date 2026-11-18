@@ -18,16 +18,34 @@ log = logging.getLogger("transcriber")
 ID_RE = re.compile(r"^mtg_\d{8}-\d{6}$")
 
 
-def default_engine_factory(model, cpu_threads):
+def default_engine_factory(model, cpu_threads, language):
     from .engine import WhisperXEngine
 
-    return functools.partial(WhisperXEngine, model_name=model, cpu_threads=cpu_threads)
+    return functools.partial(
+        WhisperXEngine, model_name=model, cpu_threads=cpu_threads, language=language
+    )
+
+
+def child_env_for(device: str) -> tuple[dict[str, str], str]:
+    # Map the device picked in the parent to the child's CUDA view. nvidia-smi
+    # numbers GPUs in PCI bus order while CUDA defaults to FASTEST_FIRST, so pin
+    # the order and hide every other GPU; the engine then runs on cuda:0.
+    if device.startswith("cuda"):
+        _, _, idx = device.partition(":")
+        gpu = idx if idx else "0"
+        return (
+            {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": gpu},
+            "cuda:0",
+        )
+    return ({"CUDA_VISIBLE_DEVICES": ""}, "cpu")
 
 
 def _child_entry(result_q, meetings_dir, job_id, device, engine_factory, model):
     try:
+        env_updates, engine_device = child_env_for(device)
+        os.environ.update(env_updates)
         meeting_dir = os.path.join(meetings_dir, job_id)
-        engine = engine_factory(device)
+        engine = engine_factory(engine_device)
         try:
             result = run(meeting_dir, engine, {"model": model, "device": device})
             write_atomic(os.path.join(meeting_dir, "transcript.json"), result)
@@ -84,8 +102,9 @@ def make_server(
         min_free_mb = int(os.environ.get("TRANSCRIBE_MIN_FREE_MB", "7000"))
     model = os.environ.get("TRANSCRIBE_MODEL", "large-v3-turbo")
     cpu_threads = int(os.environ.get("TRANSCRIBE_CPU_THREADS", "16"))
+    language = os.environ.get("TRANSCRIBE_LANGUAGE", "en")
     if engine_factory is None:
-        engine_factory = default_engine_factory(model, cpu_threads)
+        engine_factory = default_engine_factory(model, cpu_threads, language)
 
     jobs: dict[str, dict] = {}
     lock = threading.Lock()

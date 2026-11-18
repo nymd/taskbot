@@ -10,7 +10,7 @@ import unittest
 from app import server
 from app.device import pick_device
 from app.engine import WhisperXEngine
-from fake_engine import FailFactory, OkFactory
+from fake_engine import EnvRecordingFactory, FailFactory, OkFactory
 
 
 def make_wav(path, size=100):
@@ -187,12 +187,13 @@ class ServerTest(unittest.TestCase):
 
 class IsolatedServerBase(unittest.TestCase):
     factory = None
+    device_setting = "cpu"
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.server = server.make_server(
             self.dir, 0, engine_factory=self.factory(),
-            device_setting="cpu", isolate=True,
+            device_setting=self.device_setting, isolate=True,
         )
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -261,11 +262,48 @@ class IsolatedErrorTest(IsolatedServerBase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "mtg_20260101-000011", "transcript.json")))
 
 
+class IsolatedGpuPinTest(IsolatedServerBase):
+    factory = EnvRecordingFactory
+    device_setting = "cuda:1"
+
+    def test_child_pinned_to_picked_gpu(self):
+        d = self._meeting("mtg_20260101-000012")
+        self.assertEqual(self._req("POST", "/jobs", {"id": "mtg_20260101-000012"})[0], 202)
+        body = self._wait("mtg_20260101-000012")
+        self.assertEqual(body["status"], "done")
+        with open(os.path.join(d, "transcript.json"), encoding="utf-8") as f:
+            out = json.load(f)
+        self.assertEqual(out["device"], "cuda:1")
+        with open(os.path.join(d, "env.txt"), encoding="utf-8") as f:
+            kv = dict(line.split("=", 1) for line in f.read().splitlines())
+        self.assertEqual(kv["device"], "cuda:0")
+        self.assertEqual(kv["CUDA_VISIBLE_DEVICES"], "1")
+        self.assertEqual(kv["CUDA_DEVICE_ORDER"], "PCI_BUS_ID")
+
+
+class ChildEnvForTest(unittest.TestCase):
+    def test_cuda_one(self):
+        env, dev = server.child_env_for("cuda:1")
+        self.assertEqual(env, {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": "1"})
+        self.assertEqual(dev, "cuda:0")
+
+    def test_cuda_zero(self):
+        env, dev = server.child_env_for("cuda:0")
+        self.assertEqual(env, {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "CUDA_VISIBLE_DEVICES": "0"})
+        self.assertEqual(dev, "cuda:0")
+
+    def test_cpu(self):
+        env, dev = server.child_env_for("cpu")
+        self.assertEqual(env, {"CUDA_VISIBLE_DEVICES": ""})
+        self.assertEqual(dev, "cpu")
+
+
 class DefaultEngineFactoryTest(unittest.TestCase):
     def test_default_factory_is_picklable_without_torch(self):
-        factory = server.default_engine_factory("large-v3-turbo", 8)
+        factory = server.default_engine_factory("large-v3-turbo", 8, "en")
         restored = pickle.loads(pickle.dumps(factory))
         self.assertIs(restored.func, WhisperXEngine)
+        self.assertEqual(restored.keywords["language"], "en")
 
 
 if __name__ == "__main__":
