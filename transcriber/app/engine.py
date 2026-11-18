@@ -91,7 +91,7 @@ class WhisperXEngine:
             {"start": float(row.start), "end": float(row.end), "speaker": str(row.speaker)}
             for row in df.itertuples()
         ]
-        emb = {str(spk): [float(x) for x in vec] for spk, vec in embeddings.items()}
+        emb = {str(spk): [float(x) for x in vec] for spk, vec in (embeddings or {}).items()}
         return turns, emb
 
     def close(self) -> None:

@@ -95,16 +95,19 @@ def assign_speakers(segments: list[dict], turns: list[dict]) -> list[dict]:
 
 
 def _normalize(vec: list[float]) -> list[float]:
-    norm = math.sqrt(sum(float(x) * float(x) for x in vec))
+    values = [float(x) for x in vec]
+    if not all(math.isfinite(v) for v in values):
+        return []
+    norm = math.sqrt(sum(v * v for v in values))
     if norm == 0:
         return []
-    return [float(x) / norm for x in vec]
+    return [v / norm for v in values]
 
 
 def write_atomic(path: str, obj: dict) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f)
+        json.dump(obj, f, allow_nan=False)
     os.replace(tmp, path)
 
 
