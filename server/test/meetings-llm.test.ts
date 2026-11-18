@@ -1,0 +1,159 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  setMeetingsLlmForTests,
+  nameSpeakers,
+  extractNotes,
+  parseLlmJson,
+  type MeetingsLlm,
+} from '../src/meetings/llm.js';
+import type { MeetingAttendee } from '../src/types.js';
+
+const attendees: MeetingAttendee[] = [
+  { name: 'Ana', email: 'ana@example.test', self: false },
+  { name: 'Bob', email: 'bob@example.test', self: false },
+  { name: 'Me', email: 'me@example.test', self: true },
+];
+
+test('nameSpeakers with no labels does not call the LLM', async () => {
+  let called = false;
+  setMeetingsLlmForTests((() => {
+    called = true;
+    return {};
+  }) as MeetingsLlm);
+  try {
+    const out = await nameSpeakers({ transcript: 'x', labels: [], attendees, userName: 'Me', known: {} });
+    assert.deepEqual(out, {});
+    assert.equal(called, false);
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('nameSpeakers maps a valid answer and post-processes it', async () => {
+  let sys = '';
+  let usr = '';
+  setMeetingsLlmForTests(((system: string, user: string) => {
+    sys = system;
+    usr = user;
+    return {
+      speakers: [
+        { label: 'S1', name: 'Dana', evidence: 'Dana, can you take this?' },
+        { label: 'S2', name: 'Bob', evidence: '' },
+        { label: 'S3', name: 'Me', evidence: 'I will do it' },
+        { label: 'S4', name: 'Ana', evidence: 'Ana here' },
+        { label: 'S5', name: 'Ana', evidence: 'also Ana' },
+        { label: 'S9', name: 'Ghost', evidence: 'not requested' },
+      ],
+    };
+  }) as MeetingsLlm);
+  try {
+    const out = await nameSpeakers({
+      transcript: 'S1: hi\nS2: hello\nS3: mine\nS4: dup\nS5: dup2',
+      labels: ['S1', 'S2', 'S3', 'S4', 'S5', 'S6'],
+      attendees,
+      userName: 'Me',
+      known: {},
+    });
+    assert.equal(out.S1, 'Dana');
+    assert.equal(out.S2, null);
+    assert.equal(out.S3, null);
+    assert.equal(out.S4, null);
+    assert.equal(out.S5, null);
+    assert.equal(out.S6, null);
+    assert.ok(usr.includes('Speaker 1 (label S1)'));
+    assert.ok(usr.includes('ana@example.test'));
+    assert.ok(usr.includes('S1: hi'));
+    assert.ok(sys.length > 0);
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('nameSpeakers drops names equal to a known value', async () => {
+  setMeetingsLlmForTests((() => ({
+    speakers: [{ label: 'S1', name: 'Carol', evidence: 'Carol speaks' }],
+  })) as MeetingsLlm);
+  try {
+    const out = await nameSpeakers({
+      transcript: 'S1: hi',
+      labels: ['S1'],
+      attendees,
+      userName: 'Me',
+      known: { S7: 'Carol' },
+    });
+    assert.equal(out.S1, null);
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('extractNotes keeps input title, defaults, due empty -> null, caps items', async () => {
+  let usr = '';
+  setMeetingsLlmForTests(((_s: string, user: string) => {
+    usr = user;
+    return {
+      title: 'Model Title',
+      summary: 'A summary.',
+      decisions: ['d1', '  ', 'd2'],
+      facts: ['f1'],
+      actionItems: Array.from({ length: 41 }, (_, i) => ({
+        owner: 'Ana',
+        task: `task ${i}`,
+        due: i === 0 ? '' : null,
+        mine: 1,
+        evidence: 'line',
+      })),
+    };
+  }) as MeetingsLlm);
+  try {
+    const notes = await extractNotes({
+      transcript: 'Ana: I will ship it',
+      userName: 'Me',
+      title: 'Given Title',
+      attendees,
+      startedAt: Date.UTC(2026, 0, 2, 12),
+    });
+    assert.equal(notes.title, 'Given Title');
+    assert.equal(notes.decisions.length, 2);
+    assert.equal(notes.actionItems.length, 40);
+    assert.equal(notes.actionItems[0].due, null);
+    assert.equal(notes.actionItems[0].mine, true);
+    assert.ok(usr.includes('ana@example.test'));
+    assert.ok(usr.includes('2026-01-02'));
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('extractNotes empty model title with empty input -> Meeting', async () => {
+  setMeetingsLlmForTests((() => ({
+    title: '',
+    summary: 's',
+    decisions: [],
+    facts: [],
+    actionItems: [],
+  })) as MeetingsLlm);
+  try {
+    const notes = await extractNotes({
+      transcript: 'x',
+      userName: 'Me',
+      title: '',
+      attendees,
+      startedAt: Date.UTC(2026, 0, 2),
+    });
+    assert.equal(notes.title, 'Meeting');
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('parseLlmJson handles fenced json and prose before the object', () => {
+  assert.deepEqual(parseLlmJson('```json\n{"a":1}\n```'), { a: 1 });
+  assert.deepEqual(parseLlmJson('Sure! Here you go:\n{"a":1}\nHope that helps.'), { a: 1 });
+});
+
+test('parseLlmJson throws on garbage', () => {
+  assert.throws(() => parseLlmJson('no object here'), /meeting LLM returned invalid JSON/);
+  assert.throws(() => parseLlmJson(''), /meeting LLM returned invalid JSON/);
+});
