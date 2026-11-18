@@ -215,6 +215,36 @@ test('full run: transcribe, name, extract, save, publish', async () => {
   void cookie;
 });
 
+test('task note and memory dates use the desktop timezone, not UTC', async () => {
+  login('u_tz');
+  makeBot('u_tz', 'b_tz', 1);
+  const savedTz = env.desktopTimezone;
+  env.desktopTimezone = 'America/Vancouver';
+  try {
+    const startedAt = Date.parse('2026-11-18T02:00:00.000Z');
+    const id = seedMeeting('mtg_20261118-020000', 'u_tz', {
+      status: 'saving',
+      started_at: startedAt,
+      ended_at: startedAt + 45 * 60_000,
+      title: 'Weekly sync',
+      segments: JSON.stringify(FIXTURE.segments),
+      speakers: JSON.stringify({ S1: { name: 'Ana', source: 'voiceprint', seconds: 120, embedding: [1, 0] } }),
+      notes: JSON.stringify(NOTES),
+    });
+    setAppToolRunnerForTests(publishRunner());
+    await runMeetingOnce(id);
+    assert.equal(meetingRow(id).status, 'done');
+    const tasks = db.prepare("SELECT * FROM tasks WHERE bot_id='b_tz'").all() as any[];
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0].note, `From "Weekly sync" (2026-11-17), due Friday: "I'll send the deck Friday"`);
+    const mems = db.prepare("SELECT text FROM memories WHERE bot_id='b_tz'").all() as any[];
+    assert.equal(mems.length, 3);
+    assert.ok(mems.every((x) => x.text.startsWith('2026-11-17 ')));
+  } finally {
+    env.desktopTimezone = savedTz;
+  }
+});
+
 test('LLM naming does not overwrite a voiceprint name', async () => {
   login('u_ovr');
   makeBot('u_ovr', 'b_ovr', 1);

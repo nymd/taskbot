@@ -64,9 +64,11 @@ export function setTranscriberForTests(t: { submit(id: string): Promise<void>; s
 let running = false;
 let started = false;
 let stopped = false;
+let wakePending = false;
 
 export function kickMeetings(): void {
   if (stopped) return;
+  wakePending = true;
   if (!running) setImmediate(() => { if (!running && !stopped) void runLoop(); });
 }
 
@@ -78,6 +80,10 @@ async function runLoop(): Promise<void> {
     for (;;) {
       await new Promise((r) => setImmediate(r));
       if (stopped) break;
+      if (wakePending) {
+        wakePending = false;
+        attempted.clear();
+      }
       const rows = db.prepare("SELECT id, status, updated_at FROM meetings WHERE status NOT IN ('done','failed') ORDER BY started_at ASC").all() as any[];
       let picked: any = null;
       for (const r of rows) {
@@ -97,6 +103,7 @@ async function runLoop(): Promise<void> {
     }
   } finally {
     running = false;
+    if (wakePending && !stopped) setImmediate(() => { if (!running && !stopped) void runLoop(); });
   }
 }
 
@@ -266,7 +273,7 @@ function doSave(id: string): void {
   const userId = m.user_id as string;
   const notes = JSON.parse(m.notes) as MeetingNotes;
   const title = m.title as string;
-  const date = new Date(m.started_at).toISOString().slice(0, 10);
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(m.started_at));
 
   let bot = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1 LIMIT 1').get(userId) as any;
   if (!bot) bot = db.prepare('SELECT id FROM bots WHERE user_id=? ORDER BY created_at ASC LIMIT 1').get(userId) as any;
