@@ -103,7 +103,7 @@ export function startPreread(ctx: ToolCtx, urls: string[], query: string): numbe
     for (const url of candidates) {
       const key = keyOf(ctx.userId, url);
       if (live(key)) continue;
-      if (inFlight >= env.readerConcurrency) break;
+      if (inFlight >= 4 * env.readerConcurrency) break;
       inFlight++;
       const promise = readOnePreread(url, q).catch(() => null).finally(() => {
         inFlight--;
@@ -125,4 +125,33 @@ export function startPreread(ctx: ToolCtx, urls: string[], query: string): numbe
 export function takePreread(userId: string, url: string): Promise<PageFinding | null> | null {
   const e = live(keyOf(userId, url));
   return e ? e.promise : null;
+}
+
+/** Wait up to waitMs for the pre-reads of these URLs; usable findings keyed by the URL as passed in. */
+export async function prereadAnswers(userId: string, urls: string[], waitMs: number): Promise<Map<string, PageFinding>> {
+  const map = new Map<string, PageFinding>();
+  try {
+    if (!readPagesEnabled() || env.readerPreread <= 0 || waitMs <= 0) return map;
+    const seen = new Set<string>();
+    const pending: Promise<void>[] = [];
+    for (const url of urls) {
+      const trimmed = String(url).trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      const p = takePreread(userId, trimmed);
+      if (!p) continue;
+      pending.push(p.then((f) => { if (f && f.ok && f.relevant) map.set(url, f); }));
+    }
+    if (pending.length === 0) return map;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, waitMs);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.all(pending), timeout]);
+    if (timer) clearTimeout(timer);
+  } catch {
+    return map;
+  }
+  return map;
 }

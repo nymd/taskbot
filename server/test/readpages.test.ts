@@ -394,9 +394,11 @@ test('the parallel bullet only mentions read_pages when the reader is on', async
   assert.ok(preferIdx !== -1 && preferIdx < onLines.findIndex((l) => l.startsWith('- Work in parallel')));
   assert.ok(onLines[preferIdx].includes("Use read_webpage only when you need one page's full text"));
   assert.ok(onLines[preferIdx].includes('Never fetch web pages with curl'));
+  assert.ok(onLines[preferIdx].includes('search_web results may carry a "page" answer'));
   assert.ok(!on.includes('- Prefer search_web and read_webpage'));
   env.readerBaseUrl = '';
   const offAgain = await systemPrompt('rp-u', 'rp-bot');
   assert.ok(offAgain.includes('- Prefer search_web and read_webpage to clicking through pages'));
   assert.ok(offAgain.includes('Never fetch web pages with curl'));
+  assert.ok(!offAgain.includes('"page" answer'));
 });

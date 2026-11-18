@@ -5,7 +5,7 @@ import { env } from '../src/env.js';
 import { appendRow } from '../src/store.js';
 import { readPages, setReadPagesDepsForTests } from '../src/agent/readpages.js';
 import {
-  startPreread, takePreread, prereadQuestion, resetPrereadForTests, setPrereadClockForTests,
+  startPreread, takePreread, prereadAnswers, prereadQuestion, resetPrereadForTests, setPrereadClockForTests,
   PREREAD_TTL_MS, PREREAD_MAX_ENTRIES,
 } from '../src/agent/preread.js';
 import { WEB_TOOLS, setWebFetch, setBrowserForTests } from '../src/agent/websearch.js';
@@ -26,7 +26,7 @@ const ctx: ToolCtx = { userId: 'rp-u', botId: 'rp-bot', depth: 0, enqueueBotMess
 const savedEnv = {
   readerBaseUrl: env.readerBaseUrl, readerPreread: env.readerPreread, readerConcurrency: env.readerConcurrency,
   readerMaxPages: env.readerMaxPages, readerTotalSec: env.readerTotalSec, readerVision: env.readerVision,
-  readerPageChars: env.readerPageChars, searxngUrl: env.searxngUrl,
+  readerPageChars: env.readerPageChars, searxngUrl: env.searxngUrl, readerPrereadWaitSec: env.readerPrereadWaitSec,
 };
 
 afterEach(() => {
@@ -260,7 +260,8 @@ test('a live entry is not started again', async () => {
 
 test('readerConcurrency caps how many pre-reads run at once', async () => {
   readerOn();
-  env.readerConcurrency = 2;
+  env.readerConcurrency = 1;
+  env.readerPreread = 6;
   let release: () => void = () => {};
   const gate = new Promise<void>((r) => { release = r; });
   let fetches = 0;
@@ -268,9 +269,9 @@ test('readerConcurrency caps how many pre-reads run at once', async () => {
     fetchPage: async (url) => { fetches++; await gate; return pageOk(url); },
     extract: async () => rr(),
   });
-  const urls = ['1', '2', '3', '4'].map((n) => `https://a.test/${n}`);
-  assert.equal(startPreread(ctx, urls, 'q'), 2);
-  assert.equal(fetches, 2);
+  const urls = ['1', '2', '3', '4', '5', '6'].map((n) => `https://a.test/${n}`);
+  assert.equal(startPreread(ctx, urls, 'q'), 4);
+  assert.equal(fetches, 4);
   release();
   await Promise.all(urls.map((u) => takePreread('rp-u', u)));
 });
@@ -290,17 +291,90 @@ test('more than PREREAD_MAX_ENTRIES entries drop the oldest', async () => {
   await takePreread('rp-u', urls[urls.length - 1]);
 });
 
-test('search_web pre-reads its top results and its output is unchanged', async () => {
+const threeHits = {
+  results: [
+    { title: 'A', url: 'https://a.test/1', content: 'a' },
+    { title: 'B', url: 'https://a.test/2', content: 'b' },
+    { title: 'C', url: 'https://a.test/3', content: 'c' },
+  ],
+};
+
+test('search_web attaches pre-read answers to its hits', async () => {
   readerOn();
   setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
-  const body = {
+  setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageOk(url),
+    extract: async () => rr({ summary: 'pre' }),
+  });
+  const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
+  assert.deepEqual(JSON.parse(String(res.output)), {
     results: [
-      { title: 'A', url: 'https://a.test/1', content: 'a' },
-      { title: 'B', url: 'https://a.test/2', content: 'b' },
-      { title: 'C', url: 'https://a.test/3', content: 'c' },
+      { title: 'A', url: 'https://a.test/1', snippet: 'a', page: { summary: 'pre' } },
+      { title: 'B', url: 'https://a.test/2', snippet: 'b', page: { summary: 'pre' } },
+      { title: 'C', url: 'https://a.test/3', snippet: 'c', page: { summary: 'pre' } },
     ],
-  };
-  setWebFetch(async () => new Response(JSON.stringify(body), { status: 200 }));
+  });
+  assert.equal(res.summary, '3 results');
+});
+
+test('search_web page answer carries price, shipping and stock', async () => {
+  readerOn();
+  setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
+  setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageOk(url),
+    extract: async () => rr({ summary: 's', price: '$10', shipping: 'free', stock: 'in stock' }),
+  });
+  const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
+  const out = JSON.parse(String(res.output));
+  assert.deepEqual(out.results[0].page, { summary: 's', price: '$10', shipping: 'free', stock: 'in stock' });
+  assert.deepEqual(out.results[2].page, { summary: 's', price: '$10', shipping: 'free', stock: 'in stock' });
+});
+
+test('search_web omits the page answer when the pre-read is not relevant', async () => {
+  readerOn();
+  setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
+  setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageOk(url),
+    extract: async (_q, page) => (page.url === 'https://a.test/2' ? rr({ relevant: false }) : rr({ summary: 'pre' })),
+  });
+  const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
+  const out = JSON.parse(String(res.output));
+  assert.deepEqual(out.results[0].page, { summary: 'pre' });
+  assert.ok(!('page' in out.results[1]));
+  assert.deepEqual(out.results[2].page, { summary: 'pre' });
+});
+
+test('search_web does not wait for a slow pre-read', async () => {
+  readerOn();
+  env.readerPrereadWaitSec = 0.2;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
+  setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => { if (url === 'https://a.test/2') { await gate; } return pageOk(url); },
+    extract: async () => rr({ summary: 'pre' }),
+  });
+  const t0 = Date.now();
+  const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
+  const elapsed = Date.now() - t0;
+  release();
+  assert.ok(elapsed < 1000, `took ${elapsed}ms`);
+  const out = JSON.parse(String(res.output));
+  assert.deepEqual(out.results[0].page, { summary: 'pre' });
+  assert.ok(!('page' in out.results[1]));
+  assert.deepEqual(out.results[2].page, { summary: 'pre' });
+  await Promise.all([takePreread(ctx.userId, 'https://a.test/1'), takePreread(ctx.userId, 'https://a.test/2'), takePreread(ctx.userId, 'https://a.test/3')]);
+});
+
+test('search_web wait 0 returns the plain hits', async () => {
+  readerOn();
+  env.readerPrereadWaitSec = 0;
+  setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
+  setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
   setReadPagesDepsForTests({
     fetchPage: async (url) => pageOk(url),
     extract: async () => rr({ summary: 'pre' }),
@@ -313,9 +387,68 @@ test('search_web pre-reads its top results and its output is unchanged', async (
       { title: 'C', url: 'https://a.test/3', snippet: 'c' },
     ],
   });
-  assert.equal(res.summary, '3 results');
-  const pre = takePreread(ctx.userId, 'https://a.test/1');
-  assert.ok(pre);
-  assert.equal((await pre)?.summary, 'pre');
-  await Promise.all([takePreread(ctx.userId, 'https://a.test/2'), takePreread(ctx.userId, 'https://a.test/3')]);
+  await Promise.all([takePreread(ctx.userId, 'https://a.test/1'), takePreread(ctx.userId, 'https://a.test/2'), takePreread(ctx.userId, 'https://a.test/3')]);
+});
+
+test('search_web with the reader off has no page answers and does not wait', async () => {
+  env.readerBaseUrl = '';
+  env.readerPreread = 5;
+  setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
+  setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageOk(url),
+    extract: async () => rr({ summary: 'pre' }),
+  });
+  const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
+  assert.deepEqual(JSON.parse(String(res.output)), {
+    results: [
+      { title: 'A', url: 'https://a.test/1', snippet: 'a' },
+      { title: 'B', url: 'https://a.test/2', snippet: 'b' },
+      { title: 'C', url: 'https://a.test/3', snippet: 'c' },
+    ],
+  });
+});
+
+test('prereadAnswers: no entry is absent, waitMs 0 returns an empty map', async () => {
+  readerOn();
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageOk(url),
+    extract: async () => rr({ summary: 'pre' }),
+  });
+  assert.equal(startPreread(ctx, ['https://a.test/1'], 'q'), 1);
+  const map = await prereadAnswers(ctx.userId, ['https://a.test/1', 'https://a.test/9'], 5000);
+  assert.ok(map.has('https://a.test/1'));
+  assert.ok(!map.has('https://a.test/9'));
+  const empty = await prereadAnswers(ctx.userId, ['https://a.test/1'], 0);
+  assert.equal(empty.size, 0);
+  await takePreread(ctx.userId, 'https://a.test/1');
+});
+
+test('search_web captcha path keeps its note and attaches page answers', async () => {
+  readerOn();
+  setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'captcha' as const }) });
+  setWebFetch(async () => new Response(JSON.stringify({ results: [{ title: 'A', url: 'https://a.test/1', content: 'a' }] }), { status: 200 }));
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageOk(url),
+    extract: async () => rr({ summary: 'pre' }),
+  });
+  const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
+  const out = JSON.parse(String(res.output));
+  assert.equal(out.note, 'Google showed a bot check, so only partial results are available. Use open_browser if you need more.');
+  assert.equal(res.summary, '1 results');
+  assert.deepEqual(out.results[0].page, { summary: 'pre' });
+});
+
+test('search_web omits the page answer when it is empty', async () => {
+  readerOn();
+  setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
+  setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageOk(url),
+    extract: async () => rr({ summary: '' }),
+  });
+  const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
+  const out = JSON.parse(String(res.output));
+  assert.ok(!('page' in out.results[0]));
+  assert.ok(!('page' in out.results[2]));
 });
