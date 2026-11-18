@@ -15,6 +15,8 @@ import { createRoom, postToRoom } from './rooms.js';
 import { WEB_TOOLS } from './websearch.js';
 import { readPagesTool, readPagesEnabled } from './readpages.js';
 import { checkAfterAction, handOff } from './captcha.js';
+import { env } from '../env.js';
+import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
 
@@ -55,6 +57,11 @@ export interface ToolDef {
 }
 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+
+function historyAt(at: number | null): string | null {
+  if (at === null) return null;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(at)).replace(', ', ' ');
+}
 
 async function shot(ctx: ToolCtx, caption: string): Promise<ToolResult> {
   const { computerId, screenId } = await screenFor(ctx.userId, ctx.botId);
@@ -239,6 +246,58 @@ export const TOOLS: ToolDef[] = [
       const all = db.prepare('SELECT text, created_at FROM memories WHERE bot_id=? ORDER BY created_at DESC').all(ctx.botId) as any[];
       const hits = all.filter((m) => !words.length || words.some((w) => m.text.toLowerCase().includes(w))).slice(0, 20);
       return { output: JSON.stringify(hits.map((h) => h.text)) };
+    },
+  },
+  {
+    name: 'search_history',
+    description: 'Search everything in your past with this user, including earlier conversations and tool results that were compacted out of your context. Give words to search for, a time range (after/before), or both.',
+    parameters: obj({ query: { type: 'string' }, after: { type: 'string', description: 'ISO date or date-time, e.g. 2026-11-03 or 2026-11-03T14:00' }, before: { type: 'string', description: 'ISO date or date-time; a date-only value includes that whole day' }, limit: { type: 'integer', minimum: 1, maximum: 30 } }),
+    activity: 'remembering',
+    label: 'Searching past conversations',
+    impl: async (a, ctx) => {
+      try {
+        const after = parseWhen(a.after, env.desktopTimezone);
+        const before = parseWhen(a.before, env.desktopTimezone, { end: true });
+        const hits: HistoryHit[] = searchHistory(ctx.botId, {
+          query: a.query === undefined ? undefined : String(a.query),
+          after,
+          before,
+          limit: a.limit === undefined ? undefined : Number(a.limit),
+        });
+        const out = hits.map((h) => ({
+          ref: h.ref,
+          at: historyAt(h.at),
+          conversation: h.current ? 'current' : 'earlier',
+          who: h.who,
+          snippet: h.snippet,
+        }));
+        return { output: out.length ? JSON.stringify({ hits: out }) : JSON.stringify({ hits: [], note: 'Nothing found. Try other words or a wider time range.' }) };
+      } catch (e: any) {
+        return { output: String(e?.message ?? e) };
+      }
+    },
+  },
+  {
+    name: 'read_history',
+    description: 'Read around a search_history hit (pass its ref). With around 0, read that one entry in full, page by page from offset.',
+    parameters: obj({ ref: { type: 'string' }, around: { type: 'integer', minimum: 0, maximum: 20 }, offset: { type: 'integer' } }, ['ref']),
+    activity: 'remembering',
+    label: 'Reading past conversation',
+    impl: async (a, ctx) => {
+      const ref = String(a.ref);
+      try {
+        const around = a.around === undefined ? 5 : Number(a.around);
+        if (around > 0) {
+          const entries = readHistory(ctx.botId, ref, around);
+          if (!entries) return { output: 'Unknown ref.' };
+          return { output: JSON.stringify({ entries: entries.map((e) => ({ ref: e.ref, at: historyAt(e.at), who: e.who, text: e.text, hit: e.hit })) }) };
+        }
+        const page = readHistoryEntry(ctx.botId, ref, a.offset === undefined ? undefined : Number(a.offset));
+        if (!page) return { output: 'Unknown ref.' };
+        return { output: JSON.stringify({ ref: page.ref, at: historyAt(page.at), who: page.who, text: page.text, offset: page.offset, next_offset: page.nextOffset, total: page.total }) };
+      } catch (e: any) {
+        return { output: String(e?.message ?? e) };
+      }
     },
   },
   {
