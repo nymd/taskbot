@@ -171,7 +171,7 @@ test('browser unavailable / no_chrome / unsafe_url: the reason is the error, no 
   }
 });
 
-test('unreadable text answer triggers one screenshot; an unreadable image answer triggers no second one', async () => {
+test('unreadable text answer triggers one screenshot; an unreadable image answer is a failure', async () => {
   let shots = 0;
   const got: PageSource[] = [];
   setReadPagesDepsForTests({
@@ -183,8 +183,7 @@ test('unreadable text answer triggers one screenshot; an unreadable image answer
   assert.equal(shots, 1);
   assert.equal(got.length, 2);
   assert.equal(got[1].image, 'data:image/jpeg;base64,BB');
-  assert.equal(res[0].ok, true);
-  assert.equal(res[0].via, 'screenshot');
+  assert.deepEqual([res[0].ok, res[0].via, res[0].error], [false, 'screenshot', 'unreadable']);
 });
 
 test('readerVision off: browser error gives "not readable as text" with no screenshot', async () => {
@@ -290,6 +289,49 @@ test('the Title line of a fetched page becomes the source title', async () => {
   assert.equal(got[0].title, 'Shop A');
 });
 
+test('the Title/URL header of a fetched page is stripped from the text', async () => {
+  const got: PageSource[] = [];
+  setReadPagesDepsForTests({
+    fetchPage: async () => ({ output: 'Title: A\nURL: https://x\n\nBODY', summary: 'ok', blocked: false, status: 200, finalUrl: 'https://x', isHtml: true }),
+    extract: async (_q, src) => { got.push(src); return rr(); },
+  });
+  const res = await readPages(ctx, ['https://x'], 'q');
+  assert.equal(res[0].ok, true);
+  assert.equal(got[0].title, 'A');
+  assert.equal(got[0].text, 'BODY');
+});
+
+test('an unreadable screenshot answer is a failure, not a finding', async () => {
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageBlocked(url),
+    browserRead: async () => ({ ok: false, reason: 'error' as const }),
+    browserShot: async (_c, url) => ({ ok: true as const, value: { title: 'Shot', url, image: 'data:image/jpeg;base64,CC' } }),
+    extract: async () => rr({ unreadable: true, summary: '' }),
+  });
+  const res = await readPages(ctx, ['https://shop.test/p'], 'q');
+  assert.deepEqual([res[0].ok, res[0].via, res[0].error], [false, 'screenshot', 'unreadable']);
+});
+
+test('two readPages calls with different botId but the same userId share the browser limiter', async () => {
+  let live = 0;
+  let peak = 0;
+  setReadPagesDepsForTests({
+    fetchPage: async (url) => pageBlocked(url),
+    browserRead: async (_c, url) => { live++; peak = Math.max(peak, live); await sleep(30); live--; return okBrowser(url); },
+    extract: async () => rr(),
+  });
+  const ctxB: ToolCtx = { userId: 'rp-u', botId: 'rp-bot-2', depth: 0, enqueueBotMessage: () => {} };
+  const urls = ['1', '2', '3', '4'].map((n) => `https://a.test/${n}`);
+  const [a, b] = await Promise.all([
+    readPages(ctx, urls, 'q'),
+    readPages(ctxB, urls.map((u) => u + 'b'), 'q'),
+  ]);
+  assert.ok(a.every((p) => p.ok && p.via === 'browser'));
+  assert.ok(b.every((p) => p.ok && p.via === 'browser'));
+  assert.ok(peak <= READER_BROWSER_SLOTS, `peak ${peak}`);
+  assert.equal(peak, READER_BROWSER_SLOTS);
+});
+
 test('partial test deps still use the real fetch', async () => {
   let extracts = 0;
   setReadPagesDepsForTests({ extract: async () => { extracts++; return rr(); } });
@@ -317,6 +359,9 @@ test('read_pages tool: usage message, then JSON pages and a counted summary', as
   const empty = await readPagesTool.impl({ urls: [], question: 'q' }, ctx);
   assert.equal(empty.output, 'read_pages needs urls and a question');
   assert.equal(empty.summary, 'Nothing to read');
+  const blank = await readPagesTool.impl({ urls: ['  '], question: 'q' }, ctx);
+  assert.equal(blank.output, 'read_pages needs urls and a question');
+  assert.equal(blank.summary, 'Nothing to read');
   const res = await readPagesTool.impl({ urls: ['https://a.test/1', 'https://a.test/2'], question: 'price?' }, ctx);
   const parsed = JSON.parse(String(res.output)) as { pages: PageFinding[] };
   assert.equal(parsed.pages.length, 2);

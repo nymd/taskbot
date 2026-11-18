@@ -23,23 +23,23 @@ export function readPagesEnabled(): boolean { return env.readerBaseUrl !== '' &&
 
 type Via = PageFinding['via'];
 
-/** Per-bot cap on simultaneous browser calls (read or shot) started by the reader. */
+/** Per-user cap on simultaneous browser calls (read or shot) started by the reader; subagents share the user's single desktop. */
 const browserLimiters = new Map<string, { active: number; queue: (() => void)[] }>();
 
-function limiter(botId: string) {
-  let l = browserLimiters.get(botId);
-  if (!l) { l = { active: 0, queue: [] }; browserLimiters.set(botId, l); }
+function limiter(userId: string) {
+  let l = browserLimiters.get(userId);
+  if (!l) { l = { active: 0, queue: [] }; browserLimiters.set(userId, l); }
   return l;
 }
 
-async function acquireSlot(botId: string): Promise<void> {
-  const l = limiter(botId);
+async function acquireSlot(userId: string): Promise<void> {
+  const l = limiter(userId);
   if (l.active < READER_BROWSER_SLOTS) { l.active++; return; }
   await new Promise<void>((resolve) => l.queue.push(resolve));
 }
 
-function releaseSlot(botId: string): void {
-  const l = limiter(botId);
+function releaseSlot(userId: string): void {
+  const l = limiter(userId);
   const next = l.queue.shift();
   if (next) next();
   else l.active--;
@@ -54,6 +54,12 @@ function firstLine(s: string, max: number): string {
 function titleOf(output: string): string {
   const head = firstLine(output, output.length);
   return head.startsWith('Title: ') ? head.slice('Title: '.length) : '';
+}
+
+function bodyOf(output: string): string {
+  if (!output.startsWith('Title: ')) return output;
+  const blank = output.indexOf('\n\n');
+  return blank === -1 ? output : output.slice(blank + 2);
 }
 
 function errMsg(e: any): string {
@@ -92,12 +98,12 @@ export async function readPages(ctx: ToolCtx, urls: string[], question: string, 
 
   /** One browser call holding a limiter slot; null when the deadline passed while waiting or during the wait. */
   async function withBrowser<T>(fn: () => Promise<BrowserOutcome<T>>): Promise<BrowserOutcome<T> | null> {
-    await acquireSlot(ctx.botId);
+    await acquireSlot(ctx.userId);
     try {
       if (!alive()) return null;
       return await fn();
     } finally {
-      releaseSlot(ctx.botId);
+      releaseSlot(ctx.userId);
     }
   }
 
@@ -110,6 +116,7 @@ export async function readPages(ctx: ToolCtx, urls: string[], question: string, 
     } catch (e: any) {
       return { url, ok: false, via, error: `reader failed: ${errMsg(e)}` };
     }
+    if (res.unreadable && via === 'screenshot') return { url, ok: false, via: 'screenshot', error: 'unreadable' };
     if (res.unreadable && typeof source.text === 'string' && !shotTried) return shoot(url, source.url);
     return okFinding(url, via, res);
   }
@@ -153,7 +160,7 @@ export async function readPages(ctx: ToolCtx, urls: string[], question: string, 
       return { url, ok: false, via: 'browser', error: b.reason };
     }
     if (r.status === 200 && !r.output.startsWith('Could not read') && !r.output.startsWith('Refused')) {
-      const source: PageSource = { url: r.finalUrl ?? url, title: titleOf(r.output), text: r.output };
+      const source: PageSource = { url: r.finalUrl ?? url, title: titleOf(r.output), text: bodyOf(r.output) };
       return ask(url, 'fetch', source, false);
     }
     return { url, ok: false, via: 'none', error: firstLine(r.output, 200) };
@@ -170,8 +177,8 @@ export async function readPages(ctx: ToolCtx, urls: string[], question: string, 
         let f: PageFinding | null = null;
         try {
           f = await readOne(list[i]);
-        } catch {
-          f = null;
+        } catch (e: any) {
+          if (!finished) f = { url: list[i], ok: false, via: 'none', error: errMsg(e) };
         }
         if (f && !finished) {
           results[i] = f;
@@ -214,6 +221,7 @@ export const readPagesTool: ToolDef = {
       question,
       (done, total) => setLive(ctx.botId, { isRunning: true, activity: { kind: 'reading_web', detail: `${done} of ${total} pages`, since } }),
     );
+    if (!pages.length) return { output: 'read_pages needs urls and a question', summary: 'Nothing to read' };
     const okCount = pages.filter((p) => p.ok).length;
     return { output: JSON.stringify({ pages }), summary: `${okCount} of ${pages.length} pages read` };
   },
