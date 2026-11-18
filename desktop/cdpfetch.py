@@ -41,6 +41,7 @@ POLL = 0.25
 CHECK_WAIT = 6.0
 CONSENT_SETTLE = 1.0
 READ_TEXT_WAIT = 10.0
+SHOT_TEXT_WAIT = 3.0
 READ_TEXT_MIN = 1000
 READ_STABLE = 1.5
 NO_TEXT_MIN = 200
@@ -641,10 +642,10 @@ def _do_search(page: _Page, req: dict) -> dict:
     return {'ok': True, 'mode': 'search', 'results': hits[:max_results]}
 
 
-def _do_read(page: _Page, req: dict) -> dict:
-    max_chars = _clamp(req.get('max_chars'), MAX_CHARS_DEFAULT, 1000, 60000)
+def _wait_for_text(page: _Page, max_wait: float) -> None:
+    """Poll TEXT_LEN_JS until the text is long enough and stable, or time runs out."""
     start = page.clock()
-    end = min(page.deadline, start + READ_TEXT_WAIT)
+    end = min(page.deadline, start + max_wait)
     last_size = -1
     last_growth = start
     while page.clock() < end:
@@ -659,6 +660,11 @@ def _do_read(page: _Page, req: dict) -> dict:
         if page.remaining() <= 0:
             break
         page.pump(POLL)
+
+
+def _do_read(page: _Page, req: dict) -> dict:
+    max_chars = _clamp(req.get('max_chars'), MAX_CHARS_DEFAULT, 1000, 60000)
+    _wait_for_text(page, READ_TEXT_WAIT)
     data = page.evaluate_json_safe(READ_JS)
     if not isinstance(data, dict):
         return {'ok': False, 'reason': 'error', 'detail': 'no page content'}
@@ -678,22 +684,7 @@ def _do_read(page: _Page, req: dict) -> dict:
 
 
 def _do_shot(page: _Page, conn, session: str) -> dict:
-    start = page.clock()
-    end = min(page.deadline, start + READ_TEXT_WAIT)
-    last_size = -1
-    last_growth = start
-    while page.clock() < end:
-        size = page.evaluate_safe(TEXT_LEN_JS)
-        size = int(size) if isinstance(size, (int, float)) else 0
-        now = page.clock()
-        if size > last_size:
-            last_size = size
-            last_growth = now
-        if size >= READ_TEXT_MIN and now - last_growth >= READ_STABLE:
-            break
-        if page.remaining() <= 0:
-            break
-        page.pump(POLL)
+    _wait_for_text(page, SHOT_TEXT_WAIT)
     data = page.evaluate_json_safe(READ_JS)
     if not isinstance(data, dict):
         return {'ok': False, 'reason': 'error', 'detail': 'no page content'}
@@ -711,12 +702,14 @@ def _do_shot(page: _Page, conn, session: str) -> dict:
     args = {'format': 'jpeg', 'quality': SHOT_QUALITY}
     try:
         shot = conn.call('Page.captureScreenshot', args, session_id=session,
-                         timeout=min(SHOT_TIMEOUT, page.call_timeout()), on_event=page.on_event)
+                         timeout=min(SHOT_TIMEOUT, max(page.remaining(), 0.01)),
+                         on_event=page.on_event)
     except CdpError:
         conn.call('Page.bringToFront', session_id=session, timeout=page.call_timeout(),
                   on_event=page.on_event)
         shot = conn.call('Page.captureScreenshot', args, session_id=session,
-                         timeout=min(SHOT_TIMEOUT, page.call_timeout()), on_event=page.on_event)
+                         timeout=min(SHOT_TIMEOUT, max(page.remaining(), 0.01)),
+                         on_event=page.on_event)
     image = (shot or {}).get('data')
     if not isinstance(image, str) or not image:
         return {'ok': False, 'reason': 'error', 'detail': 'empty screenshot'}

@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+import cdp
 import cdpfetch
 
 SESSION = 'S1'
@@ -910,6 +911,53 @@ class ShotTest(unittest.TestCase):
         self.assertEqual(res['ok'], False)
         self.assertEqual(res['reason'], 'unsafe_url')
         self.assertEqual(sock.calls_of('Page.navigate'), [])
+
+    def test_shot_does_not_wait_full_read_budget_on_small_text(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 30},
+            cdpfetch.TEXT_LEN_JS: 30,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 30},
+        })
+        sock = FakeSock(self.shot_handlers(evals))
+        req = read_req()
+        req['mode'] = 'shot'
+        clock = FakeClock(step=0.25)
+        res = run_fetch(sock, req, clock=clock)
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(res['image'], 'QUJD')
+        self.assertLessEqual(
+            sock.evaluates().count(cdpfetch.TEXT_LEN_JS),
+            cdpfetch.SHOT_TEXT_WAIT / 0.25 + 2)
+        self.assertGreater(len(sock.calls_of('Page.captureScreenshot')), 0)
+
+    def test_shot_capture_timeout_capped_at_remaining(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 30},
+            cdpfetch.TEXT_LEN_JS: 30,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 30},
+        })
+        timeouts = []
+        orig_call = cdp.CdpConnection.call
+
+        def logging_call(self, method, params=None, session_id=None, timeout=None, on_event=None):
+            if method == 'Page.captureScreenshot':
+                timeouts.append(timeout)
+            return orig_call(self, method, params, session_id, timeout, on_event)
+
+        cdp.CdpConnection.call = logging_call
+        try:
+            sock = FakeSock(self.shot_handlers(evals))
+            req = read_req()
+            req['mode'] = 'shot'
+            res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        finally:
+            cdp.CdpConnection.call = orig_call
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(len(timeouts), 1)
+        self.assertEqual(timeouts[0], cdpfetch.SHOT_TIMEOUT)
+        self.assertGreater(timeouts[0], cdpfetch.EVAL_TIMEOUT)
 
     def test_bad_mode(self):
         res = cdpfetch.cdp_fetch(_PROFILE, {'mode': 'shots', 'bot_id': 'b1',
