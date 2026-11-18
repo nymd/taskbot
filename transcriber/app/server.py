@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import multiprocessing
@@ -15,6 +16,12 @@ from .pipeline import _readable_wav, run, write_atomic
 log = logging.getLogger("transcriber")
 
 ID_RE = re.compile(r"^mtg_\d{8}-\d{6}$")
+
+
+def default_engine_factory(model, cpu_threads):
+    from .engine import WhisperXEngine
+
+    return functools.partial(WhisperXEngine, model_name=model, cpu_threads=cpu_threads)
 
 
 def _child_entry(result_q, meetings_dir, job_id, device, engine_factory, model):
@@ -43,11 +50,18 @@ def _run_isolated(meetings_dir, job_id, device, engine_factory, model):
         args=(result_q, meetings_dir, job_id, device, engine_factory, model),
     )
     proc.start()
+    msg = None
+    while msg is None and proc.is_alive():
+        try:
+            msg = result_q.get(timeout=0.1)
+        except queue.Empty:
+            continue
     proc.join()
-    try:
-        msg = result_q.get(timeout=5)
-    except queue.Empty:
-        msg = None
+    if msg is None:
+        try:
+            msg = result_q.get(timeout=5)
+        except queue.Empty:
+            msg = None
     result_q.close()
     if msg is not None and msg[0] == "ok":
         return
@@ -71,10 +85,7 @@ def make_server(
     model = os.environ.get("TRANSCRIBE_MODEL", "large-v3-turbo")
     cpu_threads = int(os.environ.get("TRANSCRIBE_CPU_THREADS", "16"))
     if engine_factory is None:
-        from .engine import WhisperXEngine
-
-        def engine_factory(device, _model=model, _threads=cpu_threads):
-            return WhisperXEngine(device, model_name=_model, cpu_threads=_threads)
+        engine_factory = default_engine_factory(model, cpu_threads)
 
     jobs: dict[str, dict] = {}
     lock = threading.Lock()

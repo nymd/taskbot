@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import pickle
 import tempfile
 import threading
 import time
@@ -8,6 +9,7 @@ import unittest
 
 from app import server
 from app.device import pick_device
+from app.engine import WhisperXEngine
 from fake_engine import FailFactory, OkFactory
 
 
@@ -257,6 +259,13 @@ class IsolatedErrorTest(IsolatedServerBase):
         self.assertEqual(body["status"], "error")
         self.assertIn("child kaboom", body.get("error", ""))
         self.assertFalse(os.path.exists(os.path.join(self.dir, "mtg_20260101-000011", "transcript.json")))
+
+
+class DefaultEngineFactoryTest(unittest.TestCase):
+    def test_default_factory_is_picklable_without_torch(self):
+        factory = server.default_engine_factory("large-v3-turbo", 8)
+        restored = pickle.loads(pickle.dumps(factory))
+        self.assertIs(restored.func, WhisperXEngine)
 
 
 if __name__ == "__main__":
