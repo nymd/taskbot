@@ -244,7 +244,7 @@ async function searxSearch(query: string, max: number, timeRange?: TimeRange): P
   return { results: parseSearxResults(json, max) };
 }
 
-type HitWithPage = SearchHit & { page?: { summary?: string; price?: string; shipping?: string; stock?: string } };
+type HitWithPage = SearchHit & { page?: { summary?: string; price?: string; shipping?: string; stock?: string; matches?: false } };
 
 async function withPageAnswers(ctx: ToolCtx, hits: SearchHit[]): Promise<HitWithPage[]> {
   const answers = await prereadAnswers(ctx.userId, hits.map((h) => h.url), env.readerPrereadWaitSec * 1000);
@@ -261,6 +261,8 @@ async function withPageAnswers(ctx: ToolCtx, hits: SearchHit[]): Promise<HitWith
     if (price) page.price = price;
     if (shipping) page.shipping = shipping;
     if (stock) page.stock = stock;
+    // The reader judged the page against the user's request: say so when it does not fit, rather than hiding it.
+    if (f.relevant === false) page.matches = false;
     return { ...h, page };
   });
 }

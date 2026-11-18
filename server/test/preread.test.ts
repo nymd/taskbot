@@ -332,7 +332,7 @@ test('search_web page answer carries price, shipping and stock', async () => {
   assert.deepEqual(out.results[2].page, { summary: 's', price: '$10', shipping: 'free', stock: 'in stock' });
 });
 
-test('search_web omits the page answer when the pre-read is not relevant', async () => {
+test('search_web marks a not-relevant pre-read answer with matches: false', async () => {
   readerOn();
   setBrowserForTests({ browserSearch: async () => ({ ok: false, reason: 'error' as const }) });
   setWebFetch(async () => new Response(JSON.stringify(threeHits), { status: 200 }));
@@ -343,7 +343,7 @@ test('search_web omits the page answer when the pre-read is not relevant', async
   const res = await WEB_TOOLS[0].impl({ query: 'q' }, ctx);
   const out = JSON.parse(String(res.output));
   assert.deepEqual(out.results[0].page, { summary: 'pre' });
-  assert.ok(!('page' in out.results[1]));
+  assert.deepEqual(out.results[1].page, { summary: 'short answer', matches: false });
   assert.deepEqual(out.results[2].page, { summary: 'pre' });
 });
 

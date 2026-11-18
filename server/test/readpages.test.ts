@@ -393,6 +393,7 @@ test('the parallel bullet only mentions read_pages when the reader is on', async
   const preferIdx = onLines.findIndex((l) => l.startsWith('- Prefer search_web and read_pages'));
   assert.ok(preferIdx !== -1 && preferIdx < onLines.findIndex((l) => l.startsWith('- Work in parallel')));
   assert.ok(onLines[preferIdx].includes("Use read_webpage only when you need one page's full text"));
+  assert.ok(onLines[preferIdx].includes('"matches": false means the page does not fit the request'));
   assert.ok(onLines[preferIdx].includes('Never fetch web pages with curl'));
   assert.ok(onLines[preferIdx].includes('search_web results may carry a "page" answer'));
   assert.ok(!on.includes('- Prefer search_web and read_webpage'));

@@ -127,7 +127,7 @@ export function takePreread(userId: string, url: string): Promise<PageFinding | 
   return e ? e.promise : null;
 }
 
-/** Wait up to waitMs for the pre-reads of these URLs; usable findings keyed by the URL as passed in. */
+/** Wait up to waitMs for the pre-reads of these URLs; readable findings (relevant or not) keyed by the URL as passed in. */
 export async function prereadAnswers(userId: string, urls: string[], waitMs: number): Promise<Map<string, PageFinding>> {
   const map = new Map<string, PageFinding>();
   try {
@@ -140,7 +140,7 @@ export async function prereadAnswers(userId: string, urls: string[], waitMs: num
       seen.add(trimmed);
       const p = takePreread(userId, trimmed);
       if (!p) continue;
-      pending.push(p.then((f) => { if (f && f.ok && f.relevant) map.set(url, f); }));
+      pending.push(p.then((f) => { if (f && f.ok) map.set(url, f); }));
     }
     if (pending.length === 0) return map;
     let timer: ReturnType<typeof setTimeout> | undefined;
