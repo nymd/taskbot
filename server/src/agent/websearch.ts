@@ -15,6 +15,7 @@ import {
   type BrowserOutcome,
   type SearchHit,
 } from './browserfetch.js';
+import { startPreread } from './preread.js';
 
 /** True for any IPv4 quad (plain, mapped, compatible, NAT64 or 6to4 embedded) that must not be fetched. */
 function blockedV4(a: number, b: number, c: number, d: number): boolean {
@@ -266,11 +267,13 @@ const searchWeb: ToolDef = {
     const results: SearchHit[] = 'results' in searx ? searx.results : [];
     const need = Math.min(MIN_SEARX_RESULTS, max);
     if ('results' in searx && results.length >= need) {
+      startPreread(ctx, results.map((h) => h.url), String(a.query));
       return { output: JSON.stringify({ results }), summary: `${results.length} results` };
     }
     const b = await callBrowserSearch(ctx, String(a.query), max, timeRange);
     if (b.ok && b.value.length > 0) {
       const merged = mergeResults(results, b.value, max);
+      startPreread(ctx, merged.map((h) => h.url), String(a.query));
       return { output: JSON.stringify({ results: merged }), summary: `${merged.length} results (Google)` };
     }
     if ('error' in searx) {
@@ -278,8 +281,10 @@ const searchWeb: ToolDef = {
       return { output: `${searx.error}${note}`, summary: 'Search failed' };
     }
     if (!b.ok && b.reason === 'captcha') {
+      startPreread(ctx, results.map((h) => h.url), String(a.query));
       return { output: JSON.stringify({ results, note: SEARCH_CAPTCHA_NOTE }), summary: `${results.length} results` };
     }
+    startPreread(ctx, results.map((h) => h.url), String(a.query));
     return { output: JSON.stringify({ results }), summary: `${results.length} results` };
   },
 };

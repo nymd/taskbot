@@ -86,6 +86,8 @@ export const env = {
   readerTotalSec: num(process.env.READER_TOTAL_SEC, 240),
   /** The reader accepts images (screenshots of pages that cannot be read as text). */
   readerVision: (process.env.READER_VISION ?? '1').trim() !== '0',
+  /** Top search results pre-read on the reader per search_web call (0 = off). */
+  readerPreread: Math.max(0, Math.trunc(num(process.env.READER_PREREAD, 5))),
   /** Routine guardrails: minutes between runs, routines per bot / per user, runs per user per day,
    *  and the seconds of app events folded into one run. 0 turns a limit off. */
   routineMinIntervalMin: num(process.env.ROUTINE_MIN_INTERVAL_MIN, 5),
