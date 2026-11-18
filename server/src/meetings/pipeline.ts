@@ -5,9 +5,8 @@ import '../db-config.js';
 import { env } from '../env.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
-import { appendRow } from '../store.js';
 import { similar } from '../agent/memory.js';
-import type { MeetingAttendee, MeetingNotes, MeetingSegment, MeetingSpeaker, MeetingStatus } from '../types.js';
+import type { MeetingAttendee, MeetingNotes, MeetingSegment, MeetingSpeaker, MeetingStatus, Row, RowBody } from '../types.js';
 import { matchVoiceprints, mergeSegments, notesMarkdown, transcriptText } from './transcript.js';
 import { extractNotes, nameSpeakers } from './llm.js';
 import { findCalendarEvent, moveToNotesFolder, publishNotes } from './google.js';
@@ -25,6 +24,13 @@ let pollMs = 15_000;
 
 export function setPollMsForTests(ms: number): void {
   pollMs = ms;
+}
+
+let transcribeCeilingMsOverride: number | null = null;
+
+/** Test hook: override the computed transcribe ceiling (null restores the computed value). */
+export function setTranscribeTimeoutMsForTests(ms: number | null): void {
+  transcribeCeilingMsOverride = ms;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -144,6 +150,9 @@ export async function runMeetingOnce(id: string): Promise<void> {
 
 const dirOf = (id: string) => path.join(env.meetingsDir, id);
 
+/** Only meeting dirs are the sweep's business; anything else in the dir is left alone. */
+const MTG_DIR_RE = /^mtg_\d{8}-\d{6}$/;
+
 function userNameOf(userId: string): string {
   const u = db.prepare('SELECT name, email FROM users WHERE id=?').get(userId) as any;
   const name = (u?.name ?? '').trim();
@@ -172,8 +181,12 @@ async function submitWithRetry(id: string): Promise<void> {
 
 async function doTranscribe(id: string): Promise<void> {
   const dir = dirOf(id);
+  const m = db.prepare('SELECT started_at, ended_at FROM meetings WHERE id=?').get(id) as any;
+  const ceilingMs = transcribeCeilingMsOverride ?? 3 * (Number(m.ended_at) - Number(m.started_at)) + 30 * 60_000;
+  const deadline = Date.now() + ceilingMs;
   await submitWithRetry(id);
   for (;;) {
+    if (Date.now() >= deadline) throw new Error(`transcriber: timed out after ${Math.round(ceilingMs / 60_000)} min`);
     await sleep(pollMs);
     let st: { status: string; error?: string } | null;
     try {
@@ -207,7 +220,9 @@ async function doTranscribe(id: string): Promise<void> {
     const s = rawSpeakers[label] ?? {};
     speakers[label] = { name: null, source: null, seconds: Number(s.seconds) || 0, embedding: Array.isArray(s.embedding) ? s.embedding : [] };
   }
-  db.prepare('UPDATE meetings SET segments=?, speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(segments), JSON.stringify(speakers), now(), id);
+  // One statement: a crash after it resumes at 'naming' with the transcript stored,
+  // a crash before it resumes at 'transcribing' with the audio still on disk.
+  db.prepare("UPDATE meetings SET segments=?, speakers=?, status='naming', updated_at=? WHERE id=?").run(JSON.stringify(segments), JSON.stringify(speakers), now(), id);
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
@@ -307,7 +322,8 @@ function doSave(id: string): void {
   const botId = bot.id as string;
 
   const mine = notes.actionItems.filter((a) => a.mine);
-  const tx = db.transaction(() => {
+  const body: RowBody = { type: 'event', event: 'meeting', text: `Meeting notes ready: ${title}. ${mine.length} to-dos for you.`, ref: id };
+  const tx = db.transaction((): Row => {
     for (const item of mine) {
       const note = `From "${title}" (${date})${item.due ? `, due ${item.due}` : ''}: "${item.evidence}"`;
       db.prepare('INSERT INTO tasks(id,bot_id,title,state,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
@@ -321,11 +337,22 @@ function doSave(id: string): void {
       db.prepare("INSERT INTO memories(id,bot_id,text,created_at,source) VALUES (?,?,?,?,'meeting')").run(newId('mem'), botId, text, now());
       added.push(text);
     }
+    // The hub row is written in the same transaction as the tasks/memories it announces,
+    // so a crash cannot leave tasks with no event (or the reverse). `saved=1` in this same
+    // transaction keeps exactly one event row per meeting across retries.
+    const b = db.prepare('SELECT generation, next_seq FROM bots WHERE id=?').get(botId) as any;
+    const seq = b.next_seq as number;
+    const t = now();
+    db.prepare('UPDATE bots SET next_seq = next_seq + 1, rev = rev + 1, updated_at=? WHERE id=?').run(t, botId);
+    const rev = (db.prepare('SELECT rev FROM bots WHERE id=?').get(botId) as any).rev as number;
+    db.prepare('INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES (?,?,?,?,?,?,?)').run(botId, b.generation, seq, rev, 'event', JSON.stringify(body), t);
+    const row: Row = { botId, generation: b.generation as number, seq, updatedSeq: rev, kind: 'event', body, createdAt: t };
     db.prepare('UPDATE meetings SET saved=1, updated_at=? WHERE id=?').run(now(), id);
+    return row;
   });
-  tx();
+  const eventRow = tx();
 
-  appendRow(botId, 'event', { type: 'event', event: 'meeting', text: `Meeting notes ready: ${title}. ${mine.length} to-dos for you.`, ref: id });
+  hub.emit(userId, { type: 'rows', botId, generation: eventRow.generation, rows: [eventRow] });
   hub.emit(userId, { type: 'tasks', botId });
   hub.emit(userId, { type: 'memories', botId });
 }
@@ -371,19 +398,6 @@ async function runMeeting(id: string): Promise<void> {
   if (step === 'queued') step = 'transcribing';
   if (step === 'done' || step === 'failed') return;
 
-  // Crash window: doTranscribe stored segments and deleted the meeting dir before
-  // moving to 'naming'. A restart resumes at 'transcribing' with no audio left, so
-  // skip transcription and continue at 'naming'.
-  if (step === 'transcribing') {
-    let stored: unknown = [];
-    try { stored = JSON.parse(m0.segments); } catch { stored = []; }
-    if (Array.isArray(stored) && stored.length > 0) {
-      const dir = dirOf(id);
-      const present = ['mic.wav', 'remote.wav', 'transcript.json'].some((f) => fs.existsSync(path.join(dir, f)));
-      if (!present) step = 'naming';
-    }
-  }
-
   const save = (s: MeetingStatus) => {
     db.prepare('UPDATE meetings SET status=?, updated_at=? WHERE id=?').run(s, now(), id);
     hub.emit(userId, { type: 'meetings' });
@@ -417,6 +431,7 @@ function sweep(): void {
   let entries: string[];
   try { entries = fs.readdirSync(env.meetingsDir); } catch { return; }
   for (const name of entries) {
+    if (!MTG_DIR_RE.test(name)) continue;
     if (ids.has(name)) continue;
     const dir = path.join(env.meetingsDir, name);
     try {

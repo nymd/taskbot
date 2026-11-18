@@ -233,7 +233,33 @@ function RetryControl({ meetingId }: { meetingId: string }) {
   );
 }
 
-function MeetingDetailPane({ id, onBack, onDelete }: { id: string; onBack?: () => void; onDelete: () => void }) {
+function DeleteControl({ meetingId, onDeleted }: { meetingId: string; onDeleted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const del = async () => {
+    if (!window.confirm('Delete this meeting? The Google Doc stays in Drive.')) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteMeeting(meetingId);
+      onDeleted();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="meeting-retry">
+      <button type="button" className="cfg-btn cfg-btn--ghost-danger" onClick={del} disabled={busy}>
+        <Glyph name="trash" size={14} />{busy ? 'Deleting…' : 'Delete'}
+      </button>
+      {error && <span className="meeting-retry__error">{error}</span>}
+    </span>
+  );
+}
+
+function MeetingDetailPane({ id, onBack, onDeleted }: { id: string; onBack?: () => void; onDeleted: () => void }) {
   const meeting = useMeeting(id);
   if (!meeting) return <div className="meeting-detail__empty">Loading…</div>;
   return (
@@ -253,13 +279,7 @@ function MeetingDetailPane({ id, onBack, onDelete }: { id: string; onBack?: () =
               <RetryControl meetingId={meeting.id} />
             </>
           )}
-          <button
-            type="button"
-            className="cfg-btn cfg-btn--ghost-danger"
-            onClick={() => { if (window.confirm('Delete this meeting? The Google Doc stays in Drive.')) onDelete(); }}
-          >
-            <Glyph name="trash" size={14} />Delete
-          </button>
+          <DeleteControl meetingId={meeting.id} onDeleted={onDeleted} />
         </div>
       </div>
       <div className="meeting-detail__scroll">
@@ -290,12 +310,6 @@ export function MeetingsView() {
   const backToList = () => {
     setSelectedId(null);
   };
-  const remove = (id: string) => {
-    api.deleteMeeting(id)
-      .then(() => { setSelectedId(null); })
-      .catch(() => {});
-  };
-
   const list = (
     <div className="meetings-list-pane">
       <header className="meetings-header">
@@ -319,7 +333,7 @@ export function MeetingsView() {
     </div>
   );
 
-  const detail = selectedId ? <MeetingDetailPane id={selectedId} onBack={phone ? backToList : undefined} onDelete={() => remove(selectedId)} /> : (
+  const detail = selectedId ? <MeetingDetailPane id={selectedId} onBack={phone ? backToList : undefined} onDeleted={() => setSelectedId(null)} /> : (
     <div className="meeting-detail__placeholder">Select a meeting</div>
   );
 

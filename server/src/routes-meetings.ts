@@ -149,8 +149,12 @@ meetingsApi.patch('/meetings/:id/speakers/:label', async (c) => {
   db.prepare('UPDATE meetings SET speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(speakers), now(), m.id);
   const sp = speakers[label];
   if (sp.seconds >= 10 && Array.isArray(sp.embedding) && sp.embedding.length) {
+    const embedding = JSON.stringify(sp.embedding);
+    // A rename is the same voice: drop the voiceprint this meeting already stored for this
+    // speaker (fixing a typo replaces the first name instead of keeping both).
+    db.prepare('DELETE FROM voiceprints WHERE user_id=? AND meeting_id=? AND embedding=?').run(userId, m.id, embedding);
     db.prepare('INSERT INTO voiceprints(id,user_id,name,embedding,meeting_id,created_at) VALUES (?,?,?,?,?,?)')
-      .run(newId('vp'), userId, name, JSON.stringify(sp.embedding), m.id, now());
+      .run(newId('vp'), userId, name, embedding, m.id, now());
     const keep = (db.prepare('SELECT id FROM voiceprints WHERE user_id=? AND name=? ORDER BY created_at DESC, rowid DESC LIMIT 10').all(userId, name) as any[]).map((r) => r.id as string);
     if (keep.length) {
       db.prepare(`DELETE FROM voiceprints WHERE user_id=? AND name=? AND id NOT IN (${keep.map(() => '?').join(',')})`).run(userId, name, ...keep);

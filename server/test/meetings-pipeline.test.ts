@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { meetingsApi, meetingsIngestApi } from '../src/routes-meetings.js';
-import { kickMeetings, runMeetingOnce, setPollMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
+import { kickMeetings, runMeetingOnce, setPollMsForTests, setTranscribeTimeoutMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
 import { setMeetingsLlmForTests, type MeetingsLlm } from '../src/meetings/llm.js';
 import { setAppToolRunnerForTests, type AppToolRunner } from '../src/meetings/google.js';
 import { setAccountsApiForTests, type AccountsApi } from '../src/composio.js';
@@ -336,13 +336,57 @@ test('transcriber submit always fails -> failed at transcribing after 3 attempts
   assert.equal(submits, 3);
 });
 
-// ---------- crash window: segments stored, audio gone ----------
+test('transcriber stuck at running -> timed out at transcribing', async () => {
+  login('u_tmo');
+  makeBot('u_tmo', 'b_tmo', 1);
+  const id = seedMeeting('mtg_20260305-130006', 'u_tmo');
+  const dir = path.join(env.meetingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  setTranscriberForTests({ async submit() {}, async status() { return { status: 'running' }; } });
+  setTranscribeTimeoutMsForTests(50);
+  try {
+    await runMeetingOnce(id);
+  } finally {
+    setTranscribeTimeoutMsForTests(null);
+  }
+  const m = meetingRow(id);
+  assert.equal(m.status, 'failed');
+  assert.equal(m.failed_step, 'transcribing');
+  assert.match(m.error, /^transcriber: timed out after \d+ min$/);
+});
 
-test('crash window: segments stored and no audio -> skips transcription, ends done', async () => {
+// ---------- crash window: one UPDATE stores segments, speakers and status='naming' ----------
+
+test('crash window: transcribe stores segments and status=naming in one UPDATE; no speech still ends done', async () => {
   login('u_crash');
   makeBot('u_crash', 'b_crash', 1);
-  const id = seedMeeting('mtg_20260305-130002', 'u_crash', {
-    status: 'transcribing',
+  const id = seedMeeting('mtg_20260305-130002', 'u_crash');
+  const dir = path.join(env.meetingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mic.wav'), 'x');
+  let statusDuringNaming = '';
+  setTranscriberForTests(runTranscriber({ segments: [], speakers: { S1: { seconds: 30, embedding: [1, 0] } } }, { fail: false }));
+  setMeetingsLlmForTests(((_s: string, _u: string, schemaName: string) => {
+    if (schemaName === 'speaker_names') {
+      statusDuringNaming = meetingRow(id).status;
+      return { speakers: [{ label: 'S1', name: 'Bo', evidence: 'Bo?' }] };
+    }
+    return NOTES;
+  }) as MeetingsLlm);
+  setAppToolRunnerForTests(publishRunner());
+  await runMeetingOnce(id);
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.deepEqual(JSON.parse(m.segments), []);
+  assert.equal(statusDuringNaming, 'naming');
+});
+
+test('restart after the transcribe UPDATE resumes at naming without re-submitting', async () => {
+  login('u_crash2');
+  makeBot('u_crash2', 'b_crash2', 1);
+  const id = seedMeeting('mtg_20260305-130007', 'u_crash2', {
+    status: 'naming',
     segments: JSON.stringify(FIXTURE.segments),
     speakers: JSON.stringify({ S1: { name: null, source: null, seconds: 120, embedding: [1, 0] }, S2: { name: null, source: null, seconds: 40, embedding: [0, 1] } }),
   });
@@ -434,6 +478,7 @@ test('publishing fails -> failed at publishing; retry does not duplicate tasks/m
   assert.equal(m.failed_step, 'publishing');
   assert.equal((db.prepare("SELECT COUNT(*) n FROM tasks WHERE bot_id='b_pub'").get() as any).n, 1);
   assert.equal((db.prepare("SELECT COUNT(*) n FROM memories WHERE bot_id='b_pub'").get() as any).n, 3);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM rows WHERE bot_id='b_pub' AND kind='event'").get() as any).n, 1);
 
   const res = await app.request(`/api/meetings/${id}/retry`, { method: 'POST', headers: { cookie } });
   assert.equal(res.status, 200);
@@ -449,21 +494,39 @@ test('publishing fails -> failed at publishing; retry does not duplicate tasks/m
 
 test('PATCH speaker renames, stores a voiceprint and prunes to 10', async () => {
   const cookie = login('u_patch');
-  const id = seedMeeting('mtg_20260305-110004', 'u_patch', {
-    speakers: JSON.stringify({ S2: { name: null, source: null, seconds: 30, embedding: [0, 1] } }),
-  });
-  const res = await app.request(`/api/meetings/${id}/speakers/S2`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Bo Lee' }) });
+  const ids: string[] = [];
+  for (let i = 0; i < 11; i++) {
+    ids.push(seedMeeting(`mtg_20260305-1400${10 + i}`, 'u_patch', {
+      speakers: JSON.stringify({ S2: { name: null, source: null, seconds: 30, embedding: [0, 1] } }),
+    }));
+  }
+  const res = await app.request(`/api/meetings/${ids[0]}/speakers/S2`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Bo Lee' }) });
   assert.equal(res.status, 200);
   const detail = (await res.json() as any).meeting;
   const s2 = detail.speakers.find((s: any) => s.label === 'S2');
   assert.deepEqual({ name: s2.name, source: s2.source }, { name: 'Bo Lee', source: 'user' });
   assert.equal((db.prepare("SELECT COUNT(*) n FROM voiceprints WHERE user_id='u_patch' AND name='Bo Lee'").get() as any).n, 1);
 
-  for (let i = 0; i < 10; i++) {
+  for (const id of ids.slice(1)) {
     const r = await app.request(`/api/meetings/${id}/speakers/S2`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Bo Lee' }) });
     assert.equal(r.status, 200);
   }
   assert.equal((db.prepare("SELECT COUNT(*) n FROM voiceprints WHERE user_id='u_patch' AND name='Bo Lee'").get() as any).n, 10);
+});
+
+test('PATCH rename twice replaces this meeting\'s voiceprint (typo fix)', async () => {
+  const cookie = login('u_patch2');
+  const id = seedMeeting('mtg_20260305-140030', 'u_patch2', {
+    speakers: JSON.stringify({ S1: { name: null, source: null, seconds: 30, embedding: [1, 0] } }),
+  });
+  for (const name of ['Bo', 'Bob']) {
+    const res = await app.request(`/api/meetings/${id}/speakers/S1`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
+    assert.equal(res.status, 200);
+  }
+  const prints = db.prepare('SELECT name FROM voiceprints WHERE user_id=? AND meeting_id=?').all('u_patch2', id) as any[];
+  assert.equal(prints.length, 1);
+  assert.equal(prints[0].name, 'Bob');
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM voiceprints WHERE user_id='u_patch2' AND name='Bo'").get() as any).n, 0);
 });
 
 // ---------- ownership ----------
@@ -495,6 +558,16 @@ test('sweep deletes the dir of a meeting failed 8 days ago and keeps one failed 
   startMeetings();
   assert.equal(fs.existsSync(path.join(env.meetingsDir, old)), false);
   assert.ok(fs.existsSync(path.join(env.meetingsDir, fresh)));
+});
+
+test('sweep leaves stray entries that are not meeting dirs alone', () => {
+  const stray = path.join(env.meetingsDir, 'notes.txt');
+  fs.writeFileSync(stray, 'keep me');
+  const old = new Date(Date.now() - 8 * DAY);
+  fs.utimesSync(stray, old, old);
+  startMeetings();
+  assert.ok(fs.existsSync(stray));
+  assert.equal(fs.readFileSync(stray, 'utf8'), 'keep me');
 });
 
 // ---------- runner must not spin ----------
