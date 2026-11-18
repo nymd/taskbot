@@ -21,18 +21,14 @@ print("ctranslate2:", ctranslate2.__version__)
 print("cudnn:", torch.backends.cudnn.version())
 
 ct = tuple(int(p) for p in ctranslate2.__version__.split(".")[:2])
-cudnn_str = torch.version.cudnn or ""
-if cudnn_str:
-    cudnn_major = int(cudnn_str.split(".")[0])
-else:
-    cudnn_major = (torch.backends.cudnn.version() or 0) // 10000
+cudnn_major = (torch.backends.cudnn.version() or 0) // 10000
 
 if ct < (4, 5) and cudnn_major == 9:
     sys.exit(
         "ctranslate2 %s needs cuDNN 8 but this image ships cuDNN %s (torch %s); "
         "the first GPU job would fail with libcudnn_ops_infer.so.8 missing. "
         "Install ctranslate2>=4.5."
-        % (ctranslate2.__version__, cudnn_str or torch.backends.cudnn.version(), torch.__version__)
+        % (ctranslate2.__version__, torch.backends.cudnn.version(), torch.__version__)
     )
 EOF
 
