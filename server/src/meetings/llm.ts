@@ -225,7 +225,7 @@ export async function extractNotes(input: {
     `title: use the given title when it is non-empty, otherwise write a 3-8 word title.`,
   ].join('\n');
 
-  const day = new Date(startedAt).toISOString().slice(0, 10);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(startedAt));
   const user = [
     `DATE: ${day}`,
     `TITLE: ${title}`,

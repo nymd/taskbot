@@ -14,7 +14,7 @@ import { findCalendarEvent, moveToNotesFolder, publishNotes } from './google.js'
 
 /** The meeting pipeline runner: transcribe, name, extract, save, publish. */
 
-type StoredSpeaker = { name: string | null; source: MeetingSpeaker['source']; seconds: number; embedding: number[] };
+export type StoredSpeaker = { name: string | null; source: MeetingSpeaker['source']; seconds: number; embedding: number[] };
 
 interface Transcriber {
   submit(id: string): Promise<void>;
@@ -157,9 +157,22 @@ function bumpAttempts(id: string): number {
 
 // ---------- steps ----------
 
+async function submitWithRetry(id: string): Promise<void> {
+  for (;;) {
+    try {
+      await transcriber.submit(id);
+      return;
+    } catch (e: any) {
+      const attempts = bumpAttempts(id);
+      if (attempts >= 3) throw new Error(`transcriber: ${e?.message ?? e}`);
+      await sleep(pollMs);
+    }
+  }
+}
+
 async function doTranscribe(id: string): Promise<void> {
   const dir = dirOf(id);
-  await transcriber.submit(id);
+  await submitWithRetry(id);
   for (;;) {
     await sleep(pollMs);
     let st: { status: string; error?: string } | null;
@@ -169,11 +182,11 @@ async function doTranscribe(id: string): Promise<void> {
       const attempts = bumpAttempts(id);
       if (attempts >= 3) throw new Error(`transcriber: ${e?.message ?? e}`);
       await sleep(pollMs);
-      await transcriber.submit(id);
+      await submitWithRetry(id);
       continue;
     }
     if (st == null) {
-      await transcriber.submit(id);
+      await submitWithRetry(id);
       continue;
     }
     if (st.status === 'done') break;
@@ -181,7 +194,7 @@ async function doTranscribe(id: string): Promise<void> {
       const attempts = bumpAttempts(id);
       if (attempts >= 3) throw new Error(`transcriber: ${st.error ?? 'error'}`);
       await sleep(pollMs);
-      await transcriber.submit(id);
+      await submitWithRetry(id);
       continue;
     }
     // queued / running: keep polling
@@ -250,6 +263,15 @@ async function doNaming(id: string): Promise<void> {
       }
     } catch (e: any) {
       console.warn(`[meetings] naming ${id}: ${e?.message ?? e}`);
+    }
+  }
+  // A user rename (PATCH, source 'user') may have landed while naming ran. Re-read
+  // the row and keep every user-sourced entry so the rename is not overwritten.
+  const freshSpeakers = JSON.parse((db.prepare('SELECT speakers FROM meetings WHERE id=?').get(id) as any).speakers) as Record<string, StoredSpeaker>;
+  for (const [label, sp] of Object.entries(freshSpeakers)) {
+    if (sp.source === 'user' && speakers[label]) {
+      speakers[label].name = sp.name;
+      speakers[label].source = 'user';
     }
   }
   db.prepare('UPDATE meetings SET speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(speakers), now(), id);
@@ -348,6 +370,19 @@ async function runMeeting(id: string): Promise<void> {
   let step = m0.status as MeetingStatus;
   if (step === 'queued') step = 'transcribing';
   if (step === 'done' || step === 'failed') return;
+
+  // Crash window: doTranscribe stored segments and deleted the meeting dir before
+  // moving to 'naming'. A restart resumes at 'transcribing' with no audio left, so
+  // skip transcription and continue at 'naming'.
+  if (step === 'transcribing') {
+    let stored: unknown = [];
+    try { stored = JSON.parse(m0.segments); } catch { stored = []; }
+    if (Array.isArray(stored) && stored.length > 0) {
+      const dir = dirOf(id);
+      const present = ['mic.wav', 'remote.wav', 'transcript.json'].some((f) => fs.existsSync(path.join(dir, f)));
+      if (!present) step = 'naming';
+    }
+  }
 
   const save = (s: MeetingStatus) => {
     db.prepare('UPDATE meetings SET status=?, updated_at=? WHERE id=?').run(s, now(), id);
