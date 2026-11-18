@@ -203,6 +203,68 @@ class PipelineTest(unittest.TestCase):
         res = pipeline.assign_speakers([{"start": 0.0, "end": 1.0, "text": "x"}], [])
         self.assertEqual(res[0]["speaker"], "SPEAKER_00")
 
+    def _assign(self, seg, turns):
+        return pipeline.assign_speakers([seg], turns)
+
+    def test_untimed_word_joins_prev_run(self):
+        turns = [{"start": 0.0, "end": 2.0, "speaker": "SPEAKER_00"}]
+        seg = {"start": 1.0, "end": 1.8, "text": "We have 5 days",
+               "words": [{"word": "We", "start": 1.0, "end": 1.2},
+                         {"word": "have"},
+                         {"word": "5", "start": None},
+                         {"word": "days", "start": 1.5, "end": 1.8}]}
+        res = self._assign(seg, turns)
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["text"], "We have 5 days")
+        self.assertEqual(res[0]["start"], 1.0)
+        self.assertEqual(res[0]["end"], 1.8)
+        self.assertEqual(res[0]["speaker"], "SPEAKER_00")
+        seg2 = {"start": 1.0, "end": 1.8, "text": "We have 5 days",
+                "words": [{"word": "We", "start": 1.0, "end": 1.2},
+                          {"word": "have", "score": 0.9},
+                          {"word": "5", "score": None},
+                          {"word": "days", "start": 1.5, "end": 1.8}]}
+        res2 = self._assign(seg2, turns)
+        self.assertEqual(len(res2), 1)
+        self.assertEqual(res2[0]["text"], "We have 5 days")
+        self.assertEqual(res2[0]["start"], 1.0)
+        self.assertEqual(res2[0]["end"], 1.8)
+
+    def test_untimed_first_word_joins_next_run(self):
+        turns = [{"start": 1.0, "end": 1.8, "speaker": "SPEAKER_00"}]
+        seg = {"start": 1.0, "end": 1.8, "text": "5 days",
+               "words": [{"word": "5"},
+                         {"word": "days", "start": 1.5, "end": 1.8}]}
+        res = self._assign(seg, turns)
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["text"], "5 days")
+        self.assertEqual(res[0]["start"], 1.5)
+        self.assertEqual(res[0]["end"], 1.8)
+        self.assertEqual(res[0]["speaker"], "SPEAKER_00")
+
+    def test_only_untimed_words_falls_back_to_segment(self):
+        turns = [{"start": 0.0, "end": 2.0, "speaker": "SPEAKER_01"},
+                 {"start": 5.0, "end": 9.0, "speaker": "SPEAKER_00"}]
+        seg = {"start": 5.0, "end": 7.0, "text": "5 2026",
+               "words": [{"word": "5"}, {"word": "2026"}]}
+        res = self._assign(seg, turns)
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0], dict(seg, speaker="SPEAKER_00"))
+
+    def test_untimed_word_between_speakers_stays_with_preceding(self):
+        turns = [{"start": 0.0, "end": 1.0, "speaker": "SPEAKER_00"},
+                 {"start": 2.0, "end": 3.0, "speaker": "SPEAKER_01"}]
+        seg = {"start": 0.0, "end": 3.0, "text": "a 5 b",
+               "words": [{"word": "a", "start": 0.0, "end": 0.5},
+                         {"word": "5"},
+                         {"word": "b", "start": 2.0, "end": 2.5}]}
+        res = self._assign(seg, turns)
+        self.assertEqual(len(res), 2)
+        self.assertEqual(res[0]["speaker"], "SPEAKER_00")
+        self.assertEqual(res[0]["text"], "a 5")
+        self.assertEqual(res[1]["speaker"], "SPEAKER_01")
+        self.assertEqual(res[1]["text"], "b")
+
     def test_write_atomic(self):
         d = self._dir()
         p = os.path.join(d, "out.json")

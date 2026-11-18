@@ -47,24 +47,44 @@ def _best_turn(start: float, end: float, turns: list[dict]) -> str:
     return best_spk
 
 
+def _timed(w: dict) -> bool:
+    s = w.get("start")
+    e = w.get("end")
+    return isinstance(s, (int, float)) and not isinstance(s, bool) and isinstance(e, (int, float)) and not isinstance(e, bool)
+
+
 def assign_speakers(segments: list[dict], turns: list[dict]) -> list[dict]:
     if not turns:
         return [dict(seg, speaker="SPEAKER_00") for seg in segments]
     out: list[dict] = []
     for seg in segments:
         words = seg.get("words")
-        if words:
-            runs: list[tuple[str, list[dict]]] = []
+        if words and any(_timed(w) for w in words):
+            runs: list[tuple[str | None, list[dict]]] = []
             for w in words:
-                spk = _best_turn(w["start"], w["end"], turns)
-                if runs and runs[-1][0] == spk:
+                if _timed(w):
+                    spk = _best_turn(w["start"], w["end"], turns)
+                    if runs and runs[-1][0] == spk:
+                        runs[-1][1].append(w)
+                    else:
+                        runs.append((spk, [w]))
+                elif runs:
                     runs[-1][1].append(w)
                 else:
-                    runs.append((spk, [w]))
+                    runs.append((None, [w]))
+            while runs and runs[0][0] is None:
+                _, ws = runs.pop(0)
+                nxt = runs[0]
+                runs[0] = (nxt[0], ws + nxt[1])
             for spk, ws in runs:
+                timed = [w for w in ws if _timed(w)]
+                if timed:
+                    start, end = timed[0]["start"], timed[-1]["end"]
+                else:
+                    start, end = seg["start"], seg["end"]
                 out.append({
-                    "start": ws[0]["start"],
-                    "end": ws[-1]["end"],
+                    "start": start,
+                    "end": end,
                     "text": " ".join(w["word"] for w in ws),
                     "speaker": spk,
                 })
