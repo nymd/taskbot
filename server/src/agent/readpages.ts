@@ -7,6 +7,7 @@ import { browserRead, browserShot } from './browserfetch.js';
 import type { BrowserOutcome } from './browserfetch.js';
 import { readerExtract } from './reader.js';
 import type { PageSource, ReaderResult } from './reader.js';
+import { takePreread } from './preread.js';
 
 export interface PageFinding {
   url: string; ok: boolean; via: 'fetch' | 'browser' | 'screenshot' | 'none';
@@ -45,28 +46,28 @@ function releaseSlot(userId: string): void {
   else l.active--;
 }
 
-function firstLine(s: string, max: number): string {
+export function firstLine(s: string, max: number): string {
   const nl = s.indexOf('\n');
   const line = nl === -1 ? s : s.slice(0, nl);
   return line.slice(0, max);
 }
 
-function titleOf(output: string): string {
+export function titleOf(output: string): string {
   const head = firstLine(output, output.length);
   return head.startsWith('Title: ') ? head.slice('Title: '.length) : '';
 }
 
-function bodyOf(output: string): string {
+export function bodyOf(output: string): string {
   if (!output.startsWith('Title: ')) return output;
   const blank = output.indexOf('\n\n');
   return blank === -1 ? output : output.slice(blank + 2);
 }
 
-function errMsg(e: any): string {
+export function errMsg(e: any): string {
   return String(e?.message ?? e).slice(0, 120);
 }
 
-function okFinding(url: string, via: Via, res: ReaderResult): PageFinding {
+export function okFinding(url: string, via: Via, res: ReaderResult): PageFinding {
   const f: PageFinding = { url, ok: true, via, relevant: res.relevant, summary: res.summary };
   if (res.price) f.price = res.price;
   if (res.shipping) f.shipping = res.shipping;
@@ -74,8 +75,12 @@ function okFinding(url: string, via: Via, res: ReaderResult): PageFinding {
   return f;
 }
 
+export function readPagesDeps(): ReadPagesDeps {
+  return { fetchPage: fetchPageDetailed, browserRead, browserShot, extract: readerExtract, ...(testDeps ?? {}) };
+}
+
 export async function readPages(ctx: ToolCtx, urls: string[], question: string, onProgress?: (done: number, total: number) => void): Promise<PageFinding[]> {
-  const deps: ReadPagesDeps = { fetchPage: fetchPageDetailed, browserRead, browserShot, extract: readerExtract, ...(testDeps ?? {}) };
+  const deps = readPagesDeps();
   const seen = new Set<string>();
   const list: string[] = [];
   for (const u of urls) {
@@ -166,6 +171,24 @@ export async function readPages(ctx: ToolCtx, urls: string[], question: string, 
     return { url, ok: false, via: 'none', error: firstLine(r.output, 200) };
   }
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timerDone = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+    timer.unref?.();
+  });
+  /** Resolves to null once the read_pages deadline passes, so a pre-read still in flight is dropped. */
+  const deadlineNull: Promise<null> = timerDone.then(() => null);
+
+  /** A live pre-read answers this URL when it is usable; otherwise read it the normal way. */
+  async function reuseOrRead(url: string): Promise<PageFinding | null> {
+    const hit = takePreread(ctx.userId, url);
+    if (!hit) return readOne(url);
+    const pre = await Promise.race([hit, deadlineNull]);
+    if (pre && pre.ok && pre.relevant) return pre;
+    if (!alive()) return null;
+    return readOne(url);
+  }
+
   let next = 0;
   const workers: Promise<void>[] = [];
   const poolSize = Math.max(1, Math.min(Math.trunc(env.readerConcurrency) || 1, total));
@@ -176,7 +199,7 @@ export async function readPages(ctx: ToolCtx, urls: string[], question: string, 
         if (i >= total) return;
         let f: PageFinding | null = null;
         try {
-          f = await readOne(list[i]);
+          f = await reuseOrRead(list[i]);
         } catch (e: any) {
           if (!finished) f = { url: list[i], ok: false, via: 'none', error: errMsg(e) };
         }
@@ -189,11 +212,6 @@ export async function readPages(ctx: ToolCtx, urls: string[], question: string, 
     })());
   }
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timerDone = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
-    timer.unref?.();
-  });
   try {
     await Promise.race([Promise.all(workers.map((w) => w.catch(() => undefined))), timerDone]);
   } finally {
