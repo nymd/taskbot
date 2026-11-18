@@ -1,8 +1,30 @@
+import { activeAccounts, composioEnabled, executeComposio } from '../composio.js';
+import { env } from '../env.js';
 import type { MeetingAttendee } from '../types.js';
 
-/** Google Calendar/Docs access for meetings through app tools. Implemented in task 6. */
+/** Google Calendar/Docs access for meetings through app tools. */
 
 export type AppToolRunner = (userId: string, slug: string, args: Record<string, unknown>, account?: string) => Promise<any>;
+
+/** Unwrap a COMPOSIO_MULTI_EXECUTE_TOOL result into the inner tool's data, throwing on failure. */
+export function unwrapAppResult(slug: string, r: any): any {
+  const response = r?.data?.results?.[0]?.response;
+  if (r?.error != null || !response || response.successful === false) {
+    const msg = response?.error || (r?.error != null ? JSON.stringify(r.error) : 'failed');
+    throw new Error(`${slug}: ${msg}`);
+  }
+  return response.data;
+}
+
+async function defaultAppToolRunner(userId: string, slug: string, args: Record<string, unknown>, account?: string): Promise<any> {
+  const tool: Record<string, unknown> = { tool_slug: slug, arguments: args };
+  if (account) tool.account = account;
+  const r = await executeComposio(userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', {
+    tools: [tool],
+    sync_response_to_workbench: false,
+  });
+  return unwrapAppResult(slug, r);
+}
 
 let runnerForTests: AppToolRunner | null = null;
 
@@ -10,20 +32,107 @@ export function setAppToolRunnerForTests(fn: AppToolRunner | null): void {
   runnerForTests = fn;
 }
 
+async function run(userId: string, slug: string, args: Record<string, unknown>, account?: string): Promise<any> {
+  return (runnerForTests ?? defaultAppToolRunner)(userId, slug, args, account);
+}
+
 export interface CalendarMatch { account: string | null; title: string; attendees: MeetingAttendee[] }
 
+interface Candidate {
+  overlap: number;
+  attendees: MeetingAttendee[];
+  account: string | null;
+  title: string;
+}
+
+function isBetter(c: Candidate, best: Candidate | null): boolean {
+  if (!best) return true;
+  if (c.overlap !== best.overlap) return c.overlap > best.overlap;
+  if (c.attendees.length !== best.attendees.length) return c.attendees.length > best.attendees.length;
+  const cNotes = !!env.meetingsNotesAccount && c.account === env.meetingsNotesAccount;
+  const bNotes = !!env.meetingsNotesAccount && best.account === env.meetingsNotesAccount;
+  return cNotes && !bNotes;
+}
+
 export async function findCalendarEvent(userId: string, startedAt: number, endedAt: number): Promise<CalendarMatch | null> {
-  throw new Error('not implemented');
+  if (!composioEnabled()) return null;
+  const accounts = (await activeAccounts(userId)).filter((a) => a.toolkit === 'googlecalendar');
+  const multi = accounts.length > 1;
+  let best: Candidate | null = null;
+  for (const acc of accounts) {
+    const label = acc.alias ?? undefined;
+    const accountArg = multi ? label : undefined;
+    let items: any[];
+    try {
+      const data = await run(userId, 'GOOGLECALENDAR_EVENTS_LIST', {
+        calendarId: 'primary',
+        timeMin: new Date(startedAt - 30 * 60_000).toISOString(),
+        timeMax: new Date(endedAt).toISOString(),
+        singleEvents: true,
+        maxResults: 50,
+        maxAttendees: 100,
+      }, accountArg);
+      items = Array.isArray(data?.items) ? data.items : [];
+    } catch (e) {
+      console.warn(`[meetings] calendar ${label}: ${(e as Error).message}`);
+      continue;
+    }
+    for (const ev of items) {
+      const start = ev?.start?.dateTime;
+      const end = ev?.end?.dateTime;
+      if (!start || !end) continue;
+      if (ev?.status === 'cancelled') continue;
+      const raw = Array.isArray(ev?.attendees) ? ev.attendees : [];
+      const self = raw.find((a: any) => a?.self);
+      if (self && self.responseStatus === 'declined') continue;
+      const overlap = Math.min(Date.parse(end), endedAt) - Math.max(Date.parse(start), startedAt);
+      if (overlap <= 0) continue;
+      const attendees: MeetingAttendee[] = raw
+        .filter((a: any) => a?.email && !a?.resource)
+        .map((a: any) => ({ name: a.displayName ?? null, email: a.email, self: !!a.self }));
+      const cand: Candidate = { overlap, attendees, account: acc.alias ?? null, title: ev?.summary ?? '' };
+      if (isBetter(cand, best)) best = cand;
+    }
+  }
+  if (!best) return null;
+  return { account: best.account, title: best.title, attendees: best.attendees };
+}
+
+const folderCache = new Map<string, string>();
+
+async function ensureNotesFolder(userId: string, account?: string): Promise<string> {
+  const key = `${userId}:${account ?? ''}`;
+  const cached = folderCache.get(key);
+  if (cached) return cached;
+  let folderId: string | undefined;
+  const found = await run(userId, 'GOOGLEDRIVE_FIND_FOLDER', { name_exact: env.meetingsNotesFolder }, account);
+  const files = Array.isArray(found?.files) ? found.files : [];
+  folderId = files[0]?.id;
+  if (!folderId) {
+    const created = await run(userId, 'GOOGLEDRIVE_CREATE_FOLDER', { folder_name: env.meetingsNotesFolder }, account);
+    folderId = created?.id;
+  }
+  if (!folderId) throw new Error('no folder id');
+  folderCache.set(key, folderId);
+  return folderId;
 }
 
 export async function publishNotes(userId: string, account: string | null, title: string, markdown: string): Promise<{ docId: string; url: string }> {
-  throw new Error('not implemented');
+  const acct = account ?? undefined;
+  const doc = await run(userId, 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN', { title, markdown_text: markdown }, acct);
+  const docId = doc?.document_id ?? doc?.documentId ?? doc?.id ?? doc?.response_data?.documentId;
+  if (!docId) throw new Error('no document id');
+  try {
+    const folderId = await ensureNotesFolder(userId, acct);
+    await run(userId, 'GOOGLEDRIVE_MOVE_FILE', { file_id: docId, add_parents: folderId, remove_parents: 'root' }, acct);
+  } catch (e) {
+    console.warn(`[meetings] notes folder: ${(e as Error).message}`);
+  }
+  return { docId, url: `https://docs.google.com/document/d/${docId}/edit` };
 }
 
 export async function moveToNotesFolder(userId: string, account: string | null, docId: string): Promise<void> {
-  throw new Error('not implemented');
-}
-
-export function unwrapAppResult(slug: string, r: any): any {
-  throw new Error('not implemented');
+  const acct = account ?? undefined;
+  const folderId = await ensureNotesFolder(userId, acct);
+  await run(userId, 'GOOGLEDRIVE_MOVE_FILE', { file_id: docId, add_parents: folderId, remove_parents: 'root' }, acct);
 }
