@@ -13,6 +13,7 @@ export const READER_SYSTEM = [
   '- unreadable: the page content is empty, an error page, a cookie or consent wall, or a shell with no real content.',
   '- summary: at most 3 short sentences with the facts that answer the question (product name, variant, price, deal terms).',
   '- price, shipping, stock: short values as shown on the page (e.g. "$129.99", "free over $35", "in stock"), or "" when the page does not show them.',
+  '- Look for discounts that apply without a code: "save 20% when you add to cart", "extra 15% off at checkout", automatic coupons, sale or member prices. When one applies, price is the price after it with the listed price in brackets (e.g. "$199.99 after 20% in cart ($249.99 listed)"), and the summary names the discount. A discount that needs a code you can see on the page counts too; say so.',
 ].join('\n');
 
 export function parseReaderReply(raw: string): ReaderResult {

@@ -121,6 +121,7 @@ test('readerRequest against a local server', async (t) => {
     const messages = body.messages as { role: string; content: unknown }[];
     assert.equal(messages[0].role, 'system');
     assert.equal(messages[0].content, READER_SYSTEM);
+    assert.ok(READER_SYSTEM.includes('save 20% when you add to cart'), 'reader looks for in-cart discounts');
     assert.equal(messages[1].role, 'user');
     const user = messages[1].content as string;
     assert.ok(typeof user === 'string');
