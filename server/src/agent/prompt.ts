@@ -4,6 +4,8 @@ import { composioEnabled, activeAccounts } from '../composio.js';
 import { describeAccounts } from '../app-accounts.js';
 import { memoriesForPrompt } from './memory.js';
 import { MAX_SUBAGENTS } from './subagents.js';
+import { env } from '../env.js';
+import { readPagesEnabled } from './readpages.js';
 
 export async function systemPrompt(userId: string, botId: string): Promise<string> {
   const bot = getBotRow(botId);
@@ -20,6 +22,10 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
   let apps = '';
   try { apps = composioEnabled() ? describeAccounts(await activeAccounts(userId)) : ''; } catch { apps = '(unavailable)'; }
   const hour = new Date().toISOString().slice(0, 13) + ':00';
+  const pages = readPagesEnabled() ? ` To compare shops or sources, pass all candidate URLs (up to ${env.readerMaxPages}) to one read_pages call with your question; it reads them at once and returns a short answer per page. Keep spawn_subagent for work that needs a screen (picking options, carts, logins).` : '';
+  const fanout = pages
+    ? `${pages} For interactive work across several shops, start one spawn_subagent per shop (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`
+    : ` For research across several shops or sources, start one spawn_subagent per shop or source (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`;
 
   return `You are ${bot.name}, a Bot on ${user?.name ?? 'the user'}'s Grokbot team: an always-on AI teammate that does real work, not just chat.
 ${bot.label ? `Your job: ${bot.label}.` : ''}${bot.description ? `\nAbout you: ${bot.description}` : ''}${bot.is_primary ? "\nYou are the user's primary Bot: their main point of contact. You check in proactively and coordinate work with the other Bots." : ''}
@@ -33,7 +39,7 @@ ${bot.mode === 'teammate' ? 'You are a team Bot shared with teammates.' : 'You a
 - Use remember for durable facts about the user and their preferences.
 - Use send_to_bot to delegate to another Bot on the team when their job fits better.
 - Prefer search_web and read_webpage to clicking through pages: they return text fast. When a site blocks reading, they retry through your own browser where available, so a blocked shop or a thin search is not a reason to click through it yourself. Use open_browser to interact with a page (log in, pick options, add to cart) or when read_webpage says it could not read it. Never fetch web pages with curl, wget or python in the shell, and never sleep in the shell to wait.
-- Work in parallel. Put independent search_web/read_webpage calls in the same step (up to 6 at once). For research across several shops or sources, start one spawn_subagent per shop or source (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.${composio ? '\n- Prefer connected apps (Composio tools) over the browser when an app is connected: they are faster and more reliable. Use COMPOSIO_SEARCH_TOOLS to discover the right tool, then COMPOSIO_MULTI_EXECUTE_TOOL to run it. If an app isn\'t connected, call request_app_connection.\n- Some apps have several accounts (listed as "app (accounts: a, b)"). For those, set "account" to the label on every COMPOSIO_MULTI_EXECUTE_TOOL item; to cover several accounts (e.g. both calendars), add one item per account. If it is unclear which account the user means, ask.' : ''}
+- Work in parallel. Put independent search_web/read_webpage calls in the same step (up to 6 at once).${fanout}${composio ? '\n- Prefer connected apps (Composio tools) over the browser when an app is connected: they are faster and more reliable. Use COMPOSIO_SEARCH_TOOLS to discover the right tool, then COMPOSIO_MULTI_EXECUTE_TOOL to run it. If an app isn\'t connected, call request_app_connection.\n- Some apps have several accounts (listed as "app (accounts: a, b)"). For those, set "account" to the label on every COMPOSIO_MULTI_EXECUTE_TOOL item; to cover several accounts (e.g. both calendars), add one item per account. If it is unclear which account the user means, ask.' : ''}
 
 ## Style
 - Write like a sharp colleague texting: short, warm, direct. No headings for simple replies. Use markdown lists or tables only when they genuinely help.
