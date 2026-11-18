@@ -44,6 +44,32 @@ services:
     volumes:
       - ./local/searxng:/etc/searxng
     restart: unless-stopped
+  transcriber:
+    build: ./transcriber
+    image: grokbot-transcriber:latest
+    container_name: grokbot-transcriber
+    user: "1000:1000"
+    volumes:
+      - ./data/meetings:/meetings
+      - ./data/transcriber-cache:/cache
+    ports:
+      - "127.0.0.1:8772:8772"
+    environment:
+      - HF_TOKEN=${HF_TOKEN:-}
+      - TRANSCRIBE_DEVICE=${TRANSCRIBE_DEVICE:-auto}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
   desktop:
     # Built only here for convenience; the server starts the desktop containers itself.
     # Build it with: docker compose --profile build build desktop
