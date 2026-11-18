@@ -102,6 +102,16 @@ test('searchHistory: AND, OR fallback, dedupe, current, time filters, isolation'
   assert.throws(() => searchHistory('b_s1', {}), /Give words to search for, or a time range\./);
 });
 
+test('chat who includes the from kind and name', () => {
+  makeBot('b_who', 1);
+  const t = 9_000;
+  insertRow('b_who', 1, 1, 'message', { type: 'message', role: 'user', text: 'daily brief from a routine', from: { kind: 'routine', id: 'r1', name: 'Daily brief' } }, t);
+  const hits = searchHistory('b_who', { query: 'daily' });
+  const hit = hits.find((h) => h.source === 'chat')!;
+  assert.ok(hit, 'chat hit found');
+  assert.equal(hit.who, 'routine Daily brief');
+});
+
 test('readHistory: chat neighbours, hit, clip, cap, foreign/bad refs', () => {
   makeBot('b_r1', 1);
   const t = 1_000;
@@ -156,6 +166,16 @@ test('readHistory: chat neighbours, hit, clip, cap, foreign/bad refs', () => {
   // bad ref -> null
   assert.equal(readHistory('b_r1', 'x:1:1'), null);
   assert.equal(readHistory('b_r1', 'c:1'), null);
+});
+
+test('readHistory: tool-call row includes the summary', () => {
+  makeBot('b_tc', 1);
+  const t = 1_000;
+  insertRow('b_tc', 1, 1, 'message', { type: 'message', role: 'user', text: 'run it' }, t);
+  insertRow('b_tc', 1, 2, 'tool-call', { type: 'tool-call', callId: 'c', name: 'shell', label: 'Running', status: 'done', args: { cmd: 'ls' }, summary: 'Listed the dir' }, t);
+  const rows = readHistory('b_tc', 'c:1:2', 1)!;
+  const tc = rows.find((e) => e.ref === 'c:1:2')!;
+  assert.equal(tc.text, 'Running: {"cmd":"ls"} Listed the dir');
 });
 
 test('readHistoryEntry pages a long tool result', () => {
