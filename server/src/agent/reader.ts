@@ -51,8 +51,27 @@ type ExtractFn = (question: string, src: PageSource) => Promise<ReaderResult>;
 let testExtract: ExtractFn | null = null;
 export function setReaderForTests(fn: ExtractFn | null): void { testExtract = fn; }
 
+const clients = new Map<string, OpenAI>();
+function clientFor(baseUrl: string): OpenAI {
+  const key = `${baseUrl}|${env.readerKey}|${env.readerTimeoutSec}`;
+  let c = clients.get(key);
+  if (!c) {
+    c = new OpenAI({ apiKey: env.readerKey || 'not-needed', baseURL: baseUrl, timeout: env.readerTimeoutSec * 1000, maxRetries: 0 });
+    clients.set(key, c);
+  }
+  return c;
+}
+export function readerClientCountForTests(): number { return clients.size; }
+
+function completeJsonObject(s: string): boolean {
+  const first = s.indexOf('{');
+  const last = s.lastIndexOf('}');
+  if (first < 0 || last <= first) return false;
+  try { JSON.parse(s.slice(first, last + 1)); return true; } catch { return false; }
+}
+
 export async function readerRequest(baseUrl: string, question: string, src: PageSource): Promise<ReaderResult> {
-  const client = new OpenAI({ apiKey: env.readerKey || 'not-needed', baseURL: baseUrl, timeout: env.readerTimeoutSec * 1000, maxRetries: 0 });
+  const client = clientFor(baseUrl);
   const header = `Question: ${question}\nURL: ${src.url}\nTitle: ${src.title}\n\n`;
   let userContent: string | object[];
   if (typeof src.text === 'string' && src.text !== '') {
@@ -76,7 +95,11 @@ export async function readerRequest(baseUrl: string, question: string, src: Page
     ],
     ...({ chat_template_kwargs: { enable_thinking: false } } as any),
   } as any);
-  return parseReaderReply(resp.choices[0]?.message?.content ?? '');
+  const choice = resp.choices[0];
+  const content = choice?.message?.content ?? '';
+  if (!content.trim()) throw new Error('empty reply');
+  if (choice?.finish_reason === 'length' && !completeJsonObject(content)) throw new Error('reply cut off');
+  return parseReaderReply(content);
 }
 
 export async function readerExtract(question: string, src: PageSource): Promise<ReaderResult> {

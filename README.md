@@ -153,6 +153,8 @@ Bots get the `search_web` and `read_webpage` tools from a self-hosted SearXNG. T
 
 Then set `SEARXNG_URL=http://127.0.0.1:8771`. Leave it empty to disable local search.
 
+With `READER_LLM_BASE_URL` set (a second OpenAI-compatible model, vision-capable for the screenshot fallback), the bot also gets `read_pages`, which reads many pages at once and returns a short answer per page. The `READER_*` settings are listed in `.env.example`.
+
 ### Computers
 
 `COMPUTER_PROVIDER` defaults to `local`, or to `orgo` when it is unset and `ORGO_API_KEY` is set.

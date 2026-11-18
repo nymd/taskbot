@@ -6,6 +6,7 @@ import { env } from '../src/env.js';
 import {
   READER_SYSTEM,
   parseReaderReply,
+  readerClientCountForTests,
   readerExtract,
   readerRequest,
   setReaderForTests,
@@ -21,13 +22,13 @@ function startServer(handler: http.RequestListener): Promise<{ server: http.Serv
   });
 }
 
-function replyBody(content: string | null): string {
+function replyBody(content: string | null, finishReason = 'stop'): string {
   return JSON.stringify({
     id: 'x',
     object: 'chat.completion',
     created: 0,
     model: 'reader',
-    choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+    choices: [{ index: 0, finish_reason: finishReason, message: { role: 'assistant', content } }],
   });
 }
 
@@ -69,7 +70,7 @@ test('readerRequest against a local server', async (t) => {
   const GOOD = replyBody('{"relevant":true,"unreadable":false,"summary":"S","price":"$1","shipping":"","stock":"in stock"}');
   let baseUrl = '';
   let recorded: { path: string; auth: string; body: Record<string, unknown> }[] = [];
-  let mode: 'good' | 'error' | 'null' = 'good';
+  let mode: 'good' | 'error' | 'null' | 'cutoff' | 'lengthok' = 'good';
   const { server, port } = await startServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       res.writeHead(404);
@@ -87,6 +88,12 @@ test('readerRequest against a local server', async (t) => {
       } else if (mode === 'null') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(replyBody(null));
+      } else if (mode === 'cutoff') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(replyBody('{"relevant": true, "summ', 'length'));
+      } else if (mode === 'lengthok') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(replyBody('{"relevant":true,"unreadable":false,"summary":"S","price":"$1","shipping":"","stock":"in stock"}', 'length'));
       } else {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(GOOD);
@@ -173,16 +180,45 @@ test('readerRequest against a local server', async (t) => {
     assert.equal(recorded[0].auth, 'Bearer not-needed');
   });
 
-  await t.test('null message content gives the empty fallback', async () => {
+  await t.test('null message content rejects with empty reply', async () => {
     mode = 'null';
+    await assert.rejects(readerRequest(baseUrl, 'q', { url: 'u', title: 't', text: 'x' }), /empty reply/);
+    mode = 'good';
+  });
+
+  await t.test('finish_reason length with no complete JSON rejects with reply cut off', async () => {
+    mode = 'cutoff';
+    await assert.rejects(readerRequest(baseUrl, 'q', { url: 'u', title: 't', text: 'x' }), /reply cut off/);
+    mode = 'good';
+  });
+
+  await t.test('finish_reason length with a complete JSON object still parses', async () => {
+    mode = 'lengthok';
     const r = await readerRequest(baseUrl, 'q', { url: 'u', title: 't', text: 'x' });
-    assert.deepEqual(r, { relevant: true, unreadable: false, summary: '', price: '', shipping: '', stock: '' });
+    assert.deepEqual(r, { relevant: true, unreadable: false, summary: 'S', price: '$1', shipping: '', stock: 'in stock' });
     mode = 'good';
   });
 
   await t.test('neither text nor image rejects with nothing to read', async () => {
     await assert.rejects(readerRequest(baseUrl, 'q', { url: 'u', title: 't' }), /nothing to read/);
   });
+});
+
+test('readerRequest reuses one OpenAI client per base URL', async () => {
+  const { server, port } = await startServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(replyBody('{"relevant":true,"unreadable":false,"summary":"S","price":"","shipping":"","stock":""}'));
+    });
+  });
+  after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${port}/v1`;
+  const before = readerClientCountForTests();
+  await readerRequest(baseUrl, 'q', { url: 'u', title: 't', text: 'x' });
+  await readerRequest(baseUrl, 'q', { url: 'u', title: 't', text: 'x' });
+  assert.equal(readerClientCountForTests(), before + 1);
 });
 
 test('readerExtract', async (t) => {
