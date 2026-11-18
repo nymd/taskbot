@@ -629,6 +629,23 @@ class HttpApiTest(unittest.TestCase):
         self.assertEqual(''.join(self._type_pieces(args)), text)
 
 
+class CdpRequestTest(unittest.TestCase):
+    def test_shot_mode_with_url(self):
+        req = agent._RequestHandler._cdp_request(
+            None, {'mode': 'shot', 'bot_id': 'b1', 'url': 'https://example.com/'})
+        self.assertEqual(req['mode'], 'shot')
+        self.assertEqual(req['url'], 'https://example.com/')
+
+    def test_shot_mode_without_url(self):
+        with self.assertRaises(agent.ValidationError):
+            agent._RequestHandler._cdp_request(None, {'mode': 'shot', 'bot_id': 'b1'})
+
+    def test_bad_mode(self):
+        with self.assertRaises(agent.ValidationError):
+            agent._RequestHandler._cdp_request(
+                None, {'mode': 'nope', 'bot_id': 'b1', 'url': 'https://example.com/'})
+
+
 class CreateScreenLockTest(unittest.TestCase):
     def test_list_screens_not_blocked_by_slow_create(self):
         desktop = agent.Desktop('1280x800x24')

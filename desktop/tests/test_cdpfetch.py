@@ -752,6 +752,175 @@ class ReadTest(unittest.TestCase):
         self.assertLessEqual(sock.evaluates().count(cdpfetch.TEXT_LEN_JS), 4)
 
 
+class ShotTest(unittest.TestCase):
+    def shot_handlers(self, evals, capture=None):
+        if capture is None:
+            capture = lambda params, sock: {'data': 'QUJD'}
+        handlers = base_handlers(evals)
+        handlers['Emulation.setDeviceMetricsOverride'] = lambda params, sock: {}
+        handlers['Page.captureScreenshot'] = capture
+        return handlers
+
+    def test_success(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 5000},
+            cdpfetch.TEXT_LEN_JS: 5000,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 5000},
+        })
+        sock = FakeSock(self.shot_handlers(evals))
+        req = read_req()
+        req['mode'] = 'shot'
+        res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        self.assertEqual(res, {'ok': True, 'mode': 'shot', 'title': 'Page',
+                               'url': 'https://example.com/a', 'image': 'QUJD'})
+        self.assertEqual(sock.params_for('Page.captureScreenshot'), {'format': 'jpeg', 'quality': 60})
+        metrics = sock.params_for('Emulation.setDeviceMetricsOverride')
+        self.assertEqual(metrics['width'], 1280)
+        self.assertEqual(metrics['height'], 1600)
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_capture_times_out_once(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 5000},
+            cdpfetch.TEXT_LEN_JS: 5000,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 5000},
+        })
+        shots = [NO_REPLY, {'data': 'QUJD'}]
+
+        def capture(params, sock):
+            return shots.pop(0)
+
+        handlers = self.shot_handlers(evals, capture=capture)
+        handlers['Page.bringToFront'] = lambda params, sock: {}
+        sock = FakeSock(handlers)
+        req = read_req()
+        req['mode'] = 'shot'
+        res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], True)
+        self.assertEqual(res['image'], 'QUJD')
+        self.assertEqual(sock.calls_of('Page.bringToFront'), [{}])
+        self.assertEqual(len(sock.calls_of('Page.captureScreenshot')), 2)
+
+    def test_capture_fails_twice(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 5000},
+            cdpfetch.TEXT_LEN_JS: 5000,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 5000},
+        })
+        handlers = self.shot_handlers(evals, capture=lambda params, sock: NO_REPLY)
+        handlers['Page.bringToFront'] = lambda params, sock: {}
+        sock = FakeSock(handlers)
+        req = read_req()
+        req['mode'] = 'shot'
+        res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'error')
+        self.assertEqual(sock.methods()[-1], 'Target.closeTarget')
+
+    def test_empty_data(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 5000},
+            cdpfetch.TEXT_LEN_JS: 5000,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 5000},
+        })
+        sock = FakeSock(self.shot_handlers(evals, capture=lambda params, sock: {'data': ''}))
+        req = read_req()
+        req['mode'] = 'shot'
+        res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'error')
+        self.assertEqual(res['detail'], 'empty screenshot')
+
+    def test_captcha_page(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 500},
+            cdpfetch.TEXT_LEN_JS: 500,
+            cdpfetch.PAGE_JS: {'u': 'https://shop.example/', 't': 'Just a moment...',
+                               'x': 'Checking your browser'},
+            cdpfetch.READ_JS: {'url': 'https://shop.example/', 'title': 'Just a moment...',
+                               'text': 'Checking your browser before accessing'},
+        })
+        handlers = self.shot_handlers(evals)
+
+        def navigate(params, sock):
+            sock.queue({'method': 'Page.loadEventFired', 'sessionId': SESSION, 'params': {}})
+            return {'frameId': 'F1'}
+
+        handlers['Page.navigate'] = navigate
+        sock = FakeSock(handlers)
+        req = read_req()
+        req['mode'] = 'shot'
+        res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        self.assertEqual(res['reason'], 'captcha')
+        self.assertEqual(sock.calls_of('Page.captureScreenshot'), [])
+
+    def test_captcha_found_only_by_shot(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 50},
+            cdpfetch.TEXT_LEN_JS: 50,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://shop.example/', 'title': 'Just a moment...',
+                               'text': 'Checking your browser before accessing'},
+        })
+        sock = FakeSock(self.shot_handlers(evals))
+        req = read_req()
+        req['mode'] = 'shot'
+        res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        self.assertEqual(res['reason'], 'captcha')
+        self.assertEqual(res['url'], 'https://shop.example/')
+        self.assertEqual(sock.calls_of('Page.captureScreenshot'), [])
+
+    def test_paused_request_during_capture(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 5000},
+            cdpfetch.TEXT_LEN_JS: 5000,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 5000},
+        })
+        handlers = self.shot_handlers(evals, capture=lambda params, sock: {'data': 'QUJD'})
+
+        def capture(params, sock):
+            sock.queue({'method': 'Fetch.requestPaused', 'sessionId': SESSION,
+                        'params': {'requestId': 'R1', 'request': {'url': 'https://example.com/a.css'}}})
+            return {'data': 'QUJD'}
+
+        handlers['Page.captureScreenshot'] = capture
+        sock = FakeSock(handlers)
+        req = read_req()
+        req['mode'] = 'shot'
+        res = run_fetch(sock, req, clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], True)
+        answered = [params['requestId'] for params in sock.calls_of('Fetch.continueRequest')]
+        answered += [params['requestId'] for params in sock.calls_of('Fetch.failRequest')]
+        self.assertIn('R1', answered)
+
+    def test_unsafe_url(self):
+        evals = Evals({
+            cdpfetch.READY_JS: {'r': 'complete', 'n': 5000},
+            cdpfetch.TEXT_LEN_JS: 5000,
+            cdpfetch.PAGE_JS: {'u': 'https://example.com/a', 't': 'Page', 'x': 'x' * 200},
+            cdpfetch.READ_JS: {'url': 'https://example.com/a', 'title': 'Page', 'text': 'x' * 5000},
+        })
+        sock = FakeSock(self.shot_handlers(evals))
+        res = run_fetch(sock, read_req(url='http://127.0.0.1/', mode='shot'), clock=FakeClock(step=0.25))
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'unsafe_url')
+        self.assertEqual(sock.calls_of('Page.navigate'), [])
+
+    def test_bad_mode(self):
+        res = cdpfetch.cdp_fetch(_PROFILE, {'mode': 'shots', 'bot_id': 'b1',
+                                            'url': 'https://example.com/'},
+                                 connect=lambda u, t: FakeSock(),
+                                 resolve=public_resolve, clock=FakeClock())
+        self.assertEqual(res['ok'], False)
+        self.assertEqual(res['reason'], 'error')
+        self.assertIn('shots', res['detail'])
+
+
 class NoChromeTest(unittest.TestCase):
     def test_missing_devtools_active_port(self):
         empty = tempfile.mkdtemp()
