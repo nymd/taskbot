@@ -348,6 +348,14 @@ api.delete('/tasks/:id', (c) => {
   return c.json({ ok: true });
 });
 
+api.post('/tasks/:id/done', (c) => {
+  const t = db.prepare('SELECT t.id, t.bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
+  if (!t) return c.json({ error: 'not found' }, 404);
+  db.prepare('UPDATE tasks SET state=?, updated_at=? WHERE id=?').run('done', now(), t.id);
+  hub.emit(c.get('user').id, { type: 'tasks', botId: t.bot_id });
+  return c.json({ ok: true });
+});
+
 api.get('/tasks', (c) => {
   const rows = db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? ORDER BY t.updated_at DESC LIMIT 200').all(c.get('user').id) as any[];
   return c.json({ tasks: rows.map((r) => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, updatedAt: r.updated_at })) });

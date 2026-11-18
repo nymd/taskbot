@@ -11,12 +11,12 @@ import './ui';
 
 type Filter = 'all' | 'open' | 'done';
 
-const STATE_LABEL: Record<Task['state'], string> = { working: 'Working on it', needs_input: 'Waiting on you', done: 'Done' };
+const STATE_LABEL: Record<Task['state'], string> = { todo: 'Your to-do', working: 'Working on it', needs_input: 'Waiting on you', done: 'Done' };
 
 function when(t: Task): string {
   const r = relativeShort(t.updatedAt);
   const ago = r === 'now' ? 'just now' : r === 'Yesterday' ? 'yesterday' : `${r} ago`;
-  return t.state === 'done' ? `Completed ${ago}` : t.state === 'needs_input' ? `Asked ${ago}` : `Updated ${ago}`;
+  return t.state === 'done' ? `Completed ${ago}` : t.state === 'needs_input' ? `Asked ${ago}` : t.state === 'todo' ? `Added ${ago}` : `Updated ${ago}`;
 }
 
 function TaskRow({ t, bot, showBot }: { t: Task; bot?: Bot; showBot: boolean }) {
@@ -35,6 +35,9 @@ function TaskRow({ t, bot, showBot }: { t: Task; bot?: Bot; showBot: boolean }) 
         </span>
       </button>
       <span className={`task-chip is-${t.state}`}>{STATE_LABEL[t.state]}</span>
+      {t.state === 'todo' && (
+        <button type="button" className="cfg-btn cfg-btn--secondary task-row__dismiss" onClick={() => { api.completeTask(t.id).catch(() => {}); }} title="Mark done">Done</button>
+      )}
       {t.state !== 'done' && (
         <button type="button" className="cfg-btn cfg-btn--secondary task-row__dismiss" onClick={() => { api.deleteTask(t.id).catch(() => {}); }} title="Dismiss task">Dismiss</button>
       )}
@@ -54,7 +57,7 @@ function useTasks(botId?: string): Task[] | null {
 }
 
 function sortTasks(list: Task[]) {
-  const rank = { needs_input: 0, working: 1, done: 2 } as const;
+  const rank = { todo: 0, needs_input: 1, working: 2, done: 3 } as const;
   return [...list].sort((a, b) => rank[a.state] - rank[b.state] || b.updatedAt - a.updatedAt);
 }
 
@@ -110,12 +113,12 @@ export function TasksView() {
 export function TasksIsland() {
   const view = useConfigUI((s) => s.view);
   const tasks = useTasks();
-  const waiting = tasks?.filter((t) => t.state === 'needs_input').length ?? 0;
+  const waiting = tasks?.filter((t) => t.state === 'needs_input' || t.state === 'todo').length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'tasks' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'tasks' ? 'chat' : 'tasks')} title="Tasks" aria-pressed={view === 'tasks'}>
       <span className="sidebar-island__icon"><Glyph name="tasks" size={18} /></span>
       <span className="sidebar-island__label">Tasks</span>
-      {waiting > 0 && <span className="sidebar-island__count" aria-label={`${waiting} waiting on you`}>{waiting}</span>}
+      {waiting > 0 && <span className="sidebar-island__count" aria-label={`${waiting} for you`}>{waiting}</span>}
     </button>
   );
 }

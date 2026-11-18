@@ -123,7 +123,7 @@ export type CardBody =
 
 export interface EventBody {
   type: 'event';
-  event: 'routine-created' | 'routine-updated' | 'routine-run' | 'task-changed' | 'bot-message' | 'conversation-cleared' | 'computer' | 'voice-call';
+  event: 'routine-created' | 'routine-updated' | 'routine-run' | 'task-changed' | 'bot-message' | 'conversation-cleared' | 'computer' | 'voice-call' | 'meeting';
   text: string;
   ref?: string;
   /** voice-call only: the call record (set on the end-of-call row). */
@@ -161,9 +161,9 @@ export interface Routine {
   enabled: boolean; nextRunAt: number | null; lastRunAt: number | null; description: string;
 }
 
-export interface Task { id: string; botId: string; title: string; state: 'working' | 'needs_input' | 'done'; note: string; updatedAt: number }
+export interface Task { id: string; botId: string; title: string; state: 'working' | 'needs_input' | 'todo' | 'done'; note: string; updatedAt: number }
 
-export interface Memory { id: string; botId: string; text: string; createdAt: number; source?: 'chat' | 'learned' }
+export interface Memory { id: string; botId: string; text: string; createdAt: number; source?: 'chat' | 'learned' | 'meeting' }
 
 export interface Skill { id: string; botId: string; name: string; description: string; body: string; createdAt: number; updatedAt: number }
 
@@ -210,4 +210,21 @@ export type ServerEvent =
   | { type: 'tasks'; botId: string }
   | { type: 'memories'; botId: string }
   | { type: 'connections' }
+  | { type: 'meetings' }
   | { type: 'ping' };
+
+export type MeetingStatus = 'queued' | 'transcribing' | 'naming' | 'extracting' | 'saving' | 'publishing' | 'done' | 'failed';
+
+export interface MeetingSegment { stream: 'mic' | 'remote'; speaker: string; start: number; end: number; text: string }
+
+export interface MeetingSpeaker { label: string; name: string | null; source: 'voiceprint' | 'llm' | 'user' | null; seconds: number }
+
+export interface MeetingAttendee { name: string | null; email: string; self: boolean }
+
+export interface MeetingActionItem { owner: string; task: string; due: string | null; mine: boolean; evidence: string }
+
+export interface MeetingNotes { title: string; summary: string; decisions: string[]; facts: string[]; actionItems: MeetingActionItem[] }
+
+export interface MeetingSummary { id: string; title: string; app: string; trigger: 'auto' | 'manual'; startedAt: number; endedAt: number; status: MeetingStatus; error: string | null; docUrl: string | null; todoCount: number }
+
+export interface MeetingDetail extends MeetingSummary { attendees: MeetingAttendee[]; speakers: MeetingSpeaker[]; segments: MeetingSegment[]; notes: MeetingNotes | null }

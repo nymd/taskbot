@@ -136,6 +136,21 @@ CREATE TABLE IF NOT EXISTS composio_sessions (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   session_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS meetings (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  app TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL DEFAULT 'auto',
+  started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
+  title TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'queued', error TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0, failed_at INTEGER, failed_step TEXT,
+  calendar_account TEXT, attendees TEXT NOT NULL DEFAULT '[]',
+  speakers TEXT NOT NULL DEFAULT '{}', segments TEXT NOT NULL DEFAULT '[]', notes TEXT,
+  saved INTEGER NOT NULL DEFAULT 0, doc_id TEXT, doc_url TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS meetings_user ON meetings(user_id, started_at);
+CREATE TABLE IF NOT EXISTS voiceprints (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, embedding TEXT NOT NULL, meeting_id TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS voiceprints_user ON voiceprints(user_id, name);
 `);
 
 // Idempotent column migrations for tables that predate a column.

@@ -1,4 +1,4 @@
-import type { AppAccount, AppGroup, Bot, ComputerState, ConversationSummary, LiveState, Routine, Row, Toolkit, User } from '@shared/types';
+import type { AppAccount, AppGroup, Bot, ComputerState, ConversationSummary, LiveState, MeetingDetail, MeetingSummary, Routine, Row, Toolkit, User } from '@shared/types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -45,6 +45,13 @@ export const api = {
   dismiss: (id: string, seq: number) => req<{ ok: true }>('POST', `/bots/${id}/cards/${seq}/dismiss`),
 
   deleteTask: (id: string) => req<{ ok: true }>('DELETE', `/tasks/${encodeURIComponent(id)}`),
+  completeTask: (id: string) => req<{ ok: true }>('POST', `/tasks/${encodeURIComponent(id)}/done`),
+
+  meetings: () => req<{ meetings: MeetingSummary[] }>('GET', '/meetings'),
+  meeting: (id: string) => req<{ meeting: MeetingDetail }>('GET', `/meetings/${encodeURIComponent(id)}`),
+  renameSpeaker: (id: string, label: string, name: string) => req<{ meeting: MeetingDetail }>('PATCH', `/meetings/${encodeURIComponent(id)}/speakers/${encodeURIComponent(label)}`, { name }),
+  retryMeeting: (id: string) => req<{ ok: true }>('POST', `/meetings/${encodeURIComponent(id)}/retry`),
+  deleteMeeting: (id: string) => req<{ ok: true }>('DELETE', `/meetings/${encodeURIComponent(id)}`),
 
   routines: (id: string) => req<{ routines: Routine[] }>('GET', `/bots/${id}/routines`),
   setRoutine: (rid: string, enabled: boolean) => req<{ routine: Routine }>('PATCH', `/routines/${rid}`, { enabled }),
