@@ -388,4 +388,15 @@ test('the parallel bullet only mentions read_pages when the reader is on', async
   assert.ok(onBullet.includes('read_pages'));
   assert.ok(onBullet.includes(`up to ${env.readerMaxPages}`));
   assert.ok(!onBullet.includes('  '), 'no double space in the bullet');
+  assert.ok(!onBullet.includes('search_web/read_webpage'), 'reader on: parallel reads go through read_pages');
+  const onLines = on.split('\n');
+  const preferIdx = onLines.findIndex((l) => l.startsWith('- Prefer search_web and read_pages'));
+  assert.ok(preferIdx !== -1 && preferIdx < onLines.findIndex((l) => l.startsWith('- Work in parallel')));
+  assert.ok(onLines[preferIdx].includes("Use read_webpage only when you need one page's full text"));
+  assert.ok(onLines[preferIdx].includes('Never fetch web pages with curl'));
+  assert.ok(!on.includes('- Prefer search_web and read_webpage'));
+  env.readerBaseUrl = '';
+  const offAgain = await systemPrompt('rp-u', 'rp-bot');
+  assert.ok(offAgain.includes('- Prefer search_web and read_webpage to clicking through pages'));
+  assert.ok(offAgain.includes('Never fetch web pages with curl'));
 });

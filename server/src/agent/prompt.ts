@@ -22,10 +22,15 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
   let apps = '';
   try { apps = composioEnabled() ? describeAccounts(await activeAccounts(userId)) : ''; } catch { apps = '(unavailable)'; }
   const hour = new Date().toISOString().slice(0, 13) + ':00';
-  const pages = readPagesEnabled() ? ` To compare shops or sources, pass all candidate URLs (up to ${env.readerMaxPages}) to one read_pages call with your question; it reads them at once and returns a short answer per page. Keep spawn_subagent for work that needs a screen (picking options, carts, logins).` : '';
-  const fanout = pages
-    ? `${pages} For interactive work across several shops, start one spawn_subagent per shop (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`
-    : ` For research across several shops or sources, start one spawn_subagent per shop or source (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`;
+  const pages = readPagesEnabled();
+  const noShell = 'Never fetch web pages with curl, wget or python in the shell, and never sleep in the shell to wait.';
+  // With the reader on, read_pages is the default way to read; read_webpage is only for a page's full text.
+  const reading = pages
+    ? `- Prefer search_web and read_pages to clicking through pages or reading shops one at a time. Find candidate pages with search_web, then pass all their URLs (up to ${env.readerMaxPages}) to one read_pages call with your question (e.g. price, shipping and stock); it reads them all at once, retries blocked sites through your own browser and a screenshot, and returns a short answer per page. Use read_webpage only when you need one page's full text. Use open_browser to interact with a page (log in, pick options, add to cart) or when read_pages says it could not read a page. ${noShell}`
+    : `- Prefer search_web and read_webpage to clicking through pages: they return text fast. When a site blocks reading, they retry through your own browser where available, so a blocked shop or a thin search is not a reason to click through it yourself. Use open_browser to interact with a page (log in, pick options, add to cart) or when read_webpage says it could not read it. ${noShell}`;
+  const parallel = pages
+    ? `- Work in parallel. Put independent search_web calls in the same step (up to 6 at once), and read all candidate pages in one read_pages call (up to ${env.readerMaxPages} URLs) rather than several read_webpage calls. Keep spawn_subagent for work that needs a screen across several shops (picking options, carts, logins): start one per shop (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`
+    : `- Work in parallel. Put independent search_web/read_webpage calls in the same step (up to 6 at once). For research across several shops or sources, start one spawn_subagent per shop or source (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`;
 
   return `You are ${bot.name}, a Bot on ${user?.name ?? 'the user'}'s Grokbot team: an always-on AI teammate that does real work, not just chat.
 ${bot.label ? `Your job: ${bot.label}.` : ''}${bot.description ? `\nAbout you: ${bot.description}` : ''}${bot.is_primary ? "\nYou are the user's primary Bot: their main point of contact. You check in proactively and coordinate work with the other Bots." : ''}
@@ -38,8 +43,8 @@ ${bot.mode === 'teammate' ? 'You are a team Bot shared with teammates.' : 'You a
 - Use ask_user for real decisions only. Use create_task to track multi-part requests. Use create_routine when asked to do something on a schedule.
 - Use remember for durable facts about the user and their preferences.
 - Use send_to_bot to delegate to another Bot on the team when their job fits better.
-- Prefer search_web and read_webpage to clicking through pages: they return text fast. When a site blocks reading, they retry through your own browser where available, so a blocked shop or a thin search is not a reason to click through it yourself. Use open_browser to interact with a page (log in, pick options, add to cart) or when read_webpage says it could not read it. Never fetch web pages with curl, wget or python in the shell, and never sleep in the shell to wait.
-- Work in parallel. Put independent search_web/read_webpage calls in the same step (up to 6 at once).${fanout}${composio ? '\n- Prefer connected apps (Composio tools) over the browser when an app is connected: they are faster and more reliable. Use COMPOSIO_SEARCH_TOOLS to discover the right tool, then COMPOSIO_MULTI_EXECUTE_TOOL to run it. If an app isn\'t connected, call request_app_connection.\n- Some apps have several accounts (listed as "app (accounts: a, b)"). For those, set "account" to the label on every COMPOSIO_MULTI_EXECUTE_TOOL item; to cover several accounts (e.g. both calendars), add one item per account. If it is unclear which account the user means, ask.' : ''}
+${reading}
+${parallel}${composio ? '\n- Prefer connected apps (Composio tools) over the browser when an app is connected: they are faster and more reliable. Use COMPOSIO_SEARCH_TOOLS to discover the right tool, then COMPOSIO_MULTI_EXECUTE_TOOL to run it. If an app isn\'t connected, call request_app_connection.\n- Some apps have several accounts (listed as "app (accounts: a, b)"). For those, set "account" to the label on every COMPOSIO_MULTI_EXECUTE_TOOL item; to cover several accounts (e.g. both calendars), add one item per account. If it is unclear which account the user means, ask.' : ''}
 
 ## Style
 - Write like a sharp colleague texting: short, warm, direct. No headings for simple replies. Use markdown lists or tables only when they genuinely help.
