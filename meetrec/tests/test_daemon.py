@@ -198,6 +198,11 @@ class AutoStartTests(DaemonTestCase):
         self.assertIsNotNone(meta["remote"]["startedAt"])
         self.assertTrue((path / "ingest.pending").exists())
         self.assertIn("Recording meeting (zoom)", self.summaries())
+        _, body = self.notified[-1]
+        self.assertIn(
+            'PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard',
+            body,
+        )
 
     def test_single_tick_does_not_start(self):
         state = {"meeting": True}
