@@ -6,6 +6,7 @@ import {
   nameSpeakers,
   extractNotes,
   parseLlmJson,
+  buildMeetingsRequest,
   type MeetingsLlm,
 } from '../src/meetings/llm.js';
 import type { MeetingAttendee } from '../src/types.js';
@@ -180,4 +181,33 @@ test('parseLlmJson handles fenced json and prose before the object', () => {
 test('parseLlmJson throws on garbage', () => {
   assert.throws(() => parseLlmJson('no object here'), /meeting LLM returned invalid JSON/);
   assert.throws(() => parseLlmJson(''), /meeting LLM returned invalid JSON/);
+});
+
+test('buildMeetingsRequest uses chat completions with response_format for local models', () => {
+  const schema = { type: 'object', properties: { a: { type: 'string' } } };
+  const { api, body } = buildMeetingsRequest(false, 'local-model', 'sys', 'usr', 'my_schema', schema);
+  assert.equal(api, 'chat');
+  assert.equal(body.model, 'local-model');
+  assert.deepEqual(body.messages, [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'usr' },
+  ]);
+  assert.deepEqual(body.response_format, {
+    type: 'json_schema',
+    json_schema: { name: 'my_schema', strict: true, schema },
+  });
+});
+
+test('buildMeetingsRequest keeps the Responses API for xai', () => {
+  const schema = { type: 'object', properties: { a: { type: 'string' } } };
+  const { api, body } = buildMeetingsRequest(true, 'grok', 'sys', 'usr', 'my_schema', schema);
+  assert.equal(api, 'responses');
+  assert.equal(body.model, 'grok');
+  assert.deepEqual(body.input, [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'usr' },
+  ]);
+  assert.deepEqual(body.text, { format: { type: 'json_schema', name: 'my_schema', schema, strict: true } });
+  assert.deepEqual(body.reasoning, { effort: 'low' });
+  assert.equal(body.store, false);
 });

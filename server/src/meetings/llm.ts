@@ -15,19 +15,52 @@ export function setMeetingsLlmForTests(fn: MeetingsLlm | null): void {
 
 let client: OpenAI | null = null;
 
+export function buildMeetingsRequest(
+  isXai: boolean,
+  model: string,
+  system: string,
+  user: string,
+  schemaName: string,
+  schema: object,
+): { api: 'responses' | 'chat'; body: Record<string, unknown> } {
+  if (isXai) {
+    return {
+      api: 'responses',
+      body: {
+        model,
+        input: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        text: { format: { type: 'json_schema', name: schemaName, schema, strict: true } },
+        reasoning: { effort: 'low' },
+        store: false,
+      },
+    };
+  }
+  return {
+    api: 'chat',
+    body: {
+      model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema } },
+      reasoning_effort: 'low',
+    },
+  };
+}
+
 const defaultLlm: MeetingsLlm = async (system, user, schemaName, schema) => {
   if (!client) client = llmClient(600_000);
-  const res: any = await (client as any).responses.create({
-    model: env.llmModel,
-    input: [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ],
-    text: { format: { type: 'json_schema', name: schemaName, schema, strict: true } },
-    reasoning: { effort: 'low' },
-    store: false,
-  } as any);
-  return parseLlmJson(String(res.output_text ?? ''));
+  const { api, body } = buildMeetingsRequest(env.llmIsXai, env.llmModel, system, user, schemaName, schema);
+  if (api === 'responses') {
+    const res: any = await (client as any).responses.create(body as any);
+    return parseLlmJson(String(res.output_text ?? ''));
+  }
+  const res: any = await (client as any).chat.completions.create(body as any);
+  return parseLlmJson(String(res.choices?.[0]?.message?.content ?? ''));
 };
 
 async function callLlm(system: string, user: string, schemaName: string, schema: object): Promise<unknown> {
