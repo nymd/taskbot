@@ -257,6 +257,16 @@ class AutoStopTests(DaemonTestCase):
         self.assertIn("Meeting too short, not saved.", self.summaries())
         self.assertEqual(self.posts.calls, [])
 
+    def test_command_stop_does_not_post(self):
+        daemon = self.make(lambda: zoom_dump(), posts=[500])
+        daemon.tick()
+        daemon.tick()
+        self.clock.advance(120)
+        reply = daemon.command("stop")
+        self.assertTrue(reply["ok"])
+        self.assertEqual(self.posts.calls, [])
+        self.assertTrue(daemon.ingest_due)
+
     def test_saved_posts_and_clears_marker(self):
         daemon = self.make(lambda: zoom_dump(), posts=[202])
         daemon.tick()
@@ -264,6 +274,10 @@ class AutoStopTests(DaemonTestCase):
         path = self.only_dir()
         self.clock.advance(120)
         self.assertTrue(daemon.command("stop")["ok"])
+        self.assertEqual(self.posts.calls, [])
+        self.assertTrue(daemon.ingest_due)
+        daemon.ingest_due = False
+        daemon.ingest_pending()
         self.assertEqual(len(self.posts.calls), 1)
         url, token, body = self.posts.calls[0]
         self.assertEqual(url, "http://127.0.0.1:8770/api/meetings-ingest")
@@ -398,6 +412,10 @@ class IngestTests(DaemonTestCase):
         path = self.only_dir()
         self.clock.advance(120)
         daemon.command("stop")
+        self.assertEqual(self.posts.calls, [])
+        self.assertTrue((path / "ingest.pending").exists())
+        daemon.ingest_due = False
+        daemon.ingest_pending()
         self.assertTrue((path / "ingest.pending").exists())
         daemon.ingest_pending()
         self.assertFalse((path / "ingest.pending").exists())

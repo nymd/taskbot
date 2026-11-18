@@ -132,6 +132,7 @@ class Daemon:
         self._last_seen: float | None = None
         self._warned: dict[str, float] = {}
         self._no_token_logged = False
+        self.ingest_due = False
 
     # ---------------------------------------------------------------- detect
 
@@ -243,8 +244,8 @@ class Daemon:
     def _stop(
         self,
         discard: bool = False,
-        ingest: bool = True,
         suppress: bool = False,
+        schedule_ingest: bool = False,
     ) -> dict:
         recording = self._recording
         meta = self._meta
@@ -279,8 +280,8 @@ class Daemon:
             self._notify("Meeting too short, not saved.", "")
         else:
             self._notify("Meeting saved, transcribing.", "")
-            if ingest:
-                self.ingest_pending()
+            if schedule_ingest:
+                self.ingest_due = True
         if suppress and trigger == "auto":
             self._suppressed = True
         return {"ok": True, "state": "idle"}
@@ -288,7 +289,7 @@ class Daemon:
     def shutdown(self) -> None:
         """Stop a running recording without ingesting it."""
         if self.state == "recording":
-            self._stop(ingest=False)
+            self._stop()
 
     # -------------------------------------------------------------- commands
 
@@ -311,7 +312,7 @@ class Daemon:
         if cmd == "stop":
             if self.state != "recording":
                 return {"ok": False, "error": "not recording"}
-            return self._stop(suppress=True)
+            return self._stop(suppress=True, schedule_ingest=True)
         if cmd == "discard":
             if self.state != "recording":
                 return {"ok": False, "error": "not recording"}
@@ -510,6 +511,9 @@ def serve(cfg: Config) -> None:
                     log.warning("accept failed: %s", exc)
                 else:
                     _handle_connection(daemon, conn)
+            if daemon.ingest_due:
+                daemon.ingest_due = False
+                daemon.ingest_pending()
             now = clock()
             if now >= next_tick:
                 next_tick = now + cfg.poll
