@@ -119,6 +119,8 @@ def run(meeting_dir: str, engine: Engine, info: dict) -> dict:
         rsegs = engine.transcribe(remote_path)
         turns, embeddings = engine.diarize(remote_path)
         assigned = assign_speakers(rsegs, turns)
+        assigned = [dict(seg, text=(seg.get("text") or "").strip()) for seg in assigned]
+        assigned = [seg for seg in assigned if seg["text"]]
 
         first_start: dict[str, float] = {}
         for seg in assigned:
@@ -128,7 +130,11 @@ def run(meeting_dir: str, engine: Engine, info: dict) -> dict:
         order = sorted(first_start, key=lambda s: first_start[s])
         label = {raw: f"S{i + 1}" for i, raw in enumerate(order)}
 
-        seconds: dict[str, float] = {}
+        turn_seconds: dict[str, float] = {}
+        for t in turns:
+            spk = t["speaker"]
+            turn_seconds[spk] = turn_seconds.get(spk, 0.0) + (t["end"] - t["start"])
+
         for seg in assigned:
             raw = seg["speaker"]
             lab = label[raw]
@@ -137,13 +143,12 @@ def run(meeting_dir: str, engine: Engine, info: dict) -> dict:
                 "speaker": lab,
                 "start": seg["start"] + remote_off,
                 "end": seg["end"] + remote_off,
-                "text": (seg.get("text") or "").strip(),
+                "text": seg["text"],
             })
-            seconds[lab] = seconds.get(lab, 0.0) + (seg["end"] - seg["start"])
 
         for raw, lab in label.items():
             speakers[lab] = {
-                "seconds": round(seconds[lab], 2),
+                "seconds": round(turn_seconds.get(raw, 0.0), 2),
                 "embedding": _normalize(embeddings.get(raw, [])),
             }
 

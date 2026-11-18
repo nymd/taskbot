@@ -133,7 +133,42 @@ class PipelineTest(unittest.TestCase):
         emb = out["speakers"]["S1"]["embedding"]
         norm = sum(x * x for x in emb) ** 0.5
         self.assertAlmostEqual(norm, 1.0, places=6)
-        self.assertAlmostEqual(out["speakers"]["S1"]["seconds"], 4.0)
+        self.assertAlmostEqual(out["speakers"]["S1"]["seconds"], 5.0)
+
+    def test_seconds_from_turns_not_segments(self):
+        d = self._dir()
+        make_meta(d)
+        make_wav(os.path.join(d, "remote.wav"))
+        eng = FakeEngine(
+            remote=[{"start": 0.0, "end": 1.0, "text": "a"}],
+            turns=[{"start": 0.0, "end": 4.0, "speaker": "SPEAKER_00"},
+                   {"start": 5.0, "end": 8.0, "speaker": "SPEAKER_00"}],
+            embeddings={"SPEAKER_00": [1.0]},
+        )
+        out = pipeline.run(d, eng, {"model": "m", "device": "cpu"})
+        self.assertAlmostEqual(out["speakers"]["S1"]["seconds"], 7.0)
+
+    def test_empty_text_speaker_dropped_before_labeling(self):
+        d = self._dir()
+        make_meta(d)
+        make_wav(os.path.join(d, "remote.wav"))
+        eng = FakeEngine(
+            remote=[{"start": 0.0, "end": 1.0, "text": "   "},
+                    {"start": 2.0, "end": 3.0, "text": "real"}],
+            turns=[{"start": 0.0, "end": 1.0, "speaker": "SPEAKER_01"},
+                   {"start": 2.0, "end": 3.0, "speaker": "SPEAKER_00"}],
+            embeddings={"SPEAKER_01": [1.0, 0.0], "SPEAKER_00": [0.0, 2.0]},
+        )
+        out = pipeline.run(d, eng, {"model": "m", "device": "cpu"})
+        self.assertEqual(set(out["speakers"]), {"S1"})
+        self.assertNotIn("S2", out["speakers"])
+        remote = [s for s in out["segments"] if s["stream"] == "remote"]
+        self.assertEqual(len(remote), 1)
+        self.assertEqual(remote[0]["speaker"], "S1")
+        self.assertEqual(remote[0]["text"], "real")
+        emb = out["speakers"]["S1"]["embedding"]
+        self.assertAlmostEqual(emb[0], 0.0, places=6)
+        self.assertAlmostEqual(emb[1], 1.0, places=6)
 
     def test_missing_remote(self):
         d = self._dir()

@@ -111,6 +111,11 @@ class ServerTest(unittest.TestCase):
     def test_bad_id_404(self):
         self.assertEqual(self._req("POST", "/jobs", {"id": "nope"})[0], 404)
 
+    def test_get_bad_id_404(self):
+        code, body = self._req("GET", "/jobs/../../etc")
+        self.assertEqual(code, 404)
+        self.assertEqual(body.get("error"), "bad id")
+
     def test_both_missing_404(self):
         self._meeting("mtg_20260101-000002", mic=False, remote=False)
         self.assertEqual(self._req("POST", "/jobs", {"id": "mtg_20260101-000002"})[0], 404)

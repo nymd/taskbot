@@ -88,6 +88,9 @@ def make_server(meetings_dir, port, engine_factory=None, device_setting=None, mi
                 return
             if self.path.startswith("/jobs/"):
                 job_id = self.path[len("/jobs/"):]
+                if not ID_RE.match(job_id):
+                    self._send(404, {"error": "bad id"})
+                    return
                 transcript = os.path.join(meetings_dir, job_id, "transcript.json")
                 if os.path.exists(transcript):
                     self._send(200, {"id": job_id, "status": "done"})
