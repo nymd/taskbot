@@ -11,13 +11,17 @@ class WhisperXEngine:
         self.is_cuda = device.startswith("cuda")
         if self.is_cuda:
             _, _, idx = device.partition(":")
+            # whisperx.load_model (faster-whisper) wants "cuda" + device_index=N;
+            # load_align_model, align and DiarizationPipeline want the full "cuda:N".
             self.device = "cuda"
             self.device_index = int(idx) if idx else 0
+            self.torch_device = "cuda" if not idx else f"cuda:{int(idx)}"
             self.compute_type = "float16"
             self.threads = cpu_threads
         else:
             self.device = "cpu"
             self.device_index = 0
+            self.torch_device = "cpu"
             self.compute_type = "int8"
             self.threads = cpu_threads
         self._model = None
@@ -49,11 +53,11 @@ class WhisperXEngine:
             try:
                 if language not in self._align:
                     self._align[language] = whisperx.load_align_model(
-                        language_code=language, device=self.device
+                        language_code=language, device=self.torch_device
                     )
                 align_model, align_meta = self._align[language]
                 aligned = whisperx.align(
-                    segments, align_model, align_meta, audio, self.device,
+                    segments, align_model, align_meta, audio, self.torch_device,
                     return_char_alignments=False,
                 )
                 segments = aligned.get("segments", segments)
@@ -68,7 +72,13 @@ class WhisperXEngine:
             token = os.environ.get("HF_TOKEN", "")
             if not token:
                 raise RuntimeError("HF_TOKEN is not set")
-            self._diar = DiarizationPipeline(use_auth_token=token, device=self.device)
+            try:
+                import torch
+
+                dev = torch.device(self.torch_device)
+            except ImportError:
+                dev = self.torch_device
+            self._diar = DiarizationPipeline(use_auth_token=token, device=dev)
         return self._diar
 
     def diarize(self, wav: str) -> tuple[list[dict], dict[str, list[float]]]:
@@ -92,4 +102,5 @@ class WhisperXEngine:
         if self.is_cuda:
             import torch
 
-            torch.cuda.empty_cache()
+            with torch.cuda.device(self.device_index):
+                torch.cuda.empty_cache()

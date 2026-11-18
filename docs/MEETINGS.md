@@ -4,7 +4,7 @@ Grokbot can take notes of your calls. It listens to two streams at the same time
 
 ## Privacy
 
-- The audio stays on this box. It is transcribed locally and the recordings are deleted after transcription.
+- The audio stays on this box. It is transcribed locally, and recordings are deleted once transcribed. A meeting that failed keeps its audio for up to 7 days so it can be retried.
 - The transcript and the notes stay in grokbot's local database; the notes are also published to a Google Doc in Drive.
 - grokbot does not announce that it is listening. Tell your participants you take notes — in some places (and under some rules) everyone on the call has to consent to being recorded.
 
@@ -22,12 +22,26 @@ Add these to grokbot's `.env`:
 | `MEETINGS_NOTES_FOLDER` | Drive folder the notes go into (default `Meeting notes`) |
 | `MEETINGS_VOICE_MATCH` | Voice-match confidence threshold (default `0.6`) |
 | `HF_TOKEN` | Hugging Face token for the speaker-separation model |
+| `TRANSCRIBER_URL` | Where the server talks to the transcriber (default `http://127.0.0.1:8772`) |
+| `MEETINGS_DIR` | Where the recorded meetings live (default `data/meetings` in the repo) |
 | `TRANSCRIBE_DEVICE` | `auto` (default: the GPU with the most free memory when it has enough, else CPU), `cpu`, or `cuda:N` |
 | `TRANSCRIBE_MIN_FREE_MB` | Free GPU memory needed for `auto` to use a GPU (default `7000`) |
+| `TRANSCRIBE_MODEL` | Whisper model the transcriber uses (default `large-v3-turbo`) |
+| `TRANSCRIBE_CPU_THREADS` | CPU threads for transcription when running on CPU (default `16`) |
+
+The `TRANSCRIBE_*` and `HF_TOKEN` values are read by the transcriber container from the same `.env`, passed through docker compose.
 
 The speaker-separation model on Hugging Face is gated: open its page with your `HF_TOKEN` account, accept its terms, and make sure the token is allowed to download it.
 
 ### 2. Transcriber
+
+Create the data dirs as your user first, so the container (uid 1000) can write them:
+
+```bash
+mkdir -p data/meetings data/transcriber-cache
+```
+
+Then start it:
 
 ```bash
 docker compose up -d --build transcriber
@@ -59,7 +73,7 @@ PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec stop
 PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard
 ```
 
-With the daemon running, a meeting also starts by itself when a supported call app opens the microphone, and ends when it closes it.
+With the daemon running, a meeting also starts by itself when a supported call app opens the microphone. A meeting ends 30 seconds after the call app releases the microphone. Recordings stop after 4 hours; a call still running then continues in a new recording.
 
 ## How detection works
 
