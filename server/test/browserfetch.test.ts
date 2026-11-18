@@ -1,9 +1,10 @@
 import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
+import { env } from '../src/env.js';
 import { orgo } from '../src/orgo.js';
 import { OrgoError } from '../src/provider-types.js';
-import { MIN_SEARX_RESULTS, browserSearch, browserRead, looksBlocked, mergeResults, setBrowserTimeoutForTests } from '../src/agent/browserfetch.js';
+import { MIN_SEARX_RESULTS, browserSearch, browserRead, browserShot, looksBlocked, mergeResults, setBrowserTimeoutForTests } from '../src/agent/browserfetch.js';
 import type { SearchHit } from '../src/agent/browserfetch.js';
 
 function seedUser(userId: string, botId: string, name: string, orgoId: string) {
@@ -198,6 +199,62 @@ test('browserRead: clamps max_chars into the request and maps the result', async
     max_chars: 1000,
   });
   assert.deepEqual(out, { ok: true, value: { title: 'Page', url: 'https://shop.example.com/item', text: 'shoes are red' } });
+});
+
+test('browserShot: maps the image into a data URL and sends a shot body', async () => {
+  seedUser('u_shot', 'b_shot', 'Scout', 'c1');
+  mock.method(orgo, 'getComputer', async () => ({ id: 'c1', status: 'running', name: 'c1' }));
+  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  const cdp = mock.method(orgo, 'cdpFetch', async () => ({
+    ok: true as const,
+    mode: 'shot' as const,
+    title: 'T',
+    url: 'https://s.example/p',
+    image: 'QUJD',
+  }));
+  const out = await browserShot({ userId: 'u_shot', botId: 'b_shot' }, 'https://s.example/p');
+  assert.equal(cdp.mock.calls.length, 1);
+  assert.deepEqual(cdp.mock.calls[0].arguments[2], { mode: 'shot', url: 'https://s.example/p', bot_id: 'b_shot' });
+  assert.deepEqual(out, { ok: true, value: { title: 'T', url: 'https://s.example/p', image: 'data:image/jpeg;base64,QUJD' } });
+});
+
+test('browserShot: an empty or missing image is error', async () => {
+  seedUser('u_shot_empty', 'b_shot_empty', 'Scout', 'c1');
+  mock.method(orgo, 'getComputer', async () => ({ id: 'c1', status: 'running', name: 'c1' }));
+  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  mock.method(orgo, 'cdpFetch', async () => ({ ok: true as const, mode: 'shot' as const, title: 'T', url: 'https://s.example/p', image: '' }));
+  const empty = await browserShot({ userId: 'u_shot_empty', botId: 'b_shot_empty' }, 'https://s.example/p');
+  assert.equal(empty.ok, false);
+  if (!empty.ok) assert.equal(empty.reason, 'error');
+  mock.restoreAll();
+  mock.method(orgo, 'getComputer', async () => ({ id: 'c1', status: 'running', name: 'c1' }));
+  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  mock.method(orgo, 'cdpFetch', async () => ({ ok: true as const, mode: 'shot' as const, title: 'T', url: 'https://s.example/p' } as never));
+  const missing = await browserShot({ userId: 'u_shot_empty', botId: 'b_shot_empty' }, 'https://s.example/p');
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.reason, 'error');
+});
+
+test('browserShot: a captcha failure passes through with undefined detail', async () => {
+  seedUser('u_shot_cap', 'b_shot_cap', 'Scout', 'c1');
+  mock.method(orgo, 'getComputer', async () => ({ id: 'c1', status: 'running', name: 'c1' }));
+  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  mock.method(orgo, 'cdpFetch', async () => ({ ok: false as const, reason: 'captcha' as const, url: 'https://s.example/p' }));
+  const out = await browserShot({ userId: 'u_shot_cap', botId: 'b_shot_cap' }, 'https://s.example/p');
+  assert.equal(out.ok, false);
+  if (!out.ok) {
+    assert.equal(out.reason, 'captcha');
+    assert.equal(out.detail, undefined);
+  }
+});
+
+test('env: reader defaults when no READER_* vars are set', () => {
+  assert.equal(env.readerBaseUrl, '');
+  assert.equal(env.readerConcurrency, 8);
+  assert.equal(env.readerMaxPages, 16);
+  assert.equal(env.readerPageChars, 12000);
+  assert.equal(env.readerVision, true);
+  assert.equal(env.readerTotalSec, 240);
 });
 
 test('browserSearch: a never-resolving provider times out with reason timeout', async () => {

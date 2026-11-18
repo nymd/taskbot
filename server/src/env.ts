@@ -30,6 +30,8 @@ const rawProvider = (process.env.COMPUTER_PROVIDER ?? '').trim();
 const orgoKey = (process.env.ORGO_API_KEY ?? '').trim();
 const computerProvider = (rawProvider === 'orgo' ? 'orgo' : rawProvider === 'local' ? 'local' : orgoKey ? 'orgo' : 'local') as 'local' | 'orgo';
 
+const readerConcurrency = Math.max(1, Math.trunc(num(process.env.READER_CONCURRENCY, 8)));
+
 export const env = {
   port,
   appUrl: str('APP_URL', 'http://localhost:5180'),
@@ -68,6 +70,22 @@ export const env = {
   captchaWaitMin: num(process.env.CAPTCHA_WAIT_MIN, 10),
   /** SearXNG base URL for local web search (empty = web search off). */
   searxngUrl: url('SEARXNG_URL'),
+  /** OpenAI-compatible base URL of the page reader model (empty = read_pages off). */
+  readerBaseUrl: url('READER_LLM_BASE_URL'),
+  readerKey: (process.env.READER_LLM_API_KEY ?? '').trim(),
+  readerModel: str('READER_LLM_MODEL', 'reader'),
+  /** Pages read at once by one read_pages call. */
+  readerConcurrency,
+  /** Most URLs one read_pages call accepts (default twice the concurrency). */
+  readerMaxPages: Math.max(1, Math.trunc(num(process.env.READER_MAX_PAGES, 2 * readerConcurrency))),
+  /** Characters of page text sent to the reader per page. */
+  readerPageChars: Math.max(1000, Math.trunc(num(process.env.READER_PAGE_CHARS, 12000))),
+  /** Seconds one reader request may take. */
+  readerTimeoutSec: num(process.env.READER_TIMEOUT_SEC, 90),
+  /** Seconds one read_pages call may take in all. */
+  readerTotalSec: num(process.env.READER_TOTAL_SEC, 240),
+  /** The reader accepts images (screenshots of pages that cannot be read as text). */
+  readerVision: (process.env.READER_VISION ?? '1').trim() !== '0',
   /** Routine guardrails: minutes between runs, routines per bot / per user, runs per user per day,
    *  and the seconds of app events folded into one run. 0 turns a limit off. */
   routineMinIntervalMin: num(process.env.ROUTINE_MIN_INTERVAL_MIN, 5),

@@ -84,6 +84,13 @@ async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: Cdp
         const text = typeof res.text === 'string' ? res.text : '';
         return { ok: true, value: { title, url, text } } as BrowserOutcome<never>;
       }
+      if (res.mode === 'shot') {
+        const title = typeof res.title === 'string' ? res.title : '';
+        const url = typeof res.url === 'string' ? res.url : '';
+        const image = typeof res.image === 'string' ? res.image : '';
+        if (image === '') return { ok: false, reason: 'error' };
+        return { ok: true, value: { title, url, image: 'data:image/jpeg;base64,' + image } } as BrowserOutcome<never>;
+      }
       return { ok: false, reason: 'error' };
     }
     if (res && res.ok === false) {
@@ -112,6 +119,11 @@ export async function browserSearch(
 
 export async function browserRead(ctx: BrowserCtx, url: string, maxChars: number): Promise<BrowserOutcome<{ title: string; url: string; text: string }>> {
   return callBrowser(ctx, { mode: 'read', url, max_chars: clampInt(maxChars, 1000, 60000) });
+}
+
+/** Screenshot a page in a throwaway tab of the bot's Chrome. value.image is a data:image/jpeg;base64,... URL. */
+export async function browserShot(ctx: BrowserCtx, url: string): Promise<BrowserOutcome<{ title: string; url: string; image: string }>> {
+  return callBrowser(ctx, { mode: 'shot', url });
 }
 
 const BLOCK_STATUSES = new Set([401, 403, 406, 429, 503, 999]);
