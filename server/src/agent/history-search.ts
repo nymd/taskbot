@@ -108,7 +108,7 @@ function botGeneration(botId: string): number | undefined {
 
 function chatWho(body: any): string {
   if (body.role === 'assistant') return 'you';
-  if (body.from) return String(body.from.name ?? '');
+  if (body.from) return `${body.from.kind} ${String(body.from.name ?? '')}`.trim();
   return 'user';
 }
 
@@ -276,7 +276,8 @@ function clipText(text: string): string {
 
 function toolCallText(body: any): string {
   const args = body.args !== undefined ? JSON.stringify(body.args) : '';
-  return `${body.label ?? body.name ?? ''}: ${args.slice(0, 300)}`;
+  const summary = String(body.summary ?? '').trim();
+  return `${body.label ?? body.name ?? ''}: ${args.slice(0, 300)}${summary ? ` ${summary}` : ''}`.trim();
 }
 
 export function readHistory(botId: string, ref: string, around?: number): HistoryEntry[] | null {
