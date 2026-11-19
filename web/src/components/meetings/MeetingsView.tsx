@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, MeetingSummary } from '@shared/types';
+import type { MeetingAttendee, MeetingDetail, MeetingNotes, MeetingResponse, MeetingSpeaker, MeetingStatus, MeetingSummary } from '@shared/types';
 import { api, ApiError } from '../../lib/api';
 import { clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
@@ -151,6 +151,45 @@ function RenameControl({ meeting, speaker }: { meeting: MeetingDetail; speaker: 
   );
 }
 
+const RESPONSE_LABEL: Record<MeetingResponse, string> = {
+  accepted: 'Yes',
+  tentative: 'Maybe',
+  declined: 'No',
+  needsAction: 'No response',
+};
+
+const RESPONSE_ORDER: Record<MeetingResponse, number> = {
+  accepted: 0,
+  tentative: 1,
+  needsAction: 2,
+  declined: 3,
+};
+
+function attendeeOrder(a: MeetingAttendee): number {
+  return a.response === undefined ? 4 : RESPONSE_ORDER[a.response ?? 'needsAction'];
+}
+
+function Attendees({ attendees }: { attendees: MeetingAttendee[] }) {
+  const ordered = attendees.map((a, i) => ({ a, i })).sort((x, y) => attendeeOrder(x.a) - attendeeOrder(y.a) || x.i - y.i);
+  return (
+    <section className="meeting-section">
+      <div className="section-label">Attendees</div>
+      <div className="meeting-attendees">
+        {ordered.map(({ a }) => (
+          <div key={a.email} className="meeting-attendee">
+            <span className="meeting-attendee__name">{a.name || a.email}</span>
+            {a.name && <span className="meeting-attendee__email">{a.email}</span>}
+            {a.organizer && <span className="meeting-attendee__organizer">Organizer</span>}
+            {a.response !== undefined && (
+              <span className={`meeting-chip meeting-attendee__chip is-${a.response ?? 'none'}`}>{RESPONSE_LABEL[a.response ?? 'needsAction']}</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Speakers({ meeting }: { meeting: MeetingDetail }) {
   return (
     <section className="meeting-section">
@@ -176,6 +215,7 @@ function Notes({ notes }: { notes: MeetingNotes }) {
     <section className="meeting-section">
       <div className="section-label">Notes</div>
       <div className="meeting-notes">
+        {notes.headline && <p className="meeting-notes__headline">{notes.headline}</p>}
         {notes.summary && <p className="meeting-notes__summary">{notes.summary}</p>}
         {notes.decisions.length > 0 && (
           <div>
@@ -201,6 +241,21 @@ function Notes({ notes }: { notes: MeetingNotes }) {
           <div>
             <div className="meeting-notes__subhead">Facts</div>
             <ul className="meeting-list">{notes.facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
+          </div>
+        )}
+        {(notes.mentions?.length ?? 0) > 0 && (
+          <div>
+            <div className="meeting-notes__subhead">Tools and sites mentioned</div>
+            <ul className="meeting-list">
+              {notes.mentions!.map((m, i) => (
+                <li key={i}>
+                  {m.url
+                    ? <a className="meeting-mention__link" href={m.url} target="_blank" rel="noreferrer">{m.name}</a>
+                    : <strong className="meeting-mention__name">{m.name}</strong>}
+                  {' – '}{m.said}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
@@ -315,6 +370,7 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
       </div>
       <div className="meeting-detail__scroll">
         <div className="meeting-detail__inner">
+          {meeting.attendees.length > 0 && <Attendees attendees={meeting.attendees} />}
           <Speakers meeting={meeting} />
           {meeting.notes && <Notes notes={meeting.notes} />}
           <Transcript meeting={meeting} />
