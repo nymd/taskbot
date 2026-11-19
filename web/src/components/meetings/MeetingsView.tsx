@@ -161,12 +161,12 @@ const RESPONSE_LABEL: Record<MeetingResponse, string> = {
 const RESPONSE_ORDER: Record<MeetingResponse, number> = {
   accepted: 0,
   tentative: 1,
-  declined: 2,
-  needsAction: 3,
+  needsAction: 2,
+  declined: 4,
 };
 
 function attendeeOrder(a: MeetingAttendee): number {
-  return a.response === undefined ? 4 : RESPONSE_ORDER[a.response ?? 'needsAction'];
+  return a.response === undefined ? 3 : RESPONSE_ORDER[a.response ?? 'needsAction'];
 }
 
 function Attendees({ attendees }: { attendees: MeetingAttendee[] }) {
