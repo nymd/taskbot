@@ -6,9 +6,10 @@ import {
   matchVoiceprints,
   displayName,
   transcriptText,
+  withSpeakerNames,
   notesMarkdown,
 } from '../src/meetings/transcript.js';
-import type { MeetingSegment } from '../src/types.js';
+import type { MeetingSegment, MeetingNotes } from '../src/types.js';
 
 const seg = (stream: 'mic' | 'remote', speaker: string, start: number, end: number, text: string): MeetingSegment => ({
   stream,
@@ -118,6 +119,34 @@ test('displayName', () => {
   assert.equal(displayName('S1', speakers, 'Riley'), 'Ana');
   assert.equal(displayName('S2', speakers, 'Riley'), 'Speaker 2');
   assert.equal(displayName('X9', speakers, 'Riley'), 'X9');
+});
+
+test('withSpeakerNames replaces every Speaker <n> whose label got a name', () => {
+  const notes: MeetingNotes = {
+    title: 'Weekly sync',
+    headline: 'Speaker 2 joins late',
+    summary: 'Speaker 2 and Speaker 12 discussed the deck.',
+    decisions: ['Speaker 2 owns the deck.', 'Speaker 1 stays out.'],
+    facts: ['Speaker 12 is on leave.'],
+    actionItems: [{ owner: 'Speaker 2', task: 'Mail it to Speaker 12', due: 'Friday', mine: false, evidence: 'Speaker 2 will mail it' }],
+    mentions: [{ name: 'Linear', url: null, said: 'Speaker 2 tracks bugs there.', query: 'Linear' }],
+  };
+  const out = withSpeakerNames(notes, { S2: { name: 'Bart' }, S1: { name: null } }, 'Riley');
+  assert.equal(out.headline, 'Bart joins late');
+  assert.equal(out.summary, 'Bart and Speaker 12 discussed the deck.');
+  assert.deepEqual(out.decisions, ['Bart owns the deck.', 'Speaker 1 stays out.']);
+  assert.deepEqual(out.facts, ['Speaker 12 is on leave.']);
+  assert.deepEqual(out.actionItems, [{ owner: 'Bart', task: 'Mail it to Speaker 12', due: 'Friday', mine: false, evidence: 'Speaker 2 will mail it' }]);
+  assert.deepEqual(out.mentions, [{ name: 'Linear', url: null, said: 'Bart tracks bugs there.', query: 'Linear' }]);
+  assert.equal(notes.summary, 'Speaker 2 and Speaker 12 discussed the deck.');
+  assert.equal(notes.actionItems[0].owner, 'Speaker 2');
+});
+
+test('withSpeakerNames leaves an empty name and missing headline/mentions alone', () => {
+  const out = withSpeakerNames({ title: 'T', summary: 'Speaker 3 talks', decisions: [], facts: [], actionItems: [] }, { S3: { name: '' } }, 'Riley');
+  assert.equal(out.summary, 'Speaker 3 talks');
+  assert.equal(out.headline, undefined);
+  assert.equal(out.mentions, undefined);
 });
 
 test('notesMarkdown renders the full layout', () => {

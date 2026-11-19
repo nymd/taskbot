@@ -163,6 +163,7 @@ addColumn('bots', 'voice_speed', 'REAL NOT NULL DEFAULT 1');
 addColumn('bots', 'voice_language', "TEXT NOT NULL DEFAULT 'auto'");
 addColumn('llm_items', 'created_at', 'INTEGER');
 addColumn('meetings', 'calendar_title', 'TEXT');
+addColumn('meetings', 'indexed_at', 'INTEGER');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS history_archive (
@@ -182,6 +183,22 @@ CREATE TRIGGER IF NOT EXISTS history_archive_ai AFTER INSERT ON history_archive 
   INSERT INTO history_archive_fts(rowid, text) VALUES (new.id, new.text); END;
 CREATE TRIGGER IF NOT EXISTS history_archive_ad AFTER DELETE ON history_archive BEGIN
   INSERT INTO history_archive_fts(history_archive_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
+CREATE TABLE IF NOT EXISTS meeting_text (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,            -- 'line' | 'notes'
+  ord INTEGER NOT NULL,
+  speaker TEXT NOT NULL DEFAULT '',
+  at REAL,
+  text TEXT NOT NULL,
+  UNIQUE (meeting_id, kind, ord));
+CREATE INDEX IF NOT EXISTS meeting_text_user ON meeting_text(user_id, meeting_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS meeting_text_fts USING fts5(text, content='meeting_text', content_rowid='id', tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS meeting_text_ai AFTER INSERT ON meeting_text BEGIN
+  INSERT INTO meeting_text_fts(rowid, text) VALUES (new.id, new.text); END;
+CREATE TRIGGER IF NOT EXISTS meeting_text_ad AFTER DELETE ON meeting_text BEGIN
+  INSERT INTO meeting_text_fts(meeting_text_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
 CREATE VIRTUAL TABLE IF NOT EXISTS rows_fts USING fts5(text, bot_id UNINDEXED, generation UNINDEXED, seq UNINDEXED, tokenize='porter unicode61');
 CREATE TRIGGER IF NOT EXISTS rows_fts_ai AFTER INSERT ON rows
   WHEN new.kind = 'message' AND coalesce(json_extract(new.body, '$.streaming'), 0) = 0 BEGIN

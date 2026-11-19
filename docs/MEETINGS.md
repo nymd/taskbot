@@ -98,3 +98,9 @@ Its limits:
 ## In the web app
 
 **Meetings** sits next to **Tasks** in the sidebar. Each row shows the title, when it happened, the app, its status, the to-dos it produced, and a link to the Doc. The detail pane lists the speakers — rename one there to teach grokbot that voice for future meetings (the Doc already in Drive is not changed) — the notes (summary, decisions, action items, facts), and the full transcript. A failed meeting shows its error and a **Retry**; **Delete** removes the meeting but leaves the Doc in Drive.
+
+## Asking about your meetings
+
+Every finished call is indexed for search: each speaker's lines in the transcript and every item in the notes. Ask your Bots about a call in chat — who said what, what was agreed, which to-dos came out of it, which tools were mentioned — and they use `search_meetings` (words, a speaker, or a date range) followed by `read_meeting` to read around the best hit, quoting the meeting title and date back to you.
+
+The index stores each line with the speaker's current name, so renaming a speaker in the web app makes their lines and notes findable under the new name right away. Deleting a meeting drops it from the index; calls recorded before the index existed are indexed when the server starts.
