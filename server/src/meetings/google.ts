@@ -6,14 +6,16 @@ import type { MeetingAttendee, MeetingResponse } from '../types.js';
 
 export type AppToolRunner = (userId: string, slug: string, args: Record<string, unknown>, account?: string) => Promise<any>;
 
-/** Unwrap a COMPOSIO_MULTI_EXECUTE_TOOL result into the inner tool's data, throwing on failure. */
+/** Unwrap a COMPOSIO_MULTI_EXECUTE_TOOL result into the inner tool's data, throwing on failure.
+ * Large results arrive as a truncated `data_preview` (arrays shortened plus a "...N more items" string)
+ * instead of `data`, so fall back to `data_preview` when `data` is absent. */
 export function unwrapAppResult(slug: string, r: any): any {
   const response = r?.data?.results?.[0]?.response;
   if (r?.error != null || !response || response.successful === false) {
     const msg = response?.error || (r?.error != null ? JSON.stringify(r.error) : 'failed');
     throw new Error(`${slug}: ${msg}`);
   }
-  return response.data;
+  return response.data !== undefined ? response.data : response.data_preview;
 }
 
 async function defaultAppToolRunner(userId: string, slug: string, args: Record<string, unknown>, account?: string): Promise<any> {
@@ -229,7 +231,7 @@ export async function publishNotes(userId: string, account: string | null, folde
   const doc = await run(userId, 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN', { title, markdown_text: markdown }, acct);
   let docId = findDocumentId(doc);
   if (!docId) {
-    console.warn('[meetings] create doc: no document id; response: ' + JSON.stringify(doc).slice(0, 1000));
+    console.warn('[meetings] create doc: no document id; response: ' + JSON.stringify(doc ?? null).slice(0, 1000));
     const found = await run(userId, 'GOOGLEDRIVE_FIND_FILE', {
       q: `name = '${driveEscape(title)}' and mimeType = 'application/vnd.google-apps.document' and trashed = false and createdTime > '${new Date(createdAt - 10 * 60_000).toISOString()}'`,
       fields: 'files(id,name,createdTime)',
