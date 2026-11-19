@@ -126,9 +126,16 @@ test('notesMarkdown renders the full layout', () => {
     startedAt: Date.UTC(2026, 0, 15, 14, 30),
     endedAt: Date.UTC(2026, 0, 15, 15, 0),
     app: 'Zoom',
-    attendees: [{ name: 'Riley', email: 'riley@example.com', self: true }, { name: null, email: 'ana@example.com', self: false }],
+    attendees: [
+      { name: 'Dave', email: 'dave@example.com', self: false, response: 'declined' },
+      { name: null, email: 'ana@example.com', self: false, response: 'needsAction', organizer: true },
+      { name: 'Riley', email: 'riley@example.com', self: true },
+      { name: 'Bo', email: 'bo@example.com', self: false, response: null },
+      { name: 'Ana', email: 'a@x.io', self: false, response: 'tentative' },
+    ],
     notes: {
       title: 'Weekly sync',
+      headline: 'Launch plan review',
       summary: 'We synced on the launch.',
       decisions: ['Ship on Friday.'],
       facts: ['The deck has 12 slides.'],
@@ -136,20 +143,33 @@ test('notesMarkdown renders the full layout', () => {
         { owner: 'Riley', task: 'Send the deck', due: '2026-01-16', mine: true, evidence: 'I will send it.' },
         { owner: 'Ana', task: 'Update the site', due: null, mine: false, evidence: 'Ana will do it.' },
       ],
+      mentions: [
+        { name: 'Linear]x', url: 'https://example.com/a(b) c', said: 'Tracks bugs.' },
+        { name: 'Cursor', url: null, said: 'Team uses it.' },
+      ],
     },
     transcript: '[0:00] Riley: hi\n[0:05] Ana: hello',
     timeZone: 'America/Vancouver',
   });
   assert.equal(
     out,
-    '# Weekly sync\n' +
+    '# Launch plan review\n' +
       '\n' +
-      '2026-01-15 · 06:30–07:00 · Zoom\n' +
+      '2026-01-15 · 06:30–07:00 · Weekly sync · Zoom\n' +
       '\n' +
-      'Attendees: Riley, ana@example.com\n' +
+      '## Attendees\n' +
+      '- Ana <a@x.io> (maybe)\n' +
+      '- ana@example.com (no response) (organizer)\n' +
+      '- Bo <bo@example.com> (no response)\n' +
+      '- Riley <riley@example.com>\n' +
+      '- Dave <dave@example.com> (no)\n' +
       '\n' +
       '## Summary\n' +
       'We synced on the launch.\n' +
+      '\n' +
+      '## Tools and sites mentioned\n' +
+      '- [Linear\\]x](https://example.com/a%28b%29%20c) – Tracks bugs.\n' +
+      '- **Cursor** – Team uses it.\n' +
       '\n' +
       '## Decisions\n' +
       '- Ship on Friday.\n' +
@@ -165,6 +185,28 @@ test('notesMarkdown renders the full layout', () => {
       '[0:00] Riley: hi  \n' +
       '[0:05] Ana: hello  \n',
   );
+});
+
+test('notesMarkdown without headline uses the title and no title in meta', () => {
+  const out = notesMarkdown({
+    title: 'Weekly sync',
+    startedAt: Date.UTC(2026, 0, 15, 14, 30),
+    endedAt: Date.UTC(2026, 0, 15, 15, 0),
+    app: '',
+    attendees: [],
+    notes: {
+      title: 'Weekly sync',
+      summary: 'S',
+      decisions: [],
+      facts: [],
+      actionItems: [],
+      mentions: [],
+    },
+    transcript: 'x',
+    timeZone: 'America/Vancouver',
+  });
+  assert.ok(!out.includes('## Tools and sites mentioned'));
+  assert.equal(out, '# Weekly sync\n\n2026-01-15 · 06:30–07:00\n\n## Summary\nS\n\n## Transcript\nx  \n');
 });
 
 test('notesMarkdown omits empty sections and app', () => {
