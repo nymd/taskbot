@@ -62,6 +62,21 @@
 
 .meeting-section { display: flex; flex-direction: column; gap: 10px; }
 
+/* attendees */
+.meeting-attendees { display: flex; flex-direction: column; gap: 2px; }
+.meeting-attendee {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px;
+  background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary);
+}
+.meeting-attendee__name { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-primary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-attendee__email { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-attendee__organizer { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; }
+.meeting-attendee__chip { margin-left: auto; }
+.meeting-attendee__chip.is-accepted { background: var(--color-success-bg); color: var(--color-success-text); }
+.meeting-attendee__chip.is-tentative { background: var(--color-warn-bg); color: var(--color-warn-text); }
+.meeting-attendee__chip.is-needsAction, .meeting-attendee__chip.is-none { background: var(--color-bg-tertiary); color: var(--color-text-tertiary); }
+.meeting-attendee__chip.is-declined { background: var(--color-bg-tertiary); color: var(--color-text-tertiary); }
+
 /* speakers */
 .meeting-speakers { display: flex; flex-direction: column; gap: 2px; }
 .meeting-speaker {
@@ -78,11 +93,14 @@
 
 /* notes */
 .meeting-notes { display: flex; flex-direction: column; gap: 12px; }
+.meeting-notes__headline { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--color-text-primary); overflow-wrap: anywhere; }
 .meeting-notes__summary { margin: 0; font-size: 13px; line-height: 19px; color: var(--color-text-primary); overflow-wrap: anywhere; }
 .meeting-notes__subhead { font-size: 12px; font-weight: 500; line-height: 16px; letter-spacing: 0.3px; text-transform: uppercase; color: var(--color-text-tertiary); }
 .meeting-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 19px; color: var(--color-text-primary); }
 .meeting-item__owner { font-weight: 500; margin-right: 6px; }
 .meeting-item__due { margin-left: 6px; color: var(--color-text-tertiary); font-size: 12px; }
+.meeting-mention__link { color: var(--color-text-primary); text-decoration: underline; }
+.meeting-mention__name { font-weight: 600; }
 
 /* transcript */
 .meeting-transcript { background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); border-radius: 12px; }
