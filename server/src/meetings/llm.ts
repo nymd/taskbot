@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { llmClient } from '../llm.js';
 import { env } from '../env.js';
-import type { MeetingAttendee, MeetingNotes, MeetingActionItem } from '../types.js';
+import type { MeetingAttendee, MeetingNotes, MeetingActionItem, MeetingMention, MeetingResponse } from '../types.js';
 import { buildStructuredRequest, parseLlmJson } from '../agent/llm-compat.js';
 
 /** LLM calls for meeting speaker naming and note extraction. */
@@ -36,6 +36,23 @@ async function callLlm(system: string, user: string, schemaName: string, schema:
 
 function labelLine(label: string): string {
   return /^S\d+$/.test(label) ? `Speaker ${label.slice(1)} (label ${label})` : label;
+}
+
+export function responseLabel(r: MeetingResponse | null | undefined): string | null {
+  switch (r) {
+    case 'accepted':
+      return 'yes';
+    case 'declined':
+      return 'no';
+    case 'tentative':
+      return 'maybe';
+    case 'needsAction':
+      return 'no response';
+    case null:
+      return 'no response';
+    default:
+      return null;
+  }
 }
 
 const SPEAKER_SCHEMA = {
@@ -140,9 +157,10 @@ export async function nameSpeakers(input: {
 const NOTES_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'summary', 'decisions', 'facts', 'actionItems'],
+  required: ['title', 'headline', 'summary', 'decisions', 'facts', 'actionItems', 'mentions'],
   properties: {
     title: { type: 'string' },
+    headline: { type: 'string' },
     summary: { type: 'string' },
     decisions: { type: 'array', items: { type: 'string' } },
     facts: { type: 'array', items: { type: 'string' } },
@@ -158,6 +176,20 @@ const NOTES_SCHEMA = {
           due: { type: ['string', 'null'] },
           mine: { type: 'boolean' },
           evidence: { type: 'string' },
+        },
+      },
+    },
+    mentions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'url', 'said', 'query'],
+        properties: {
+          name: { type: 'string' },
+          url: { type: ['string', 'null'] },
+          said: { type: 'string' },
+          query: { type: 'string' },
         },
       },
     },
@@ -181,6 +213,8 @@ export async function extractNotes(input: {
     `actionItems: owner is the person's name as it appears in the transcript ("Unknown" if unclear); due is the stated deadline or null; set mine to true only when ${userName} committed to it in their own words, or someone asked ${userName} to do it and it was not refused; evidence is the exact transcript line.`,
     `Lines from ${userName} may include remarks made while muted; do not turn asides into action items.`,
     `title: use the given title when it is non-empty, otherwise write a 3-8 word title.`,
+    'headline: 3-8 words saying what this meeting covered (not the calendar title).',
+    'mentions: software tools, products, services, apps and websites named in the call (not people, not companies named only as someone\'s employer, and not the meeting app itself unless it was discussed); at most 20. name: as usually written; url: only when the address was spoken or spelled out in the transcript, else null; said: 1-2 sentences on what was said about it; query: a web search that would find its official page.',
   ].join('\n');
 
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(startedAt));
@@ -188,7 +222,15 @@ export async function extractNotes(input: {
     `DATE: ${day}`,
     `TITLE: ${title}`,
     'ATTENDEES:',
-    ...(attendees.length ? attendees.map((a) => `${a.name ?? '(no name)'} <${a.email}>`) : ['(none)']),
+    ...(attendees.length
+      ? attendees.map((a) => {
+          let line = `${a.name ?? '(no name)'} <${a.email}>`;
+          const rl = responseLabel(a.response);
+          if (rl) line += ` (${rl})`;
+          if (a.organizer) line += ' (organizer)';
+          return line;
+        })
+      : ['(none)']),
     '',
     'TRANSCRIPT:',
     transcript,
@@ -221,5 +263,37 @@ export async function extractNotes(input: {
     .filter((it: MeetingActionItem) => it.task)
     .slice(0, 40);
 
-  return { title: finalTitle, summary: String(r?.summary ?? '').trim(), decisions, facts, actionItems };
+  const seenMentions = new Set<string>();
+  const mentions: MeetingMention[] = (Array.isArray(r?.mentions) ? r.mentions : [])
+    .map((mt: any) => {
+      const name = String(mt?.name ?? '').trim();
+      const said = String(mt?.said ?? '').trim();
+      if (!name || !said) return null;
+      let url: string | null = null;
+      const rawUrl = String(mt?.url ?? '').trim();
+      if (/^https?:\/\//i.test(rawUrl)) {
+        url = rawUrl;
+      } else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(rawUrl)) {
+        url = `https://${rawUrl}`;
+      }
+      return { name, url, said, query: String(mt?.query ?? '').trim() || name };
+    })
+    .filter((mt: MeetingMention | null): mt is MeetingMention => mt !== null)
+    .filter((mt: MeetingMention) => {
+      const key = mt.name.toLowerCase();
+      if (seenMentions.has(key)) return false;
+      seenMentions.add(key);
+      return true;
+    })
+    .slice(0, 20);
+
+  return {
+    title: finalTitle,
+    headline: String(r?.headline ?? '').trim(),
+    summary: String(r?.summary ?? '').trim(),
+    decisions,
+    facts,
+    actionItems,
+    mentions,
+  };
 }

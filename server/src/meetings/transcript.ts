@@ -1,4 +1,5 @@
 import type { MeetingAttendee, MeetingNotes, MeetingSegment } from '../types.js';
+import { responseLabel } from './llm.js';
 
 /** Pure transcript helpers: merging, voiceprint matching, display names, rendering. */
 
@@ -143,15 +144,48 @@ export function notesMarkdown(m: {
       minute: '2-digit',
       hourCycle: 'h23',
     }).format(d);
+  const headline = (m.notes.headline ?? '').trim();
+  const h1 = headline || m.title;
   const blocks: string[] = [];
-  blocks.push(`# ${m.title}`);
+  blocks.push(`# ${h1}`);
   let meta = `${date} · ${time(start)}–${time(end)}`;
+  if (headline && m.title.trim() && m.title.trim() !== headline) meta += ` · ${m.title}`;
   if (m.app) meta += ` · ${m.app}`;
   blocks.push(meta);
   if (m.attendees.length > 0) {
-    blocks.push(`Attendees: ${m.attendees.map((a) => a.name ?? a.email).join(', ')}`);
+    const groupRank = (a: MeetingAttendee): number => {
+      if (a.response === 'accepted') return 0;
+      if (a.response === 'tentative') return 1;
+      if (a.response === 'needsAction' || a.response === null) return 2;
+      if (a.response === undefined) return 3;
+      return 4;
+    };
+    const sorted = [...m.attendees].sort((a, b) => groupRank(a) - groupRank(b));
+    blocks.push(
+      `## Attendees\n${sorted
+        .map((a) => {
+          let line = a.name ? `- ${a.name} <${a.email}>` : `- ${a.email}`;
+          const rl = responseLabel(a.response);
+          if (rl) line += ` (${rl})`;
+          if (a.organizer) line += ' (organizer)';
+          return line;
+        })
+        .join('\n')}`,
+    );
   }
   blocks.push(`## Summary\n${m.notes.summary}`);
+  const mentions = m.notes.mentions ?? [];
+  if (mentions.length > 0) {
+    const escName = (n: string) => n.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+    const escUrl = (u: string) => u.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/ /g, '%20');
+    blocks.push(
+      `## Tools and sites mentioned\n${mentions
+        .map((mt) =>
+          mt.url ? `- [${escName(mt.name)}](${escUrl(mt.url)}) – ${mt.said}` : `- **${escName(mt.name)}** – ${mt.said}`,
+        )
+        .join('\n')}`,
+    );
+  }
   if (m.notes.decisions.length > 0) {
     blocks.push(`## Decisions\n${m.notes.decisions.map((d) => `- ${d}`).join('\n')}`);
   }

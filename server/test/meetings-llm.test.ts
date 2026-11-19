@@ -7,6 +7,7 @@ import {
   extractNotes,
   parseLlmJson,
   buildMeetingsRequest,
+  responseLabel,
   type MeetingsLlm,
 } from '../src/meetings/llm.js';
 import type { MeetingAttendee } from '../src/types.js';
@@ -171,6 +172,123 @@ test('extractNotes DATE uses the desktop timezone, not UTC', async () => {
     setMeetingsLlmForTests(null);
     env.desktopTimezone = savedTz;
   }
+});
+
+test('NOTES_SCHEMA requires headline and mentions', async () => {
+  let schema: any = null;
+  setMeetingsLlmForTests(((_s: string, _u: string, _n: string, sc: object) => {
+    schema = sc;
+    return { title: 'T', headline: 'H', summary: 's', decisions: [], facts: [], actionItems: [], mentions: [] };
+  }) as MeetingsLlm);
+  try {
+    await extractNotes({
+      transcript: 'x',
+      userName: 'Me',
+      title: 'T',
+      attendees,
+      startedAt: Date.UTC(2026, 0, 2),
+    });
+    assert.ok(Array.isArray(schema.required));
+    assert.ok(schema.required.includes('headline'));
+    assert.ok(schema.required.includes('mentions'));
+    assert.equal(schema.properties.headline.type, 'string');
+    assert.equal(schema.properties.mentions.type, 'array');
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('extractNotes normalizes headline and mentions', async () => {
+  setMeetingsLlmForTests((() => ({
+    title: 'T',
+    headline: '  Launch review  ',
+    summary: 's',
+    decisions: [],
+    facts: [],
+    actionItems: [],
+    mentions: [
+      { name: 'Cursor', url: null, said: 'Team uses it.', query: 'Cursor AI editor' },
+      { name: 'cursor', url: 'x', said: 'dup', query: '' },
+      { name: 'Linear', url: 'linear.app/team', said: 'Tracks bugs.', query: '' },
+      { name: ' ', url: null, said: 'x', query: '' },
+      { name: 'Docs', url: 'https://example.com/a', said: 'Spec lives here.', query: 'docs' },
+    ],
+  })) as MeetingsLlm);
+  try {
+    const notes = await extractNotes({
+      transcript: 'x',
+      userName: 'Me',
+      title: 'T',
+      attendees,
+      startedAt: Date.UTC(2026, 0, 2),
+    });
+    assert.equal(notes.headline, 'Launch review');
+    assert.deepEqual(notes.mentions, [
+      { name: 'Cursor', url: null, said: 'Team uses it.', query: 'Cursor AI editor' },
+      { name: 'Linear', url: 'https://linear.app/team', said: 'Tracks bugs.', query: 'Linear' },
+      { name: 'Docs', url: 'https://example.com/a', said: 'Spec lives here.', query: 'docs' },
+    ]);
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('extractNotes missing headline -> empty string, mentions always an array', async () => {
+  setMeetingsLlmForTests((() => ({
+    title: 'T',
+    summary: 's',
+    decisions: [],
+    facts: [],
+    actionItems: [],
+  })) as MeetingsLlm);
+  try {
+    const notes = await extractNotes({
+      transcript: 'x',
+      userName: 'Me',
+      title: 'T',
+      attendees,
+      startedAt: Date.UTC(2026, 0, 2),
+    });
+    assert.equal(notes.headline, '');
+    assert.deepEqual(notes.mentions, []);
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('extractNotes attendee lines carry response and organizer', async () => {
+  let usr = '';
+  setMeetingsLlmForTests(((_s: string, user: string) => {
+    usr = user;
+    return { title: 'T', headline: 'H', summary: 's', decisions: [], facts: [], actionItems: [], mentions: [] };
+  }) as MeetingsLlm);
+  const list: MeetingAttendee[] = [
+    { name: 'Ann', email: 'ann@x.io', self: false, response: 'declined', organizer: true },
+    { name: null, email: 'bob@x.io', self: false },
+  ];
+  try {
+    await extractNotes({
+      transcript: 'x',
+      userName: 'Me',
+      title: 'T',
+      attendees: list,
+      startedAt: Date.UTC(2026, 0, 2),
+    });
+    assert.ok(usr.includes('Ann <ann@x.io> (no) (organizer)'));
+    assert.ok(usr.includes('(no name) <bob@x.io>\n'));
+    assert.ok(!usr.includes('bob@x.io)'));
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('responseLabel maps responses', () => {
+  assert.equal(responseLabel('accepted'), 'yes');
+  assert.equal(responseLabel('declined'), 'no');
+  assert.equal(responseLabel('tentative'), 'maybe');
+  assert.equal(responseLabel('needsAction'), 'no response');
+  assert.equal(responseLabel(null), 'no response');
+  assert.equal(responseLabel(undefined), null);
 });
 
 test('parseLlmJson handles fenced json and prose before the object', () => {
