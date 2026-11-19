@@ -330,14 +330,24 @@ function registrableLabel(url: string): string | null {
   return labels[labels.length - 1] ?? null;
 }
 
+/** The mention name split on runs of non-alphanumerics, each word lower-cased. */
+function linkWords(name: string): string[] {
+  return name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== '');
+}
+
 /** The first search result whose site's own domain name matches the tool's name; null when none does. */
 export function pickLink(name: string, results: { url: string }[]): string | null {
-  const key = linkKey(name);
-  if (key.length < LINK_KEY_MIN) return null;
+  const words = linkWords(name);
+  if (words.join('').length < LINK_KEY_MIN) return null;
+  const candidates = new Set<string>();
+  let acc = '';
+  for (const w of words) {
+    acc += w;
+    candidates.add(acc);
+  }
   for (const r of results) {
     const label = registrableLabel(r.url);
-    if (label === null) continue;
-    if (label === key || (label.length >= 4 && key.startsWith(label))) return r.url;
+    if (label !== null && candidates.has(label)) return r.url;
   }
   return null;
 }

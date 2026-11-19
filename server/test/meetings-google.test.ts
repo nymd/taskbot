@@ -199,6 +199,36 @@ test('publishNotes still returns the URL when the move fails', async () => {
   assert.deepEqual(r, { docId: 'doc3', url: 'https://docs.google.com/document/d/doc3/edit', moved: false });
 });
 
+test('publishNotes with an empty create response finds the doc by title and recent createdTime', async () => {
+  const { runner, calls } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return {};
+    if (slug === 'GOOGLEDRIVE_FIND_FILE') return { files: [{ id: 'docF' }] };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderF' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docF' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_pubF', 'work', 'Series', "Boss's 1:1", 'body');
+  assert.deepEqual(r, { docId: 'docF', url: 'https://docs.google.com/document/d/docF/edit', moved: true });
+  const find = calls.find((c) => c.slug === 'GOOGLEDRIVE_FIND_FILE')!;
+  assert.ok(find.args.q.includes(`name = 'Boss\\'s 1:1'`), find.args.q);
+  assert.ok(find.args.q.includes('mimeType = \'application/vnd.google-apps.document\''));
+  assert.ok(find.args.q.includes('trashed = false'));
+  assert.ok(find.args.q.includes('createdTime >'));
+  assert.equal(find.args.fields, 'files(id,name,createdTime)');
+  assert.equal(find.args.orderBy, 'createdTime desc');
+});
+
+test('publishNotes with an empty create response and no file found rejects', async () => {
+  const { runner } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return {};
+    if (slug === 'GOOGLEDRIVE_FIND_FILE') return { files: [] };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  await assert.rejects(publishNotes('u_pubNF', 'work', 'Series', 'Title', 'body'), /no document id/);
+});
+
 test('publishNotes rejects when doc creation fails', async () => {
   const { runner } = makeRunner((slug) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') throw new Error('GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN: create boom');

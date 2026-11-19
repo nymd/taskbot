@@ -187,6 +187,11 @@ function readFindId(found: any): string | null {
   return findFolderId(found);
 }
 
+/** Escape a title for embedding in a Drive `q` string (backslash and single quote). */
+function driveEscape(s: string): string {
+  return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
 /** Resolve (creating when missing) each folder name in order, returning the deepest folder id. */
 export async function ensureFolderPath(userId: string, account: string | undefined, names: string[]): Promise<string> {
   let parentId: string | undefined;
@@ -220,15 +225,19 @@ export async function ensureFolderPath(userId: string, account: string | undefin
 
 export async function publishNotes(userId: string, account: string | null, folder: string, title: string, markdown: string): Promise<{ docId: string; url: string; moved: boolean }> {
   const acct = account ?? undefined;
+  const createdAt = Date.now();
   const doc = await run(userId, 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN', { title, markdown_text: markdown }, acct);
-  const docId = findDocumentId(doc);
+  let docId = findDocumentId(doc);
   if (!docId) {
-    const topKeys = isPlainObject(doc) ? Object.keys(doc) : [];
-    const nestedKeys = isPlainObject(doc)
-      ? Object.values(doc).filter(isPlainObject).flatMap((v) => Object.keys(v))
-      : [];
-    console.warn(`[meetings] create doc: no document id in response; top-level keys: ${topKeys.join(', ')}; nested keys: ${nestedKeys.join(', ')}`);
-    throw new Error('no document id');
+    console.warn('[meetings] create doc: no document id; response: ' + JSON.stringify(doc).slice(0, 1000));
+    const found = await run(userId, 'GOOGLEDRIVE_FIND_FILE', {
+      q: `name = '${driveEscape(title)}' and mimeType = 'application/vnd.google-apps.document' and trashed = false and createdTime > '${new Date(createdAt - 10 * 60_000).toISOString()}'`,
+      fields: 'files(id,name,createdTime)',
+      orderBy: 'createdTime desc',
+    }, acct);
+    const first = Array.isArray(found?.files) ? found.files[0] : null;
+    docId = first && typeof first.id === 'string' && first.id ? first.id : null;
+    if (!docId) throw new Error('no document id');
   }
   const url = `https://docs.google.com/document/d/${docId}/edit`;
   const path = [env.meetingsNotesFolder, folder];
