@@ -23,6 +23,7 @@ import { startMemoryConsolidation } from './agent/memory.js';
 import { startConversationTitles } from './conversation-titles.js';
 import { meetingsApi, meetingsIngestApi } from './routes-meetings.js';
 import { startMeetings } from './meetings/pipeline.js';
+import { backfillMeetingIndex } from './meetings/search.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -61,4 +62,11 @@ initProactive(enqueue);
 startIdleWatcher();
 startMemoryConsolidation();
 startConversationTitles();
-if (process.env.GROKBOT_NO_SCHEDULER !== '1') startMeetings();
+if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
+  startMeetings();
+  try {
+    backfillMeetingIndex();
+  } catch (e: any) {
+    console.warn(`[meetings] index backfill: ${e?.message ?? e}`);
+  }
+}

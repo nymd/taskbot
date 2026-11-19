@@ -43,6 +43,7 @@ ${bot.mode === 'teammate' ? 'You are a team Bot shared with teammates.' : 'You a
 - Some actions need the user's approval; the system asks them for you. If a request is denied, don't retry it; find another way or tell the user.
 - Use ask_user for real decisions only. Use create_task to track multi-part requests. Use create_routine when asked to do something on a schedule.
 - Older parts of long conversations are compacted out of your context but kept. When the user refers to something you no longer see, or you need an exact detail (a number, link, name, earlier tool result), call search_history, then read_history around the best hit before answering.
+- When the user asks about a call or meeting (who said what, what was decided, the action items from a call), call search_meetings, then read_meeting around the best hit, and cite the meeting title and date in your answer.
 - Use remember for durable facts about the user and their preferences.
 - Use send_to_bot to delegate to another Bot on the team when their job fits better.
 ${reading}

@@ -7,7 +7,8 @@ import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { similar } from '../agent/memory.js';
 import type { MeetingAttendee, MeetingNotes, MeetingSegment, MeetingSpeaker, MeetingStatus, Row, RowBody } from '../types.js';
-import { matchVoiceprints, mergeSegments, notesMarkdown, transcriptText } from './transcript.js';
+import { matchVoiceprints, mergeSegments, notesMarkdown, transcriptText, withSpeakerNames } from './transcript.js';
+import { indexMeeting } from './search.js';
 import { extractNotes, nameSpeakers } from './llm.js';
 import { insertRow } from '../store.js';
 import { findCalendarEvent, meetingFolderName, moveToNotesFolder, publishNotes } from './google.js';
@@ -428,7 +429,7 @@ async function doPublish(id: string): Promise<void> {
       endedAt: m.ended_at,
       app: m.app,
       attendees,
-      notes,
+      notes: withSpeakerNames(notes, speakers, userName),
       transcript: transcriptText(segments, speakers, userName),
       timeZone: env.desktopTimezone,
     });
@@ -464,7 +465,18 @@ async function runMeeting(id: string): Promise<void> {
     if (step === 'transcribing') { current = 'transcribing'; save('transcribing'); await doTranscribe(id); step = 'naming'; }
     if (step === 'naming') { current = 'naming'; save('naming'); await doNaming(id); step = 'extracting'; }
     if (step === 'extracting') { current = 'extracting'; save('extracting'); await doExtract(id); step = 'saving'; }
-    if (step === 'saving') { current = 'saving'; save('saving'); doSave(id); step = 'publishing'; }
+    if (step === 'saving') {
+      current = 'saving';
+      save('saving');
+      doSave(id);
+      // The meeting is searchable from here on; a broken index must never fail the meeting.
+      try {
+        indexMeeting(id);
+      } catch (e: any) {
+        console.warn(`[meetings] index ${id}: ${e?.message ?? e}`);
+      }
+      step = 'publishing';
+    }
     if (step === 'publishing') { current = 'publishing'; save('publishing'); await doPublish(id); }
     db.prepare("UPDATE meetings SET status='done', error=NULL, updated_at=? WHERE id=?").run(now(), id);
     hub.emit(userId, { type: 'meetings' });

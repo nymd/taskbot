@@ -17,6 +17,7 @@ import { readPagesTool, readPagesEnabled } from './readpages.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { env } from '../env.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
+import { searchMeetings, readMeeting } from '../meetings/search.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
 
@@ -300,6 +301,54 @@ export const TOOLS: ToolDef[] = [
         const page = readHistoryEntry(ctx.botId, ref, offsetNum !== undefined && Number.isFinite(offsetNum) ? offsetNum : undefined);
         if (!page) return { output: 'Unknown ref.' };
         return { output: JSON.stringify({ ref: page.ref, at: historyAt(page.at), who: page.who, text: page.text, offset: page.offset, next_offset: page.nextOffset, total: page.total }) };
+      } catch (e: any) {
+        return { output: String(e?.message ?? e) };
+      }
+    },
+  },
+  {
+    name: 'search_meetings',
+    description: "Search the transcripts and notes of the user's recorded calls and meetings: who said what, what was decided, action items, tools mentioned. Give words to search for, a speaker, a time range (after/before), or both. Each hit has a ref to pass to read_meeting.",
+    parameters: obj({ query: { type: 'string' }, speaker: { type: 'string', description: 'Only lines by a speaker whose name contains this' }, after: { type: 'string', description: 'ISO date or date-time, e.g. 2026-11-03 or 2026-11-03T14:00' }, before: { type: 'string', description: 'ISO date or date-time; a date-only value includes that whole day' }, limit: { type: 'integer', minimum: 1, maximum: 30 } }),
+    activity: 'remembering',
+    label: 'Searching meetings',
+    impl: async (a, ctx) => {
+      try {
+        const afterStr = a.after === undefined || a.after === null ? undefined : String(a.after);
+        const beforeStr = a.before === undefined || a.before === null ? undefined : String(a.before);
+        const after = parseWhen(afterStr, env.desktopTimezone);
+        const before = parseWhen(beforeStr, env.desktopTimezone, { end: true });
+        const limitNum = a.limit === undefined || a.limit === null ? undefined : Number(a.limit);
+        const hits = searchMeetings(ctx.userId, {
+          query: a.query === undefined ? undefined : String(a.query),
+          speaker: a.speaker === undefined ? undefined : String(a.speaker),
+          after,
+          before,
+          limit: limitNum !== undefined && Number.isFinite(limitNum) ? limitNum : undefined,
+        });
+        const out = hits.map((h) => ({ ref: h.ref, meeting: h.meeting, date: h.date, who: h.who, snippet: h.snippet }));
+        return { output: out.length ? JSON.stringify({ hits: out }) : JSON.stringify({ hits: [], note: 'Nothing found. Try other words, another speaker, or a wider time range.' }) };
+      } catch (e: any) {
+        return { output: String(e?.message ?? e) };
+      }
+    },
+  },
+  {
+    name: 'read_meeting',
+    description: 'Read a meeting found by search_meetings. Pass the hit ref (ml:<meeting>:<n> is one transcript line, mn:<meeting>:<n> one notes item) to read the lines around it, or meeting with a meeting id to read its notes and the start of its transcript.',
+    parameters: obj({ ref: { type: 'string' }, meeting: { type: 'string', description: 'A meeting id from search_meetings' }, around: { type: 'integer', minimum: 1, maximum: 30 } }),
+    activity: 'remembering',
+    label: 'Reading a meeting',
+    impl: async (a, ctx) => {
+      try {
+        const aroundNum = a.around === undefined || a.around === null ? undefined : Number(a.around);
+        const page = readMeeting(ctx.userId, {
+          ref: a.ref === undefined || a.ref === null ? undefined : String(a.ref),
+          meetingId: a.meeting === undefined || a.meeting === null ? undefined : String(a.meeting),
+          around: aroundNum !== undefined && Number.isFinite(aroundNum) ? aroundNum : undefined,
+        });
+        if (!page) return { output: 'Unknown ref.' };
+        return { output: JSON.stringify(page) };
       } catch (e: any) {
         return { output: String(e?.message ?? e) };
       }

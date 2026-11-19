@@ -10,6 +10,7 @@ import { hub } from './lib/hub.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import type { MeetingAttendee, MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, MeetingSummary } from './types.js';
 import { kickMeetings, type StoredSpeaker } from './meetings/pipeline.js';
+import { indexMeeting } from './meetings/search.js';
 
 /**
  * Meeting HTTP surface:
@@ -162,6 +163,12 @@ meetingsApi.patch('/meetings/:id/speakers/:label', async (c) => {
     if (keep.length) {
       db.prepare(`DELETE FROM voiceprints WHERE user_id=? AND name=? AND id NOT IN (${keep.map(() => '?').join(',')})`).run(userId, name, ...keep);
     }
+  }
+  // The notes are indexed with "Speaker 2" style placeholders: re-index so the new name is findable.
+  try {
+    indexMeeting(m.id);
+  } catch (e: any) {
+    console.warn(`[meetings] index ${m.id}: ${e?.message ?? e}`);
   }
   hub.emit(userId, { type: 'meetings' });
   const fresh = db.prepare('SELECT * FROM meetings WHERE id=?').get(m.id) as any;

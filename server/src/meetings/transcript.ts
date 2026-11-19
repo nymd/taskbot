@@ -95,7 +95,7 @@ export function displayName(label: string, speakers: Record<string, { name: stri
   return label;
 }
 
-function formatTime(start: number): string {
+export function formatTime(start: number): string {
   const total = Math.floor(start);
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
@@ -103,6 +103,31 @@ function formatTime(start: number): string {
   const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
   const ss = String(s).padStart(2, '0');
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+const SPEAKER_PLACEHOLDER = /\bSpeaker (\d+)\b(?!\d)/g;
+
+/** The notes as written, with every "Speaker <n>" that has since been named replaced by that name. */
+export function withSpeakerNames(
+  notes: MeetingNotes,
+  speakers: Record<string, { name: string | null }>,
+  userName: string, // only the "Speaker <n>" placeholders are replaced, never the user's own name
+): MeetingNotes {
+  const named = (n: string): string | null => {
+    const name = speakers[`S${n}`]?.name;
+    return name && name.trim() ? name.trim() : null;
+  };
+  const say = (text: string): string =>
+    String(text ?? '').replace(SPEAKER_PLACEHOLDER, (whole, n: string) => named(n) ?? whole);
+  return {
+    ...notes,
+    headline: notes.headline === undefined ? undefined : say(notes.headline),
+    summary: say(notes.summary),
+    decisions: (notes.decisions ?? []).map(say),
+    facts: (notes.facts ?? []).map(say),
+    actionItems: (notes.actionItems ?? []).map((a) => ({ ...a, owner: say(a.owner), task: say(a.task) })),
+    mentions: notes.mentions === undefined ? undefined : notes.mentions.map((mt) => ({ ...mt, said: say(mt.said) })),
+  };
 }
 
 export function transcriptText(segments: MeetingSegment[], speakers: Record<string, { name: string | null }>, userName: string): string {
