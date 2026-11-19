@@ -146,7 +146,7 @@ test('findDocumentId finds the id wherever it is nested', () => {
 test('publishNotes finds the id in a doubly nested response', async () => {
   const { runner } = makeRunner((slug) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { data: { data: { document_id: 'docN' } } };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { id: 'folderN' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderN' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docN' };
     return {};
   });
@@ -158,7 +158,7 @@ test('publishNotes finds the id in a doubly nested response', async () => {
 test('publishNotes creates the doc, finds the folder and moves it', async () => {
   const { runner, calls } = makeRunner((slug) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'doc1' };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { id: 'folder1', name: 'Meeting notes' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folder1', name: 'Meeting notes' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'doc1' };
     return {};
   });
@@ -190,7 +190,7 @@ test('publishNotes creates the folder when missing', async () => {
 test('publishNotes still returns the URL when the move fails', async () => {
   const { runner } = makeRunner((slug) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'doc3' };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { id: 'folder3' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folder3' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') throw new Error('move boom');
     return {};
   });
@@ -210,7 +210,7 @@ test('publishNotes rejects when doc creation fails', async () => {
 
 test('moveToNotesFolder finds the folder and moves an existing doc', async () => {
   const { runner, calls } = makeRunner((slug) => {
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { id: 'folderM' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderM' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docM' };
     return {};
   });
@@ -256,7 +256,7 @@ test('meetingFolderName normalizes titles', () => {
 test('publishNotes finds both folders and caches the series path', async () => {
   const { runner, calls } = makeRunner((slug, args) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docC' };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { id: 'rootC' } : { id: 'seriesC' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootC' }] } : { files: [{ id: 'seriesC' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docC' };
     return {};
   });
@@ -273,10 +273,25 @@ test('publishNotes finds both folders and caches the series path', async () => {
   assert.equal(calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').length, before);
 });
 
+test('publishNotes with both folders found via files shape makes no CREATE_FOLDER call', async () => {
+  const { runner, calls } = makeRunner((slug, args) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docBoth' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootBoth' }] } : { files: [{ id: 'seriesBoth' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docBoth' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_both', 'work', 'Weekly', 'Title', 'body');
+  assert.equal(r.moved, true);
+  assert.equal(calls.filter((c) => c.slug === 'GOOGLEDRIVE_CREATE_FOLDER').length, 0);
+  const move = calls.find((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE')!;
+  assert.equal(move.args.add_parents, 'seriesBoth');
+});
+
 test('publishNotes creates the missing series folder under the root', async () => {
   const { runner, calls } = makeRunner((slug, args) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docS' };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { id: 'rootS' } : { files: [] };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootS' }] } : { files: [] };
     if (slug === 'GOOGLEDRIVE_CREATE_FOLDER') return { data: { folder_id: 'f9' } };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docS' };
     return {};
@@ -308,7 +323,7 @@ test('publishNotes creates the missing root folder without parent_id or folder_n
 test('publishNotes reports moved false when the move fails and drops the cache', async () => {
   const { runner, calls } = makeRunner((slug) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docF' };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { id: 'rootF' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'rootF' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') throw new Error('move boom');
     return {};
   });
@@ -323,7 +338,7 @@ test('publishNotes reports moved false when the move fails and drops the cache',
 
 test('moveToNotesFolder rejects when the move fails', async () => {
   const { runner } = makeRunner((slug) => {
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { id: 'rootMV' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'rootMV' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') throw new Error('move boom');
     return {};
   });
@@ -334,7 +349,7 @@ test('moveToNotesFolder rejects when the move fails', async () => {
 test('publishNotes reports moved false when the created folder has no id', async () => {
   const { runner } = makeRunner((slug, args) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docNI' };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { id: 'rootNI' } : { files: [] };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootNI' }] } : { files: [] };
     if (slug === 'GOOGLEDRIVE_CREATE_FOLDER') return {};
     return {};
   });
@@ -347,7 +362,7 @@ test('publishNotes reports moved false when the created folder has no id', async
 test('every app tool call carries the account', async () => {
   const { runner, calls } = makeRunner((slug) => {
     if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docAcc' };
-    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { id: 'rootAcc' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'rootAcc' }] };
     if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docAcc' };
     return {};
   });

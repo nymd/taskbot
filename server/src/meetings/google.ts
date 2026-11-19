@@ -179,6 +179,14 @@ function dropPathCache(userId: string, account: string | undefined, names: strin
   }
 }
 
+function readFindId(found: any): string | null {
+  if (Array.isArray(found?.files)) {
+    const first = found.files[0];
+    if (first && typeof first.id === 'string' && first.id) return first.id;
+  }
+  return findFolderId(found);
+}
+
 /** Resolve (creating when missing) each folder name in order, returning the deepest folder id. */
 export async function ensureFolderPath(userId: string, account: string | undefined, names: string[]): Promise<string> {
   let parentId: string | undefined;
@@ -194,13 +202,13 @@ export async function ensureFolderPath(userId: string, account: string | undefin
     const findArgs: Record<string, unknown> = { name_exact: name };
     if (parentId) findArgs.parent_folder_id = parentId;
     const found = await run(userId, 'GOOGLEDRIVE_FIND_FOLDER', findArgs, account);
-    let id = findFolderId(found);
+    let id = readFindId(found);
     if (!id) {
       const createArgs: Record<string, unknown> = { name };
       if (parentId) createArgs.parent_id = parentId;
       const created = await run(userId, 'GOOGLEDRIVE_CREATE_FOLDER', createArgs, account);
       id = findFolderId(created);
-      if (!id) id = findFolderId(await run(userId, 'GOOGLEDRIVE_FIND_FOLDER', findArgs, account));
+      if (!id) id = readFindId(await run(userId, 'GOOGLEDRIVE_FIND_FOLDER', findArgs, account));
     }
     if (!id) throw new Error(`no folder id for ${name}`);
     folderCache.set(key, id);
