@@ -591,6 +591,9 @@ test('pickLink matches the registrable label only, http(s) results only', () => 
   assert.equal(pickLink('Cursor', [{ url: 'javascript://cursor.com/x' }]), null);
   assert.equal(pickLink('Google Docs', [{ url: 'https://docs.google.com/' }]), 'https://docs.google.com/');
   assert.equal(pickLink('BBC', [{ url: 'https://bbc.co.uk/' }]), 'https://bbc.co.uk/');
+  assert.equal(pickLink('GrokBot', [{ url: 'https://grok.com/' }]), null);
+  assert.equal(pickLink('Cursor', [{ url: 'https://cursor.com/' }]), 'https://cursor.com/');
+  assert.equal(pickLink('Claude / Opus / Sonnet', [{ url: 'https://claude.com/' }]), 'https://claude.com/');
 });
 
 test('calendar match: series folder, dated Doc title and a searched mention link', async () => {
