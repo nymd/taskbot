@@ -243,6 +243,11 @@ export async function publishNotes(userId: string, account: string | null, folde
   }
 }
 
+/** Replace a Doc's whole content with new markdown (used to refresh a Doc after a speaker rename). */
+export async function updateDocMarkdown(userId: string, account: string | null, docId: string, markdown: string): Promise<void> {
+  await run(userId, 'GOOGLEDOCS_UPDATE_DOCUMENT_MARKDOWN', { id: docId, markdown }, account ?? undefined);
+}
+
 export async function moveToNotesFolder(userId: string, account: string | null, docId: string, folder: string): Promise<void> {
   const acct = account ?? undefined;
   const path = [env.meetingsNotesFolder, folder];

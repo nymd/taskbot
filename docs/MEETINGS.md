@@ -97,7 +97,7 @@ Its limits:
 
 ## In the web app
 
-**Meetings** sits next to **Tasks** in the sidebar. Each row shows the title, when it happened, the app, its status, the to-dos it produced, and a link to the Doc. The detail pane lists the speakers — rename one there to teach grokbot that voice for future meetings (the Doc already in Drive is not changed) — the notes (summary, decisions, action items, facts), and the full transcript. A failed meeting shows its error and a **Retry**; **Delete** removes the meeting but leaves the Doc in Drive.
+**Meetings** sits next to **Tasks** in the sidebar. Each row shows the title, when it happened, the app, its status, the to-dos it produced, and a link to the Doc. The detail pane lists the speakers — rename one there to teach grokbot that voice for future meetings, and about a minute later grokbot also rewrites that meeting's Doc with the new name in the transcript and wherever the notes said `Speaker N` (any hand edits you made in the Doc are replaced when it does, and the Doc keeps its title and folder) — the notes (summary, decisions, action items, facts), and the full transcript. A failed meeting shows its error and a **Retry**; **Delete** removes the meeting but leaves the Doc in Drive.
 
 ## Asking about your meetings
 
