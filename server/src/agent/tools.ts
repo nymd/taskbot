@@ -34,7 +34,7 @@ export function assertCronInterval(schedule: string, timezone: string): void {
 export interface ToolCtx {
   userId: string;
   botId: string;
-  enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number) => void;
+  enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => void;
   depth: number;
 }
 

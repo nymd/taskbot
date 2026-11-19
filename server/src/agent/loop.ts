@@ -21,7 +21,7 @@ function builtinTools(): any[] { return builtinToolsFor({ isXai: env.llmIsXai, s
 export type Trigger =
   | { type: 'user'; text: string }
   | { type: 'routine'; routineId: string; name: string; prompt: string }
-  | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number }
+  | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number; reply?: boolean }
   | { type: 'system'; text: string }
   | { type: 'resume' };
 
@@ -94,10 +94,33 @@ export function runInBotQueue<T>(botId: string, job: () => Promise<T>): Promise<
 
 export const isBotBusy = (botId: string) => queues.has(botId);
 
-function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number) {
+function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number, reply = false) {
   const from = getBotRow(fromBotId);
   appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: from.name } });
-  enqueue(toBotId, { type: 'bot', fromBotId, fromName: from.name, text, depth });
+  enqueue(toBotId, { type: 'bot', fromBotId, fromName: from.name, text, depth, reply });
+}
+
+/** The joined output_text of the last assistant message item in a model step's output ('' if none). */
+export function finalAssistantText(output: any[]): string {
+  let last: any = null;
+  for (const o of output ?? []) {
+    if (o?.type === 'message' && o?.role === 'assistant') last = o;
+  }
+  if (!last) return '';
+  return (last.content ?? [])
+    .filter((c: any) => c?.type === 'output_text')
+    .map((c: any) => c.text ?? '')
+    .join('');
+}
+
+/** When a bot turn answered a bot's message in plain text, deliver that answer back to the asker. */
+export function autoReplyFor(trigger: Trigger, messagedBotIds: Set<string>, lastText: string, depth: number): { toBotId: string; text: string; depth: number } | null {
+  if (trigger.type !== 'bot') return null;
+  if (trigger.reply) return null;
+  if (messagedBotIds.has(trigger.fromBotId)) return null;
+  if (lastText.trim() === '') return null;
+  if (depth + 1 > 3) return null;
+  return { toBotId: trigger.fromBotId, text: lastText.trim(), depth: depth + 1 };
 }
 
 // ---------- history helpers ----------
@@ -131,7 +154,12 @@ function triggerItem(t: Trigger): any | null {
   switch (t.type) {
     case 'user': return { role: 'user', content: t.text };
     case 'routine': return { role: 'user', content: `[Routine "${t.name}" is running now. Do this:]\n${t.prompt}` };
-    case 'bot': return { role: 'user', content: `[Message from ${t.fromName}, another Bot on the team. Reply to them with send_to_bot if they asked you something.]\n${t.text}` };
+    case 'bot': {
+      const header = t.reply
+        ? `[Reply from ${t.fromName} to your message.]`
+        : `[Message from ${t.fromName}, another Bot on the team. Your final answer is sent back to them automatically.]`;
+      return { role: 'user', content: `${header}\n${t.text}` };
+    }
     case 'system': return { role: 'user', content: `[System notice] ${t.text}` };
     case 'resume': return null;
   }
@@ -147,7 +175,12 @@ async function runTurn(botId: string, trigger: Trigger) {
   aborts.set(botId, ctrl);
   let depth = trigger.type === 'bot' ? trigger.depth : 0;
 
-  const ctx: ToolCtx = { userId, botId, enqueueBotMessage, depth };
+  const messagedBotIds = new Set<string>();
+  const autoEnqueueBotMessage = (fromBotId: string, toBotId: string, text: string, d: number, reply = false) => {
+    messagedBotIds.add(toBotId);
+    enqueueBotMessage(fromBotId, toBotId, text, d, reply);
+  };
+  const ctx: ToolCtx = { userId, botId, enqueueBotMessage: autoEnqueueBotMessage, depth };
   setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null, startedAt: now() });
 
   try {
@@ -177,12 +210,15 @@ async function runTurn(botId: string, trigger: Trigger) {
     const system = await systemPrompt(userId, botId);
 
     let silentSteps = 0;
+    let lastText = '';
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) throw new Error('interrupted');
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
       const result = await callModel(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined);
       appendHistory(botId, result.output);
       silentSteps = nudged ? 0 : nextSilentSteps(silentSteps, result.output);
+      const t = finalAssistantText(result.output);
+      if (t.trim() !== '') lastText = t;
       const calls = result.output.filter((o: any) => o.type === 'function_call');
       if (!calls.length) break;
 
@@ -199,6 +235,10 @@ async function runTurn(botId: string, trigger: Trigger) {
       const paused = await processCalls(ctx, st);
       if (paused) return;
       if (st.outputs.some((o: any) => o.__endTurn)) break;
+    }
+    if (trigger.type !== 'resume') {
+      const reply = autoReplyFor(trigger, messagedBotIds, lastText, depth);
+      if (reply) autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
     }
   } catch (e: any) {
     const msg = ctrl.signal.aborted ? 'Stopped.' : `Something went wrong: ${e?.message ?? e}`;
