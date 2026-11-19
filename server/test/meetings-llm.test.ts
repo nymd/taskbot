@@ -73,6 +73,40 @@ test('nameSpeakers maps a valid answer and post-processes it', async () => {
   }
 });
 
+test('nameSpeakers uses email name hints for attendees without a display name', async () => {
+  let sys = '';
+  let usr = '';
+  setMeetingsLlmForTests(((system: string, user: string) => {
+    sys = system;
+    usr = user;
+    return { speakers: [{ label: 'S1', name: 'Takwa', evidence: 'I get what you\'re saying, Takwa.' }] };
+  }) as MeetingsLlm);
+  const list: MeetingAttendee[] = [
+    { name: null, email: 'takwa@ipfs.io', self: false },
+    { name: null, email: 'hugo.dias@x.io', self: false },
+    { name: null, email: 'all@filoz.org', self: false },
+    { name: 'Ann', email: 'ann@x.io', self: false },
+    { name: 'Me', email: 'me@example.test', self: true },
+  ];
+  try {
+    const out = await nameSpeakers({
+      transcript: 'S1: But I get what you\'re saying, Takwa.',
+      labels: ['S1'],
+      attendees: list,
+      userName: 'Me',
+      known: {},
+    });
+    assert.equal(out.S1, 'Takwa');
+    assert.ok(usr.includes('Takwa (from email) <takwa@ipfs.io>'));
+    assert.ok(usr.includes('Hugo Dias (from email) <hugo.dias@x.io>'));
+    assert.ok(!usr.includes('all@filoz.org'));
+    assert.ok(usr.includes('Ann <ann@x.io>'));
+    assert.ok(sys.includes('replies to them by name'));
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
 test('nameSpeakers drops names equal to a known value', async () => {
   setMeetingsLlmForTests((() => ({
     speakers: [{ label: 'S1', name: 'Carol', evidence: 'Carol speaks' }],
