@@ -21,6 +21,7 @@ Add these to grokbot's `.env`:
 | `MEETINGS_NOTES_ACCOUNT` | Google account whose Drive holds the notes (connect it in Apps with the same label) |
 | `MEETINGS_NOTES_FOLDER` | Drive folder the notes go into (default `Meeting notes`) |
 | `MEETINGS_VOICE_MATCH` | Voice-match confidence threshold (default `0.6`) |
+| `MEETINGS_LINK_LOOKUP` | Search the web for a tool's official link (default on; `0` turns it off) |
 | `HF_TOKEN` | Hugging Face token for the speaker-separation model |
 | `TRANSCRIBER_URL` | Where the server talks to the transcriber (default `http://127.0.0.1:8772`) |
 | `TRANSCRIBE_DEVICE` | `auto` (default: the GPU with the most free memory when it has enough, else CPU), `cpu`, or `cuda:N` |
@@ -81,7 +82,7 @@ Each Doc goes to `<MEETINGS_NOTES_FOLDER> / <calendar event title or Unscheduled
 
 The attendee list comes from the calendar invite and shows each person's yes/no/maybe answer for that day (accepted, declined, tentative, or no answer yet).
 
-The notes also have a **Tools and sites mentioned** section: the software, products and websites named in the call. A link is used when the address was spoken in the call; otherwise grokbot searches the web (SearXNG, when `SEARXNG_URL` is set) and keeps a link only when the site's domain contains the tool's name, so a name with no matching site is listed without a link.
+The notes also have a **Tools and sites mentioned** section: the software, products and websites named in the call. A link is used when the address was spoken in the call; otherwise grokbot searches the web (SearXNG, when `SEARXNG_URL` is set) with the tool name the model wrote — a short search query — which SearXNG forwards to public search engines, and keeps a link only when the site's own domain name matches the tool's name, so a name with no matching site is listed without a link. Set `MEETINGS_LINK_LOOKUP=0` to turn the lookup off.
 
 When the Doc cannot be moved into its folder, the meeting shows as failed with that error and a **Retry**; Retry moves the Doc that was already created instead of making a second one.
 

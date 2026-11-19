@@ -161,8 +161,8 @@ const RESPONSE_LABEL: Record<MeetingResponse, string> = {
 const RESPONSE_ORDER: Record<MeetingResponse, number> = {
   accepted: 0,
   tentative: 1,
-  needsAction: 2,
-  declined: 3,
+  declined: 2,
+  needsAction: 3,
 };
 
 function attendeeOrder(a: MeetingAttendee): number {
@@ -249,7 +249,7 @@ function Notes({ notes }: { notes: MeetingNotes }) {
             <ul className="meeting-list">
               {notes.mentions!.map((m, i) => (
                 <li key={i}>
-                  {m.url
+                  {m.url && /^https?:\/\//i.test(m.url)
                     ? <a className="meeting-mention__link" href={m.url} target="_blank" rel="noreferrer">{m.name}</a>
                     : <strong className="meeting-mention__name">{m.name}</strong>}
                   {' – '}{m.said}

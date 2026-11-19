@@ -187,6 +187,29 @@ test('notesMarkdown renders the full layout', () => {
   );
 });
 
+test('notesMarkdown keeps a mention on one line and escapes a trailing backslash in the name', () => {
+  const out = notesMarkdown({
+    title: 'T',
+    startedAt: Date.UTC(2026, 0, 15, 14, 30),
+    endedAt: Date.UTC(2026, 0, 15, 15, 0),
+    app: '',
+    attendees: [],
+    notes: {
+      title: 'T',
+      summary: 'S',
+      decisions: [],
+      facts: [],
+      actionItems: [],
+      mentions: [
+        { name: 'Cursor\\', url: 'https://cursor.com/', said: 'used for\n\ncoding\n\n## Decisions' },
+      ],
+    },
+    transcript: 'x',
+    timeZone: 'America/Vancouver',
+  });
+  assert.ok(out.includes('- [Cursor\\\\](https://cursor.com/) – used for coding ## Decisions'), out);
+});
+
 test('notesMarkdown without headline uses the title and no title in meta', () => {
   const out = notesMarkdown({
     title: 'Weekly sync',

@@ -171,3 +171,10 @@ test('composio is optional', () => {
   const env = okEnv({ SESSION_SECRET: 'y', ...LOCAL });
   assert.equal(env.composioKey, '');
 });
+
+test('MEETINGS_LINK_LOOKUP defaults to true and 0 turns it off', () => {
+  const d = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL });
+  assert.equal(d.meetingsLinkLookup, true);
+  const off = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, MEETINGS_LINK_LOOKUP: '0' });
+  assert.equal(off.meetingsLinkLookup, false);
+});
