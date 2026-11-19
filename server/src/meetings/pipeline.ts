@@ -311,25 +311,40 @@ function linkKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-/** The first search result whose hostname contains the tool's name; null when none does. */
+/** The last label of the hostname with the TLD (and a ccTLD second level) removed, lower-cased. */
+function registrableLabel(url: string): string | null {
+  let host: string;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    host = parsed.hostname;
+  } catch {
+    return null;
+  }
+  host = host.toLowerCase().replace(/^www\./, '');
+  const labels = host.split('.');
+  if (labels.length < 2) return null;
+  const tld = labels[labels.length - 1];
+  if (tld.length === 2 && ['co', 'com', 'org', 'net', 'ac', 'gov'].includes(labels[labels.length - 2])) labels.length -= 2;
+  else labels.length -= 1;
+  return labels[labels.length - 1] ?? null;
+}
+
+/** The first search result whose site's own domain name matches the tool's name; null when none does. */
 export function pickLink(name: string, results: { url: string }[]): string | null {
   const key = linkKey(name);
   if (key.length < LINK_KEY_MIN) return null;
   for (const r of results) {
-    let host: string;
-    try {
-      host = new URL(r.url).hostname;
-    } catch {
-      continue;
-    }
-    host = host.toLowerCase().replace(/^www\./, '');
-    if (host.includes(key)) return r.url;
+    const label = registrableLabel(r.url);
+    if (label === null) continue;
+    if (label === key || (label.length >= 4 && key.startsWith(label))) return r.url;
   }
   return null;
 }
 
 /** Fill the missing mention links from a web search, at most a few lookups at a time. */
 async function fillMentionLinks(notes: MeetingNotes): Promise<void> {
+  if (!env.meetingsLinkLookup) return;
   if (!env.searxngUrl) return;
   const pending = (notes.mentions ?? []).filter((mt) => mt.url === null);
   for (let i = 0; i < pending.length; i += LINK_LOOKUP_CONCURRENCY) {

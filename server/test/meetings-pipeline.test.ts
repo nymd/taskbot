@@ -585,6 +585,14 @@ test('pickLink matches the tool name against the result hostnames', () => {
   assert.equal(pickLink('Linear', []), null);
 });
 
+test('pickLink matches the registrable label only, http(s) results only', () => {
+  assert.equal(pickLink('Cursor', [{ url: 'https://cursor.com.evil.net' }]), null);
+  assert.equal(pickLink('Cursor', [{ url: 'https://notcursor.io' }]), null);
+  assert.equal(pickLink('Cursor', [{ url: 'javascript://cursor.com/x' }]), null);
+  assert.equal(pickLink('Google Docs', [{ url: 'https://docs.google.com/' }]), 'https://docs.google.com/');
+  assert.equal(pickLink('BBC', [{ url: 'https://bbc.co.uk/' }]), 'https://bbc.co.uk/');
+});
+
 test('calendar match: series folder, dated Doc title and a searched mention link', async () => {
   login('u_cal');
   makeBot('u_cal', 'b_cal', 1);
@@ -622,6 +630,62 @@ test('calendar match: series folder, dated Doc title and a searched mention link
   assert.equal(creates[0].args.title, `${DATE} \u2013 Roadmap review`);
   assert.deepEqual(calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').map((c) => c.args.name_exact), [env.meetingsNotesFolder, 'Weekly sync']);
   assert.ok(capturedMarkdown.includes('## Tools and sites mentioned'));
+});
+
+test('link lookup: MEETINGS_LINK_LOOKUP=false skips the search; a failing search leaves the url null', async () => {
+  login('u_lk');
+  makeBot('u_lk', 'b_lk', 1);
+  const lookupNotes = () => ({
+    ...NOTES,
+    headline: 'H',
+    mentions: [
+      { name: 'Linear', url: null, said: 's', query: 'Linear' },
+      { name: 'Cursor', url: null, said: 's', query: 'Cursor' },
+    ],
+  });
+  const seed = (id: string) =>
+    seedMeeting(id, 'u_lk', {
+      status: 'extracting',
+      title: 'T',
+      segments: JSON.stringify(FIXTURE.segments),
+      speakers: JSON.stringify({ S1: { name: 'Ana', source: 'voiceprint', seconds: 120, embedding: [1, 0] } }),
+    });
+  const saved = env.meetingsLinkLookup;
+  const savedSearx = env.searxngUrl;
+  env.searxngUrl = 'http://searx.test';
+  try {
+    env.meetingsLinkLookup = false;
+    setMeetingsLlmForTests(meetingsLlm({ speakers: [] }, lookupNotes()));
+    setAppToolRunnerForTests(publishRunner());
+    let fetched = 0;
+    setWebFetch(async () => { fetched++; return new Response(JSON.stringify({ results: [] }), { status: 200 }); });
+    try {
+      await runMeetingOnce(seed('mtg_20260305-170000'));
+      assert.equal(fetched, 0, 'no SearXNG call with the lookup off');
+      assert.deepEqual(
+        (JSON.parse(meetingRow('mtg_20260305-170000').notes).mentions as any[]).map((m) => m.url),
+        [null, null],
+      );
+    } finally {
+      setWebFetch(null);
+    }
+
+    setMeetingsLlmForTests(meetingsLlm({ speakers: [] }, lookupNotes()));
+    setWebFetch(async () => { throw new Error('searx down'); });
+    try {
+      await runMeetingOnce(seed('mtg_20260305-170001'));
+      assert.equal(meetingRow('mtg_20260305-170001').status, 'done');
+      assert.deepEqual(
+        (JSON.parse(meetingRow('mtg_20260305-170001').notes).mentions as any[]).map((m) => m.url),
+        [null, null],
+      );
+    } finally {
+      setWebFetch(null);
+    }
+  } finally {
+    env.meetingsLinkLookup = saved;
+    env.searxngUrl = savedSearx;
+  }
 });
 
 test('no calendar match: the Doc goes to Unscheduled and calendar_title stays null', async () => {

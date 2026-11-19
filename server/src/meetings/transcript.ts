@@ -201,12 +201,13 @@ export function notesMarkdown(m: {
   blocks.push(`## Summary\n${m.notes.summary}`);
   const mentions = m.notes.mentions ?? [];
   if (mentions.length > 0) {
-    const escName = (n: string) => n.replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+    const fold = (s: string) => s.replace(/\s+/g, ' ').trim();
+    const escName = (n: string) => n.replace(/\\/g, '\\\\').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
     const escUrl = (u: string) => u.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/ /g, '%20');
     blocks.push(
       `## Tools and sites mentioned\n${mentions
         .map((mt) =>
-          mt.url ? `- [${escName(mt.name)}](${escUrl(mt.url)}) – ${mt.said}` : `- **${escName(mt.name)}** – ${mt.said}`,
+          mt.url ? `- [${escName(fold(mt.name))}](${escUrl(fold(mt.url))}) – ${fold(mt.said)}` : `- **${escName(fold(mt.name))}** – ${fold(mt.said)}`,
         )
         .join('\n')}`,
     );

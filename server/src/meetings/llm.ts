@@ -264,10 +264,11 @@ export async function extractNotes(input: {
     .slice(0, 40);
 
   const seenMentions = new Set<string>();
+  const fold = (s: string) => s.replace(/\s+/g, ' ');
   const mentions: MeetingMention[] = (Array.isArray(r?.mentions) ? r.mentions : [])
     .map((mt: any) => {
-      const name = String(mt?.name ?? '').trim();
-      const said = String(mt?.said ?? '').trim();
+      const name = fold(String(mt?.name ?? '').trim());
+      const said = fold(String(mt?.said ?? '').trim());
       if (!name || !said) return null;
       let url: string | null = null;
       const rawUrl = String(mt?.url ?? '').trim();
@@ -275,6 +276,13 @@ export async function extractNotes(input: {
         url = rawUrl;
       } else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(rawUrl)) {
         url = `https://${rawUrl}`;
+        const bare = rawUrl.toLowerCase();
+        const lastDot = bare.lastIndexOf('.');
+        const lastLabel = lastDot >= 0 ? bare.slice(lastDot + 1) : '';
+        const dotted = lastDot >= 0 ? bare.slice(0, lastDot + 1) + lastLabel : bare;
+        if (bare === name.toLowerCase() || (!bare.includes('/') && ['js', 'ts', 'py', 'rs', 'go', 'net'].includes(lastLabel) && name.toLowerCase().includes(dotted))) {
+          url = null;
+        }
       }
       return { name, url, said, query: String(mt?.query ?? '').trim() || name };
     })

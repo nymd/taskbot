@@ -109,6 +109,8 @@ export const env = {
   meetingsNotesAccount: str('MEETINGS_NOTES_ACCOUNT', ''),
   meetingsNotesFolder: str('MEETINGS_NOTES_FOLDER', 'Meeting notes'),
   meetingsVoiceMatch: num(process.env.MEETINGS_VOICE_MATCH, 0.6),
+  /** Search the web for the official link of a tool named in a call (off with 0/false). */
+  meetingsLinkLookup: (process.env.MEETINGS_LINK_LOOKUP ?? '').trim() !== '0' && (process.env.MEETINGS_LINK_LOOKUP ?? '').trim() !== 'false',
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,

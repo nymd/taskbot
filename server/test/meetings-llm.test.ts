@@ -233,6 +233,38 @@ test('extractNotes normalizes headline and mentions', async () => {
   }
 });
 
+test('extractNotes drops a url that is only the tool name and folds whitespace in mentions', async () => {
+  setMeetingsLlmForTests((() => ({
+    title: 'T',
+    headline: 'H',
+    summary: 's',
+    decisions: [],
+    facts: [],
+    actionItems: [],
+    mentions: [
+      { name: 'Next.js', url: 'next.js', said: 'We use Next  for the site.', query: '' },
+      { name: 'Linear', url: 'linear.app', said: 'Tracks  bugs.', query: '' },
+      { name: 'Figma', url: 'figma.com', said: 'a\n\nb', query: '' },
+    ],
+  })) as MeetingsLlm);
+  try {
+    const notes = await extractNotes({
+      transcript: 'x',
+      userName: 'Me',
+      title: 'T',
+      attendees,
+      startedAt: Date.UTC(2026, 0, 2),
+    });
+    assert.deepEqual(notes.mentions, [
+      { name: 'Next.js', url: null, said: 'We use Next for the site.', query: 'Next.js' },
+      { name: 'Linear', url: 'https://linear.app', said: 'Tracks bugs.', query: 'Linear' },
+      { name: 'Figma', url: 'https://figma.com', said: 'a b', query: 'Figma' },
+    ]);
+  } finally {
+    setMeetingsLlmForTests(null);
+  }
+});
+
 test('extractNotes missing headline -> empty string, mentions always an array', async () => {
   setMeetingsLlmForTests((() => ({
     title: 'T',
