@@ -320,13 +320,13 @@ export const TOOLS: ToolDef[] = [
         const before = parseWhen(beforeStr, env.desktopTimezone, { end: true });
         const limitNum = a.limit === undefined || a.limit === null ? undefined : Number(a.limit);
         const hits = searchMeetings(ctx.userId, {
-          query: a.query === undefined ? undefined : String(a.query),
-          speaker: a.speaker === undefined ? undefined : String(a.speaker),
+          query: a.query === undefined || a.query === null ? undefined : String(a.query),
+          speaker: a.speaker === undefined || a.speaker === null ? undefined : String(a.speaker),
           after,
           before,
           limit: limitNum !== undefined && Number.isFinite(limitNum) ? limitNum : undefined,
         });
-        const out = hits.map((h) => ({ ref: h.ref, meeting: h.meeting, date: h.date, who: h.who, snippet: h.snippet }));
+        const out = hits.map((h) => ({ ref: h.ref, meetingId: h.meetingId, meeting: h.meeting, date: h.date, who: h.who, snippet: h.snippet }));
         return { output: out.length ? JSON.stringify({ hits: out }) : JSON.stringify({ hits: [], note: 'Nothing found. Try other words, another speaker, or a wider time range.' }) };
       } catch (e: any) {
         return { output: String(e?.message ?? e) };
@@ -335,7 +335,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'read_meeting',
-    description: 'Read a meeting found by search_meetings. Pass the hit ref (ml:<meeting>:<n> is one transcript line, mn:<meeting>:<n> one notes item) to read the lines around it, or meeting with a meeting id to read its notes and the start of its transcript.',
+    description: 'Read a meeting found by search_meetings. Pass the hit ref (ml:<meeting>:<n> is one transcript line, mn:<meeting>:<n> one notes item) to read the lines around it, or meeting with a meeting id to read its notes and the start of its transcript. When the result has a next ref, pass it back to read further: mp:<meeting>:<n> reads the next 60 transcript lines, ml:<meeting>:<n> reads around that line.',
     parameters: obj({ ref: { type: 'string' }, meeting: { type: 'string', description: 'A meeting id from search_meetings' }, around: { type: 'integer', minimum: 1, maximum: 30 } }),
     activity: 'remembering',
     label: 'Reading a meeting',

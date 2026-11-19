@@ -11,6 +11,7 @@ import type { MeetingNotes, MeetingSegment } from '../types.js';
 
 export interface MeetingHit {
   ref: string;
+  meetingId: string;
   meeting: string;
   date: string;
   who: string;
@@ -20,13 +21,14 @@ export interface MeetingHit {
 export interface MeetingRead {
   meeting: string;
   date: string;
-  doc: string | null;
+  docUrl: string | null;
   text: string;
   next?: string;
 }
 
 const SNIPPET_CHARS = 200;
 const READ_LINES = 60;
+const PAIR_SQL_LIMIT = 400;
 
 function userNameOf(userId: string): string {
   const u = db.prepare('SELECT name, email FROM users WHERE id=?').get(userId) as any;
@@ -172,6 +174,7 @@ function toHit(r: any, userName: string): MeetingHit {
   const line = r.kind === 'line';
   return {
     ref: `${line ? 'ml' : 'mn'}:${r.meeting_id}:${r.ord}`,
+    meetingId: r.meeting_id,
     meeting: r.title,
     date: dayOf(r.started_at),
     who: line ? displayName(r.speaker, parseSpeakers(r.speakers), userName) : 'notes',
@@ -182,10 +185,14 @@ function toHit(r: any, userName: string): MeetingHit {
 function ftsMeetings(userId: string, match: string, pairs: { meeting_id: string; speaker: string }[] | null, after: number | undefined, before: number | undefined, limit: number, userName: string): MeetingHit[] {
   const where = ['meeting_text_fts MATCH ?', 'm.user_id = ?'];
   const params: any[] = [match, userId];
+  const inSql = pairs !== null && pairs.length <= PAIR_SQL_LIMIT;
+  const inJs = pairs !== null && pairs.length > PAIR_SQL_LIMIT;
   if (pairs) {
     where.push("mt.kind = 'line'");
-    where.push(`(mt.meeting_id, mt.speaker) IN (VALUES ${pairs.map(() => '(?,?)').join(',')})`);
-    for (const p of pairs) params.push(p.meeting_id, p.speaker);
+    if (inSql) {
+      where.push(`(mt.meeting_id, mt.speaker) IN (VALUES ${pairs.map(() => '(?,?)').join(',')})`);
+      for (const p of pairs) params.push(p.meeting_id, p.speaker);
+    }
   }
   if (after !== undefined) {
     where.push('m.started_at >= ?');
@@ -195,7 +202,7 @@ function ftsMeetings(userId: string, match: string, pairs: { meeting_id: string;
     where.push('m.started_at <= ?');
     params.push(before);
   }
-  params.push(limit);
+  if (!inJs) params.push(limit);
   const rows = db
     .prepare(
       `SELECT mt.meeting_id AS meeting_id, mt.kind AS kind, mt.ord AS ord, mt.speaker AS speaker,
@@ -206,16 +213,23 @@ function ftsMeetings(userId: string, match: string, pairs: { meeting_id: string;
        JOIN meetings m ON m.id = mt.meeting_id
        WHERE ${where.join(' AND ')}
        ORDER BY rank, m.started_at DESC
-       LIMIT ?`
+       ${inJs ? '' : 'LIMIT ?'}`
     )
     .all(...params) as any[];
-  return rows.map((r) => toHit(r, userName));
+  let kept = rows;
+  if (inJs) {
+    const set = new Set((pairs as { meeting_id: string; speaker: string }[]).map((p) => `${p.meeting_id}\u0000${p.speaker}`));
+    kept = rows.filter((r) => set.has(`${r.meeting_id}\u0000${r.speaker}`)).slice(0, limit);
+  }
+  return kept.map((r) => toHit(r, userName));
 }
 
 /** Dates and/or speaker only: one hit per meeting, newest first. */
 function browseMeetings(userId: string, pairs: { meeting_id: string; speaker: string }[] | null, after: number | undefined, before: number | undefined, limit: number, userName: string): MeetingHit[] {
   const where = ['m.user_id = ?'];
   const params: any[] = [userId];
+  const inSql = pairs !== null && pairs.length <= PAIR_SQL_LIMIT;
+  const inJs = pairs !== null && pairs.length > PAIR_SQL_LIMIT;
   if (after !== undefined) {
     where.push('m.started_at >= ?');
     params.push(after);
@@ -225,11 +239,15 @@ function browseMeetings(userId: string, pairs: { meeting_id: string; speaker: st
     params.push(before);
   }
   if (pairs) {
-    where.push(`EXISTS (SELECT 1 FROM meeting_text mt WHERE mt.meeting_id = m.id AND mt.kind = 'line' AND (mt.meeting_id, mt.speaker) IN (VALUES ${pairs.map(() => '(?,?)').join(',')}))`);
-    for (const p of pairs) params.push(p.meeting_id, p.speaker);
+    if (inSql) {
+      where.push(`EXISTS (SELECT 1 FROM meeting_text mt WHERE mt.meeting_id = m.id AND mt.kind = 'line' AND (mt.meeting_id, mt.speaker) IN (VALUES ${pairs.map(() => '(?,?)').join(',')}))`);
+      for (const p of pairs) params.push(p.meeting_id, p.speaker);
+    } else {
+      where.push(`EXISTS (SELECT 1 FROM meeting_text mt WHERE mt.meeting_id = m.id AND mt.kind = 'line')`);
+    }
   }
-  params.push(limit);
-  const meetings = db.prepare(`SELECT m.* FROM meetings m WHERE ${where.join(' AND ')} ORDER BY m.started_at DESC LIMIT ?`).all(...params) as any[];
+  if (!inJs) params.push(limit);
+  const meetings = db.prepare(`SELECT m.* FROM meetings m WHERE ${where.join(' AND ')} ORDER BY m.started_at DESC${inJs ? '' : ' LIMIT ?'}`).all(...params) as any[];
   const hits: MeetingHit[] = [];
   for (const m of meetings) {
     const speakers = parseSpeakers(m.speakers);
@@ -240,7 +258,7 @@ function browseMeetings(userId: string, pairs: { meeting_id: string; speaker: st
         .prepare(`SELECT ord, speaker, text FROM meeting_text WHERE meeting_id=? AND kind='line' AND speaker IN (${labels.map(() => '?').join(',')}) ORDER BY ord LIMIT 1`)
         .get(m.id, ...labels) as any;
       if (!line) continue;
-      hits.push({ ref: `ml:${m.id}:${line.ord}`, meeting: m.title, date: dayOf(m.started_at), who: displayName(line.speaker, speakers, userName), snippet: String(line.text) });
+      hits.push({ ref: `ml:${m.id}:${line.ord}`, meetingId: m.id, meeting: m.title, date: dayOf(m.started_at), who: displayName(line.speaker, speakers, userName), snippet: String(line.text) });
       continue;
     }
     let notes: MeetingNotes | null = null;
@@ -252,15 +270,16 @@ function browseMeetings(userId: string, pairs: { meeting_id: string; speaker: st
     const named = notes ? withSpeakerNames(notes, speakers, userName) : null;
     const headline = String(named?.headline ?? '').trim();
     const summary = String(named?.summary ?? '').slice(0, SNIPPET_CHARS);
-    hits.push({ ref: `mn:${m.id}:0`, meeting: m.title, date: dayOf(m.started_at), who: 'notes', snippet: headline ? `${headline} — ${summary}` : summary });
+    hits.push({ ref: `mn:${m.id}:0`, meetingId: m.id, meeting: m.title, date: dayOf(m.started_at), who: 'notes', snippet: headline ? `${headline} — ${summary}` : summary });
   }
-  return hits;
+  return inJs ? hits.slice(0, limit) : hits;
 }
 
 export function searchMeetings(userId: string, opts: { query?: string; speaker?: string; after?: number; before?: number; limit?: number }): MeetingHit[] {
   const limit = limitOf(opts.limit);
   const userName = userNameOf(userId);
-  const speakerWord = String(opts.speaker ?? '').trim().toLowerCase();
+  let speakerWord = String(opts.speaker ?? '').trim().toLowerCase();
+  if (speakerWord.length < 2) speakerWord = '';
   const hasTime = opts.after !== undefined || opts.before !== undefined;
   const andQ = ftsQuery(opts.query ?? '', 'and');
 
@@ -320,28 +339,45 @@ function readNotes(m: any, userName: string): MeetingRead {
   const rows = lineRows(m.id);
   const shown = rows.slice(0, READ_LINES);
   blocks.push(`## Transcript\n${shown.map((r) => lineText(r, speakers, userName)).join('\n')}`);
-  const out: MeetingRead = { meeting: m.title, date: dayOf(m.started_at), doc: m.doc_url ?? null, text: blocks.join('\n\n') + '\n' };
-  if (rows.length > shown.length) out.next = `ml:${m.id}:${shown.length}`;
+  const out: MeetingRead = { meeting: m.title, date: dayOf(m.started_at), docUrl: m.doc_url ?? null, text: blocks.join('\n\n') + '\n' };
+  if (rows.length > shown.length) out.next = `mp:${m.id}:${shown.length}`;
   return out;
 }
 
 function readAroundLine(m: any, ord: number, around: number, userName: string): MeetingRead | null {
   const speakers = parseSpeakers(m.speakers);
-  const rows = lineRows(m.id).filter((r) => r.ord >= ord - around && r.ord <= ord + around);
+  const all = lineRows(m.id);
+  const rows = all.filter((r) => r.ord >= ord - around && r.ord <= ord + around);
   if (rows.length === 0) return null;
   const text = rows.map((r) => `${r.ord === ord ? '>> ' : ''}${lineText(r, speakers, userName)}`).join('\n');
-  return { meeting: m.title, date: dayOf(m.started_at), doc: m.doc_url ?? null, text: text + '\n' };
+  const out: MeetingRead = { meeting: m.title, date: dayOf(m.started_at), docUrl: m.doc_url ?? null, text: text + '\n' };
+  const after = all.find((r) => r.ord > ord + around);
+  if (after) out.next = `ml:${m.id}:${after.ord}`;
+  return out;
+}
+
+function readPage(m: any, start: number, userName: string): MeetingRead | null {
+  const speakers = parseSpeakers(m.speakers);
+  const all = lineRows(m.id);
+  const rows = all.filter((r) => r.ord >= start && r.ord < start + READ_LINES);
+  if (rows.length === 0) return null;
+  const text = rows.map((r) => lineText(r, speakers, userName)).join('\n');
+  const out: MeetingRead = { meeting: m.title, date: dayOf(m.started_at), docUrl: m.doc_url ?? null, text: `## Transcript\n${text}\n` };
+  const after = all.find((r) => r.ord >= start + READ_LINES);
+  if (after) out.next = `mp:${m.id}:${after.ord}`;
+  return out;
 }
 
 export function readMeeting(userId: string, opts: { ref?: string; meetingId?: string; around?: number }): MeetingRead | null {
   const userName = userNameOf(userId);
   const ref = opts.ref === undefined || opts.ref === null ? '' : String(opts.ref).trim();
   if (ref !== '') {
-    const m = /^(ml|mn):([^:]+):(\d+)$/.exec(ref);
+    const m = /^(ml|mn|mp):([^:]+):(\d+)$/.exec(ref);
     if (!m) return null;
     const meeting = db.prepare('SELECT * FROM meetings WHERE id=? AND user_id=?').get(m[2], userId) as any;
     if (!meeting) return null;
     if (m[1] === 'ml') return readAroundLine(meeting, Number(m[3]), aroundOf(opts.around), userName);
+    if (m[1] === 'mp') return readPage(meeting, Number(m[3]), userName);
     return readNotes(meeting, userName);
   }
   const meetingId = opts.meetingId === undefined || opts.meetingId === null ? '' : String(opts.meetingId).trim();

@@ -262,7 +262,7 @@ test('readMeeting with a meeting id gives the notes and the first 60 lines, with
 
   const page = readMeeting('u_long', { meetingId: id });
   assert.ok(page);
-  assert.equal(page.doc, 'https://docs.google.com/document/d/abc/edit');
+  assert.equal(page.docUrl, 'https://docs.google.com/document/d/abc/edit');
   assert.ok(page.text.includes('## Summary\nWe planned the deck.'));
   assert.ok(page.text.includes('## Decisions\n- Ship on Monday'));
   assert.ok(page.text.includes('## Action items\n- **Bart**: Send the budget slide'));
@@ -270,7 +270,7 @@ test('readMeeting with a meeting id gives the notes and the first 60 lines, with
   assert.ok(page.text.includes('[0:00] Ada: line number 0'));
   assert.ok(page.text.includes('[9:50] Bart: line number 59'));
   assert.ok(!page.text.includes('line number 60'));
-  assert.equal(page.next, `ml:${id}:60`);
+  assert.equal(page.next, `mp:${id}:60`);
 
   const viaNotesRef = readMeeting('u_long', { ref: `mn:${id}:2` });
   assert.equal(viaNotesRef?.text, page.text);
@@ -422,4 +422,60 @@ test('a PATCH rename re-indexes so the notes match the new name', async () => {
   assert.equal(hits.length, 1);
   assert.equal(hits[0].ref, `mn:${id}:1`);
   assert.ok(hits[0].snippet.includes('Bart'));
+});
+
+// ---------- paging ----------
+
+const MANY150 = Array.from({ length: 150 }, (_unused, i) => seg(i % 2 === 0 ? 'mic' : 'remote', i % 2 === 0 ? 'me' : 'S2', i * 10, i * 10 + 9, `line number ${i}`));
+
+test('readMeeting pages a long transcript with mp: refs', () => {
+  login('u_page');
+  const id = seedMeeting('mtg_20260305-200018', 'u_page', {
+    status: 'done', title: 'Very long call',
+    segments: JSON.stringify(MANY150), speakers: speakersJson({ S2: 'Bart' }), notes: JSON.stringify(NOTES),
+  });
+  indexMeeting(id);
+
+  const first = readMeeting('u_page', { meetingId: id });
+  assert.ok(first);
+  assert.equal(first.next, `mp:${id}:60`);
+  assert.ok(first.text.includes('line number 0'));
+  assert.ok(first.text.includes('line number 59'));
+  assert.ok(!first.text.includes('line number 60'));
+
+  const second = readMeeting('u_page', { ref: `mp:${id}:60` });
+  assert.ok(second);
+  assert.ok(second.text.includes('line number 60'));
+  assert.ok(second.text.includes('line number 119'));
+  assert.ok(!second.text.includes('line number 120'));
+  assert.equal(second.next, `mp:${id}:120`);
+
+  const third = readMeeting('u_page', { ref: `mp:${id}:120` });
+  assert.ok(third);
+  assert.ok(third.text.includes('line number 120'));
+  assert.ok(third.text.includes('line number 149'));
+  assert.equal(third.next, undefined);
+
+  const middle = readMeeting('u_page', { ref: `ml:${id}:75` });
+  assert.ok(middle);
+  assert.equal(middle.next, `ml:${id}:84`);
+});
+
+// ---------- null speaker argument and meetingId in hits ----------
+
+test('search_meetings treats a null speaker as no filter and returns meetingId', async () => {
+  login('u_nullsp', 'Ada');
+  makeBot('u_nullsp', 'b_nullsp');
+  const id = seedMeeting('mtg_20260305-200019', 'u_nullsp', {
+    status: 'done', title: 'Budget call',
+    segments: JSON.stringify([seg('mic', 'me', 0, 2, 'the budget is set')]),
+    speakers: speakersJson({ S2: 'Bart' }), notes: JSON.stringify(NOTES),
+  });
+  indexMeeting(id);
+
+  const ctx = { userId: 'u_nullsp', botId: 'b_nullsp', depth: 0, enqueueBotMessage: () => {} } as unknown as ToolCtx;
+  const search = TOOLS.find((t) => t.name === 'search_meetings')!;
+  const out = JSON.parse(String((await search.impl({ query: 'budget', speaker: null }, ctx)).output));
+  assert.ok(out.hits.length > 0, 'a null speaker is not the string "null"');
+  assert.ok(out.hits.every((h: any) => h.meetingId === id), 'every hit carries the meeting id');
 });

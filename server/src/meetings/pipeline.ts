@@ -459,7 +459,7 @@ async function doPublish(id: string): Promise<void> {
     const { docId, url, moved } = await publishNotes(userId, account, folder, docTitle, markdown);
     // The Doc exists even when the move failed: store it so a Retry moves that Doc
     // instead of creating a second one.
-    db.prepare('UPDATE meetings SET doc_id=?, doc_url=?, updated_at=? WHERE id=?').run(docId, url, now(), id);
+    db.prepare('UPDATE meetings SET doc_id=?, doc_url=?, doc_dirty=0, updated_at=? WHERE id=?').run(docId, url, now(), id);
     if (!moved) throw new Error('notes folder: could not move the Doc into its folder');
   } else {
     await moveToNotesFolder(userId, account, m.doc_id, folder);
