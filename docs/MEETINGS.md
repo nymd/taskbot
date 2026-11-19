@@ -75,6 +75,16 @@ PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard
 
 With the daemon running, a meeting also starts by itself when a supported call app opens the microphone. A meeting ends 30 seconds after the call app releases the microphone. Recordings stop after 4 hours; a call still running then continues in a new recording only when the call app is detected, a manual recording just stops at 4 hours.
 
+## Where the notes land
+
+Each Doc goes to `<MEETINGS_NOTES_FOLDER> / <calendar event title or Unscheduled> / <date> – <short title>`, so every call of one recurring series shares a Drive folder. The folder name is the title of the calendar event the call matched; a call that matched no event goes to `Unscheduled`. The Doc is named for the day of the call in your desktop time zone and a short headline for what the call covered, e.g. `Meeting notes / Weekly sync / 2026-03-05 – Roadmap planning`.
+
+The attendee list comes from the calendar invite and shows each person's yes/no/maybe answer for that day (accepted, declined, tentative, or no answer yet).
+
+The notes also have a **Tools and sites mentioned** section: the software, products and websites named in the call. A link is used when the address was spoken in the call; otherwise grokbot searches the web (SearXNG, when `SEARXNG_URL` is set) and keeps a link only when the site's domain contains the tool's name, so a name with no matching site is listed without a link.
+
+When the Doc cannot be moved into its folder, the meeting shows as failed with that error and a **Retry**; Retry moves the Doc that was already created instead of making a second one.
+
 ## How detection works
 
 The recorder watches PipeWire. `MEETREC_APPS` lists the app names that count as a call (default: `zoom`, `chrome`, `chromium`, `firefox`, `brave`); a meeting starts when one of those apps opens a microphone (any input device, not only the default). The recorder records the microphone that app uses and the output device it plays to, falling back to the defaults.

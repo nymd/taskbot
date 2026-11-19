@@ -263,12 +263,12 @@ async function serperSearch(query: string, max: number, timeRange?: TimeRange): 
   return { results: out };
 }
 
-async function searxSearch(query: string, max: number, timeRange?: TimeRange): Promise<SearxOutcome> {
+async function searxSearch(query: string, max: number, timeRange?: TimeRange, timeoutMs = 15000): Promise<SearxOutcome> {
   const tr = timeRange ? `&time_range=${timeRange}` : '';
   const url = `${env.searxngUrl}/search?q=${encodeURIComponent(query)}&format=json&safesearch=0${tr}`;
   let res: Response;
   try {
-    res = await (webFetch ?? fetch)(url, { signal: AbortSignal.timeout(15000) });
+    res = await (webFetch ?? fetch)(url, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (e: any) {
     return { error: `Search failed: ${e?.message ?? e}` };
   }
@@ -280,6 +280,13 @@ async function searxSearch(query: string, max: number, timeRange?: TimeRange): P
     return { error: `Search failed: ${e?.message ?? e}` };
   }
   return { results: parseSearxResults(json, max) };
+}
+
+/** Web results for a link lookup (meeting notes); [] when SearXNG is off or the search failed. */
+export async function searchLinks(query: string, max: number, timeoutMs = 10_000): Promise<{ title: string; url: string; snippet: string }[]> {
+  if (!env.searxngUrl) return [];
+  const r = await searxSearch(query, max, undefined, timeoutMs);
+  return 'results' in r ? r.results : [];
 }
 
 type HitWithPage = SearchHit & { page?: { summary?: string; price?: string; shipping?: string; stock?: string; matches?: false } };

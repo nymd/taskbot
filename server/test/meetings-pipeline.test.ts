@@ -7,9 +7,10 @@ import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { meetingsApi, meetingsIngestApi } from '../src/routes-meetings.js';
-import { kickMeetings, runMeetingOnce, setPollMsForTests, setTranscribeTimeoutMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
+import { kickMeetings, pickLink, runMeetingOnce, setPollMsForTests, setTranscribeTimeoutMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
 import { setMeetingsLlmForTests, type MeetingsLlm } from '../src/meetings/llm.js';
-import { setAppToolRunnerForTests, type AppToolRunner } from '../src/meetings/google.js';
+import { clearFolderCacheForTests, setAppToolRunnerForTests, type AppToolRunner } from '../src/meetings/google.js';
+import { setWebFetch } from '../src/agent/websearch.js';
 import { setAccountsApiForTests, type AccountsApi } from '../src/composio.js';
 
 const app = new Hono().route('/api/meetings-ingest', meetingsIngestApi).route('/api', meetingsApi);
@@ -114,6 +115,40 @@ function publishRunner(impl?: (slug: string) => any): AppToolRunner {
     return {};
   }) as AppToolRunner;
 }
+
+interface AppCall { slug: string; args: any }
+
+/** publishRunner that also records every app-tool call; impl may override a slug's answer. */
+function recordingPublishRunner(impl?: (slug: string, args: any) => any): { runner: AppToolRunner; calls: AppCall[] } {
+  const calls: AppCall[] = [];
+  const runner: AppToolRunner = async (_u, slug, args) => {
+    calls.push({ slug, args });
+    const custom = impl?.(slug, args);
+    if (custom !== undefined) return custom;
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') { capturedMarkdown = String(args.markdown_text ?? ''); return { document_id: 'docX' }; }
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folderX' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docX' };
+    return {};
+  };
+  return { runner, calls };
+}
+
+/** One active Google Calendar account, so findCalendarEvent asks the runner for events. */
+const oneCalendarAccount: AccountsApi = {
+  async list() { return [{ id: 'ca_1', toolkit: { slug: 'googlecalendar' }, alias: null, status: 'ACTIVE' }]; },
+  async authorize() { throw new Error('unused'); },
+  async setAlias() {},
+  async remove() {},
+  async refresh() { return { redirectUrl: '' }; },
+};
+
+const calEvent = (summary: string, startMs: number, endMs: number, attendees: any[] = []) => ({
+  summary,
+  status: 'confirmed',
+  start: { dateTime: new Date(startMs).toISOString() },
+  end: { dateTime: new Date(endMs).toISOString() },
+  attendees,
+});
 
 // ---------- ingest ----------
 
@@ -451,7 +486,7 @@ test('no segments: extract skips the LLM and stores placeholder notes', async ()
   const m = meetingRow(id);
   assert.equal(m.status, 'done');
   assert.equal(extractCalls, 0);
-  assert.deepEqual(JSON.parse(m.notes), { title: 'Quiet call', summary: 'No speech recorded.', decisions: [], facts: [], actionItems: [] });
+  assert.deepEqual(JSON.parse(m.notes), { title: 'Quiet call', headline: '', summary: 'No speech recorded.', decisions: [], facts: [], actionItems: [], mentions: [] });
   assert.equal(m.title, 'Quiet call');
   assert.equal((db.prepare("SELECT COUNT(*) n FROM tasks WHERE bot_id='b_noseg'").get() as any).n, 0);
 });
@@ -538,6 +573,131 @@ test('publishing: the meeting deleted before publish is not published', async ()
   db.prepare('DELETE FROM meetings WHERE id=?').run(id);
   await runMeetingOnce(id);
   assert.equal(docCalls, 0);
+});
+
+// ---------- series folder, Doc title, mention links ----------
+
+test('pickLink matches the tool name against the result hostnames', () => {
+  assert.equal(pickLink('Cursor', [{ url: 'https://www.cursor.com/' }]), 'https://www.cursor.com/');
+  assert.equal(pickLink('Linear', [{ url: 'https://news.com/linear' }, { url: 'https://linear.app/' }]), 'https://linear.app/');
+  assert.equal(pickLink('AI', [{ url: 'https://ai-company.com/' }]), null);
+  assert.equal(pickLink('Linear', [{ url: 'not a url' }, { url: 'https://other.com/' }]), null);
+  assert.equal(pickLink('Linear', []), null);
+});
+
+test('calendar match: series folder, dated Doc title and a searched mention link', async () => {
+  login('u_cal');
+  makeBot('u_cal', 'b_cal', 1);
+  clearFolderCacheForTests();
+  const id = seedMeeting('mtg_20260305-160000', 'u_cal');
+  setTranscriberForTests(runTranscriber(FIXTURE, { fail: false }));
+  const notes = {
+    ...NOTES,
+    headline: 'Roadmap review',
+    mentions: [{ name: 'Linear', url: null, said: 'We track issues in Linear.', query: 'Linear issue tracker' }],
+  };
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [{ label: 'S2', name: 'Bo', evidence: 'Bo?' }] }, notes));
+  const { runner, calls } = recordingPublishRunner((slug) =>
+    slug === 'GOOGLECALENDAR_EVENTS_LIST'
+      ? { items: [calEvent('Weekly sync', START + 5 * 60_000, START + 40 * 60_000, [{ email: 'ana@x.test', displayName: 'Ana', responseStatus: 'accepted' }])] }
+      : undefined,
+  );
+  setAppToolRunnerForTests(runner);
+  setAccountsApiForTests(oneCalendarAccount);
+  setWebFetch(async () => new Response(JSON.stringify({ results: [{ title: 'Linear', url: 'https://linear.app/', content: 'Issue tracking' }] }), { status: 200 }));
+  try {
+    await runMeetingOnce(id);
+  } finally {
+    setWebFetch(null);
+    setAccountsApiForTests(noAccounts);
+  }
+
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(m.calendar_title, 'Weekly sync');
+  assert.equal(JSON.parse(m.notes).mentions[0].url, 'https://linear.app/');
+
+  const creates = calls.filter((c) => c.slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN');
+  assert.equal(creates.length, 1);
+  assert.equal(creates[0].args.title, `${DATE} \u2013 Roadmap review`);
+  assert.deepEqual(calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').map((c) => c.args.name_exact), [env.meetingsNotesFolder, 'Weekly sync']);
+  assert.ok(capturedMarkdown.includes('## Tools and sites mentioned'));
+});
+
+test('no calendar match: the Doc goes to Unscheduled and calendar_title stays null', async () => {
+  login('u_nocal');
+  makeBot('u_nocal', 'b_nocal', 1);
+  clearFolderCacheForTests();
+  const id = seedMeeting('mtg_20260305-160001', 'u_nocal', {
+    status: 'publishing',
+    title: 'Ad hoc call',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: 'Ana', source: 'voiceprint', seconds: 120, embedding: [1, 0] } }),
+    notes: JSON.stringify(NOTES),
+  });
+  const { runner, calls } = recordingPublishRunner();
+  setAppToolRunnerForTests(runner);
+  await runMeetingOnce(id);
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(m.calendar_title, null);
+  assert.deepEqual(calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').map((c) => c.args.name_exact), [env.meetingsNotesFolder, 'Unscheduled']);
+});
+
+test('a failed move into the folder fails the meeting with the Doc stored; Retry moves it', async () => {
+  const cookie = login('u_move');
+  makeBot('u_move', 'b_move', 1);
+  clearFolderCacheForTests();
+  const id = seedMeeting('mtg_20260305-160002', 'u_move', {
+    status: 'publishing',
+    title: 'Weekly sync',
+    calendar_title: 'Weekly sync',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: 'Ana', source: 'voiceprint', seconds: 120, embedding: [1, 0] } }),
+    notes: JSON.stringify(NOTES),
+  });
+  let moveFails = true;
+  const { runner, calls } = recordingPublishRunner((slug) => {
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE' && moveFails) throw new Error('GOOGLEDRIVE_MOVE_FILE: move boom');
+    return undefined;
+  });
+  setAppToolRunnerForTests(runner);
+
+  await runMeetingOnce(id);
+  let m = meetingRow(id);
+  assert.equal(m.status, 'failed');
+  assert.equal(m.failed_step, 'publishing');
+  assert.equal(m.doc_id, 'docX');
+  assert.equal(m.doc_url, 'https://docs.google.com/document/d/docX/edit');
+  assert.match(m.error, /notes folder: could not move the Doc into its folder/);
+
+  moveFails = false;
+  const res = await app.request(`/api/meetings/${id}/retry`, { method: 'POST', headers: { cookie } });
+  assert.equal(res.status, 200);
+  await runMeetingOnce(id);
+  m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(calls.filter((c) => c.slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN').length, 1);
+  const moves = calls.filter((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE');
+  assert.equal(moves[moves.length - 1].args.add_parents, 'folderX');
+});
+
+test('naming with no calendar match keeps the stored calendar_title', async () => {
+  login('u_keep');
+  makeBot('u_keep', 'b_keep', 1);
+  const id = seedMeeting('mtg_20260305-160003', 'u_keep', {
+    status: 'naming',
+    calendar_title: 'Weekly sync',
+    segments: JSON.stringify(FIXTURE.segments),
+    speakers: JSON.stringify({ S1: { name: 'Ana', source: 'voiceprint', seconds: 120, embedding: [1, 0] }, S2: { name: 'Bo', source: 'llm', seconds: 40, embedding: [0, 1] } }),
+  });
+  setTranscriberForTests(runTranscriber(FIXTURE, { fail: false }));
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [] }, NOTES));
+  setAppToolRunnerForTests(publishRunner());
+  await runMeetingOnce(id);
+  const m = meetingRow(id);
+  assert.equal(m.status, 'done');
+  assert.equal(m.calendar_title, 'Weekly sync');
 });
 
 // ---------- PATCH speakers ----------

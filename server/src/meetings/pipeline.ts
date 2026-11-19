@@ -11,6 +11,7 @@ import { matchVoiceprints, mergeSegments, notesMarkdown, transcriptText } from '
 import { extractNotes, nameSpeakers } from './llm.js';
 import { insertRow } from '../store.js';
 import { findCalendarEvent, meetingFolderName, moveToNotesFolder, publishNotes } from './google.js';
+import { searchLinks } from '../agent/websearch.js';
 
 /** The meeting pipeline runner: transcribe, name, extract, save, publish. */
 
@@ -247,17 +248,25 @@ async function doNaming(id: string): Promise<void> {
   let attendees = JSON.parse(m.attendees) as MeetingAttendee[];
   let calendarAccount = (m.calendar_account ?? null) as string | null;
   let title = m.title as string;
+  let calendarTitle: string | null = null;
   try {
     const cal = await findCalendarEvent(userId, m.started_at, m.ended_at);
     if (cal) {
       if (!title) title = cal.title;
       attendees = cal.attendees;
       calendarAccount = cal.account;
+      calendarTitle = cal.title;
     }
   } catch (e: any) {
     console.warn(`[meetings] calendar ${id}: ${e?.message ?? e}`);
   }
-  db.prepare('UPDATE meetings SET title=?, attendees=?, calendar_account=?, updated_at=? WHERE id=?').run(title, JSON.stringify(attendees), calendarAccount, now(), id);
+  // The series folder name is only rewritten when an event matched: a later calendar
+  // failure must not drop the folder the meeting was already filed under.
+  if (calendarTitle !== null) {
+    db.prepare('UPDATE meetings SET title=?, attendees=?, calendar_account=?, calendar_title=?, updated_at=? WHERE id=?').run(title, JSON.stringify(attendees), calendarAccount, calendarTitle, now(), id);
+  } else {
+    db.prepare('UPDATE meetings SET title=?, attendees=?, calendar_account=?, updated_at=? WHERE id=?').run(title, JSON.stringify(attendees), calendarAccount, now(), id);
+  }
 
   const labels = Object.keys(speakers).filter((l) => !speakers[l].name);
   if (labels.length) {
@@ -293,6 +302,48 @@ async function doNaming(id: string): Promise<void> {
   db.prepare('UPDATE meetings SET speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(speakers), now(), id);
 }
 
+const LINK_KEY_MIN = 3;
+const LINK_LOOKUP_CONCURRENCY = 4;
+
+/** The mention name lower-cased with every character outside [a-z0-9] removed. */
+function linkKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** The first search result whose hostname contains the tool's name; null when none does. */
+export function pickLink(name: string, results: { url: string }[]): string | null {
+  const key = linkKey(name);
+  if (key.length < LINK_KEY_MIN) return null;
+  for (const r of results) {
+    let host: string;
+    try {
+      host = new URL(r.url).hostname;
+    } catch {
+      continue;
+    }
+    host = host.toLowerCase().replace(/^www\./, '');
+    if (host.includes(key)) return r.url;
+  }
+  return null;
+}
+
+/** Fill the missing mention links from a web search, at most a few lookups at a time. */
+async function fillMentionLinks(notes: MeetingNotes): Promise<void> {
+  if (!env.searxngUrl) return;
+  const pending = (notes.mentions ?? []).filter((mt) => mt.url === null);
+  for (let i = 0; i < pending.length; i += LINK_LOOKUP_CONCURRENCY) {
+    await Promise.all(
+      pending.slice(i, i + LINK_LOOKUP_CONCURRENCY).map(async (mt) => {
+        if (linkKey(mt.name).length < LINK_KEY_MIN) return;
+        try {
+          const url = pickLink(mt.name, await searchLinks(mt.query || mt.name, 5));
+          if (url) mt.url = url;
+        } catch { /* the link stays missing */ }
+      }),
+    );
+  }
+}
+
 async function doExtract(id: string): Promise<void> {
   const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
   const userId = m.user_id as string;
@@ -302,9 +353,10 @@ async function doExtract(id: string): Promise<void> {
   const attendees = JSON.parse(m.attendees) as MeetingAttendee[];
   let notes: MeetingNotes;
   if (segments.length === 0) {
-    notes = { title: (m.title as string) || 'Meeting', summary: 'No speech recorded.', decisions: [], facts: [], actionItems: [] };
+    notes = { title: (m.title as string) || 'Meeting', headline: '', summary: 'No speech recorded.', decisions: [], facts: [], actionItems: [], mentions: [] };
   } else {
     notes = await extractNotes({ transcript: transcriptText(segments, speakers, userName), userName, title: m.title, attendees, startedAt: m.started_at });
+    await fillMentionLinks(notes);
   }
   const title = (m.title as string) || notes.title;
   db.prepare('UPDATE meetings SET notes=?, title=?, updated_at=? WHERE id=?').run(JSON.stringify(notes), title, now(), id);
@@ -364,6 +416,7 @@ async function doPublish(id: string): Promise<void> {
   const userId = m.user_id as string;
   const userName = userNameOf(userId);
   const account = env.meetingsNotesAccount || (m.calendar_account as string | null) || null;
+  const folder = meetingFolderName(m.calendar_title as string | null);
   if (!m.doc_id) {
     const notes = JSON.parse(m.notes) as MeetingNotes;
     const segments = JSON.parse(m.segments) as MeetingSegment[];
@@ -379,14 +432,15 @@ async function doPublish(id: string): Promise<void> {
       transcript: transcriptText(segments, speakers, userName),
       timeZone: env.desktopTimezone,
     });
-    const { docId, url } = await publishNotes(userId, account, meetingFolderName(''), m.title, markdown);
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(m.started_at));
+    const docTitle = `${day} \u2013 ${(notes.headline ?? '').trim() || notes.title || 'Meeting'}`;
+    const { docId, url, moved } = await publishNotes(userId, account, folder, docTitle, markdown);
+    // The Doc exists even when the move failed: store it so a Retry moves that Doc
+    // instead of creating a second one.
     db.prepare('UPDATE meetings SET doc_id=?, doc_url=?, updated_at=? WHERE id=?').run(docId, url, now(), id);
+    if (!moved) throw new Error('notes folder: could not move the Doc into its folder');
   } else {
-    try {
-      await moveToNotesFolder(userId, account, m.doc_id, meetingFolderName(''));
-    } catch (e: any) {
-      console.warn(`[meetings] move ${id}: ${e?.message ?? e}`);
-    }
+    await moveToNotesFolder(userId, account, m.doc_id, folder);
   }
 }
 
