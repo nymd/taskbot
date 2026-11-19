@@ -1,5 +1,5 @@
 /* ---------- Meetings view (main column) ---------- */
-.meetings-view { flex-direction: row; }
+.chat.meetings-view { flex-direction: row; }
 
 .meetings-list-pane {
   display: flex; flex-direction: column; width: 340px; flex-shrink: 0; min-width: 0;
