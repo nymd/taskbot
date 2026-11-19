@@ -408,3 +408,30 @@ test('unwrapAppResult throws with the slug and inner error', () => {
     /GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN: x/,
   );
 });
+
+test('unwrapAppResult falls back to data_preview when data is absent', () => {
+  assert.deepEqual(
+    unwrapAppResult('GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN', { data: { results: [{ response: { successful: true, data_preview: { documentId: 'D1' } } }] } }),
+    { documentId: 'D1' },
+  );
+});
+
+test('unwrapAppResult prefers data over data_preview', () => {
+  assert.deepEqual(
+    unwrapAppResult('GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN', { data: { results: [{ response: { successful: true, data: { a: 1 }, data_preview: { a: 2 } } }] } }),
+    { a: 1 },
+  );
+});
+
+test('publishNotes resolves via FIND_FILE when create returns undefined', async () => {
+  const { runner } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return undefined;
+    if (slug === 'GOOGLEDRIVE_FIND_FILE') return { files: [{ id: 'F1' }] };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'folder1' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'F1' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_pubundef', 'work', 'Series', 'Title', 'body');
+  assert.equal(r.docId, 'F1');
+});
