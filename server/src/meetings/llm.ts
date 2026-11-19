@@ -55,6 +55,31 @@ export function responseLabel(r: MeetingResponse | null | undefined): string | n
   }
 }
 
+const GROUP_LOCAL_PARTS = new Set(['all', 'team', 'everyone', 'staff', 'dev', 'eng', 'info']);
+
+function emailNameHint(email: string): string | null {
+  const local = email.split('@')[0] ?? '';
+  const parts = local
+    .split(/[._\-+]/)
+    .map((p) => p.replace(/[0-9]/g, ''))
+    .filter(Boolean)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase());
+  if (parts.length === 0) return null;
+  return parts.join(' ');
+}
+
+function isGroupAddress(email: string): boolean {
+  const local = (email.split('@')[0] ?? '').toLowerCase();
+  return GROUP_LOCAL_PARTS.has(local);
+}
+
+function candidateLine(a: MeetingAttendee): string {
+  if (a.name) return `${a.name} <${a.email}>`;
+  const hint = emailNameHint(a.email);
+  if (hint) return `${hint} (from email) <${a.email}>`;
+  return `? <${a.email}>`;
+}
+
 const SPEAKER_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -89,10 +114,12 @@ export async function nameSpeakers(input: {
   const knownNames = Object.values(known).filter((n): n is string => Boolean(n));
   const candidates = attendees.filter((a) => {
     if (a.self) return false;
+    if (isGroupAddress(a.email)) return false;
     if (a.name) {
       const ln = a.name.toLowerCase();
       if (ln === userName.toLowerCase()) return false;
       if (knownNames.some((k) => k.toLowerCase() === ln)) return false;
+      return true;
     }
     return true;
   });
@@ -100,8 +127,10 @@ export async function nameSpeakers(input: {
   const system = [
     'You name speakers in a meeting transcript.',
     'The candidate people are the attendees not already used; names already taken (from voiceprints and the user) are not available.',
-    'Only name a speaker when the transcript shows it: they are addressed by name right before speaking, they introduce themselves, or the call has exactly one remaining candidate attendee and exactly one unnamed speaker (then set evidence to "only remaining attendee").',
-    'Otherwise quote the transcript line that shows the identity as evidence.',
+    'A candidate name marked "(from email)" is a name derived from the attendee\'s email address; it counts as a candidate name.',
+    'Only name a speaker when the transcript shows it: they are addressed by name right before speaking, they introduce themselves, the next speaker replies to them by name ("I get what you\'re saying, Takwa", "thanks, Bart") right after their turn, or they are greeted or asked by name ("Is it Takwa?") and the next turn answers as that person.',
+    'Also name a speaker when the call has exactly one remaining candidate attendee and exactly one unnamed speaker (then set evidence to "only remaining attendee").',
+    'Evidence quotes the transcript line that shows the identity.',
     'If you cannot tell who a speaker is, set name to null.',
     'Never invent names. Never give two labels the same name.',
   ].join('\n');
@@ -111,7 +140,7 @@ export async function nameSpeakers(input: {
     ...labels.map(labelLine),
     '',
     'CANDIDATE ATTENDEES:',
-    ...(candidates.length ? candidates.map((a) => `${a.name ?? '(no name)'} <${a.email}>`) : ['(none)']),
+    ...(candidates.length ? candidates.map(candidateLine) : ['(none)']),
     '',
     'NAMES ALREADY TAKEN:',
     knownNames.length ? knownNames.join(', ') : '(none)',
