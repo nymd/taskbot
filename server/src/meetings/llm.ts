@@ -114,13 +114,13 @@ export async function nameSpeakers(input: {
   const knownNames = Object.values(known).filter((n): n is string => Boolean(n));
   const candidates = attendees.filter((a) => {
     if (a.self) return false;
+    if (isGroupAddress(a.email)) return false;
     if (a.name) {
       const ln = a.name.toLowerCase();
       if (ln === userName.toLowerCase()) return false;
       if (knownNames.some((k) => k.toLowerCase() === ln)) return false;
       return true;
     }
-    if (isGroupAddress(a.email)) return false;
     return true;
   });
 

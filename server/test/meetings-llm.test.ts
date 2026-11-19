@@ -85,6 +85,7 @@ test('nameSpeakers uses email name hints for attendees without a display name', 
     { name: null, email: 'takwa@ipfs.io', self: false },
     { name: null, email: 'hugo.dias@x.io', self: false },
     { name: null, email: 'all@filoz.org', self: false },
+    { name: 'All', email: 'all@filoz.org', self: false },
     { name: 'Ann', email: 'ann@x.io', self: false },
     { name: 'Me', email: 'me@example.test', self: true },
   ];
