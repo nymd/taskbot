@@ -11,6 +11,7 @@ import { requireUser, type AuthVars } from './lib/auth.js';
 import type { MeetingAttendee, MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, MeetingSummary } from './types.js';
 import { kickMeetings, type StoredSpeaker } from './meetings/pipeline.js';
 import { indexMeeting } from './meetings/search.js';
+import { cancelDocRefresh, scheduleDocRefresh } from './meetings/refresh.js';
 
 /**
  * Meeting HTTP surface:
@@ -170,6 +171,9 @@ meetingsApi.patch('/meetings/:id/speakers/:label', async (c) => {
   } catch (e: any) {
     console.warn(`[meetings] index ${m.id}: ${e?.message ?? e}`);
   }
+  // The Doc already in Drive still has the old names: mark it dirty and rewrite it shortly.
+  db.prepare('UPDATE meetings SET doc_dirty=1 WHERE id=?').run(m.id);
+  scheduleDocRefresh(m.id);
   hub.emit(userId, { type: 'meetings' });
   const fresh = db.prepare('SELECT * FROM meetings WHERE id=?').get(m.id) as any;
   return c.json({ meeting: toDetail(fresh) });
@@ -198,6 +202,7 @@ meetingsApi.delete('/meetings/:id', (c) => {
   if (!m) return c.json({ error: 'not found' }, 404);
   db.prepare('DELETE FROM meetings WHERE id=?').run(m.id);
   fs.rmSync(path.join(env.meetingsDir, m.id), { recursive: true, force: true });
+  cancelDocRefresh(m.id);
   hub.emit(userId, { type: 'meetings' });
   return c.json({ ok: true });
 });

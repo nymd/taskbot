@@ -410,29 +410,35 @@ function doSave(id: string): void {
   hub.emit(userId, { type: 'memories', botId });
 }
 
+/** The Doc markdown for a meeting row: notes with speaker names filled in, plus the transcript. */
+export function buildNotesMarkdown(m: any): string {
+  const userName = userNameOf(m.user_id as string);
+  const notes = JSON.parse(m.notes) as MeetingNotes;
+  const segments = JSON.parse(m.segments) as MeetingSegment[];
+  const speakers = JSON.parse(m.speakers) as Record<string, StoredSpeaker>;
+  const attendees = JSON.parse(m.attendees) as MeetingAttendee[];
+  return notesMarkdown({
+    title: m.title,
+    startedAt: m.started_at,
+    endedAt: m.ended_at,
+    app: m.app,
+    attendees,
+    notes: withSpeakerNames(notes, speakers, userName),
+    transcript: transcriptText(segments, speakers, userName),
+    timeZone: env.desktopTimezone,
+  });
+}
+
 async function doPublish(id: string): Promise<void> {
   // The user may have deleted the meeting while the pipeline ran.
   const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
   if (!m) return;
   const userId = m.user_id as string;
-  const userName = userNameOf(userId);
   const account = env.meetingsNotesAccount || (m.calendar_account as string | null) || null;
   const folder = meetingFolderName(m.calendar_title as string | null);
   if (!m.doc_id) {
     const notes = JSON.parse(m.notes) as MeetingNotes;
-    const segments = JSON.parse(m.segments) as MeetingSegment[];
-    const speakers = JSON.parse(m.speakers) as Record<string, StoredSpeaker>;
-    const attendees = JSON.parse(m.attendees) as MeetingAttendee[];
-    const markdown = notesMarkdown({
-      title: m.title,
-      startedAt: m.started_at,
-      endedAt: m.ended_at,
-      app: m.app,
-      attendees,
-      notes: withSpeakerNames(notes, speakers, userName),
-      transcript: transcriptText(segments, speakers, userName),
-      timeZone: env.desktopTimezone,
-    });
+    const markdown = buildNotesMarkdown(m);
     const day = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(m.started_at));
     const docTitle = `${day} \u2013 ${(notes.headline ?? '').trim() || notes.title || 'Meeting'}`;
     const { docId, url, moved } = await publishNotes(userId, account, folder, docTitle, markdown);

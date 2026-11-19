@@ -24,6 +24,7 @@ import { startConversationTitles } from './conversation-titles.js';
 import { meetingsApi, meetingsIngestApi } from './routes-meetings.js';
 import { startMeetings } from './meetings/pipeline.js';
 import { backfillMeetingIndex } from './meetings/search.js';
+import { resumeDirtyDocs } from './meetings/refresh.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -68,5 +69,10 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
     backfillMeetingIndex();
   } catch (e: any) {
     console.warn(`[meetings] index backfill: ${e?.message ?? e}`);
+  }
+  try {
+    resumeDirtyDocs();
+  } catch (e: any) {
+    console.warn(`[meetings] doc refresh resume: ${e?.message ?? e}`);
   }
 }

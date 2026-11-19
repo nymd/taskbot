@@ -164,6 +164,7 @@ addColumn('bots', 'voice_language', "TEXT NOT NULL DEFAULT 'auto'");
 addColumn('llm_items', 'created_at', 'INTEGER');
 addColumn('meetings', 'calendar_title', 'TEXT');
 addColumn('meetings', 'indexed_at', 'INTEGER');
+addColumn('meetings', 'doc_dirty', 'INTEGER NOT NULL DEFAULT 0');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS history_archive (
