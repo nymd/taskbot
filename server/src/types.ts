@@ -219,11 +219,15 @@ export interface MeetingSegment { stream: 'mic' | 'remote'; speaker: string; sta
 
 export interface MeetingSpeaker { label: string; name: string | null; source: 'voiceprint' | 'llm' | 'user' | null; seconds: number }
 
-export interface MeetingAttendee { name: string | null; email: string; self: boolean }
+export type MeetingResponse = 'accepted' | 'declined' | 'tentative' | 'needsAction';
+
+export interface MeetingAttendee { name: string | null; email: string; self: boolean; response?: MeetingResponse | null; organizer?: boolean }
 
 export interface MeetingActionItem { owner: string; task: string; due: string | null; mine: boolean; evidence: string }
 
-export interface MeetingNotes { title: string; summary: string; decisions: string[]; facts: string[]; actionItems: MeetingActionItem[] }
+export interface MeetingMention { name: string; url: string | null; said: string; query: string }
+
+export interface MeetingNotes { title: string; headline?: string; summary: string; decisions: string[]; facts: string[]; actionItems: MeetingActionItem[]; mentions?: MeetingMention[] }
 
 export interface MeetingSummary { id: string; title: string; app: string; trigger: 'auto' | 'manual'; startedAt: number; endedAt: number; status: MeetingStatus; error: string | null; docUrl: string | null; todoCount: number }
 
