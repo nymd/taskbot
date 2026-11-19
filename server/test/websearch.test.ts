@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WEB_TOOLS, isBlockedAddress, htmlToText, parseSearxResults, setWebFetch } from '../src/agent/websearch.js';
+import { WEB_TOOLS, isBlockedAddress, htmlToText, parseSearxResults, searchLinks, setWebFetch } from '../src/agent/websearch.js';
+import { env } from '../src/env.js';
 
 test('isBlockedAddress blocks private and special IPv4 ranges', () => {
   for (const ip of ['0.0.0.0', '10.1.2.3', '100.64.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.168.1.1', '198.18.0.1', '224.0.0.1']) {
@@ -88,4 +89,39 @@ test('search_web reports a non-2xx response as a failure', async () => {
   setWebFetch(async () => new Response('nope', { status: 502 }));
   const result = await WEB_TOOLS[0].impl({ query: 'hono js' }, {} as any);
   assert.ok(String(result.output).startsWith('Search failed:'));
+});
+
+test('searchLinks returns the SearXNG results', async () => {
+  const urls: string[] = [];
+  setWebFetch(async (input) => {
+    urls.push(String(input));
+    return new Response(JSON.stringify({ results: [{ title: 'Linear', url: 'https://linear.app/', content: 'Issue tracking' }] }), { status: 200 });
+  });
+  try {
+    const results = await searchLinks('Linear issue tracker', 5);
+    assert.equal(urls.length, 1);
+    assert.match(urls[0], /^http:\/\/127\.0\.0\.1:9\/search\?q=Linear/);
+    assert.deepEqual(results, [{ title: 'Linear', url: 'https://linear.app/', snippet: 'Issue tracking' }]);
+  } finally {
+    setWebFetch(null);
+  }
+});
+
+test('searchLinks returns [] when SearXNG answers with an error status', async () => {
+  setWebFetch(async () => new Response('nope', { status: 500 }));
+  try {
+    assert.deepEqual(await searchLinks('Linear issue tracker', 5), []);
+  } finally {
+    setWebFetch(null);
+  }
+});
+
+test('searchLinks returns [] when SearXNG is off', async () => {
+  const saved = env.searxngUrl;
+  env.searxngUrl = '';
+  try {
+    assert.deepEqual(await searchLinks('Linear issue tracker', 5), []);
+  } finally {
+    env.searxngUrl = saved;
+  }
 });
