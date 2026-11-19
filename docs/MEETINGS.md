@@ -103,4 +103,4 @@ Its limits:
 
 Every finished call is indexed for search: each speaker's lines in the transcript and every item in the notes. Ask your Bots about a call in chat — who said what, what was agreed, which to-dos came out of it, which tools were mentioned — and they use `search_meetings` (words, a speaker, or a date range) followed by `read_meeting` to read around the best hit, quoting the meeting title and date back to you.
 
-The index stores each line with the speaker's current name, so renaming a speaker in the web app makes their lines and notes findable under the new name right away. Deleting a meeting drops it from the index; calls recorded before the index existed are indexed when the server starts.
+Each line is stored with the speaker's label and shown with the speaker's current name, so renaming a speaker in the web app makes their lines and notes findable under the new name right away. Deleting a meeting drops it from the index; calls recorded before the index existed are indexed when the server starts.

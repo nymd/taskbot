@@ -63,22 +63,27 @@ export async function refreshDocNow(meetingId: string): Promise<void> {
     // The Doc does not exist yet: if the pipeline is still running, wait for it to publish.
     if (m.status !== 'done' && m.status !== 'failed') {
       const count = (reschedules.get(meetingId) ?? 0) + 1;
-      if (count > MAX_RESCHEDULES) return;
+      if (count > MAX_RESCHEDULES) {
+        reschedules.delete(meetingId);
+        return;
+      }
       reschedules.set(meetingId, count);
       scheduleDocRefresh(meetingId);
+    } else {
+      reschedules.delete(meetingId);
     }
     return;
   }
   running.add(meetingId);
   try {
-    // Clear the flag before the call: a rename landing during it sets the flag again and schedules
-    // another refresh, so the change is never lost. On failure the flag goes back to 1.
-    db.prepare('UPDATE meetings SET doc_dirty=0 WHERE id=?').run(meetingId);
+    // Read the rename counter before rendering. A rename landing during the call bumps doc_rev, so
+    // the guarded clear below matches no row and doc_dirty stays 1 for the scheduled refresh to rerun.
+    const rev = m.doc_rev as number;
     const account = env.meetingsNotesAccount || (m.calendar_account as string | null) || null;
     await updateDocMarkdown(m.user_id as string, account, m.doc_id as string, buildNotesMarkdown(m));
+    db.prepare('UPDATE meetings SET doc_dirty=0 WHERE id=? AND doc_rev=?').run(meetingId, rev);
     reschedules.delete(meetingId);
   } catch (e: any) {
-    db.prepare('UPDATE meetings SET doc_dirty=1 WHERE id=?').run(meetingId);
     console.warn(`[meetings] doc refresh ${meetingId}: ${e?.message ?? e}`);
   } finally {
     running.delete(meetingId);

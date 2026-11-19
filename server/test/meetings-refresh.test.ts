@@ -364,3 +364,104 @@ test('a second refresh while one runs schedules a retry and keeps one call in fl
     cancelDocRefresh(id);
   }
 });
+
+// ---------- doc_rev crash window ----------
+
+test('a rename during a held Doc update leaves doc_dirty=1', async () => {
+  login('u_ref_race');
+  const id = seedMeeting('mtg_20260305-300013', 'u_ref_race', {
+    status: 'done', doc_id: 'docX', doc_dirty: 1,
+    segments: JSON.stringify(SEGMENTS), speakers: speakersJson({ S2: 'Bart' }), notes: JSON.stringify(NOTES),
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let bumped!: () => void;
+  const bumpHappened = new Promise<void>((r) => { bumped = r; });
+  const runner: AppToolRunner = (async (_u, slug) => {
+    if (slug === 'GOOGLEDOCS_UPDATE_DOCUMENT_MARKDOWN') {
+      db.prepare('UPDATE meetings SET doc_rev=doc_rev+1, doc_dirty=1 WHERE id=?').run(id);
+      bumped();
+      await gate;
+    }
+    return {};
+  }) as AppToolRunner;
+  setAppToolRunnerForTests(runner);
+  try {
+    const first = refreshDocNow(id);
+    await bumpHappened;
+    release();
+    await first;
+    assert.equal(meetingRow(id).doc_dirty, 1, 'the rename during the call keeps the flag set');
+    assert.equal(meetingRow(id).doc_rev, 1);
+  } finally {
+    setAppToolRunnerForTests(null);
+    cancelDocRefresh(id);
+  }
+});
+
+test('a publish that creates the Doc leaves doc_dirty=0 even if a rename set it earlier', async () => {
+  login('u_ref_pubdirty');
+  makeBot('u_ref_pubdirty', 'b_ref_pubdirty', 1);
+  const id = seedMeeting('mtg_20260305-300014', 'u_ref_pubdirty', { doc_dirty: 1 });
+  setTranscriberForTests(runTranscriber(PIPE_FIXTURE));
+  setMeetingsLlmForTests(meetingsLlm({ speakers: [{ label: 'S2', name: 'Bo', evidence: 'Bo?' }] }, PIPE_NOTES));
+  const { runner } = publishRunner();
+  setAppToolRunnerForTests(runner);
+  try {
+    await runMeetingOnce(id);
+    assert.equal(meetingRow(id).status, 'done');
+    assert.equal(meetingRow(id).doc_dirty, 0);
+  } finally {
+    setAppToolRunnerForTests(null);
+    setTranscriberForTests(null);
+    setMeetingsLlmForTests(null);
+  }
+});
+
+test('after the reschedule cap is hit, a new rename schedules again', async () => {
+  login('u_ref_cap2');
+  const id = seedMeeting('mtg_20260305-300015', 'u_ref_cap2', {
+    status: 'publishing', doc_id: null, doc_dirty: 1,
+    segments: JSON.stringify(SEGMENTS), speakers: speakersJson({ S2: 'Bart' }), notes: JSON.stringify(NOTES),
+  });
+  const { runner } = recordingRunner();
+  setAppToolRunnerForTests(runner);
+  setRefreshDelayForTests(1);
+  try {
+    await refreshDocNow(id);
+    for (let i = 0; i < 1000 && pendingRefreshesForTests() > 0; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    assert.equal(pendingRefreshesForTests(), 0, 'the cap stopped rescheduling');
+    scheduleDocRefresh(id);
+    await refreshDocNow(id);
+    assert.equal(pendingRefreshesForTests(), 1, 'a fresh rename starts the count from 0 again');
+  } finally {
+    setRefreshDelayForTests(null);
+    setAppToolRunnerForTests(null);
+    cancelDocRefresh(id);
+  }
+});
+
+// ---------- rename transaction ----------
+
+test('a rename rolls back when the re-index throws', async () => {
+  const cookie = login('u_ref_rollback');
+  const speakers = JSON.stringify({ S2: { name: null, source: null, seconds: 30, embedding: [0, 1] } });
+  const id = seedMeeting('mtg_20260305-300016', 'u_ref_rollback', {
+    status: 'done', doc_id: 'docX', speakers,
+    segments: JSON.stringify(SEGMENTS), notes: JSON.stringify(NOTES),
+  });
+  db.exec('DROP TABLE meeting_text_fts');
+  try {
+    const res = await app.request(`/api/meetings/${id}/speakers/S2`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Bart' }) });
+    assert.notEqual(res.status, 200);
+    const row = meetingRow(id);
+    assert.equal(JSON.parse(row.speakers).S2.name, null, 'the name change rolled back');
+    assert.equal(row.doc_rev, 0, 'doc_rev not bumped');
+    assert.equal((db.prepare('SELECT COUNT(*) n FROM voiceprints WHERE meeting_id=?').get(id) as any).n, 0, 'no voiceprint written');
+  } finally {
+    db.exec("CREATE VIRTUAL TABLE meeting_text_fts USING fts5(text, content='meeting_text', content_rowid='id', tokenize='porter unicode61')");
+    cancelDocRefresh(id);
+  }
+});

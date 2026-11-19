@@ -151,28 +151,28 @@ meetingsApi.patch('/meetings/:id/speakers/:label', async (c) => {
   if (!speakers[label]) return c.json({ error: 'not found' }, 404);
   speakers[label].name = name;
   speakers[label].source = 'user';
-  db.prepare('UPDATE meetings SET speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(speakers), now(), m.id);
   const sp = speakers[label];
-  if (sp.seconds >= 10 && Array.isArray(sp.embedding) && sp.embedding.length) {
-    const embedding = JSON.stringify(sp.embedding);
-    // A rename is the same voice: drop the voiceprint this meeting already stored for this
-    // speaker (fixing a typo replaces the first name instead of keeping both).
-    db.prepare('DELETE FROM voiceprints WHERE user_id=? AND meeting_id=? AND embedding=?').run(userId, m.id, embedding);
-    db.prepare('INSERT INTO voiceprints(id,user_id,name,embedding,meeting_id,created_at) VALUES (?,?,?,?,?,?)')
-      .run(newId('vp'), userId, name, embedding, m.id, now());
-    const keep = (db.prepare('SELECT id FROM voiceprints WHERE user_id=? AND name=? ORDER BY created_at DESC, rowid DESC LIMIT 10').all(userId, name) as any[]).map((r) => r.id as string);
-    if (keep.length) {
-      db.prepare(`DELETE FROM voiceprints WHERE user_id=? AND name=? AND id NOT IN (${keep.map(() => '?').join(',')})`).run(userId, name, ...keep);
+  // Name change, voiceprint rewrite, re-index and the Doc dirty flag all land together: a throw in
+  // any of them (e.g. the index) rolls the whole rename back.
+  db.transaction(() => {
+    db.prepare('UPDATE meetings SET speakers=?, updated_at=? WHERE id=?').run(JSON.stringify(speakers), now(), m.id);
+    if (sp.seconds >= 10 && Array.isArray(sp.embedding) && sp.embedding.length) {
+      const embedding = JSON.stringify(sp.embedding);
+      // A rename is the same voice: drop the voiceprint this meeting already stored for this
+      // speaker (fixing a typo replaces the first name instead of keeping both).
+      db.prepare('DELETE FROM voiceprints WHERE user_id=? AND meeting_id=? AND embedding=?').run(userId, m.id, embedding);
+      db.prepare('INSERT INTO voiceprints(id,user_id,name,embedding,meeting_id,created_at) VALUES (?,?,?,?,?,?)')
+        .run(newId('vp'), userId, name, embedding, m.id, now());
+      const keep = (db.prepare('SELECT id FROM voiceprints WHERE user_id=? AND name=? ORDER BY created_at DESC, rowid DESC LIMIT 10').all(userId, name) as any[]).map((r) => r.id as string);
+      if (keep.length) {
+        db.prepare(`DELETE FROM voiceprints WHERE user_id=? AND name=? AND id NOT IN (${keep.map(() => '?').join(',')})`).run(userId, name, ...keep);
+      }
     }
-  }
-  // The notes are indexed with "Speaker 2" style placeholders: re-index so the new name is findable.
-  try {
+    // The notes are indexed with "Speaker 2" style placeholders: re-index so the new name is findable.
     indexMeeting(m.id);
-  } catch (e: any) {
-    console.warn(`[meetings] index ${m.id}: ${e?.message ?? e}`);
-  }
-  // The Doc already in Drive still has the old names: mark it dirty and rewrite it shortly.
-  db.prepare('UPDATE meetings SET doc_dirty=1 WHERE id=?').run(m.id);
+    // The Doc already in Drive still has the old names: bump the rename counter, mark it dirty.
+    db.prepare('UPDATE meetings SET doc_rev=doc_rev+1, doc_dirty=1 WHERE id=?').run(m.id);
+  })();
   scheduleDocRefresh(m.id);
   hub.emit(userId, { type: 'meetings' });
   const fresh = db.prepare('SELECT * FROM meetings WHERE id=?').get(m.id) as any;
