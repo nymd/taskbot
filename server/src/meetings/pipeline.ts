@@ -10,7 +10,7 @@ import type { MeetingAttendee, MeetingNotes, MeetingSegment, MeetingSpeaker, Mee
 import { matchVoiceprints, mergeSegments, notesMarkdown, transcriptText } from './transcript.js';
 import { extractNotes, nameSpeakers } from './llm.js';
 import { insertRow } from '../store.js';
-import { findCalendarEvent, moveToNotesFolder, publishNotes } from './google.js';
+import { findCalendarEvent, meetingFolderName, moveToNotesFolder, publishNotes } from './google.js';
 
 /** The meeting pipeline runner: transcribe, name, extract, save, publish. */
 
@@ -379,11 +379,11 @@ async function doPublish(id: string): Promise<void> {
       transcript: transcriptText(segments, speakers, userName),
       timeZone: env.desktopTimezone,
     });
-    const { docId, url } = await publishNotes(userId, account, m.title, markdown);
+    const { docId, url } = await publishNotes(userId, account, meetingFolderName(''), m.title, markdown);
     db.prepare('UPDATE meetings SET doc_id=?, doc_url=?, updated_at=? WHERE id=?').run(docId, url, now(), id);
   } else {
     try {
-      await moveToNotesFolder(userId, account, m.doc_id);
+      await moveToNotesFolder(userId, account, m.doc_id, meetingFolderName(''));
     } catch (e: any) {
       console.warn(`[meetings] move ${id}: ${e?.message ?? e}`);
     }

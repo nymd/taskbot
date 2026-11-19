@@ -1,15 +1,22 @@
-import { test, after } from 'node:test';
+import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   findCalendarEvent,
   findDocumentId,
+  findFolderId,
+  meetingFolderName,
   publishNotes,
   moveToNotesFolder,
   unwrapAppResult,
   setAppToolRunnerForTests,
+  clearFolderCacheForTests,
   type AppToolRunner,
 } from '../src/meetings/google.js';
 import { setAccountsApiForTests, type AccountsApi } from '../src/composio.js';
+
+beforeEach(() => {
+  clearFolderCacheForTests();
+});
 
 after(() => {
   setAppToolRunnerForTests(null);
@@ -65,8 +72,8 @@ test('findCalendarEvent picks the larger overlap across accounts and carries eac
   assert.equal(m!.account, 'work');
   assert.equal(m!.title, 'Work sync');
   assert.deepEqual(m!.attendees, [
-    { name: 'B', email: 'b@x.test', self: false },
-    { name: null, email: 'me@x.test', self: true },
+    { name: 'B', email: 'b@x.test', self: false, response: null },
+    { name: null, email: 'me@x.test', self: true, response: null },
   ]);
   const calCalls = calls.filter((c) => c.slug === 'GOOGLECALENDAR_EVENTS_LIST');
   assert.deepEqual(calCalls.map((c) => c.account).sort(), ['main', 'work']);
@@ -144,8 +151,8 @@ test('publishNotes finds the id in a doubly nested response', async () => {
     return {};
   });
   setAppToolRunnerForTests(runner);
-  const r = await publishNotes('u_pubN', 'work', 'Title', 'body');
-  assert.deepEqual(r, { docId: 'docN', url: 'https://docs.google.com/document/d/docN/edit' });
+  const r = await publishNotes('u_pubN', 'work', 'Series', 'Title', 'body');
+  assert.deepEqual(r, { docId: 'docN', url: 'https://docs.google.com/document/d/docN/edit', moved: true });
 });
 
 test('publishNotes creates the doc, finds the folder and moves it', async () => {
@@ -156,8 +163,8 @@ test('publishNotes creates the doc, finds the folder and moves it', async () => 
     return {};
   });
   setAppToolRunnerForTests(runner);
-  const r = await publishNotes('u_pub1', 'work', 'Title', 'body');
-  assert.deepEqual(r, { docId: 'doc1', url: 'https://docs.google.com/document/d/doc1/edit' });
+  const r = await publishNotes('u_pub1', 'work', 'Series', 'Title', 'body');
+  assert.deepEqual(r, { docId: 'doc1', url: 'https://docs.google.com/document/d/doc1/edit', moved: true });
   const move = calls.find((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE')!;
   assert.deepEqual(move.args, { file_id: 'doc1', add_parents: 'folder1', remove_parents: 'root' });
   assert.ok(calls.every((c) => c.account === 'work'));
@@ -172,10 +179,10 @@ test('publishNotes creates the folder when missing', async () => {
     return {};
   });
   setAppToolRunnerForTests(runner);
-  const r = await publishNotes('u_pub2', null, 'Title', 'body');
+  const r = await publishNotes('u_pub2', null, 'Series', 'Title', 'body');
   assert.equal(r.docId, 'doc2');
-  const create = calls.find((c) => c.slug === 'GOOGLEDRIVE_CREATE_FOLDER')!;
-  assert.equal(create.args.folder_name, 'Meeting notes');
+  const create = calls.find((c) => c.slug === 'GOOGLEDRIVE_CREATE_FOLDER' && c.args.name === 'Meeting notes')!;
+  assert.deepEqual(create.args, { name: 'Meeting notes' });
   const move = calls.find((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE')!;
   assert.equal(move.args.add_parents, 'newfolder');
 });
@@ -188,8 +195,8 @@ test('publishNotes still returns the URL when the move fails', async () => {
     return {};
   });
   setAppToolRunnerForTests(runner);
-  const r = await publishNotes('u_pub3', 'work', 'Title', 'body');
-  assert.deepEqual(r, { docId: 'doc3', url: 'https://docs.google.com/document/d/doc3/edit' });
+  const r = await publishNotes('u_pub3', 'work', 'Series', 'Title', 'body');
+  assert.deepEqual(r, { docId: 'doc3', url: 'https://docs.google.com/document/d/doc3/edit', moved: false });
 });
 
 test('publishNotes rejects when doc creation fails', async () => {
@@ -198,7 +205,7 @@ test('publishNotes rejects when doc creation fails', async () => {
     return {};
   });
   setAppToolRunnerForTests(runner);
-  await assert.rejects(publishNotes('u_pub4', 'work', 'Title', 'body'), /create boom/);
+  await assert.rejects(publishNotes('u_pub4', 'work', 'Series', 'Title', 'body'), /create boom/);
 });
 
 test('moveToNotesFolder finds the folder and moves an existing doc', async () => {
@@ -208,9 +215,161 @@ test('moveToNotesFolder finds the folder and moves an existing doc', async () =>
     return {};
   });
   setAppToolRunnerForTests(runner);
-  await moveToNotesFolder('u_mv1', 'work', 'docM');
+  await moveToNotesFolder('u_mv1', 'work', 'docM', 'Series');
   const move = calls.find((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE')!;
   assert.deepEqual(move.args, { file_id: 'docM', add_parents: 'folderM', remove_parents: 'root' });
+});
+
+test('findCalendarEvent carries attendee response status and organizer flag', async () => {
+  setAccountsApiForTests(fakeAccounts([calAccount('ca_main', 'main')]));
+  const { runner } = makeRunner((slug) => {
+    if (slug !== 'GOOGLECALENDAR_EVENTS_LIST') return {};
+    return {
+      items: [ev('Team', T, T + 30 * MIN, [
+        { email: 'a@x.test', displayName: 'A', responseStatus: 'declined' },
+        { email: 'b@x.test', displayName: 'B', responseStatus: 'weird' },
+        { email: 'c@x.test', displayName: 'C' },
+        { email: 'o@x.test', displayName: 'O', organizer: true, responseStatus: 'accepted' },
+      ])],
+    };
+  });
+  setAppToolRunnerForTests(runner);
+  const m = await findCalendarEvent('u_cal_resp', T, T + 60 * MIN);
+  assert.ok(m);
+  assert.deepEqual(m!.attendees, [
+    { name: 'A', email: 'a@x.test', self: false, response: 'declined' },
+    { name: 'B', email: 'b@x.test', self: false, response: null },
+    { name: 'C', email: 'c@x.test', self: false, response: null },
+    { name: 'O', email: 'o@x.test', self: false, response: 'accepted', organizer: true },
+  ]);
+});
+
+test('meetingFolderName normalizes titles', () => {
+  assert.equal(meetingFolderName('  Team  AI / sync '), 'Team AI - sync');
+  assert.equal(meetingFolderName("Alex's 1:1"), 'Alex\u2019s 1:1');
+  assert.equal(meetingFolderName(''), 'Unscheduled');
+  assert.equal(meetingFolderName(null), 'Unscheduled');
+  assert.equal(meetingFolderName('   '), 'Unscheduled');
+  assert.equal(Array.from(meetingFolderName('x'.repeat(150))).length, 100);
+});
+
+test('publishNotes finds both folders and caches the series path', async () => {
+  const { runner, calls } = makeRunner((slug, args) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docC' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootC' }] } : { files: [{ id: 'seriesC' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docC' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_cache', 'work', 'Weekly', 'Title', 'body');
+  assert.equal(r.moved, true);
+  const finds = calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER');
+  assert.deepEqual(finds[0].args, { name_exact: 'Meeting notes' });
+  assert.deepEqual(finds[1].args, { name_exact: 'Weekly', parent_folder_id: 'rootC' });
+  const move = calls.find((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE')!;
+  assert.equal(move.args.add_parents, 'seriesC');
+  const before = calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').length;
+  await publishNotes('u_cache', 'work', 'Weekly', 'Title2', 'body');
+  assert.equal(calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').length, before);
+});
+
+test('publishNotes with both folders found via files shape makes no CREATE_FOLDER call', async () => {
+  const { runner, calls } = makeRunner((slug, args) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docBoth' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootBoth' }] } : { files: [{ id: 'seriesBoth' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docBoth' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_both', 'work', 'Weekly', 'Title', 'body');
+  assert.equal(r.moved, true);
+  assert.equal(calls.filter((c) => c.slug === 'GOOGLEDRIVE_CREATE_FOLDER').length, 0);
+  const move = calls.find((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE')!;
+  assert.equal(move.args.add_parents, 'seriesBoth');
+});
+
+test('publishNotes creates the missing series folder under the root', async () => {
+  const { runner, calls } = makeRunner((slug, args) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docS' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootS' }] } : { files: [] };
+    if (slug === 'GOOGLEDRIVE_CREATE_FOLDER') return { data: { folder_id: 'f9' } };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docS' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_series', 'work', 'Weekly', 'Title', 'body');
+  assert.equal(r.moved, true);
+  const create = calls.find((c) => c.slug === 'GOOGLEDRIVE_CREATE_FOLDER')!;
+  assert.deepEqual(create.args, { name: 'Weekly', parent_id: 'rootS' });
+  const move = calls.find((c) => c.slug === 'GOOGLEDRIVE_MOVE_FILE')!;
+  assert.equal(move.args.add_parents, 'f9');
+});
+
+test('publishNotes creates the missing root folder without parent_id or folder_name', async () => {
+  const { runner, calls } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docR' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [] };
+    if (slug === 'GOOGLEDRIVE_CREATE_FOLDER') return { id: 'rootNew' };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docR' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_root', 'work', 'Weekly', 'Title', 'body');
+  assert.equal(r.moved, true);
+  const create = calls.find((c) => c.slug === 'GOOGLEDRIVE_CREATE_FOLDER' && c.args.name === 'Meeting notes')!;
+  assert.deepEqual(create.args, { name: 'Meeting notes' });
+});
+
+test('publishNotes reports moved false when the move fails and drops the cache', async () => {
+  const { runner, calls } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docF' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'rootF' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') throw new Error('move boom');
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_fail', 'work', 'Weekly', 'Title', 'body');
+  assert.equal(r.moved, false);
+  assert.equal(r.url, 'https://docs.google.com/document/d/docF/edit');
+  const before = calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').length;
+  await publishNotes('u_fail', 'work', 'Weekly', 'Title2', 'body');
+  assert.ok(calls.filter((c) => c.slug === 'GOOGLEDRIVE_FIND_FOLDER').length > before);
+});
+
+test('moveToNotesFolder rejects when the move fails', async () => {
+  const { runner } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'rootMV' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') throw new Error('move boom');
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  await assert.rejects(moveToNotesFolder('u_mvfail', 'work', 'docMV', 'Weekly'), /move boom/);
+});
+
+test('publishNotes reports moved false when the created folder has no id', async () => {
+  const { runner } = makeRunner((slug, args) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docNI' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return args.parent_folder_id === undefined ? { files: [{ id: 'rootNI' }] } : { files: [] };
+    if (slug === 'GOOGLEDRIVE_CREATE_FOLDER') return {};
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  const r = await publishNotes('u_noid', 'work', 'Weekly', 'Title', 'body');
+  assert.equal(r.moved, false);
+  assert.equal(r.docId, 'docNI');
+});
+
+test('every app tool call carries the account', async () => {
+  const { runner, calls } = makeRunner((slug) => {
+    if (slug === 'GOOGLEDOCS_CREATE_DOCUMENT_MARKDOWN') return { document_id: 'docAcc' };
+    if (slug === 'GOOGLEDRIVE_FIND_FOLDER') return { files: [{ id: 'rootAcc' }] };
+    if (slug === 'GOOGLEDRIVE_MOVE_FILE') return { id: 'docAcc' };
+    return {};
+  });
+  setAppToolRunnerForTests(runner);
+  await publishNotes('u_acct', 'work', 'Weekly', 'Title', 'body');
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every((c) => c.account === 'work'));
 });
 
 test('unwrapAppResult throws with the slug and inner error', () => {
