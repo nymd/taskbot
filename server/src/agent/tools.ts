@@ -5,7 +5,7 @@ import { orgo } from '../orgo.js';
 import { screenFor } from '../computer.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../store.js';
 import { composioEnabled, executeComposio, isReadOnlySlug, toolkitInfo, listAccounts } from '../composio.js';
-import { innerToolCalls, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
+import { innerToolCalls, normalizeComposioArgs, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { routineLimitError } from '../routine-limits.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
@@ -691,10 +691,19 @@ export function humanizeSlug(slug: string) {
   return `${app.charAt(0) + app.slice(1).toLowerCase()}: ${parts.join(' ').toLowerCase()}`;
 }
 
+/** What the model sees when a Composio call fails: the summary plus each failed item's own error (the useful part). */
+export function composioFailure(r: { data?: unknown; error?: unknown; logId?: string }) {
+  const results = (r.data as any)?.results;
+  const errs = Array.isArray(results)
+    ? results.filter((x: any) => x?.error).map((x: any) => ({ tool_slug: x.tool_slug, index: x.index, error: x.error }))
+    : [];
+  return errs.length ? { error: r.error, logId: r.logId, results: errs } : { error: r.error, logId: r.logId };
+}
+
 export async function runComposioTool(ctx: ToolCtx, name: string, args: any): Promise<ToolResult> {
-  const r = await executeComposio(ctx.userId, name, args);
+  const r = await executeComposio(ctx.userId, name, normalizeComposioArgs(name, args));
   const ok = r.resultType ? r.resultType === 'completed' : !r.error;
-  const payload = ok ? r.data : { error: r.error, logId: r.logId };
+  const payload = ok ? r.data : composioFailure(r);
   let out = JSON.stringify(payload ?? null);
   if (out.length > 60000) out = out.slice(0, 60000) + '…(truncated)';
   return { output: out, summary: ok ? 'done' : 'failed' };

@@ -81,9 +81,33 @@ export function planConnect(accounts: AppAccount[], toolkit: string, alias?: str
 /** Composio meta-tools that only discover; they run no connected tool, so they need no approval. */
 export const DISCOVERY_META_TOOLS = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']);
 
+const ITEM_LIST_KEYS = ['tools', 'tool_calls', 'actions'] as const;
+
+/**
+ * Models often put the account selector inside an item's `arguments`; Composio only reads it at the item level.
+ * Returns a copy of `args` with such selectors moved up. Items that already name an account are left as they are.
+ */
+export function normalizeComposioArgs(name: string, args: any): any {
+  if (name !== 'COMPOSIO_MULTI_EXECUTE_TOOL' || !args || typeof args !== 'object') return args;
+  const key = ITEM_LIST_KEYS.find((k) => args[k] !== undefined);
+  if (!key || !Array.isArray(args[key])) return args;
+  let changed = false;
+  const list = args[key].map((t: any) => {
+    if (!t || typeof t !== 'object') return t;
+    if (typeof t.account === 'string' && t.account.trim()) return t;
+    const inner = t.arguments;
+    if (!inner || typeof inner !== 'object' || typeof inner.account !== 'string' || !inner.account.trim()) return t;
+    const { account, ...rest } = inner;
+    changed = true;
+    return { ...t, account: account.trim(), arguments: rest };
+  });
+  return changed ? { ...args, [key]: list } : args;
+}
+
 /** Inner tool calls a Composio meta-tool call would run, with the optional account selector. */
 export function innerToolCalls(name: string, args: any): { slug: string; account?: string }[] {
   if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+    args = normalizeComposioArgs(name, args);
     const list = args?.tools ?? args?.tool_calls ?? args?.actions ?? [];
     const calls: { slug: string; account?: string }[] = [];
     for (const t of Array.isArray(list) ? list : []) {
