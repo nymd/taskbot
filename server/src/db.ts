@@ -166,6 +166,8 @@ addColumn('meetings', 'calendar_title', 'TEXT');
 addColumn('meetings', 'indexed_at', 'INTEGER');
 addColumn('meetings', 'doc_dirty', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'doc_rev', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('meetings', 'wait_reason', 'TEXT');
+addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS history_archive (

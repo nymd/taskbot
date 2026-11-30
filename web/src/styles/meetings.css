@@ -36,6 +36,7 @@
 .meeting-chip.is-transcribing, .meeting-chip.is-naming, .meeting-chip.is-extracting, .meeting-chip.is-saving, .meeting-chip.is-publishing {
   background: var(--color-warn-bg); color: var(--color-warn-text);
 }
+.meeting-chip.is-waiting { background: var(--color-warn-bg); color: var(--color-warn-text); }
 .meeting-chip.is-done { background: var(--color-success-bg); color: var(--color-success-text); }
 .meeting-chip.is-failed { background: var(--color-danger-bg); color: var(--color-danger-text); }
 
