@@ -12,7 +12,6 @@ import { setMeetingsLlmForTests, type MeetingsLlm } from '../src/meetings/llm.js
 import {
   ModelSwitchFailedError,
   ModelUnavailableError,
-  ModelWaitError,
   checkLeaseConfig,
   modelLeaseEnabled,
   requireLlmModel,
