@@ -14,6 +14,7 @@
   --color-border-secondary: #1C1C1C1F;
   --color-border-tertiary: #1C1C1C14;
   --color-primary: #1C1C1C;
+  --color-link: #1F5FCC;
   --color-bot-pink: #F93498;
   --color-bot-pink-bubble: #C82779;
   --color-bot-pink-action: #E52F8B;
@@ -98,6 +99,7 @@
   --color-border-secondary: #F5F5F51A;
   --color-border-tertiary: #F5F5F50F;
   --color-primary: #F5F5F5;
+  --color-link: #7AB0FF;
   --color-bg-hover: #F5F5F50F;
   --color-bg-secondary-hover: #F5F5F514;
   --color-bg-secondary-active: #F5F5F533;
