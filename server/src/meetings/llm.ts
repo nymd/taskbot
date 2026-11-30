@@ -3,6 +3,7 @@ import { llmClient } from '../llm.js';
 import { env } from '../env.js';
 import type { MeetingAttendee, MeetingNotes, MeetingActionItem, MeetingMention, MeetingResponse } from '../types.js';
 import { buildStructuredRequest, parseLlmJson } from '../agent/llm-compat.js';
+import { ModelUnavailableError, modelLeaseEnabled, noteModelUnavailable, requireLlmModel } from './model-lease.js';
 
 /** LLM calls for meeting speaker naming and note extraction. */
 
@@ -19,15 +20,29 @@ let client: OpenAI | null = null;
 export const buildMeetingsRequest = buildStructuredRequest;
 export { parseLlmJson };
 
+/** A 404 whose text mentions a model means the server stopped serving LLM_MODEL. */
+function isMissingModelError(e: any): boolean {
+  return e?.status === 404 && /model/i.test(String(e?.message ?? ''));
+}
+
 const defaultLlm: MeetingsLlm = async (system, user, schemaName, schema) => {
+  await requireLlmModel();
   if (!client) client = llmClient(600_000);
   const { api, body } = buildMeetingsRequest(env.llmIsXai, env.llmModel, system, user, schemaName, schema);
-  if (api === 'responses') {
-    const res: any = await (client as any).responses.create(body as any);
-    return parseLlmJson(String(res.output_text ?? ''));
+  try {
+    if (api === 'responses') {
+      const res: any = await (client as any).responses.create(body as any);
+      return parseLlmJson(String(res.output_text ?? ''));
+    }
+    const res: any = await (client as any).chat.completions.create(body as any);
+    return parseLlmJson(String(res.choices?.[0]?.message?.content ?? ''));
+  } catch (e: any) {
+    if (modelLeaseEnabled() && isMissingModelError(e)) {
+      noteModelUnavailable();
+      throw new ModelUnavailableError(String(e?.message ?? e));
+    }
+    throw e;
   }
-  const res: any = await (client as any).chat.completions.create(body as any);
-  return parseLlmJson(String(res.choices?.[0]?.message?.content ?? ''));
 };
 
 async function callLlm(system: string, user: string, schemaName: string, schema: object): Promise<unknown> {
