@@ -342,18 +342,27 @@ test('POST failures (409 other, 401, 404) count; the third fails with the answer
   assert.equal(postsLease(f.calls).length, beforeRestoring + 2, 'restoring is not a failure, the next call POSTs again');
 });
 
-test('models 500 yields "model server not answering" when no lease is possible', async (t) => {
+test('a failed /models still asks for the lease; the reason falls back to "model server not answering"', async (t) => {
   t.after(restore);
   setLeaseEnv();
   const f = makeFetch();
   f.on('GET', isModels, () => resp(500, {}));
   f.on('GET', isLease, () => resp(200, { state: 'none' }));
-  f.on('POST', isLease, () => resp(200, { state: 'waiting', model: MODEL }));
+  f.on('POST', isLease, () => resp(200, { state: 'none' }));
   setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
   const e = (await capture(() => requireLlmModel())) as ModelWaitError;
   assert.ok(e instanceof ModelWaitError);
   assert.equal(e.reason, 'model server not answering');
-  assert.equal(postsLease(f.calls).length, 0, 'the switcher must not be asked when the model server is down');
+  assert.equal(postsLease(f.calls).length, 1, 'the switcher is asked even when the model server is down');
+});
+
+test('env unset with a parked meeting makes no fetch', async (t) => {
+  t.after(restore);
+  const f = makeFetch();
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 5, heartbeatMs: 5, modelsTtlMs: 0 });
+  setParkedCount(1);
+  await sleep(40);
+  assert.equal(f.calls.length, 0, 'the lease client must stay off without lease env');
 });
 
 test('MODEL_LEASE_HOLDER override is used in the POST body and the DELETE query', async (t) => {
@@ -559,4 +568,65 @@ test('POST 409 restoring: waits, phase stays idle, the next call POSTs again', a
   const e2 = (await capture(() => requireLlmModel())) as ModelWaitError;
   assert.ok(e2 instanceof ModelWaitError);
   assert.equal(postsLease(f.calls).length, 2);
+});
+
+test('a release during an in-flight heartbeat suppresses the re-POST', async (t) => {
+  t.after(restore);
+  setLeaseEnv();
+  const f = makeFetch();
+  f.on('GET', isModels, () => resp(200, { data: [{ id: 'other' }] }));
+  const waiting = { state: 'waiting', model: MODEL, idle_seconds: 5, idle_needed: 60 };
+  f.on('GET', isLease, () => resp(200, waiting));
+  f.on('POST', isLease, () => resp(200, waiting));
+  f.on('DELETE', isDelete, () => resp(200, {}));
+  f.on('POST', isHeartbeat, async () => {
+    await releaseLlmModel();
+    return resp(404, {});
+  });
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 5, modelsTtlMs: 0 });
+  await capture(() => requireLlmModel());
+  await sleep(40);
+  assert.equal(modelLeasePhaseForTests(), 'idle');
+  assert.equal(postsLease(f.calls).length, 1, 'no re-POST after a release during the heartbeat');
+});
+
+test('a non-2xx lease GET is treated as a network error', async (t) => {
+  t.after(restore);
+  setLeaseEnv();
+  const f = makeFetch();
+  f.on('GET', isModels, () => resp(200, { data: [{ id: 'other' }] }));
+  f.on('GET', isLease, () => resp(500, { error: 'boom' }));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
+  const e = (await capture(() => requireLlmModel())) as ModelWaitError;
+  assert.ok(e instanceof ModelWaitError);
+  assert.equal(e.reason, 'model switcher not reachable');
+});
+
+test('a POST error with an empty body falls back to the HTTP status', async (t) => {
+  t.after(restore);
+  setLeaseEnv();
+  const f = makeFetch();
+  f.on('GET', isModels, () => resp(200, { data: [{ id: 'other' }] }));
+  f.on('GET', isLease, () => resp(200, { state: 'none' }));
+  f.on('POST', isLease, () => resp(400, undefined));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
+  const e = (await capture(() => requireLlmModel())) as ModelWaitError;
+  assert.ok(e instanceof ModelWaitError);
+  assert.equal(e.reason, 'HTTP 400');
+});
+
+test('a granted view not held by us is not a mismatch', async (t) => {
+  t.after(restore);
+  setLeaseEnv();
+  const f = makeFetch();
+  f.on('GET', isModels, () => resp(200, { data: [{ id: 'other' }] }));
+  f.on('GET', isLease, () => resp(200, { state: 'held', holders: ['someone-else'], model: 'wrong-model' }));
+  f.on('POST', isLease, () => resp(200, { state: 'waiting', model: MODEL, idle_seconds: 5, idle_needed: 60 }));
+  f.on('DELETE', isDelete, () => resp(200, {}));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
+  const e = (await capture(() => requireLlmModel())) as ModelWaitError;
+  assert.ok(e instanceof ModelWaitError);
+  assert.equal(deletes(f.calls).length, 0, "another holder's lease is not our mismatch");
+  assert.equal(modelLeaseEnabled(), true);
+  assert.equal(postsLease(f.calls).length, 1);
 });

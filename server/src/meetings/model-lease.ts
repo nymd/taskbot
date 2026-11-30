@@ -48,6 +48,7 @@ let modelsCache: { ids: string[]; at: number } | null = null;
 
 let heartbeatTimer: NodeJS.Timeout | null = null;
 let pollTimer: NodeJS.Timeout | null = null;
+let generation = 0;
 
 let heldListener: (() => void) | null = null;
 let reasonListener: ((reason: string) => void) | null = null;
@@ -84,26 +85,30 @@ async function httpJson(url: string, init: RequestInit): Promise<{ status: numbe
 }
 
 async function leaseGet(): Promise<LeaseView> {
-  const r = await httpJson(`${env.modelLeaseUrl}/lease`, { method: 'GET', headers: authHeaders() });
-  return (r.json ?? { state: 'none' }) as LeaseView;
+  const r = await httpJson(`${env.modelLeaseUrl}/lease`, { method: 'GET', headers: authHeaders(), signal: AbortSignal.timeout(5000) });
+  if (r.status < 200 || r.status >= 300 || r.json === null) {
+    throw new Error(`lease GET failed: HTTP ${r.status}`);
+  }
+  return r.json as LeaseView;
 }
 
 async function leasePost(): Promise<{ status: number; view: LeaseView; error: string }> {
   const body = { holder: env.modelLeaseHolder, profile: env.modelLeaseProfile, ttl: 300 };
-  const r = await httpJson(`${env.modelLeaseUrl}/lease`, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) });
+  const r = await httpJson(`${env.modelLeaseUrl}/lease`, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
   const view = (r.json ?? {}) as LeaseView;
-  return { status: r.status, view, error: typeof view.error === 'string' ? view.error : '' };
+  const err = typeof view.error === 'string' && view.error !== '' ? view.error : r.status >= 200 && r.status < 300 ? '' : `HTTP ${r.status}`;
+  return { status: r.status, view, error: err };
 }
 
 async function leaseHeartbeat(): Promise<number> {
-  const r = await httpJson(`${env.modelLeaseUrl}/lease/heartbeat`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ holder: env.modelLeaseHolder }) });
+  const r = await httpJson(`${env.modelLeaseUrl}/lease/heartbeat`, { method: 'POST', headers: authHeaders(), body: JSON.stringify({ holder: env.modelLeaseHolder }), signal: AbortSignal.timeout(5000) });
   return r.status;
 }
 
 async function leaseDelete(): Promise<void> {
   const q = encodeURIComponent(env.modelLeaseHolder);
   try {
-    await httpFetch(`${env.modelLeaseUrl}/lease?holder=${q}`, { method: 'DELETE', headers: authHeaders() });
+    await httpFetch(`${env.modelLeaseUrl}/lease?holder=${q}`, { method: 'DELETE', headers: authHeaders(), signal: AbortSignal.timeout(5000) });
   } catch (e) {
     console.warn('[model-lease] lease delete failed:', (e as Error)?.message ?? e);
   }
@@ -145,11 +150,12 @@ function misconfigError(): ModelSwitchFailedError {
   return new ModelSwitchFailedError(`lease profile ${env.modelLeaseProfile} serves ${misconfiguredModel}, not ${env.llmModel}`);
 }
 
-/** A granted lease that serves a model other than LLM_MODEL: drop it and stop. True when it fired. */
+/** A granted lease held by us that serves a model other than LLM_MODEL: drop it and stop. True when it fired. */
 async function grantedMismatch(view: LeaseView | null): Promise<boolean> {
   if (!isGranted(view)) return false;
+  if (!Array.isArray(view?.holders) || !view.holders.includes(env.modelLeaseHolder)) return false;
   const model = typeof view?.model === 'string' ? view.model : '';
-  if (model === env.llmModel) return false;
+  if (model === '' || model === env.llmModel) return false;
   await leaseDelete();
   markMisconfigured(model);
   phase = 'idle';
@@ -198,7 +204,7 @@ function syncTimers(): void {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
   }
-  const wantPoll = phase !== 'idle' || parkedCount > 0;
+  const wantPoll = envEnabled() && (phase !== 'idle' || parkedCount > 0);
   if (wantPoll) {
     if (!pollTimer) {
       pollTimer = setInterval(() => void pollTick(), pollMs);
@@ -215,7 +221,7 @@ function callReasonListener(): void {
 }
 
 /** POST a lease request and apply the outcome to state; returns a discriminator, throws nothing. */
-async function acquire(): Promise<'held' | 'requested' | 'restoring' | 'failed' | 'neterr' | 'mismatch'> {
+async function acquire(gen?: number): Promise<'held' | 'requested' | 'restoring' | 'failed' | 'neterr' | 'mismatch' | 'stale'> {
   let post: { status: number; view: LeaseView; error: string };
   try {
     post = await leasePost();
@@ -223,6 +229,7 @@ async function acquire(): Promise<'held' | 'requested' | 'restoring' | 'failed' 
     lastReason = 'model switcher not reachable';
     return 'neterr';
   }
+  if (gen !== undefined && generation !== gen) return 'stale';
   if (await grantedMismatch(post.view)) return 'mismatch';
   if (post.status === 200) {
     lastView = post.view;
@@ -242,7 +249,7 @@ async function acquire(): Promise<'held' | 'requested' | 'restoring' | 'failed' 
   return 'failed';
 }
 
-function waitOrFailedFromAcquire(kind: 'held' | 'requested' | 'restoring' | 'failed' | 'neterr' | 'mismatch'): never {
+function waitOrFailedFromAcquire(kind: 'held' | 'requested' | 'restoring' | 'failed' | 'neterr' | 'mismatch' | 'stale'): never {
   switch (kind) {
     case 'neterr':
       throw new ModelWaitError('model switcher not reachable');
@@ -267,13 +274,11 @@ export async function requireLlmModel(): Promise<void> {
   if (!envEnabled()) return;
 
   let served = false;
-  let modelsFailed = false;
   if (modelsCache && Date.now() - modelsCache.at < modelsTtlMs) {
     served = modelsCache.ids.includes(env.llmModel);
   } else {
     const m = await modelsGet();
     if (m.ok) served = m.ids.includes(env.llmModel);
-    else modelsFailed = true;
   }
   if (served) return;
 
@@ -300,8 +305,6 @@ export async function requireLlmModel(): Promise<void> {
       lastView = view;
       phase = view.state === 'held' ? 'held' : 'requested';
       syncTimers();
-    } else if (modelsFailed) {
-      throw new ModelWaitError('model server not answering');
     } else {
       waitOrFailedFromAcquire(await acquire());
     }
@@ -311,6 +314,7 @@ export async function requireLlmModel(): Promise<void> {
 
 async function heartbeatTick(): Promise<void> {
   if (phase === 'idle') return;
+  const gen = generation;
   let status: number;
   try {
     status = await leaseHeartbeat();
@@ -319,14 +323,19 @@ async function heartbeatTick(): Promise<void> {
     callReasonListener();
     return;
   }
+  if (generation !== gen) return;
   if (status === 404) {
-    await acquire();
+    await acquire(gen);
+    if (generation !== gen) return;
   }
   callReasonListener();
 }
 
 async function pollTick(): Promise<void> {
+  if (!envEnabled()) return;
+  const gen = generation;
   const m = await modelsGet();
+  if (generation !== gen) return;
   const served = m.ok && m.ids.includes(env.llmModel);
   let view: LeaseView;
   let netErr = false;
@@ -336,6 +345,7 @@ async function pollTick(): Promise<void> {
     netErr = true;
     view = { state: 'none' };
   }
+  if (generation !== gen) return;
 
   if (phase === 'idle') {
     if (netErr) {
@@ -393,6 +403,7 @@ async function pollTick(): Promise<void> {
 
 /** Drop the lease and go quiet; parked meetings keep the poll alive. */
 export async function releaseLlmModel(): Promise<void> {
+  generation += 1;
   if (phase !== 'idle') {
     await leaseDelete();
   }
@@ -455,6 +466,7 @@ export interface ModelLeaseTestOptions {
 }
 
 function resetState(): void {
+  generation += 1;
   phase = 'idle';
   failures = 0;
   lastReason = '';
