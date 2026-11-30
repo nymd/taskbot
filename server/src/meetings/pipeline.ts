@@ -20,6 +20,7 @@ import {
   checkLeaseConfig,
   modelLeaseEnabled,
   releaseLlmModel,
+  requireLlmModel,
   setLeaseHeldListener,
   setParkedCount,
   setReasonListener,
@@ -109,7 +110,27 @@ function dropParked(id: string): void {
   setParkedCount(parked.size);
 }
 
-/** Every poll/heartbeat tick: prune dead parks, re-show the wait reason, release when drained. */
+const PARK_RETRY_MS = 30_000;
+let parkRetryMs = PARK_RETRY_MS;
+let lastParkRetryAt = 0;
+
+/** Test hook: how often a poll tick may retry parked meetings (0 retries on every tick). */
+export function setParkRetryMsForTests(ms: number): void {
+  parkRetryMs = ms;
+}
+
+/** The lease never tells us the model came back: the poll has to ask for it again. */
+function retryParked(): void {
+  if (parked.size === 0) return;
+  const t = Date.now();
+  if (parkRetryMs > 0 && t - lastParkRetryAt < parkRetryMs) return;
+  lastParkRetryAt = t;
+  // The retry starts with requireLlmModel, which also sends the lease request
+  // a model-switch park never made.
+  kickMeetings();
+}
+
+/** Every poll/heartbeat tick: prune dead parks, re-show the wait reason, retry, release when drained. */
 function onLeaseReason(reason: string): void {
   for (const id of [...parked]) {
     const row = db.prepare('SELECT status FROM meetings WHERE id=?').get(id) as any;
@@ -126,6 +147,7 @@ function onLeaseReason(reason: string): void {
       hub.emit(row.user_id, { type: 'meetings' });
     }
   }
+  retryParked();
   void releaseWhenDrained().catch((e: any) => console.warn(`[meetings] lease release: ${e?.message ?? e}`));
 }
 
@@ -604,6 +626,12 @@ async function runMeeting(id: string): Promise<void> {
 
   let current: MeetingStatus = step;
   try {
+    // A retry of a parked meeting asks for the model before touching the row:
+    // a no-op retry must not bump updated_at, clear the wait reason or redo the calendar lookup.
+    if (modelLeaseEnabled() && (step === 'naming' || step === 'extracting')) {
+      current = step;
+      await requireLlmModel();
+    }
     if (step === 'transcribing') { current = 'transcribing'; save('transcribing'); await doTranscribe(id); step = 'naming'; }
     if (step === 'naming') { current = 'naming'; save('naming'); await doNaming(id); step = 'extracting'; }
     if (step === 'extracting') { current = 'extracting'; save('extracting'); await doExtract(id); step = 'saving'; }

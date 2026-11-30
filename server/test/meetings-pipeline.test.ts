@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { meetingsApi, meetingsIngestApi } from '../src/routes-meetings.js';
-import { kickMeetings, pickLink, runMeetingOnce, setPollMsForTests, setTranscribeTimeoutMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
+import { kickMeetings, pickLink, runMeetingOnce, setParkRetryMsForTests, setPollMsForTests, setTranscribeTimeoutMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
 import { setMeetingsLlmForTests, type MeetingsLlm } from '../src/meetings/llm.js';
 import {
   ModelSwitchFailedError,
@@ -1478,4 +1478,111 @@ test('requeue: a failed missing-model meeting goes back to its step only with th
   startMeetings();
   assert.equal(meetingRow(off).status, 'failed', 'no requeue while the lease is off');
   assert.equal(meetingRow(off).model_retries, 0);
+});
+
+test('lease: poll ticks alone resume a parked meeting when the held listener never fires', async () => {
+  cleanLeaseRows();
+  leaseOn();
+  login('u_ls13');
+  makeBot('u_ls13', 'b_ls13', 1);
+  const id = seedNaming('mtg_20260305-180021', 'u_ls13');
+  let modelsBody: unknown = NOT_SERVED;
+  const heldView = { state: 'held', holders: ['grokbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
+  let leaseView: Record<string, unknown> = { state: 'none', ...PROFILE_MAPS };
+  const f = makeLeaseFetch();
+  f.on('GET', isModelsUrl, () => jsonReply(200, modelsBody));
+  f.on('GET', isLeaseUrl, () => jsonReply(200, leaseView));
+  // The POST answers `held` while the model is not served yet: the lease client
+  // never fires the held listener again, only the poll's reason listener runs.
+  f.on('POST', isLeaseUrl, () => {
+    leaseView = heldView;
+    return jsonReply(200, leaseView);
+  });
+  f.on('DELETE', isLeaseDelete, () => jsonReply(200, {}));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 5, heartbeatMs: 5000, modelsTtlMs: 0 });
+  setParkRetryMsForTests(5);
+  setMeetingsLlmForTests(leaseLlm(NAMING_ANSWER, NOTES));
+  setAppToolRunnerForTests(publishRunner());
+  try {
+    resumeMeetingsForTests();
+    // startMeetings also installs the lease listeners; a bare kick does not.
+    startMeetings();
+    assert.ok(await waitLease(() => meetingRow(id).wait_reason !== null), 'the meeting parks on the un-served model');
+    assert.equal(meetingRow(id).status, 'naming', 'a wait is not a failure');
+    assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 1, 'one lease request');
+    const before = meetingRow(id);
+    // No-op retries (the model is still away) park the meeting again without touching the row.
+    await leaseSleep(40);
+    const idle = meetingRow(id);
+    assert.equal(idle.status, 'naming');
+    assert.equal(idle.updated_at, before.updated_at, 'a no-op retry does not bump updated_at');
+    assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 1, 'a held lease is not requested again');
+    // The model appears while the lease is already held: only a poll tick notices.
+    modelsBody = { data: [{ id: LEASE_MODEL }] };
+    assert.ok(await waitLease(() => meetingRow(id).status === 'done'), 'poll ticks alone run the parked meeting');
+    assert.notEqual(meetingRow(id).updated_at, before.updated_at, 'the real retry does run the step');
+    assert.ok(await waitLease(() => leaseCalls(f, 'DELETE', isLeaseDelete) === 1), 'the empty queue releases the lease');
+    assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 1, 'still one lease request');
+  } finally {
+    await stopMeetingsForTests();
+    setMeetingsLlmForTests(null);
+    setParkRetryMsForTests(30_000);
+    leaseOff();
+  }
+});
+
+test('lease: a poll tick re-requests the lease for a meeting parked on a switched-away model', async () => {
+  cleanLeaseRows();
+  leaseOn();
+  login('u_ls14');
+  makeBot('u_ls14', 'b_ls14', 1);
+  const id = seedExtracting('mtg_20260305-180022', 'u_ls14');
+  let modelsBody: unknown = { data: [{ id: LEASE_MODEL }] };
+  let leaseView: Record<string, unknown> = { state: 'none', ...PROFILE_MAPS };
+  const f = makeLeaseFetch();
+  f.on('GET', isModelsUrl, () => jsonReply(200, modelsBody));
+  f.on('GET', isLeaseUrl, () => jsonReply(200, leaseView));
+  f.on('POST', isLeaseUrl, () => {
+    leaseView = { state: 'held', holders: ['grokbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
+    return jsonReply(200, leaseView);
+  });
+  f.on('DELETE', isLeaseDelete, () => jsonReply(200, {}));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 5, heartbeatMs: 5000, modelsTtlMs: 0 });
+  setParkRetryMsForTests(60_000);
+  let modelGoneReported = false;
+  setMeetingsLlmForTests((async (_s: string, _u: string, schemaName: string) => {
+    if (schemaName === 'meeting_notes' && !modelGoneReported) {
+      modelGoneReported = true;
+      throw new ModelUnavailableError("404 The model 'shop-inkling2-mini' does not exist");
+    }
+    return schemaName === 'speaker_names' ? NAMING_ANSWER : NOTES;
+  }) as MeetingsLlm);
+  setAppToolRunnerForTests(publishRunner());
+  try {
+    resumeMeetingsForTests();
+    startMeetings();
+    assert.ok(await waitLease(() => meetingRow(id).wait_reason === 'the model was switched away'), 'the switched-away model parks the meeting');
+    assert.equal(meetingRow(id).status, 'extracting');
+    assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 0, 'the park itself asks for no lease');
+    // The model is off the server now; the next poll ticks must re-request the lease.
+    modelsBody = NOT_SERVED;
+    setParkRetryMsForTests(5);
+    assert.ok(await waitLease(() => leaseCalls(f, 'POST', isLeaseUrl) === 1), 'a poll tick re-requests the lease');
+    const before = meetingRow(id);
+    await leaseSleep(40);
+    const idle = meetingRow(id);
+    assert.equal(idle.status, 'extracting');
+    assert.equal(idle.updated_at, before.updated_at, 'the re-request parks it again without touching the row');
+    assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 1, 'a held lease is not requested again');
+    // The model comes back; a later tick runs the step to the end.
+    modelsBody = { data: [{ id: LEASE_MODEL }] };
+    assert.ok(await waitLease(() => meetingRow(id).status === 'done'), 'the meeting finishes once the model is back');
+    assert.ok(await waitLease(() => leaseCalls(f, 'DELETE', isLeaseDelete) === 1), 'the empty queue releases the lease');
+    assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 1, 'still one lease request');
+  } finally {
+    await stopMeetingsForTests();
+    setMeetingsLlmForTests(null);
+    setParkRetryMsForTests(30_000);
+    leaseOff();
+  }
 });
