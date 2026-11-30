@@ -4,8 +4,10 @@ import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { api } from '../src/routes.js';
+import { meetingsApi } from '../src/routes-meetings.js';
 
 const app = new Hono().route('/api', api);
+app.route('/api', meetingsApi);
 
 function login(userId: string): string {
   const t = now();
@@ -26,7 +28,34 @@ function makeTask(id: string, botId: string, state: string) {
 
 const taskState = (id: string) => (db.prepare('SELECT state FROM tasks WHERE id=?').get(id) as any)?.state as string | undefined;
 
+const MTG_START = Date.parse('2026-03-05T10:00:00.000Z');
+const MTG_END = MTG_START + 45 * 60_000;
+
+function seedMeeting(id: string, userId: string, over: Record<string, unknown> = {}) {
+  const t = now();
+  const row = {
+    id, user_id: userId, app: 'zoom', trigger: 'auto', started_at: MTG_START, ended_at: MTG_END,
+    title: '', status: 'queued', attendees: '[]', speakers: '{}', segments: '[]', notes: null, saved: 0,
+    created_at: t, updated_at: t, ...over,
+  };
+  const cols = Object.keys(row);
+  db.prepare(`INSERT INTO meetings(${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((k) => (row as any)[k]));
+  return id;
+}
+
 const columns = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as any[]).map((c) => c.name as string));
+const columnInfo = (table: string, name: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as any[]).find((c) => c.name === name);
+
+test('meetings table has the wait_reason and model_retries columns', () => {
+  const wr = columnInfo('meetings', 'wait_reason');
+  assert.ok(wr, 'meetings is missing column wait_reason');
+  assert.equal(wr.notnull, 0);
+  assert.equal(wr.type, 'TEXT');
+  const mr = columnInfo('meetings', 'model_retries');
+  assert.ok(mr, 'meetings is missing column model_retries');
+  assert.equal(mr.notnull, 1);
+  assert.equal(String(mr.dflt_value), '0');
+});
 
 test('meetings table has every contract column', () => {
   const cols = columns('meetings');
@@ -71,4 +100,17 @@ test('POST /api/tasks/:id/done 404s for another user\'s task and leaves it', asy
   const res = await app.request('/api/tasks/t_mc2_foreign/done', { method: 'POST', headers: { cookie } });
   assert.equal(res.status, 404);
   assert.equal(taskState('t_mc2_foreign'), 'todo');
+});
+
+test('GET /api/meetings surfaces the waiting marker', async () => {
+  const cookie = login('u_mc_wait');
+  seedMeeting('mtg_20260305-210001', 'u_mc_wait', { status: 'extracting', wait_reason: 'waiting for the GPU to be idle' });
+  seedMeeting('mtg_20260305-210002', 'u_mc_wait', { status: 'done', wait_reason: 'stale reason' });
+  seedMeeting('mtg_20260305-210003', 'u_mc_wait', { status: 'extracting' });
+  const res = await app.request('/api/meetings', { headers: { cookie } });
+  assert.equal(res.status, 200);
+  const byId = new Map((await res.json() as any).meetings.map((m: any) => [m.id as string, m]));
+  assert.equal(byId.get('mtg_20260305-210001')?.waiting, 'waiting for the GPU to be idle');
+  assert.equal(byId.get('mtg_20260305-210002')?.waiting, null);
+  assert.equal(byId.get('mtg_20260305-210003')?.waiting, null);
 });

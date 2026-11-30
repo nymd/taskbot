@@ -93,6 +93,7 @@ function toSummary(r: any): MeetingSummary {
     error: r.status === 'failed' ? (r.error ?? null) : null,
     docUrl: r.doc_url ?? null,
     todoCount,
+    waiting: r.status !== 'done' && r.status !== 'failed' ? (r.wait_reason || null) : null,
   };
 }
 

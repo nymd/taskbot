@@ -229,6 +229,6 @@ export interface MeetingMention { name: string; url: string | null; said: string
 
 export interface MeetingNotes { title: string; headline?: string; summary: string; decisions: string[]; facts: string[]; actionItems: MeetingActionItem[]; mentions?: MeetingMention[] }
 
-export interface MeetingSummary { id: string; title: string; app: string; trigger: 'auto' | 'manual'; startedAt: number; endedAt: number; status: MeetingStatus; error: string | null; docUrl: string | null; todoCount: number }
+export interface MeetingSummary { id: string; title: string; app: string; trigger: 'auto' | 'manual'; startedAt: number; endedAt: number; status: MeetingStatus; error: string | null; docUrl: string | null; todoCount: number; waiting: string | null }
 
 export interface MeetingDetail extends MeetingSummary { attendees: MeetingAttendee[]; speakers: MeetingSpeaker[]; segments: MeetingSegment[]; notes: MeetingNotes | null }

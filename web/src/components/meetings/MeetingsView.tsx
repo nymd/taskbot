@@ -102,7 +102,9 @@ function MeetingRow({ m, selected, onOpen }: { m: MeetingSummary; selected: bool
             {m.todoCount > 0 && <><span aria-hidden>·</span><span>{m.todoCount} to-dos</span></>}
           </span>
         </span>
-        <span className={`meeting-chip is-${m.status}`}>{STATUS_LABEL[m.status]}</span>
+        {m.waiting
+          ? <span className="meeting-chip is-waiting" title={m.waiting}>Waiting for model</span>
+          : <span className={`meeting-chip is-${m.status}`}>{STATUS_LABEL[m.status]}</span>}
       </button>
       {m.docUrl && (
         <a className="link-btn link-btn--small meeting-row__doc" href={m.docUrl} target="_blank" rel="noreferrer">Open doc</a>
