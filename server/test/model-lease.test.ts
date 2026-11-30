@@ -15,6 +15,7 @@ import {
   ModelWaitError,
   ModelSwitchFailedError,
 } from '../src/meetings/model-lease.js';
+import { isModelGoneError, isMissingModelError } from '../src/meetings/llm.js';
 
 const ORIG = {
   modelLeaseUrl: env.modelLeaseUrl,
@@ -629,4 +630,61 @@ test('a granted view not held by us is not a mismatch', async (t) => {
   assert.equal(deletes(f.calls).length, 0, "another holder's lease is not our mismatch");
   assert.equal(modelLeaseEnabled(), true);
   assert.equal(postsLease(f.calls).length, 1);
+});
+
+test('isModelGoneError: connection errors and 502/503 are gone, other statuses are not', () => {
+  assert.equal(isModelGoneError(Object.assign(new Error('fetch failed'), { name: 'APIConnectionError' })), true);
+  assert.equal(isModelGoneError({ status: 502 }), true);
+  assert.equal(isModelGoneError({ status: 503 }), true);
+  assert.equal(isModelGoneError({ code: 'ECONNREFUSED' }), true);
+  assert.equal(isModelGoneError({ status: 400 }), false);
+  assert.equal(isModelGoneError({ status: 401 }), false);
+  assert.equal(isModelGoneError({ status: 500 }), false);
+});
+
+test('isMissingModelError: only a model-mentioning 404', () => {
+  assert.equal(isMissingModelError(Object.assign(new Error("404 The model 'shop-inkling2-mini' does not exist"), { status: 404 })), true);
+  assert.equal(isMissingModelError(Object.assign(new Error('404 Not Found'), { status: 404 })), false);
+  assert.equal(isMissingModelError(Object.assign(new Error("The model 'x' does not exist"), { status: 400 })), false);
+});
+
+test('a restoring last view keeps requireLlmModel waiting even while /models lists the model', async (t) => {
+  t.after(restore);
+  setLeaseEnv();
+  let modelsBody = { data: [{ id: 'other' }] };
+  let leaseView: Record<string, unknown> = { state: 'restoring', model: MODEL };
+  const f = makeFetch();
+  f.on('GET', isModels, () => resp(200, modelsBody));
+  f.on('GET', isLease, () => resp(200, leaseView));
+  f.on('POST', isLease, () => resp(200, leaseView));
+  f.on('POST', isHeartbeat, () => resp(200, {}));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
+  const e1 = (await capture(() => requireLlmModel())) as ModelWaitError;
+  assert.ok(e1 instanceof ModelWaitError);
+  assert.equal(modelLeasePhaseForTests(), 'requested', 'the restoring lease view is tracked');
+  // The model is back on the server, but this client last saw the lease restoring:
+  // it must wait, not return.
+  modelsBody = { data: [{ id: MODEL }] };
+  const e2 = (await capture(() => requireLlmModel())) as ModelWaitError;
+  assert.ok(e2 instanceof ModelWaitError, 'served but restoring must not return');
+  assert.match(e2.reason, /restoring the previous model/);
+});
+
+test('a 409 body {error, lease} stores the lease view so the wait reason follows its state', async (t) => {
+  t.after(restore);
+  setLeaseEnv();
+  const f = makeFetch();
+  f.on('GET', isModels, () => resp(200, { data: [{ id: 'other' }] }));
+  f.on('GET', isLease, () => resp(200, { state: 'none' }));
+  f.on('POST', isLease, () => resp(409, { error: 'restoring', lease: { state: 'restoring', model: MODEL } }));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
+  const e = (await capture(() => requireLlmModel())) as ModelWaitError;
+  assert.ok(e instanceof ModelWaitError);
+  assert.equal(e.reason, 'restoring the previous model (will retry)');
+  assert.equal(modelLeasePhaseForTests(), 'idle');
+  const before = postsLease(f.calls).length;
+  const e2 = (await capture(() => requireLlmModel())) as ModelWaitError;
+  assert.ok(e2 instanceof ModelWaitError);
+  assert.equal(e2.reason, 'restoring the previous model (will retry)');
+  assert.equal(postsLease(f.calls).length, before + 1, 'a restoring 409 is not a failure');
 });

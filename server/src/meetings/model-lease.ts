@@ -238,12 +238,12 @@ async function acquire(gen?: number): Promise<'held' | 'requested' | 'restoring'
     return phase === 'held' ? 'held' : 'requested';
   }
   if (post.status === 409 && post.error === 'restoring') {
-    lastView = post.view;
+    lastView = (post.view as any).lease ?? post.view;
     return 'restoring';
   }
   failures += 1;
   lastReason = post.error || lastReason;
-  lastView = post.view;
+  lastView = (post.view as any).lease ?? post.view;
   phase = 'idle';
   syncTimers();
   return 'failed';
@@ -280,7 +280,8 @@ export async function requireLlmModel(): Promise<void> {
     const m = await modelsGet();
     if (m.ok) served = m.ids.includes(env.llmModel);
   }
-  if (served) return;
+  const viewState = lastView?.state;
+  if (served && viewState !== 'restoring' && viewState !== 'switching') return;
 
   if (misconfigured) {
     throw misconfigError();

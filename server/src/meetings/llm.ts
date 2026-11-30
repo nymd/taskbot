@@ -17,12 +17,25 @@ export function setMeetingsLlmForTests(fn: MeetingsLlm | null): void {
 
 let client: OpenAI | null = null;
 
+export function setMeetingsLlmClientForTests(c: OpenAI | null): void {
+  client = c;
+}
+
 export const buildMeetingsRequest = buildStructuredRequest;
 export { parseLlmJson };
 
 /** A 404 whose text mentions a model means the server stopped serving LLM_MODEL. */
-function isMissingModelError(e: any): boolean {
+export function isMissingModelError(e: any): boolean {
   return e?.status === 404 && /model/i.test(String(e?.message ?? ''));
+}
+
+/** A connection-level error or 502/503 means the engine died mid-request, with the model gone. */
+export function isModelGoneError(e: any): boolean {
+  const name = e?.name;
+  if (name === 'APIConnectionError' || name === 'APIConnectionTimeoutError') return true;
+  const code = e?.code;
+  if (code === 'ECONNREFUSED' || code === 'ECONNRESET') return true;
+  return e?.status === 502 || e?.status === 503;
 }
 
 const defaultLlm: MeetingsLlm = async (system, user, schemaName, schema) => {
@@ -37,7 +50,7 @@ const defaultLlm: MeetingsLlm = async (system, user, schemaName, schema) => {
     const res: any = await (client as any).chat.completions.create(body as any);
     return parseLlmJson(String(res.choices?.[0]?.message?.content ?? ''));
   } catch (e: any) {
-    if (modelLeaseEnabled() && isMissingModelError(e)) {
+    if (modelLeaseEnabled() && (isMissingModelError(e) || isModelGoneError(e))) {
       noteModelUnavailable();
       throw new ModelUnavailableError(String(e?.message ?? e));
     }
