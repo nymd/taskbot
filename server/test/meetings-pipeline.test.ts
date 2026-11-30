@@ -8,7 +8,7 @@ import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { meetingsApi, meetingsIngestApi } from '../src/routes-meetings.js';
 import { kickMeetings, pickLink, runMeetingOnce, setParkRetryMsForTests, setPollMsForTests, setTranscribeTimeoutMsForTests, setTranscriberForTests, startMeetings, stopMeetingsForTests, resumeMeetingsForTests } from '../src/meetings/pipeline.js';
-import { setMeetingsLlmForTests, type MeetingsLlm } from '../src/meetings/llm.js';
+import { setMeetingsLlmForTests, setMeetingsLlmClientForTests, type MeetingsLlm } from '../src/meetings/llm.js';
 import {
   ModelSwitchFailedError,
   ModelUnavailableError,
@@ -1584,5 +1584,76 @@ test('lease: a poll tick re-requests the lease for a meeting parked on a switche
     setMeetingsLlmForTests(null);
     setParkRetryMsForTests(30_000);
     leaseOff();
+  }
+});
+
+/** Run the meetings LLM call against a real client whose transport is a failing stub. */
+function failingLlmClient(status: number | null, name: string | null) {
+  const chatBody = JSON.stringify({ choices: [{ message: { content: '{}' } }] });
+  const chatRes = {
+    status,
+    ok: status !== null && status >= 200 && status < 300,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    async text() { return chatBody; },
+    async json() { return JSON.parse(chatBody); },
+  };
+  const err = new TypeError(name === 'APIConnectionError' ? 'Connection error.' : `fetch failed (${name})`, { cause: { code: name ?? 'ECONNREFUSED' } });
+  if (name) err.name = name;
+  const client: any = {
+    chat: { completions: { create: async () => { if (status === null) throw err; return chatRes; } } },
+    responses: { create: async () => { if (status === null) throw err; return chatRes; } },
+  };
+  return client;
+}
+
+const GONE_ORIG = { llmBaseUrl: env.llmBaseUrl, llmKey: env.llmKey, llmIsXai: env.llmIsXai };
+
+test('lease on: an LLM call that dies with a connection error parks the meeting, not failed', async () => {
+  cleanLeaseRows();
+  leaseOn();
+  env.llmBaseUrl = 'http://127.0.0.1:9/v1';
+  env.llmKey = 'k';
+  login('u_gone');
+  makeBot('u_gone', 'b_gone', 1);
+  const id = seedExtracting('mtg_20260305-180023', 'u_gone');
+  const f = makeLeaseFetch();
+  f.on('GET', isModelsUrl, () => jsonReply(200, { data: [{ id: LEASE_MODEL }] }));
+  f.on('GET', isLeaseUrl, () => jsonReply(200, { state: 'none', ...PROFILE_MAPS }));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
+  setAppToolRunnerForTests(publishRunner());
+  setMeetingsLlmClientForTests(failingLlmClient(null, 'APIConnectionError'));
+  try {
+    await runMeetingOnce(id);
+    const m = meetingRow(id);
+    assert.equal(m.status, 'extracting', 'the meeting stays at its step');
+    assert.equal(m.failed_step, null);
+    assert.equal(m.error, null);
+    assert.ok(m.wait_reason, 'a wait_reason is set');
+  } finally {
+    setMeetingsLlmClientForTests(null);
+    leaseOff();
+    Object.assign(env, GONE_ORIG);
+  }
+});
+
+test('lease off: the same connection error still fails the meeting', async () => {
+  cleanLeaseRows();
+  leaseOff();
+  env.llmBaseUrl = 'http://127.0.0.1:9/v1';
+  env.llmKey = 'k';
+  login('u_gone2');
+  makeBot('u_gone2', 'b_gone2', 1);
+  const id = seedExtracting('mtg_20260305-180024', 'u_gone2');
+  setAppToolRunnerForTests(publishRunner());
+  setMeetingsLlmClientForTests(failingLlmClient(null, 'APIConnectionError'));
+  try {
+    await runMeetingOnce(id);
+    const m = meetingRow(id);
+    assert.equal(m.status, 'failed');
+    assert.equal(m.failed_step, 'extracting');
+    assert.equal(m.wait_reason, null);
+  } finally {
+    setMeetingsLlmClientForTests(null);
+    Object.assign(env, GONE_ORIG);
   }
 });
