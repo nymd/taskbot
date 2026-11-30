@@ -111,6 +111,11 @@ export const env = {
   meetingsVoiceMatch: num(process.env.MEETINGS_VOICE_MATCH, 0.6),
   /** Search the web for the official link of a tool named in a call (off with 0/false). */
   meetingsLinkLookup: (process.env.MEETINGS_LINK_LOOKUP ?? '').trim() !== '0' && (process.env.MEETINGS_LINK_LOOKUP ?? '').trim() !== 'false',
+  /** Lend the meeting model through a host lease service; all three of URL, token and profile enable it. */
+  modelLeaseUrl: url('MODEL_LEASE_URL'),
+  modelLeaseToken: str('MODEL_LEASE_TOKEN', ''),
+  modelLeaseProfile: str('MODEL_LEASE_PROFILE', ''),
+  modelLeaseHolder: str('MODEL_LEASE_HOLDER', 'grokbot'),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
