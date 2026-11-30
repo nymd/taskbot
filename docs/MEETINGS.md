@@ -29,6 +29,10 @@ Add these to grokbot's `.env`:
 | `TRANSCRIBE_MODEL` | Whisper model the transcriber uses (default `large-v3-turbo`) |
 | `TRANSCRIBE_CPU_THREADS` | CPU threads for transcription when running on CPU (default `16`) |
 | `TRANSCRIBE_LANGUAGE` | Spoken language for transcription (default `en`; empty = detect per recording, which can pick the wrong language when a call starts with silence) |
+| `MODEL_LEASE_URL` | Base URL of the host switcher's lease API; off unless URL, token AND profile are set (see **Model lease**) |
+| `MODEL_LEASE_TOKEN` | Bearer token the lease API expects (a long random string) |
+| `MODEL_LEASE_PROFILE` | The switcher profile that serves `LLM_MODEL` |
+| `MODEL_LEASE_HOLDER` | Name this grokbot instance holds the lease under (default `grokbot`) |
 
 The recordings live in `data/meetings` in the repo. The `TRANSCRIBE_*` and `HF_TOKEN` values are read by the transcriber container from the same `.env`, passed through docker compose.
 
@@ -75,6 +79,15 @@ PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard
 ```
 
 With the daemon running, a meeting also starts by itself when a supported call app opens the microphone. A meeting ends 30 seconds after the call app releases the microphone. Recordings stop after 4 hours; a call still running then continues in a new recording only when the call app is detected, a manual recording just stops at 4 hours.
+
+## Model lease
+
+`LLM_MODEL` usually sits on a model server that coding agents share. When `MODEL_LEASE_URL`, `MODEL_LEASE_TOKEN` and `MODEL_LEASE_PROFILE` are all set (and `LLM_BASE_URL` is not an xAI endpoint), the meeting pipeline asks the host service for the model — a lease — before it names speakers or writes notes, and waits for it instead of failing the call: the meeting keeps the step it was on, shows **Waiting for model** with the reason the switcher gave (how much longer the model server has to be quiet, or what is using it), and runs on by itself once the model is served. A **Retry**, or a new upload, gives a waiting meeting another try straight away. Without those three variables nothing is asked and the model is called directly, as before.
+
+- The switcher decides when the model moves. It only switches once the model server has been idle for its idle window (10 minutes), which is why a wait can be long; the rules and the API are described in the **Model lease** section of the llm repo README.
+- grokbot keeps the lease with a heartbeat and lets go as soon as no meeting still needs the model: when no meeting is left queued, transcribing, naming or extracting, the lease is released and the model goes back to the other agents.
+- A grokbot that dies while holding the lease stops heart-beating, and the switcher restores the previous model once the lease times out; the unfinished meetings are picked up again when the server starts.
+- A meeting that already failed with a missing-model error is put back on the step that failed by itself, up to 3 times, so a model that comes back later finishes old calls without a hand-made **Retry**. A failure to switch the model at all is reported as `model switch failed: ...` and is not retried on its own.
 
 ## Where the notes land
 

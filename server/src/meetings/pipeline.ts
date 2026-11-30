@@ -13,6 +13,18 @@ import { extractNotes, nameSpeakers } from './llm.js';
 import { insertRow } from '../store.js';
 import { findCalendarEvent, meetingFolderName, moveToNotesFolder, publishNotes } from './google.js';
 import { searchLinks } from '../agent/websearch.js';
+import {
+  ModelSwitchFailedError,
+  ModelUnavailableError,
+  ModelWaitError,
+  checkLeaseConfig,
+  modelLeaseEnabled,
+  releaseLlmModel,
+  requireLlmModel,
+  setLeaseHeldListener,
+  setParkedCount,
+  setReasonListener,
+} from './model-lease.js';
 
 /** The meeting pipeline runner: transcribe, name, extract, save, publish. */
 
@@ -68,6 +80,109 @@ export function setTranscriberForTests(t: { submit(id: string): Promise<void>; s
   transcriber = t ?? defaultTranscriber;
 }
 
+// ---------- model lease ----------
+
+/** Meetings parked on the model: the runner skips them until a kick or a poll frees them. */
+const parked = new Set<string>();
+
+const modelWaitStatuses = "'queued','transcribing','naming','extracting'";
+
+function modelWaitCount(): number {
+  return (db.prepare(`SELECT COUNT(*) AS n FROM meetings WHERE status IN (${modelWaitStatuses})`).get() as any).n as number;
+}
+
+let releaseInFlight: Promise<void> | null = null;
+
+/** Let the model go back to the host once nothing in the queue still needs it. */
+function releaseWhenDrained(): Promise<void> {
+  if (!modelLeaseEnabled()) return Promise.resolve();
+  if (modelWaitCount() > 0) return Promise.resolve();
+  if (!releaseInFlight) {
+    releaseInFlight = releaseLlmModel().finally(() => {
+      releaseInFlight = null;
+    });
+  }
+  return releaseInFlight;
+}
+
+function dropParked(id: string): void {
+  if (!parked.delete(id)) return;
+  setParkedCount(parked.size);
+}
+
+const PARK_RETRY_MS = 30_000;
+let parkRetryMs = PARK_RETRY_MS;
+let lastParkRetryAt = 0;
+
+/** Test hook: how often a poll tick may retry parked meetings (0 retries on every tick). */
+export function setParkRetryMsForTests(ms: number): void {
+  parkRetryMs = ms;
+}
+
+/** The lease never tells us the model came back: the poll has to ask for it again. */
+function retryParked(): void {
+  if (parked.size === 0) return;
+  const t = Date.now();
+  if (parkRetryMs > 0 && t - lastParkRetryAt < parkRetryMs) return;
+  lastParkRetryAt = t;
+  // The retry starts with requireLlmModel, which also sends the lease request
+  // a model-switch park never made.
+  kickMeetings();
+}
+
+/** Every poll/heartbeat tick: prune dead parks, re-show the wait reason, retry, release when drained. */
+function onLeaseReason(reason: string): void {
+  for (const id of [...parked]) {
+    const row = db.prepare('SELECT status FROM meetings WHERE id=?').get(id) as any;
+    if (!row || row.status === 'done' || row.status === 'failed') dropParked(id);
+  }
+  for (const id of parked) {
+    const row = db.prepare('SELECT user_id, wait_reason FROM meetings WHERE id=?').get(id) as any;
+    if (!row) {
+      dropParked(id);
+      continue;
+    }
+    if (row.wait_reason !== reason) {
+      db.prepare('UPDATE meetings SET wait_reason=? WHERE id=?').run(reason, id);
+      hub.emit(row.user_id, { type: 'meetings' });
+    }
+  }
+  retryParked();
+  void releaseWhenDrained().catch((e: any) => console.warn(`[meetings] lease release: ${e?.message ?? e}`));
+}
+
+/** Park a meeting on the model without failing it; the poll or a kick runs it again later. */
+function parkMeeting(id: string, userId: string, reason: string): void {
+  parked.add(id);
+  setParkedCount(parked.size);
+  db.prepare('UPDATE meetings SET wait_reason=? WHERE id=?').run(reason, id);
+  hub.emit(userId, { type: 'meetings' });
+}
+
+const REQUEUE_MODEL_SQL =
+  "status='failed' AND failed_step IN ('naming','extracting') AND error LIKE '%does not exist%' AND error NOT LIKE 'model switch failed:%' AND model_retries < 3 AND failed_at > ?";
+
+/** Put meetings that failed on a missing model back to the step that failed, so the lease can retry them. */
+function requeueModelFailures(): void {
+  if (!modelLeaseEnabled()) return;
+  const cutoff = now() - 7 * 24 * 3600_000;
+  const rows = db.prepare(`SELECT id, user_id FROM meetings WHERE ${REQUEUE_MODEL_SQL}`).all(cutoff) as any[];
+  if (rows.length === 0) return;
+  db.prepare(
+    `UPDATE meetings SET status=failed_step, error=NULL, failed_step=NULL, failed_at=NULL, attempts=0, model_retries=model_retries+1, wait_reason=NULL, updated_at=? WHERE ${REQUEUE_MODEL_SQL}`,
+  ).run(now(), cutoff);
+  for (const userId of new Set(rows.map((r) => r.user_id as string))) {
+    hub.emit(userId, { type: 'meetings' });
+  }
+}
+
+/** Install the lease notifications and check the profile; safe to call on every start. */
+function installLeaseHooks(): void {
+  setLeaseHeldListener(kickMeetings);
+  setReasonListener(onLeaseReason);
+  void checkLeaseConfig().catch((e: any) => console.warn(`[meetings] lease config: ${e?.message ?? e}`));
+}
+
 // ---------- runner (single flight) ----------
 
 let running = false;
@@ -77,6 +192,11 @@ let wakePending = false;
 
 export function kickMeetings(): void {
   if (stopped) return;
+  // An upload, a Retry or a granted lease gives every parked meeting one more try.
+  if (parked.size > 0) {
+    parked.clear();
+    setParkedCount(0);
+  }
   wakePending = true;
   if (!running) setImmediate(() => { if (!running && !stopped) void runLoop(); });
 }
@@ -86,6 +206,7 @@ async function runLoop(): Promise<void> {
   // id -> "status|updated_at" observed before the last attempt this pass.
   const attempted = new Map<string, string>();
   try {
+    requeueModelFailures();
     for (;;) {
       await new Promise((r) => setImmediate(r));
       if (stopped) break;
@@ -96,14 +217,21 @@ async function runLoop(): Promise<void> {
       const rows = db.prepare("SELECT id, status, updated_at FROM meetings WHERE status NOT IN ('done','failed') ORDER BY started_at ASC").all() as any[];
       let picked: any = null;
       for (const r of rows) {
-        if (inFlight.has(r.id)) continue;
+        if (inFlight.has(r.id) || parked.has(r.id)) continue;
         const key = `${r.status}|${r.updated_at}`;
         if (attempted.get(r.id) === key) continue;
         attempted.set(r.id, key);
         picked = r;
         break;
       }
-      if (!picked) break;
+      if (!picked) {
+        try {
+          await releaseWhenDrained();
+        } catch (e: any) {
+          console.warn(`[meetings] lease release: ${e?.message ?? e}`);
+        }
+        break;
+      }
       try {
         await runMeetingOnce(picked.id);
       } catch (e: any) {
@@ -117,6 +245,8 @@ async function runLoop(): Promise<void> {
 }
 
 export function startMeetings(): void {
+  installLeaseHooks();
+  requeueModelFailures();
   kickMeetings();
   if (!started) {
     started = true;
@@ -288,6 +418,9 @@ async function doNaming(id: string): Promise<void> {
         }
       }
     } catch (e: any) {
+      // A lease problem is not a naming problem: the whole meeting waits instead of
+      // quietly going on with unnamed speakers.
+      if (modelLeaseEnabled() && (e instanceof ModelWaitError || e instanceof ModelUnavailableError || e instanceof ModelSwitchFailedError)) throw e;
       console.warn(`[meetings] naming ${id}: ${e?.message ?? e}`);
     }
   }
@@ -487,12 +620,18 @@ async function runMeeting(id: string): Promise<void> {
   if (step === 'done' || step === 'failed') return;
 
   const save = (s: MeetingStatus) => {
-    db.prepare('UPDATE meetings SET status=?, updated_at=? WHERE id=?').run(s, now(), id);
+    db.prepare('UPDATE meetings SET status=?, updated_at=?, wait_reason=NULL WHERE id=?').run(s, now(), id);
     hub.emit(userId, { type: 'meetings' });
   };
 
   let current: MeetingStatus = step;
   try {
+    // A retry of a parked meeting asks for the model before touching the row:
+    // a no-op retry must not bump updated_at, clear the wait reason or redo the calendar lookup.
+    if (modelLeaseEnabled() && (step === 'naming' || step === 'extracting')) {
+      current = step;
+      await requireLlmModel();
+    }
     if (step === 'transcribing') { current = 'transcribing'; save('transcribing'); await doTranscribe(id); step = 'naming'; }
     if (step === 'naming') { current = 'naming'; save('naming'); await doNaming(id); step = 'extracting'; }
     if (step === 'extracting') { current = 'extracting'; save('extracting'); await doExtract(id); step = 'saving'; }
@@ -509,11 +648,17 @@ async function runMeeting(id: string): Promise<void> {
       step = 'publishing';
     }
     if (step === 'publishing') { current = 'publishing'; save('publishing'); await doPublish(id); }
-    db.prepare("UPDATE meetings SET status='done', error=NULL, updated_at=? WHERE id=?").run(now(), id);
+    db.prepare("UPDATE meetings SET status='done', error=NULL, wait_reason=NULL, updated_at=? WHERE id=?").run(now(), id);
     hub.emit(userId, { type: 'meetings' });
   } catch (e: any) {
-    const msg = String(e?.message ?? e).slice(0, 500);
-    db.prepare("UPDATE meetings SET status='failed', failed_step=?, error=?, failed_at=?, updated_at=? WHERE id=?").run(current, msg, now(), now(), id);
+    if (e instanceof ModelWaitError || e instanceof ModelUnavailableError) {
+      const reason = e instanceof ModelWaitError ? e.reason : 'the model was switched away';
+      parkMeeting(id, userId, reason);
+      return;
+    }
+    const detail = String(e?.message ?? e).slice(0, 500);
+    const msg = e instanceof ModelSwitchFailedError ? `model switch failed: ${detail}` : detail;
+    db.prepare("UPDATE meetings SET status='failed', failed_step=?, error=?, failed_at=?, wait_reason=NULL, updated_at=? WHERE id=?").run(current, msg, now(), now(), id);
     hub.emit(userId, { type: 'meetings' });
   }
 }
