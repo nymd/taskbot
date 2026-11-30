@@ -141,6 +141,10 @@ function markMisconfigured(model: string): void {
   misconfiguredModel = model;
 }
 
+function misconfigError(): ModelSwitchFailedError {
+  return new ModelSwitchFailedError(`lease profile ${env.modelLeaseProfile} serves ${misconfiguredModel}, not ${env.llmModel}`);
+}
+
 /** A granted lease that serves a model other than LLM_MODEL: drop it and stop. True when it fired. */
 async function grantedMismatch(view: LeaseView | null): Promise<boolean> {
   if (!isGranted(view)) return false;
@@ -243,7 +247,7 @@ function waitOrFailedFromAcquire(kind: 'held' | 'requested' | 'restoring' | 'fai
     case 'neterr':
       throw new ModelWaitError('model switcher not reachable');
     case 'mismatch':
-      throw new ModelSwitchFailedError(`lease profile ${env.modelLeaseProfile} serves ${misconfiguredModel}, not ${env.llmModel}`);
+      throw misconfigError();
     case 'restoring':
       throw new ModelWaitError('restoring the previous model (will retry)');
     case 'failed':
@@ -274,7 +278,7 @@ export async function requireLlmModel(): Promise<void> {
   if (served) return;
 
   if (misconfigured) {
-    throw new ModelSwitchFailedError(`lease profile ${env.modelLeaseProfile} serves ${misconfiguredModel}, not ${env.llmModel}`);
+    throw misconfigError();
   }
   if (failures >= 3) {
     const m = lastReason;
@@ -290,7 +294,7 @@ export async function requireLlmModel(): Promise<void> {
       throw new ModelWaitError('model switcher not reachable');
     }
     if (await grantedMismatch(view)) {
-      throw new ModelSwitchFailedError(`lease profile ${env.modelLeaseProfile} serves ${misconfiguredModel}, not ${env.llmModel}`);
+      throw misconfigError();
     }
     if (view && Array.isArray(view.holders) && view.holders.includes(env.modelLeaseHolder)) {
       lastView = view;
