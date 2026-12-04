@@ -81,6 +81,26 @@ test('multiple text parts: first whole, second cut with the mark', () => {
   assert.ok(!parts.some((p) => p.text.length > 1000 && p.text.includes('y')));
 });
 
+test('multiple text parts: first whole, second cut, later parts emptied', () => {
+  const items = [
+    {
+      type: 'function_call_output',
+      call_id: 'a',
+      output: [
+        { type: 'input_text', text: 'x'.repeat(5000) },
+        { type: 'input_text', text: 'y'.repeat(5000) },
+        { type: 'input_text', text: 'z'.repeat(5000) },
+      ],
+    },
+  ];
+  const out = fitStepOutputs(items, 6000);
+  const parts = (out[0].output as { type: string; text: string }[]);
+  assert.equal(parts[0].text.length, 5000);
+  assert.ok(parts[1].text.length <= 1000);
+  endingMark(parts[1].text, 5000);
+  assert.equal(parts[2].text, '');
+});
+
 test('zero-length and non-text outputs are returned unchanged', () => {
   const empty = { type: 'function_call_output', call_id: 'a', output: '' };
   const num = { type: 'function_call_output', call_id: 'b', output: 42 };

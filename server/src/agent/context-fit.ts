@@ -28,15 +28,18 @@ const cutString = (text: string, allot: number): string => {
 /** Array output: walk input_text parts in order, giving each of the allot; rest becomes ''. */
 const cutParts = (parts: unknown[], allot: number): unknown[] => {
   let budgetLeft = allot;
+  let cut = false;
   return parts.map((p) => {
     const text = partText(p);
     if (text === '') return p;
+    if (cut) return { ...(p as Part), text: '' };
     if (text.length <= budgetLeft) {
       budgetLeft -= text.length;
       return p;
     }
     const kept = Math.max(0, budgetLeft - CUT_MARK(budgetLeft, text.length).length);
     budgetLeft = 0;
+    cut = true;
     return { ...(p as Part), text: text.slice(0, kept) + CUT_MARK(kept, text.length) };
   });
 };
