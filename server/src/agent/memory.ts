@@ -7,6 +7,7 @@ import { hub } from '../lib/hub.js';
 import { getBotRow, getLive } from '../store.js';
 import { compactionMethod, buildStructuredRequest, parseLlmJson } from './llm-compat.js';
 import { archiveItems } from './history-archive.js';
+import { isContextOverflow } from './context-window.js';
 
 /**
  * Memory over time:
@@ -70,8 +71,10 @@ export function estimateChars(items: any[]): number {
 const usage = new Map<string, { generation: number; items: number; inputTokens: number }>();
 /** History length right after the last compaction, to require real growth before compacting again. */
 const lastCompaction = new Map<string, { generation: number; items: number }>();
+/** System prompt + tools overhead (chars) implied by the last measured usage, so the estimate includes them. */
+const overhead = new Map<string, number>();
 
-export function forgetConversationCaches(botId: string): void { usage.delete(botId); lastCompaction.delete(botId); }
+export function forgetConversationCaches(botId: string): void { usage.delete(botId); lastCompaction.delete(botId); overhead.delete(botId); }
 
 export function noteUsage(botId: string, inputTokens: number, items: number) {
   const bot = getBotRow(botId);
@@ -82,8 +85,11 @@ export function noteUsage(botId: string, inputTokens: number, items: number) {
 export function historySize(botId: string, items: any[]): number {
   const bot = getBotRow(botId);
   const u = usage.get(botId);
-  if (u && bot && u.generation === bot.generation && u.items <= items.length) return u.inputTokens * 4 + estimateChars(items.slice(u.items));
-  return estimateChars(items);
+  if (u && bot && u.generation === bot.generation && u.items <= items.length) {
+    overhead.set(botId, Math.max(0, u.inputTokens * 4 - estimateChars(items.slice(0, u.items))));
+    return u.inputTokens * 4 + estimateChars(items.slice(u.items));
+  }
+  return estimateChars(items) + (overhead.get(botId) ?? 0);
 }
 
 const isUserMsg = (it: any) => it?.role === 'user' && it?.type !== 'function_call_output';
@@ -152,7 +158,10 @@ export function renderTranscript(items: any[], maxChars = 200_000): string {
     else if (it?.type === 'web_search_call' || it?.type === 'x_search_call') lines.push(`[${it.type}]`);
   }
   let out = lines.join('\n');
-  if (out.length > maxChars) out = `[…earliest part cut…]\n${out.slice(-maxChars)}`;
+  if (out.length > maxChars) {
+    const head = Math.floor(maxChars * 0.25);
+    out = `${out.slice(0, head)}\n[…middle cut…]\n${out.slice(-(maxChars - head))}`;
+  }
   return out;
 }
 
@@ -163,15 +172,34 @@ async function compactWithXai(old: any[]): Promise<any[]> {
   return out;
 }
 
-async function compactWithSummary(old: any[]): Promise<any[]> {
-  const transcript = renderTranscript(old);
+/** Test hook: replaces the model call that produces the summary text. */
+export type SummaryLlmForTests = (transcript: string) => Promise<string>;
+let summaryLlmForTests: SummaryLlmForTests | null = null;
+export function setSummaryLlmForTests(fn: SummaryLlmForTests | null): void {
+  summaryLlmForTests = fn;
+}
+
+async function summaryText(transcript: string): Promise<string> {
+  if (summaryLlmForTests) return summaryLlmForTests(transcript);
   const res: any = await llm.responses.create({
     model: env.llmModel,
     input: [{ role: 'system', content: SUMMARY_PROMPT }, { role: 'user', content: transcript }],
     store: false,
     reasoning: { effort: 'low' },
   } as any);
-  const text = String(res.output_text ?? '').trim();
+  return String(res.output_text ?? '');
+}
+
+async function compactWithSummary(old: any[], transcriptChars = 200_000): Promise<any[]> {
+  const render = (chars: number) => renderTranscript(old, chars);
+  let text: string;
+  try {
+    text = (await summaryText(render(transcriptChars))).trim();
+  } catch (e: any) {
+    if (!isContextOverflow(e)) throw e;
+    // The transcript itself was too big: retry once with half the budget.
+    text = (await summaryText(render(Math.floor(transcriptChars / 2)))).trim();
+  }
   if (!text) throw new Error('summary was empty');
   // Earlier xAI compaction items can't be read back as text, so carry them over unchanged.
   const carried = old.filter((it) => it?.type === 'compaction');
@@ -179,6 +207,9 @@ async function compactWithSummary(old: any[]): Promise<any[]> {
 }
 
 const compactCooldown = new Map<string, number>();
+
+/** Note written into the live context when a forced compaction can't make a summary. */
+export const DROPPED_NOTE = '[Earlier part of this conversation was removed to save space; no summary could be made. Full detail is kept: use search_history to find it.]';
 
 /** Test hook: replaces the call that produces the compaction output (`replaced`). */
 export type CompactorForTests = (old: any[]) => Promise<any[]>;
@@ -192,8 +223,9 @@ export function setCompactorForTests(fn: CompactorForTests | null): void {
  * (it is called from the agent loop before each model call), so it never races a turn.
  * Returns the history to send.
  */
-export async function maybeCompact(botId: string, items: any[], opts: { force?: boolean } = {}): Promise<any[]> {
-  const limit = memoryConfig.compactChars;
+export async function maybeCompact(botId: string, items: any[], opts: { force?: boolean; limit?: number; transcriptChars?: number } = {}): Promise<any[]> {
+  const limit = opts.limit ?? memoryConfig.compactChars;
+  const transcriptChars = opts.transcriptChars ?? 200_000;
   const before = historySize(botId, items);
   if (!opts.force && before <= limit) return items;
   if (!opts.force && (compactCooldown.get(botId) ?? 0) > now()) return items;
@@ -220,11 +252,16 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
   } else if (compactionMethod({ isXai: env.llmIsXai, configured: memoryConfig.compactMethod }) === 'summary') {
     method = 'summary';
     try {
-      replaced = await compactWithSummary(old);
+      replaced = await compactWithSummary(old, transcriptChars);
     } catch (e2: any) {
-      console.error(`[memory] summary fallback failed for ${botId}: ${e2?.message ?? e2}`);
-      compactCooldown.set(botId, now() + 10 * 60_000);
-      return items;
+      if (opts.force) {
+        method = 'drop';
+        replaced = [...old.filter((it) => it?.type === 'compaction'), { role: 'user', content: DROPPED_NOTE }];
+      } else {
+        console.error(`[memory] summary fallback failed for ${botId}: ${e2?.message ?? e2}`);
+        compactCooldown.set(botId, now() + 10 * 60_000);
+        return items;
+      }
     }
   } else {
     try {
@@ -233,16 +270,22 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
       console.warn(`[memory] compact via /responses/compact failed for ${botId}: ${e?.message ?? e}; falling back to a summary`);
       method = 'summary';
       try {
-        replaced = await compactWithSummary(old);
+        replaced = await compactWithSummary(old, transcriptChars);
       } catch (e2: any) {
-        console.error(`[memory] summary fallback failed for ${botId}: ${e2?.message ?? e2}`);
-        compactCooldown.set(botId, now() + 10 * 60_000);
-        return items;
+        if (opts.force) {
+          method = 'drop';
+          replaced = [...old.filter((it) => it?.type === 'compaction'), { role: 'user', content: DROPPED_NOTE }];
+        } else {
+          console.error(`[memory] summary fallback failed for ${botId}: ${e2?.message ?? e2}`);
+          compactCooldown.set(botId, now() + 10 * 60_000);
+          return items;
+        }
       }
     }
   }
 
   const next = [...replaced, ...keep];
+  if (estimateChars(next) >= estimateChars(items)) return items; // no size gain
   let archived = 0;
   const ok = db.transaction(() => {
     // Guard: history must be exactly what we compacted (nothing appended meanwhile).
