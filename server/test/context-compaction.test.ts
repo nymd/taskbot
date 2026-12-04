@@ -164,3 +164,56 @@ test('historySize: the measured overhead (system prompt and tools) is kept after
     setCompactorForTests(null);
   }
 });
+
+test('maybeCompact: a step larger than the tail budget is kept whole and the earlier steps archived', async () => {
+  const step = (i: number, n: number) => [
+    { type: 'function_call', call_id: `call_${i}`, name: 'bash', arguments: `{"cmd":"${'s'.repeat(n)}"}` },
+    { type: 'function_call_output', call_id: `call_${i}`, output: 'r'.repeat(n) },
+  ];
+  const hist: any[] = [{ role: 'user', content: '[summary] ' + 'p'.repeat(1000) }];
+  hist.push({ role: 'user', content: 'do the long task' });
+  for (let i = 1; i <= 5; i++) hist.push(...step(i, 8000));
+  hist.push(...step(6, 36_864));
+  const newestCall = hist[hist.length - 2];
+  const newestOut = hist[hist.length - 1];
+
+  for (const [tag, limit] of [ ['0.6', Math.floor(81100 * 0.6)], ['0.35', Math.floor(81100 * 0.35)] ] as const) {
+    const id = `b_cc_giant_${tag}`;
+    seedBot(id);
+    const g = getBotRow(id).generation;
+    appendHistory(id, hist);
+    const loaded = loadHistory(id);
+    setCompactorForTests(async () => [{ role: 'user', content: 'summary of the earlier steps' }]);
+    try {
+      const next = await maybeCompact(id, loaded, { force: true, limit });
+      assert.notEqual(next, loaded, `${tag}: new array`);
+      assert.ok(next.length < loaded.length, `${tag}: smaller`);
+      assert.deepEqual(next[next.length - 2], newestCall, `${tag}: newest function_call unchanged`);
+      assert.deepEqual(next[next.length - 1], newestOut, `${tag}: newest output unchanged`);
+      const archivedCalls = archiveRows(id, g).filter((r) => r.kind === 'tool_call').map((r) => r.call_id).sort();
+      assert.deepEqual(archivedCalls, ['call_1', 'call_2', 'call_3', 'call_4', 'call_5'], `${tag}: the five earlier steps archived, the newest not`);
+    } finally {
+      setCompactorForTests(null);
+    }
+  }
+});
+
+test('maybeCompact: a non-forced no-gain sets the cooldown so the summary is not paid again', async () => {
+  seedBot('b_cc_nogain');
+  appendHistory('b_cc_nogain', sixTurns());
+  const loaded = loadHistory('b_cc_nogain');
+  const oldChars = estimateChars(loaded);
+  let calls = 0;
+  setCompactorForTests(async () => {
+    calls++;
+    return [{ role: 'user', content: 'a much longer summary than the original: ' + 'z'.repeat(oldChars * 2) }];
+  });
+  try {
+    assert.equal(await maybeCompact('b_cc_nogain', loaded, { limit: 4000 }), loaded, 'first call returns the same reference');
+    assert.equal(calls, 1, 'the hook ran once');
+    assert.equal(await maybeCompact('b_cc_nogain', loaded, { limit: 4000 }), loaded, 'second call returns the same reference');
+    assert.equal(calls, 1, 'the hook did not run again');
+  } finally {
+    setCompactorForTests(null);
+  }
+});

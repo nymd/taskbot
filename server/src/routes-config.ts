@@ -9,6 +9,7 @@ import { computerState, ensureComputer } from './computer.js';
 import { orgo } from './orgo.js';
 import { runInBotQueue } from './agent/loop.js';
 import { consolidateBot, historySize, maybeCompact, memoryConfig } from './agent/memory.js';
+import { contextBudget } from './agent/context-window.js';
 import { idleConfig, viewerCount } from './idle.js';
 import { loadHistory } from './store.js';
 import type { LibraryFile, Memory, Skill } from './types.js';
@@ -32,7 +33,7 @@ const listSkills = (botId: string) => (db.prepare('SELECT * FROM skills WHERE bo
 
 // ---------- settings bundle ----------
 
-configApi.get('/bots/:id/settings', (c) => {
+configApi.get('/bots/:id/settings', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
   const memories = (db.prepare('SELECT * FROM memories WHERE bot_id=? ORDER BY created_at DESC').all(b.id) as any[]).map(toMemory);
@@ -46,7 +47,7 @@ configApi.get('/bots/:id/settings', (c) => {
     memory: {
       lastConsolidatedAt: job?.last_consolidated_at ?? null,
       historyChars: historySize(b.id, loadHistory(b.id)),
-      compactAtChars: memoryConfig.compactChars,
+      compactAtChars: (await contextBudget(b.id)).compactChars,
       lastCompaction: lastCompaction ?? null,
     },
   });
@@ -122,8 +123,9 @@ configApi.post('/bots/:id/compact', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
   const force = c.req.query('force') === '1';
+  const budget = await contextBudget(b.id);
   const before = loadHistory(b.id).length;
-  const after = await runInBotQueue(b.id, async () => (await maybeCompact(b.id, loadHistory(b.id), { force })).length);
+  const after = await runInBotQueue(b.id, async () => (await maybeCompact(b.id, loadHistory(b.id), { force, limit: budget.compactChars, transcriptChars: budget.transcriptChars })).length);
   return c.json({ itemsBefore: before, itemsAfter: after, compacted: after !== before });
 });
 

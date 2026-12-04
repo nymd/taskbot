@@ -91,13 +91,12 @@ const num = (v: string | undefined, d: number) => (v !== undefined && v !== '' &
 export function budgetFor(contextTokens: number | null, isSubagent: boolean, vars: NodeJS.ProcessEnv = process.env): ContextBudget {
   let envChars: number | undefined;
   const gt = vars.GROKBOT_COMPACT_TOKENS;
-  if (gt !== undefined && gt !== '') {
-    const c = num(gt, 75_000) * 4;
-    if (c > 0) envChars = c;
-  } else if (vars.GROKBOT_COMPACT_CHARS !== undefined && vars.GROKBOT_COMPACT_CHARS !== '') {
-    const c = num(vars.GROKBOT_COMPACT_CHARS, 300_000);
-    if (c > 0) envChars = c;
-  }
+  const gc = vars.GROKBOT_COMPACT_CHARS;
+  // Non-numeric values count as unset (like GROKBOT_SUBAGENT_COMPACT_TOKENS below).
+  const gtNum = gt !== undefined && gt !== '' && Number.isFinite(Number(gt)) ? Number(gt) : undefined;
+  const gcNum = gc !== undefined && gc !== '' && Number.isFinite(Number(gc)) ? Number(gc) : undefined;
+  if (gtNum !== undefined && gtNum > 0) envChars = gtNum * 4;
+  else if (gcNum !== undefined && gcNum > 0) envChars = gcNum;
   const fallback = envChars ?? 300_000;
   let subEnvChars: number | undefined;
   const gst = vars.GROKBOT_SUBAGENT_COMPACT_TOKENS;
@@ -133,6 +132,9 @@ export async function contextBudget(botId: string, opts: { refresh?: boolean } =
 
 export function isContextOverflow(e: unknown): boolean {
   if (e == null) return false;
+  if (typeof e === 'object' && (typeof (e as any).status === 'number' || typeof (e as any).error?.status === 'number')) {
+    if ((e as any).status === 429 || (e as any).error?.status === 429) return false; // rate limits are not overflows
+  }
   if (typeof e !== 'object' && typeof e !== 'function') return String(e).match(/context length|context_length|max_context|maximum context|context window|prompt is too long|too many tokens/i) !== null;
   const o = e as any;
   if (o.code === 'context_length_exceeded') return true;
