@@ -9,6 +9,8 @@ import { composioTools, toolkitInfo } from '../composio.js';
 import { systemPrompt } from './prompt.js';
 import { repairHistory } from './history.js';
 import { maybeCompact, noteUsage } from './memory.js';
+import { contextBudget, isContextOverflow, type ContextBudget } from './context-window.js';
+import { fitStepOutputs } from './context-fit.js';
 import { moveToolImages } from './tool-images.js';
 import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
@@ -56,6 +58,39 @@ export function parallelHeadCount(calls: { name: string }[]): number {
   let n = 0;
   while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) n++;
   return n;
+}
+
+/** A 400 with more tools than our own is a bad Composio schema, unless it is a context overflow. */
+export function composioRetryAllowed(e: any, toolCount: number, ownToolCount: number): boolean {
+  return e?.status === 400 && !isContextOverflow(e) && toolCount > ownToolCount;
+}
+
+export const CONTEXT_FULL_NOTICE = 'Context full: compacting older steps and continuing.';
+
+export type OverflowHooks = {
+  budget: () => Promise<ContextBudget>;                              // refreshed budget
+  compact: (limit: number, transcriptChars: number) => Promise<boolean>; // true when history got shorter
+  notice: (text: string) => void;                                     // info notice
+};
+
+/** Retry a model call after forcing a smaller compaction when the prompt overflows the context. */
+export async function withOverflowRecovery(call: () => Promise<any>, hooks: OverflowHooks, signal: AbortSignal): Promise<any> {
+  let attempt = 0;
+  let b: ContextBudget | null = null;
+  for (;;) {
+    try {
+      return await call();
+    } catch (e) {
+      if (signal.aborted || !isContextOverflow(e)) throw e;
+      if (attempt === 2) throw new Error(`the conversation no longer fits the model's context (${b?.contextTokens ?? 'unknown'} tokens) even after compacting. Older detail is kept: ask me to continue and I will search it.`);
+      attempt++;
+      hooks.notice(CONTEXT_FULL_NOTICE);
+      b = await hooks.budget();
+      const limit = Math.floor(b.compactChars * (attempt === 1 ? 0.6 : 0.35));
+      const progressed = await hooks.compact(limit, b.transcriptChars);
+      if (!progressed) throw new Error(`the conversation no longer fits the model's context (${b?.contextTokens ?? 'unknown'} tokens) even after compacting. Older detail is kept: ask me to continue and I will search it.`);
+    }
+  }
 }
 
 // ---------- per-bot serial queue ----------
@@ -214,7 +249,19 @@ async function runTurn(botId: string, trigger: Trigger) {
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) throw new Error('interrupted');
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
-      const result = await callModel(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined);
+      const result = await withOverflowRecovery(
+        () => callModel(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined),
+        {
+          budget: () => contextBudget(botId, { refresh: true }),
+          compact: async (limit, transcriptChars) => {
+            const before = loadHistory(botId);
+            const after = await maybeCompact(botId, before, { force: true, limit, transcriptChars });
+            return after !== before;
+          },
+          notice: (text) => appendRow(botId, 'notice', { type: 'notice', text, tone: 'info' }),
+        },
+        ctrl.signal,
+      );
       appendHistory(botId, result.output);
       silentSteps = nudged ? 0 : nextSilentSteps(silentSteps, result.output);
       const t = finalAssistantText(result.output);
@@ -332,8 +379,9 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     st.outputs.push(outputItem(c, res));
     st.calls.shift();
   }
-  // Batch complete: persist outputs (strip internal markers).
-  appendHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o));
+  // Batch complete: persist outputs (strip internal markers), fitted to the step output budget.
+  const fitted = fitStepOutputs(st.outputs.map(({ __endTurn, ...o }: any) => o), (await contextBudget(botId)).stepOutputChars);
+  appendHistory(botId, fitted);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
   setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null });
   return false;
@@ -365,7 +413,8 @@ async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: Abo
   const { botId, userId } = ctx;
   const bot = getBotRow(botId);
   // Runs inside the bot's serial queue, so compaction can't race a turn.
-  const history = await maybeCompact(botId, loadHistory(botId)).catch(() => loadHistory(botId));
+  const budget = await contextBudget(botId);
+  const history = await maybeCompact(botId, loadHistory(botId), { limit: budget.compactChars, transcriptChars: budget.transcriptChars }).catch(() => loadHistory(botId));
   // The model is only called when no approval is pending, so every orphaned call can be repaired.
   const input = [{ role: 'system', content: system }, ...pruneImages(repairHistory(history))];
   const sent = env.llmToolImages === 'message' ? moveToolImages(input) : input;
@@ -387,7 +436,7 @@ async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: Abo
     stream = await llm.responses.create(body, { signal });
   } catch (e: any) {
     // If a Composio tool schema is rejected, retry with only our own tools.
-    if (e?.status === 400 && tools.length > functionSchemas().length + builtinTools().length) {
+    if (composioRetryAllowed(e, tools.length, functionSchemas().length + builtinTools().length)) {
       console.warn('[agent] 400 with composio tools, retrying without:', e?.message);
       body.tools = [...functionSchemas(), ...builtinTools()];
       stream = await llm.responses.create(body, { signal });
