@@ -79,7 +79,8 @@ test('budgetFor: env overrides, empty and invalid values count as unset', () => 
   assert.equal(budgetFor(40960, true, { GROKBOT_SUBAGENT_COMPACT_TOKENS: '5000' }).compactChars, 20000);
   assert.equal(budgetFor(40960, false, { GROKBOT_SUBAGENT_COMPACT_TOKENS: '5000' }).compactChars, 81100);
   assert.equal(budgetFor(40960, false, { GROKBOT_COMPACT_TOKENS: '' }).compactChars, 81100);
-  assert.equal(budgetFor(40960, false, { GROKBOT_COMPACT_TOKENS: 'abc' }).compactChars, 300000);
+  assert.equal(budgetFor(40960, false, { GROKBOT_COMPACT_TOKENS: 'abc' }).compactChars, 81100, 'non-numeric tokens count as unset (derived)');
+  assert.equal(budgetFor(null, false, { GROKBOT_COMPACT_TOKENS: 'abc' }).compactChars, 300000, 'non-numeric tokens with no window fall back to 300,000');
 });
 
 test('budgetFor: tiny windows still get a usable budget', () => {
@@ -99,6 +100,12 @@ test('isContextOverflow: overflow codes and messages match, other errors do not'
   assert.equal(isContextOverflow(null), false);
   assert.equal(isContextOverflow(undefined), false);
   assert.equal(isContextOverflow('string'), false);
+});
+
+test('isContextOverflow: rate limits (429) are not overflows', () => {
+  assert.equal(isContextOverflow({ status: 429, message: 'too many tokens per minute' }), false);
+  assert.equal(isContextOverflow({ error: { status: 429 }, message: 'too many tokens' }), false);
+  assert.equal(isContextOverflow({ status: 400, message: 'too many tokens per minute' }), true);
 });
 
 test('contextTokens: test override, unreachable server, and concurrent calls', async () => {

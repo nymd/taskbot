@@ -86,6 +86,7 @@ export function historySize(botId: string, items: any[]): number {
   const bot = getBotRow(botId);
   const u = usage.get(botId);
   if (u && bot && u.generation === bot.generation && u.items <= items.length) {
+    // Refreshed whenever a valid measurement is read; a changed system prompt or tool set shows up at the next measurement.
     overhead.set(botId, Math.max(0, u.inputTokens * 4 - estimateChars(items.slice(0, u.items))));
     return u.inputTokens * 4 + estimateChars(items.slice(u.items));
   }
@@ -127,7 +128,14 @@ export function pickSplit(items: any[], limit: number, keepTurns: number): numbe
   // One giant turn (e.g. a long computer-use run): cut mid-turn at a response boundary.
   if (split <= 0 || tail(split) > keepBudget) {
     const fit = any.find((i) => i > Math.max(split, 0) && tail(i) <= keepBudget);
-    if (fit) split = fit;
+    if (fit) {
+      split = fit;
+    } else {
+      // No boundary leaves a tail that fits: keep only the newest model response and its tool
+      // outputs (compact everything before it) so a step larger than the tail budget can still cut.
+      const after = any.filter((i) => i > Math.max(split, 0));
+      if (after.length) split = after[after.length - 1];
+    }
   }
   return split;
 }
@@ -285,7 +293,10 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
   }
 
   const next = [...replaced, ...keep];
-  if (estimateChars(next) >= estimateChars(items)) return items; // no size gain
+  if (estimateChars(next) >= estimateChars(items)) {
+    if (!opts.force) compactCooldown.set(botId, now() + 10 * 60_000); // don't pay for a summary again every call
+    return items; // no size gain
+  }
   let archived = 0;
   const ok = db.transaction(() => {
     // Guard: history must be exactly what we compacted (nothing appended meanwhile).
