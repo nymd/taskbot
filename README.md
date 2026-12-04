@@ -148,6 +148,18 @@ Run the whole stack on one machine, without xAI or Orgo.
 
 Point `LLM_BASE_URL` at any OpenAI-compatible server that supports function calling and the Responses API, for example `http://127.0.0.1:8000/v1`. Set `LLM_MODEL` to a model it serves; a local server accepts any name. The model needs vision for computer use. Set `LLM_TOOL_IMAGES=message` if the server only reads images in user messages; the default `output` sends tool screenshots in the tool result. xAI-only features (built-in web and X search, server-side compaction) are used only when `LLM_BASE_URL` points at `api.x.ai`.
 
+### Context size
+
+Grokbot asks the server for the model's context window: it reads the entry whose `id` is `LLM_MODEL` from `GET <LLM_BASE_URL>/models` (fields `context_length`, `context_window`, `max_model_len` or `meta.n_ctx`) and checks again every 5 minutes. This is not used with xAI. With a known window of C tokens, 4,096 are kept for the answer; of the rest, a main bot compacts its history at 55%, a subagent at 35%, and one step's tool results are cut to 25% in total. For C = 40,960: about 20,000 tokens for a main bot, 13,000 for a subagent, 9,200 for one step's tool results. When the window is unknown and nothing is set, compaction starts at about 75,000 tokens (300,000 characters), sized for xAI.
+
+If the server still rejects a call as too long, the bot shows "Context full: compacting older steps and continuing.", compacts harder and retries, up to twice. Compacted history stays searchable via `search_history`. Local servers that share one KV cache across parallel requests (for example NInfer) share the window between the main bot and its subagents running at the same time.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `GROKBOT_COMPACT_TOKENS` (or `GROKBOT_COMPACT_CHARS`) | 55% of the window minus the answer reserve | fixes the main bot's compaction budget and caps the subagents' |
+| `GROKBOT_SUBAGENT_COMPACT_TOKENS` | 35% of the window minus the answer reserve | fixes the subagents' compaction budget |
+| (none set) | about 75,000 tokens when the window is unknown | sized for xAI |
+
 ### Web search
 
 Bots get the `search_web` and `read_webpage` tools from a self-hosted SearXNG. The SearXNG container is part of the root [docker-compose.yml](docker-compose.yml) (started with `docker compose up -d`; see [Run with Docker](#run-with-docker)).
