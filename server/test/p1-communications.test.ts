@@ -110,6 +110,8 @@ test('enabled -> one enqueue; second call for the same meeting is a no-op', () =
   assert.equal(calls.length, 1);
   assert.equal(calls[0].botId, 'b_u_on');
   assert.ok(calls[0].text.includes('mtg_1'));
+  assert.ok(calls[0].text.includes('If a tool call would need approval, or you are unsure whether it would, do not make it.'));
+  assert.ok(calls[0].text.includes('Do not call ask_user, remember, shell or browser/computer tools.'));
   assert.equal(claimCount('u_on'), 1);
   queueMeetingFollowup('u_on', 'mtg_1', AT);
   assert.equal(calls.length, 1);
@@ -207,6 +209,27 @@ test('empty segments -> no enqueue', async () => {
   await runMeetingOnce('mtg_pipe2');
   assert.equal(calls.length, 0);
 });
+
+for (const bad of ['null', 'not json']) {
+  test(`unparseable or non-array segments (${JSON.stringify(bad)}) -> no follow-up, meeting still completes`, async () => {
+    const userId = `u_seg_${bad.length}`;
+    const id = `mtg_seg_${bad.length}`;
+    makeUser(userId);
+    setBriefingSettings(userId, { followupEnabled: true });
+    const calls = recorder();
+    seedMeeting(id, userId, {
+      status: 'publishing',
+      segments: bad,
+      notes: JSON.stringify(NOTES),
+    });
+    setAppToolRunnerForTests(publishRunner(true));
+    await runMeetingOnce(id);
+    const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
+    assert.equal(calls.length, 0);
+    assert.equal(m.status, 'failed');
+    assert.equal(m.failed_step, 'publishing');
+  });
+}
 
 // ---------- scan text ----------
 

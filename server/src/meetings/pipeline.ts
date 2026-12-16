@@ -696,8 +696,14 @@ async function runMeeting(id: string): Promise<void> {
       current = 'publishing';
       save('publishing');
       const fresh = db.prepare('SELECT user_id, segments FROM meetings WHERE id=?').get(id) as any;
-      const segCount = fresh && typeof fresh.segments === 'string' ? (JSON.parse(fresh.segments) as unknown[]).length : 0;
-      if (fresh && segCount > 0) queueMeetingFollowup(fresh.user_id as string, id, now());
+      try {
+        const segCount = fresh && typeof fresh.segments === 'string' ? (JSON.parse(fresh.segments) as unknown[]).length : 0;
+        if (fresh && Array.isArray(JSON.parse(fresh.segments)) && segCount > 0) {
+          queueMeetingFollowup(fresh.user_id as string, id, now());
+        }
+      } catch (e: any) {
+        console.warn(`[meetings] follow-up check ${id}: ${e?.message ?? e}`);
+      }
       await doPublish(id);
     }
     db.prepare("UPDATE meetings SET status='done', error=NULL, wait_reason=NULL, updated_at=? WHERE id=?").run(now(), id);
