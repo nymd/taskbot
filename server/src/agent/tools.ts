@@ -17,6 +17,7 @@ import { WEB_TOOLS } from './websearch.js';
 import { readPagesTool, readPagesEnabled } from './readpages.js';
 import { INBOX_TOOLS } from './tools-inbox.js';
 import { OBJECTIVE_TOOLS } from './tools-objectives.js';
+import { P1_TOOLS } from './tools-p1.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { env } from '../env.js';
@@ -644,6 +645,7 @@ export const TOOLS: ToolDef[] = [
   },
   ...INBOX_TOOLS,
   ...OBJECTIVE_TOOLS,
+  ...P1_TOOLS,
   ...WEB_TOOLS,
   ...(readPagesEnabled() ? [readPagesTool] : []),
 ];
@@ -664,6 +666,7 @@ const SELF_ALLOWED_TOOLS = new Set([
   'recall', 'search_history', 'read_history', 'search_meetings', 'read_meeting', 'search_web', 'read_webpage', 'read_pages',
   'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user',
   'file_finding', 'list_objectives', 'update_objective', 'complete_objective', 'confirm_objective',
+  'remember_shared', 'recall_shared', 'track_commitment', 'list_commitments',
 ]);
 
 const SELF_BLOCKED_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'stop_subagent']);
