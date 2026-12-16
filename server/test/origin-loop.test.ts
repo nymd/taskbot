@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { getLive } from '../src/store.js';
-import { enqueue, enqueueBotMessage, enqueueSelfTurn, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { enqueue, enqueueBotMessage, enqueueSelfTurn, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { enqueueSelf, setPaused, isPaused, setSelfEnqueue } from '../src/agent/origin.js';
 import { listRows } from '../src/store.js';
 import { fireCheckin, setSelfEnqueueForTests } from '../src/proactive.js';
@@ -18,11 +18,12 @@ function seed(id: string, hidden = 0) {
 }
 
 afterEach(async () => {
+  // Wait for any in-flight turns to complete
+  const botIds = (db.prepare('SELECT id FROM bots').all() as any[]).map((r) => r.id);
+  await waitForIdle(botIds);
   setModelCallForTests(null);
   setComposioToolsForTests(null);
   setComposioToolsForTests(async () => []);
-  // Wait for any in-flight turns to complete
-  await new Promise((r) => setTimeout(r, 50));
   // Reset paused state for all users and clear any pending approvals/turns
   const users = db.prepare('SELECT id FROM users').all() as any[];
   for (const u of users) setPaused(u.id, false);
@@ -33,6 +34,20 @@ setComposioToolsForTests(async () => []);
 
 const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
 const call = (name: string, args: any, id: string) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) });
+
+/** Poll until `cond` is true, every 15 ms, with a 15 s upper bound. */
+async function waitFor(cond: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`timed out after 15 s waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
+
+/** Wait until the bot's serial queue is drained (no turn running or queued for it). */
+async function waitForIdle(botIds: string[]): Promise<void> {
+  await waitFor(() => !botIds.some(isBotBusy), `bots idle: ${botIds.join(', ')}`);
+}
 
 /** Run a scripted turn: the model replies with `steps` outputs in order. */
 function script(steps: any[][]) {
@@ -61,7 +76,7 @@ test('a self batch of two asking calls: approve the first, the second still asks
   assert.equal(ap.tool, '', 'self approvals store empty policy keys');
 
   resolveApproval('u_b_loop1', ap.id, 'allow');
-  await new Promise((r) => setTimeout(r, 50));
+  await waitFor(() => listRows('b_loop1').filter((r) => r.kind === 'card').some((r) => (r.body as any).approvalId !== body.approvalId), 'the resumed turn asks again');
 
   const cards2 = listRows('b_loop1').filter((r) => r.kind === 'card' && (r.body as any).approvalId !== body.approvalId);
   assert.equal(cards2.length, 1);
@@ -124,7 +139,7 @@ test('enqueueSelfTurn: false while an approval is pending or the user is paused;
   seed('b_loop5');
   script([[call('shell', { command: 'x' }, 'c1')], [msg('done')]]);
   assert.equal(enqueueSelfTurn('b_loop5', 'go'), true);
-  await new Promise((r) => setTimeout(r, 30));
+  await waitFor(() => db.prepare('SELECT 1 FROM approvals WHERE bot_id=?').get('b_loop5'), 'the turn to ask');
   assert.equal(enqueueSelfTurn('b_loop5', 'again'), false, 'a pending approval blocks a self turn');
   setPaused('u_b_loop5', true);
   assert.equal(isPaused('u_b_loop5'), true);
@@ -146,7 +161,9 @@ test('a queued self trigger makes no model call while paused; unpause restores',
   assert.equal(calls, 0, 'paused self trigger makes no model call');
   setPaused('u_pause', false);
   await enqueue('b_pause', { type: 'system', text: 'go', origin: 'self' });
+  await waitFor(() => calls >= 1, 'the unpaused self turn to call the model');
   assert.ok(calls >= 1, 'unpaused self trigger makes at least one model call');
+  await waitForIdle(['b_pause']);
 });
 
 test('bot-to-bot: a message sent from a self turn resolves to self on the receiving bot', async () => {
@@ -168,7 +185,8 @@ test('bot-to-bot: a message sent from a self turn resolves to self on the receiv
     return { output: [msg('ack')] };
   });
   await enqueue('b_loop7a', { type: 'system', text: 'go', origin: 'self' });
-  await new Promise((r) => setTimeout(r, 150));
+  await waitFor(() => seenByReceiver.length > 0, 'the receiving bot to run a turn');
+  await waitForIdle(['b_loop7a', 'b_loop7b']);
   // Assert what the RECEIVING bot saw, not the sender (the sender satisfies `self` by itself).
   assert.deepEqual(seenByReceiver, ['self'], `the receiving bot must see origin self, got ${JSON.stringify(seenByReceiver)}`);
   const rows = listRows('b_loop7b').filter((r) => r.kind === 'message');

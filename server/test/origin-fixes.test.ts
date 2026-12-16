@@ -6,7 +6,7 @@ import { orgo } from '../src/orgo.js';
 import { env } from '../src/env.js';
 import { getLive, listRows, appendRow } from '../src/store.js';
 import { clearCaptchaWait, handOff, captchaAwaiting, captchaTick } from '../src/agent/captcha.js';
-import { enqueue, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { enqueue, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { autonomyApi } from '../src/routes-autonomy.js';
 import { api } from '../src/routes.js';
 import { setPaused } from '../src/agent/origin.js';
@@ -38,9 +38,24 @@ const CLEAR_PAGE = JSON.stringify([{ id: '1', type: 'page', title: 'Home', url: 
 const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
 const call = (name: string, args: any, id: string) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) });
 
+/** Poll until `cond` is true, every 15 ms, with a 15 s upper bound. */
+async function waitFor(cond: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`timed out after 15 s waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
+
+/** Wait until none of the given bots has a turn running or queued. */
+async function waitForIdle(botIds: string[]): Promise<void> {
+  await waitFor(() => !botIds.some(isBotBusy), `bots idle: ${botIds.join(', ')}`);
+}
+
 afterEach(async () => {
+  const botIds = (db.prepare('SELECT id FROM bots').all() as any[]).map((r) => r.id);
+  await waitForIdle(botIds);
   setModelCallForTests(null);
-  await new Promise((r) => setTimeout(r, 50));
   db.prepare('DELETE FROM approvals').run();
   db.prepare('DELETE FROM pending_turns').run();
   const users = db.prepare('SELECT id FROM users').all() as any[];
@@ -65,11 +80,8 @@ test('captcha tick: the "check is gone" path enqueues with the wait origin, not 
     await captchaTick(ctx, 'example.com'); // clear -> 1
     await captchaTick(ctx, 'example.com'); // clear -> 2, resumes through the real enqueue
     // Wait for the enqueued continuation turn to run.
-    let waited = 0;
-    while (waited < 3000 && !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('b_fx1')) {
-      await new Promise((r) => setTimeout(r, 20));
-      waited += 20;
-    }
+    await waitFor(() => db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('b_fx1'), 'the continuation turn to be queued');
+    await waitFor(() => db.prepare('SELECT 1 FROM approvals WHERE bot_id=?').get('b_fx1'), 'the continuation to ask');
     // Without the fix the continuation runs as a user turn and executes the shell call without asking.
     assert.ok(db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('b_fx1'), 'the self continuation asks before running shell');
     const ap = db.prepare('SELECT * FROM approvals WHERE bot_id=?').get('b_fx1') as any;
@@ -93,11 +105,8 @@ test('captcha tick: the "not solved in time" path enqueues with the wait origin,
     const ctx: ToolCtx = { userId: 'u_b_fx2', botId: 'b_fx2', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
     await handOff(ctx, 'a Cloudflare check');
     await captchaTick(ctx, 'example.com');
-    let waited = 0;
-    while (waited < 3000 && !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('b_fx2')) {
-      await new Promise((r) => setTimeout(r, 20));
-      waited += 20;
-    }
+    await waitFor(() => db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('b_fx2'), 'the continuation turn to be queued');
+    await waitFor(() => db.prepare('SELECT 1 FROM approvals WHERE bot_id=?').get('b_fx2'), 'the continuation to ask');
     assert.ok(db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('b_fx2'), 'the self continuation asks before running shell');
     const card = listRows('b_fx2').filter((r) => r.kind === 'card').map((r) => r.body as any).find((c) => c.card === 'approval');
     assert.equal(card?.origin, 'self');
@@ -166,8 +175,7 @@ test('a self send_to_bot trigger on a bot with a pending user approval leaves th
   }) as typeof globalThis.fetch;
   setModelCallForTests(async () => ({ output: [call('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL' }] }, 'c1')] }));
   await enqueue('b_fx6', { type: 'user', text: 'do it' });
-  let w6 = 0;
-  while (w6 < 3000 && !db.prepare('SELECT 1 FROM approvals WHERE bot_id=?').get('b_fx6')) { await new Promise((r) => setTimeout(r, 20)); w6 += 20; }
+  await waitFor(() => db.prepare('SELECT 1 FROM approvals WHERE bot_id=?').get('b_fx6'), 'the approval to be pending');
   const ap = db.prepare('SELECT * FROM approvals WHERE bot_id=?').get('b_fx6') as any;
   assert.ok(ap, 'a pending approval exists');
   assert.equal(ap.status, 'pending');
@@ -195,7 +203,7 @@ test('a self batch closed by pause mid-batch makes no further model call', async
   // Approve it, but pause first: the resume closes the batch with the paused output, never calling the model again.
   setPaused('u_b_fx8', true);
   resolveApproval('u_b_fx8', ap.id, 'allow');
-  await new Promise((r) => setTimeout(r, 100));
+  await waitForIdle(['b_fx8']);
   assert.equal(calls, 1, 'no second model call after the pause');
   // The batch was closed with the paused output instead of another model call.
   const outputs = db.prepare('SELECT body FROM rows WHERE bot_id=? AND kind=?').all('b_fx8', 'tool-call') as any[];
@@ -208,13 +216,13 @@ test('connect skipped on a user card after a self turn stays user', async () => 
   seed('b_fx9');
   setModelCallForTests(async () => ({ output: [msg('done')] }));
   await enqueue('b_fx9', { type: 'system', text: 'go', origin: 'self' });
-  await new Promise((r) => setTimeout(r, 60));
+  await waitForIdle(['b_fx9']);
   assert.equal((db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx9') as any).turn_origin, 'self');
   // A connect card created by the USER turn, then skipped: the continuation must be a user trigger.
   const card = appendRow('b_fx9', 'card', { type: 'card', card: 'connect', toolkit: 'gmail', toolkitName: 'Gmail', status: 'pending', origin: 'user' } as any);
   const res = await app.request(`/api/bots/b_fx9/cards/${card.seq}/dismiss`, { method: 'POST', headers: { cookie: login('u_b_fx9'), 'content-type': 'application/json' }, body: '{}' });
   assert.equal(res.status, 200, await res.text());
-  await new Promise((r) => setTimeout(r, 80));
+  await waitFor(() => (db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx9') as any).turn_origin === 'user', 'the user continuation to start');
   assert.equal((db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx9') as any).turn_origin, 'user', 'the user continuation resets the turn to user');
 });
 
@@ -222,7 +230,7 @@ test('connect callback on a user card after a self turn stays user', async () =>
   seed('b_fx10');
   setModelCallForTests(async () => ({ output: [msg('done')] }));
   await enqueue('b_fx10', { type: 'system', text: 'go', origin: 'self' });
-  await new Promise((r) => setTimeout(r, 60));
+  await waitForIdle(['b_fx10']);
   assert.equal((db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx10') as any).turn_origin, 'self');
   // Make gmail a connected account so the callback takes the connected path.
   const { setAccountsApiForTests } = await import('../src/composio.js');
@@ -246,7 +254,8 @@ test('connect callback on a user card after a self turn stays user', async () =>
     const row = appendRow('b_fx10', 'card', { type: 'card', card: 'connect', toolkit: 'gmail', toolkitName: 'Gmail', status: 'pending', origin: 'user' } as any);
     const res = await app.request(`/api/apps/callback?slug=gmail&bot=b_fx10&seq=${row.seq}&connected_account_id=ca_fx10`, { headers: { cookie: login('u_b_fx10') } });
     assert.equal(res.status, 200, await res.text());
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(() => (db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx10') as any).turn_origin === 'user', 'the user continuation to start');
+    await waitForIdle(['b_fx10']);
     assert.equal((db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx10') as any).turn_origin, 'user', 'the user continuation resets the turn to user');
   } finally {
     globalThis.fetch = savedFetch;
@@ -260,14 +269,14 @@ test('the activity log records self decisions but not user ones', async () => {
   seed('b_fx11');
   setModelCallForTests(async () => ({ output: [call('shell', { command: 'true' }, 'c1')] }));
   await enqueue('b_fx11', { type: 'system', text: 'go', origin: 'self' });
-  await new Promise((r) => setTimeout(r, 40));
+  await waitFor(() => (db.prepare('SELECT * FROM autonomy_activity WHERE bot_id=?').all('b_fx11') as any[]).length >= 1, 'the self decision to be recorded');
   const selfRows = db.prepare('SELECT * FROM autonomy_activity WHERE bot_id=?').all('b_fx11') as any[];
   assert.ok(selfRows.length >= 1, 'self decisions are recorded');
   assert.ok(selfRows.every((r) => r.origin === 'self'));
   db.prepare('DELETE FROM autonomy_activity').run();
   // A user turn runs shell without asking: nothing is recorded for a user origin.
   await enqueue('b_fx11', { type: 'user', text: 'do it' });
-  await new Promise((r) => setTimeout(r, 60));
+  await waitForIdle(['b_fx11']);
   const userRows = db.prepare('SELECT * FROM autonomy_activity WHERE bot_id=?').all('b_fx11') as any[];
   assert.equal(userRows.length, 0, 'user turns are not recorded');
 });
@@ -278,7 +287,7 @@ test('fast-path self calls are recorded in the activity log', async () => {
   // A self batch of two recall calls takes the parallel fast path (both allowed for self).
   setModelCallForTests(async () => ({ output: [call('recall', { query: 'a' }, 'c1'), call('recall', { query: 'b' }, 'c2')] }));
   await enqueue('b_fx12', { type: 'system', text: 'go', origin: 'self' });
-  await new Promise((r) => setTimeout(r, 80));
+  await waitForIdle(['b_fx12']);
   const rows = db.prepare("SELECT * FROM autonomy_activity WHERE bot_id=? AND decision='allow'").all('b_fx12') as any[];
   assert.ok(rows.length >= 2, `both fast-path calls recorded, got ${rows.length}`);
 });
@@ -294,7 +303,7 @@ test('send_to_bot from a self turn refuses a hidden target', async () => {
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('b_fx13', 'u_fx13', 'default', t);
   setModelCallForTests(async () => ({ output: [call('send_to_bot', { bot_name: 'B', message: 'hi' }, 'c1')] }));
   await enqueue('b_fx13', { type: 'system', text: 'go', origin: 'self' });
-  await new Promise((r) => setTimeout(r, 80));
+  await waitForIdle(['b_fx13', 'b_fx14']);
   const rows = listRows('b_fx13').filter((r) => r.kind === 'tool-call').map((r) => r.body as any);
   assert.ok(rows.length >= 1, 'the tool ran');
   const out = JSON.stringify(rows[rows.length - 1].status);
@@ -326,11 +335,8 @@ test('send_to_bot from a user turn still reaches the target', async () => {
   });
   await enqueue('b_fx15', { type: 'user', text: 'go' });
   // Wait for the receiver's turn to run, not just for the message row (which is written before the turn starts).
-  let waited = 0;
-  while (waited < 3000 && receiverCalls === 0) {
-    await new Promise((r) => setTimeout(r, 20));
-    waited += 20;
-  }
+  await waitFor(() => receiverCalls >= 1, 'the receiving bot to run a turn');
+  await waitForIdle(['b_fx15', 'b_fx16']);
   const rows = listRows('b_fx16').filter((r) => r.kind === 'message');
   assert.ok(rows.length >= 1, 'the user turn may message the other bot');
   assert.equal((rows[0].body as any).origin, undefined, 'user bot messages carry no origin marker');
@@ -346,7 +352,7 @@ test('pause interrupts only running self bots, leaving idle captcha waits alone'
     // A finished self turn (turn_origin self, idle) with a captcha wait pending.
     setModelCallForTests(async () => ({ output: [msg('ok')] }));
     await enqueue('b_fx17', { type: 'system', text: 'go', origin: 'self' });
-    await new Promise((r) => setTimeout(r, 60));
+    await waitForIdle(['b_fx17']);
     assert.equal((db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx17') as any).turn_origin, 'self');
     orgo.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
     const ctx: ToolCtx = { userId: 'u_b_fx17', botId: 'b_fx17', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
