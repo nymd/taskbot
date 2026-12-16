@@ -112,7 +112,7 @@ function emitTasks(userId: string, botId: string) {
   hub.emit(userId, { type: 'tasks', botId });
 }
 
-export type TaskResult = { ok: true; task: any } | { ok: false; status: number; error: string };
+export type TaskResult = { ok: true; task: any } | { ok: false; status: 400 | 404 | 409; error: string };
 
 const ownTask = (userId: string, id: string) =>
   (db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(id, userId) as any) ?? null;
