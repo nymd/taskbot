@@ -5,6 +5,7 @@ import { MeetingsIsland } from './meetings/MeetingsView';
 import { InboxIsland } from './inbox/InboxView';
 import { ObjectivesIsland } from './objectives/ObjectivesView';
 import { MemoryIsland } from './memory/MemoryView';
+import { DocumentsIsland } from './documents/DocumentsView';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
@@ -98,6 +99,7 @@ export function Sidebar() {
         <TasksIsland />
         <ObjectivesIsland />
         <MemoryIsland />
+        <DocumentsIsland />
         <MeetingsIsland />
         {primary && (
           <div className="pinned">
