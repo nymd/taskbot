@@ -191,29 +191,30 @@ export function scrubSelfItem(item: any): any | null {
 }
 
 /**
- * Scrub every `__self`-marked item of a bot's current history in place: from now on the model, the
- * transcript and search_history only see the scrubbed form of the self turn's content. Idempotent and
- * a no-op when nothing is marked.
+ * Scrub every `__self`-marked item of a bot's stored history in place, in every generation: from now on
+ * the model, the transcript and search_history only see the scrubbed form of the self turn's content,
+ * including in older generations left raw by a cleared conversation. Idempotent and a no-op when
+ * nothing is marked.
  */
 export function scrubSelfHistory(botId: string): void {
   const b = getBotRow(botId);
   if (!b) return;
-  const rows = db.prepare('SELECT idx, item FROM llm_items WHERE bot_id=? AND generation=? ORDER BY idx ASC').all(botId, b.generation) as { idx: number; item: string }[];
+  const rows = db.prepare('SELECT generation, idx, item FROM llm_items WHERE bot_id=? ORDER BY generation ASC, idx ASC').all(botId) as { generation: number; idx: number; item: string }[];
   const up = db.prepare('UPDATE llm_items SET item=? WHERE bot_id=? AND generation=? AND idx=?');
   const del = db.prepare('DELETE FROM llm_items WHERE bot_id=? AND generation=? AND idx=?');
-  const plan: { idx: number; item: string | null }[] = [];
+  const plan: { generation: number; idx: number; item: string | null }[] = [];
   for (const r of rows) {
     let item: any;
     try { item = JSON.parse(r.item); } catch { continue; }
     if (!item || !item.__self) continue;
     const scrubbed = scrubSelfItem(item);
-    plan.push({ idx: r.idx, item: scrubbed === null ? null : JSON.stringify(scrubbed) });
+    plan.push({ generation: r.generation, idx: r.idx, item: scrubbed === null ? null : JSON.stringify(scrubbed) });
   }
   if (!plan.length) return;
   db.transaction(() => {
-    for (const { idx, item } of plan) {
-      if (item === null) del.run(botId, b.generation, idx);
-      else up.run(item, botId, b.generation, idx);
+    for (const { generation, idx, item } of plan) {
+      if (item === null) del.run(botId, generation, idx);
+      else up.run(item, botId, generation, idx);
     }
   })();
 }
