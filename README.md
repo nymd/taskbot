@@ -48,6 +48,12 @@ Bots do more than answer. They check in on their own, work toward goals you give
 
 To get notifications, open **Needs you** and turn on **Notify me on this device**. Push needs HTTPS (or localhost), so host behind a reverse proxy with TLS. `PUSH_SUBJECT` in `.env` is an optional `https:` or `mailto:` contact sent to push services; left empty, `SERVER_URL` is used when it is https. On iPhone, add the site to the Home Screen first (Share → Add to Home Screen) and open it from there — iOS only delivers web push to sites installed this way.
 
+## Memory and briefings
+
+- **Memory view.** Open **Memory** in the sidebar to see what your Bots have learned about you and your team: people, orgs, projects, preferences, and facts. Bots can only propose entries; under **Waiting for you** you keep (**Remember**) or discard each one, and kept memories are shared by every Bot. Entries go stale after 180 days and move to **Check this**.
+- **Commitments.** Under **Objectives → Commitments**, track what **You owe** and what is **Owed to you**. Bot proposals appear under **Waiting for you** until you **Track** or **Discard** them, and due commitments show up in your Needs you inbox.
+- **Briefings.** Under **Objectives → Briefings**, turn on a **Morning briefing**, **End-of-day summary**, **Weekly review**, **Meeting prep**, and **Watch for calendar conflicts** in your own timezone. **Follow up after recorded meetings** has a Bot read each recording and draft follow-ups for your Needs you inbox. All of these are off until you switch them on, and none of them run while the pause switch is on.
+
 ## Quick start
 
 ### 1. Get the project

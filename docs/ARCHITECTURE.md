@@ -61,6 +61,16 @@ What a self turn may run without asking is the `selfDecision` gate (`server/src/
 - **Standing permission rules** (`server/src/permissions.ts`): rules the user sets through `/api/permissions`, scoped by tool, account and recipient, with modes `always_allow`, `needs_approval` and `blocked`, evaluated before the per-tool policy. A hard block or blocked rule can never be lifted.
 - **Action ledger and restart recovery** (`server/src/reliability.ts`): every approved external action is ledgered by `bot_id` + `call_id`, so a crash never repeats one. On startup, `pending_turns` whose approval is gone are closed without executing anything (the ledger says what ran), running tool-call rows become `error` with an "Interrupted by a restart" note or an outcome-unknown message, and bots whose turn was not user-origin file an inbox item. A bot running over 30 minutes files a stall item that closes when it finishes.
 
+## Shared memory, commitments and briefings
+
+- **Shared memory** (`server/src/shared-memory.ts`): facts about the user's world (people, orgs, projects, preferences, facts), shared by every Bot. Each entry is `active`, `proposed` or `outdated`; activating an entry that has a `replaces_id` marks the memory it replaces as outdated. Active entries are injected into every Bot's prompt and voice prompt (capped at 4000 characters / 12 entries). Entries untouched for 180 days are flagged stale. The user reviews proposals under Memory (the **Memory** view in the sidebar) and keeps or discards them.
+- **Commitments** (`server/src/commitments.ts`): things the user owes someone (`by_user`) or is owed (`to_user`), with counterparty, summary, optional due date, and status `proposed`, `open`, `done` or `dropped`. A minute tick files one Needs you item per open commitment that fell due and was never notified. Updating or deleting a commitment also resolves its pending inbox items.
+- **Proposal-only tools** (`server/src/agent/tools-p1.ts`): `remember_shared`, `recall_shared`, `track_commitment` and `list_commitments`. The models can only *propose* shared memories and commitments (capped at 100 proposals each); only the user activates them. `recall_shared` sees kept memories only, never proposals.
+- **Briefings** (`server/src/briefings.ts`): per-user, opt-in morning, evening and weekly briefings plus **Meeting prep** and **Watch for calendar conflicts** settings, in the user's timezone. A minute tick checks a 2-hour due window; when one is due and the user has not written in 20 minutes, it claims a daily slot and enqueues a read-only self turn on the primary Bot. The wake text forbids writes, approvals and messaging; the turn files one `file_finding` (deduped per day) and calls `stay_silent`.
+- **Slot claims** (`server/src/p1-slots.ts`): `claimSlot`/`releaseSlot`/`claimsSince` give each user unique, insert-or-ignored slot keys (e.g. `wake:briefing:morning:<date>`, `followup:<meetingId>`), so a wake fires at most once and per-kind/per-day caps can be counted.
+- **Meeting follow-up** (`server/src/meetings/pipeline.ts`): opt-in (**Follow up after recorded meetings**). After a recorded meeting finishes, a read-only self turn re-reads the meeting, extracts commitments and follow-up drafts, and files them as one `followup` finding — capped at 6 follow-ups per user per 24 h.
+- **Scanner instructions** (`server/src/scanner.ts`): the proactive scan also looks for commitments the user made or is owed, deadlines in the next 7 days, messages waiting on the user, and things the user said they would do, drafting replies in the finding's recommendation without sending anything.
+
 ## Bots working together
 
 - **`send_to_bot`:** delivers a message to another Bot's queue. The reply comes back the same way.
@@ -79,6 +89,7 @@ SQLite (`data/grokbot.db`, WAL) holds:
 - Composio session ids, compactions, check-in settings
 - inbox items and settings, objectives, permission rules, push subscriptions and keys
 - autonomy settings and activity, scanner settings, action ledger, reliability incidents
+- shared memories, commitments, briefing settings, slot claims
 
 Secrets live only in `.env` on the server.
 
