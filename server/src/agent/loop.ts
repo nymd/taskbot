@@ -223,15 +223,10 @@ export function enqueueBotMessage(fromBotId: string, toBotId: string, text: stri
   // The target may have been removed while this turn was running (e.g. a stopped subagent): drop the message.
   if (!to) return;
   // A self bot message is background work and counts against the user's daily cap. A target that is
-  // paused or has a pending approval is dropped in runTurn anyway, so it does not spend a slot.
-  if (
-    origin === 'self' &&
-    !isPaused(to.user_id) &&
-    !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(toBotId) &&
-    !admitSelfTurn(to.user_id, now())
-  ) {
-    return;
-  }
+  // paused or has a pending approval may still run this message later (the pause lifts, the approval
+  // resolves and the queued resume finishes), so the cap is checked here regardless: a message that
+  // is later dropped has still spent a slot.
+  if (origin === 'self' && !admitSelfTurn(to.user_id, now())) return;
   const fromName = String(from?.name ?? 'A Bot');
   appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: fromName }, ...(origin === 'user' ? {} : { origin }) });
   enqueue(toBotId, { type: 'bot', fromBotId, fromName, text, depth, reply, origin });

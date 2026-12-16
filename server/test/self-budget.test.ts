@@ -2,7 +2,8 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
-import { enqueue, enqueueSelfTurn, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { enqueue, enqueueBotMessage, enqueueSelfTurn, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { setPaused } from '../src/agent/origin.js';
 import { admitSelfTurn, getPerDay, setPerDay, usedToday } from '../src/self-budget.js';
 import { selfBudgetApi } from '../src/self-budget.js';
 import { listRows } from '../src/store.js';
@@ -140,6 +141,62 @@ test('an approved self batch resumes with the budget exhausted', async () => {
   await waitFor(() => listRows('b_sb4').filter((r) => r.kind === 'tool-call').every((r) => (r.body as any).status === 'done'), 'the resumed batch to run');
   await waitForIdle(['b_sb4']);
   assert.equal(usedToday('u_b_sb4'), 1, 'resume is not counted');
+});
+
+test('a self message sent while a resume is queued is counted, not skipped', async () => {
+  seed('b_sb12a', 'u_b_sb12');
+  seed('b_sb12b', 'u_b_sb12');
+  setComposioToolsForTests(async () => []);
+  setPerDay('u_b_sb12', 1);
+  let calls = 0;
+  setModelCallForTests(async (ctx) => {
+    calls++;
+    if (ctx.botId === 'b_sb12b' && calls === 1) return { output: [call('remember', { text: 'x' }, 'c1')] };
+    return { output: [msg('done')] };
+  });
+
+  // The single slot starts the turn, which parks on an approval for `remember`.
+  assert.equal(enqueueSelfTurn('b_sb12b', 'go'), true);
+  await waitFor(() => !!db.prepare('SELECT 1 FROM approvals WHERE bot_id=?').get('b_sb12b'), 'the turn to ask');
+  setPerDay('u_b_sb12', 0);
+  const ap = db.prepare('SELECT * FROM approvals WHERE bot_id=?').get('b_sb12b') as any;
+  resolveApproval('u_b_sb12', ap.id, 'allow');
+  // The resume is queued and the pending row survives until it finishes: a self message sent now
+  // must go through the cap, not skip it because of the pending row.
+  assert.ok(isBotBusy('b_sb12b'), 'the resume is queued');
+  enqueueBotMessage('b_sb12a', 'b_sb12b', 'late', 0, false, 'self');
+  await waitForIdle(['b_sb12b']);
+  assert.equal(calls, 2, 'only the parked turn and its resume ran');
+  assert.equal(listRows('b_sb12b').filter((r) => r.kind === 'message').length, 0, 'the self message was refused');
+  assert.equal(usedToday('u_b_sb12'), 1);
+});
+
+test('a self message sent to a paused busy bot with the cap spent is refused at send time', async () => {
+  seed('b_sb13a', 'u_b_sb13');
+  seed('b_sb13b', 'u_b_sb13');
+  setComposioToolsForTests(async () => []);
+  setPerDay('u_b_sb13', 0);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  let calls = 0;
+  setModelCallForTests(async (ctx) => {
+    calls++;
+    if (ctx.botId === 'b_sb13b') await gate;
+    return { output: [msg('hi')] };
+  });
+
+  const turn = enqueue('b_sb13b', { type: 'user', text: 'hello' });
+  await waitFor(() => isBotBusy('b_sb13b'), 'the user turn to start');
+  setPaused('u_b_sb13', true);
+  // The pause could lift before the busy target reaches this message, so the cap is checked now.
+  enqueueBotMessage('b_sb13a', 'b_sb13b', 'self note', 0, false, 'self');
+  assert.equal(listRows('b_sb13b').filter((r) => r.kind === 'message').length, 0, 'the self message was refused');
+  setPaused('u_b_sb13', false);
+  release();
+  await turn;
+  await waitForIdle(['b_sb13b']);
+  assert.equal(calls, 1, 'only the user turn ran');
+  assert.equal(usedToday('u_b_sb13'), 0);
 });
 
 test('a user turn is unaffected by the budget', async () => {

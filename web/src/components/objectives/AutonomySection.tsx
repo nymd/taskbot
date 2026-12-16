@@ -23,8 +23,8 @@ export function AutonomySection() {
     setPaused(v);
     autonomyApi.set(v).catch((e: Error) => { setPaused(!v); setError(e.message); });
   };
-  const num = parseInt(perDay, 10);
-  const valid = Number.isInteger(num) && num >= 0 && num <= 10000;
+  const num = Number(perDay);
+  const valid = perDay.trim() !== '' && Number.isInteger(num) && num >= 0 && num <= 10000;
   const saveBudget = () => {
     if (!valid || budget === null) return;
     budgetApi.set(num)
