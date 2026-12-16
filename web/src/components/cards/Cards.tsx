@@ -211,9 +211,9 @@ export function LoginCard({ row, body }: { row: Row; body: Card<'login'> }) {
         <ToolkitLogo name={body.site} size={44} />
         <div className="card__titles">
           <div className="card__title">Sign in to {body.site}</div>
+          {body.reason && <div className="card__sub">{body.reason}</div>}
         </div>
       </div>
-      {body.reason && <div className="card__body">{body.reason}</div>}
       {open ? (
         <>
           <div className="card__actions">
