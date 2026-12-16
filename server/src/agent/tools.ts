@@ -205,7 +205,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'save_file',
-    description: "Save a deliverable (report, notes, CSV, code, markdown) to your Library so the user can open and download it. Saved under /root/grokbot/files/<your id>/ on your computer.",
+    description: "Save a file to your Library so the user can open and download it. Use it for files on your computer: data files, exports, images, code. For reports, notes or other written documents the user reads or reviews, use save_deliverable instead. Saved under /root/grokbot/files/<your id>/ on your computer.",
     parameters: obj({ filename: { type: 'string', description: 'e.g. briefing-2026-11-09.md' }, content: { type: 'string' } }, ['filename', 'content']),
     activity: 'drafting_file',
     label: 'Saving notes',
