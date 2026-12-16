@@ -4,7 +4,7 @@ import { db, now } from '../src/db.js';
 import { enqueue, expireStaleSelfApprovals, isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { listItems } from '../src/inbox.js';
-import { getRow } from '../src/store.js';
+import { getLive, getRow, loadHistory } from '../src/store.js';
 import { toolMap } from '../src/agent/tools.js';
 import { initSubagents } from '../src/agent/subagents.js';
 
@@ -102,6 +102,9 @@ test('an 8-day-old unanswered self approval is closed: expired, resolved, nothin
   assert.equal((card!.body as any).status, 'expired', 'the approval card is expired');
   const items = listItems('u_sa1', { status: 'done' }).filter((i) => i.dedupeKey === `approval:${approvalId}`);
   assert.equal(items.length, 1, 'the inbox item is resolved');
+  const liveState = getLive('sa1');
+  assert.equal(liveState.activity, null, 'the bot no longer looks like it is waiting for the user');
+  assert.equal(liveState.awaiting, null, 'nothing is left awaiting');
 });
 
 test('a 6-day-old self approval is untouched', async () => {
@@ -135,4 +138,44 @@ test('an 8-day-old self approval that is already allowed is untouched', async ()
   assert.equal(closed, 0);
   assert.equal(approvalOf('ap_sa4').status, 'allowed');
   assert.ok(db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('sa4'), 'the pending turn survives');
+});
+
+test('one unreadable pending state does not stop expiry for the rest', async () => {
+  seed('sa5');
+  seed('sa6');
+  seedParked('sa5', 'ap_sa5', 'pending', 'self', 9);
+  seedParked('sa6', 'ap_sa6', 'pending', 'self', 8);
+  db.prepare('UPDATE pending_turns SET state=? WHERE bot_id=?').run('{bad', 'sa5');
+
+  const closed = await expireStaleSelfApprovals(now());
+
+  assert.equal(closed, 1, 'only the readable batch closes');
+  assert.equal(approvalOf('ap_sa6').status, 'expired');
+  assert.equal(approvalOf('ap_sa5').status, 'pending');
+  assert.ok(db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('sa5'), 'the unreadable batch survives');
+});
+
+test('a parked batch with three calls expires with exactly one output per call', async () => {
+  seed('sa7');
+  const t = now() - 8 * DAY;
+  db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)')
+    .run('ap_sa7', 'sa7', 1, 'c1', '', 'pending', t, 'self');
+  const st = {
+    calls: ['c1', 'c2', 'c3'].map((id, i) => ({ call_id: id, name: 'shell', arguments: JSON.stringify({ command: 'touch x' }), rowSeq: i + 1 })),
+    outputs: [],
+    approvalId: 'ap_sa7',
+    depth: 0,
+    origin: 'self',
+  };
+  db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run('sa7', JSON.stringify(st));
+
+  const closed = await expireStaleSelfApprovals(now());
+
+  assert.equal(closed, 1);
+  assert.equal(approvalOf('ap_sa7').status, 'expired');
+  const outputs = loadHistory('sa7').filter((it: any) => it.type === 'function_call_output');
+  assert.equal(outputs.length, 3, 'one output per call, no more');
+  for (const id of ['c1', 'c2', 'c3']) {
+    assert.equal(outputs.filter((it: any) => it.call_id === id).length, 1, `exactly one output for ${id}`);
+  }
 });

@@ -677,19 +677,26 @@ export async function expireStaleSelfApprovals(at: number): Promise<number> {
     .all(at - STALE_SELF_APPROVAL_AFTER_MS) as { id: string; bot_id: string }[];
   let closed = 0;
   for (const ap of stale) {
-    if (isBotBusy(ap.bot_id)) continue;
-    const bot = getBotRow(ap.bot_id);
-    if (!bot) continue;
-    const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(ap.bot_id) as any;
-    if (!pendingRow) continue;
-    const st = JSON.parse(pendingRow.state) as PendingState;
-    if (st.approvalId !== ap.id) continue;
-    // Re-read the approval's status: an Allow that arrived first wins and leaves the batch alone.
-    const fresh = db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id) as any;
-    if (!fresh || fresh.status !== 'pending') continue;
-    const ctx: ToolCtx = { userId: bot.user_id, botId: ap.bot_id, enqueueBotMessage: () => {}, depth: st.depth, origin: st.origin ?? 'self' };
-    await finishPending(ctx, st, 'expired-unanswered', st.origin ?? 'self', STALE_SELF_APPROVAL_OUTPUT);
-    closed++;
+    try {
+      if (isBotBusy(ap.bot_id)) continue;
+      const bot = getBotRow(ap.bot_id);
+      if (!bot) continue;
+      const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(ap.bot_id) as any;
+      if (!pendingRow) continue;
+      const st = JSON.parse(pendingRow.state) as PendingState;
+      if (st.approvalId !== ap.id) continue;
+      // Re-read the approval's status: an Allow that arrived first wins and leaves the batch alone.
+      const fresh = db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id) as any;
+      if (!fresh || fresh.status !== 'pending') continue;
+      const ctx: ToolCtx = { userId: bot.user_id, botId: ap.bot_id, enqueueBotMessage: () => {}, depth: st.depth, origin: st.origin ?? 'self' };
+      await finishPending(ctx, st, 'expired-unanswered', st.origin ?? 'self', STALE_SELF_APPROVAL_OUTPUT);
+      // No turn ran, so the live state is what runTurn's finally leaves: nothing is waiting anymore.
+      setLive(ap.bot_id, { isRunning: false, activity: null, awaiting: captchaAwaiting(ap.bot_id), startedAt: null });
+      emitBot(ap.bot_id);
+      closed++;
+    } catch (e) {
+      console.error('[agent] stale self approval expiry failed:', e);
+    }
   }
   return closed;
 }
