@@ -56,6 +56,12 @@ function mapStatus(s: string): ComputerState['status'] {
   return 'starting';
 }
 
+/** The user's current computer id, read-only: null when they have none. Never creates anything. */
+export function existingComputerId(userId: string): string | null {
+  const r = db.prepare('SELECT orgo_id FROM computers WHERE user_id=?').get(userId) as { orgo_id: string | null } | undefined;
+  return r?.orgo_id ?? null;
+}
+
 /** Make sure the user's box exists and is running. Returns the Orgo computer UUID. */
 export function ensureComputer(userId: string): Promise<string> {
   const existing = inflight.get(userId);

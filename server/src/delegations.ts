@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { db, now } from './db.js';
-import { ensureComputer } from './computer.js';
-import { orgo } from './orgo.js';
+import { ensureComputer, existingComputerId } from './computer.js';
+import { orgo, OrgoError } from './orgo.js';
 import { fileItem } from './inbox.js';
 import './p2-schema.js';
 
@@ -14,7 +14,7 @@ import './p2-schema.js';
 
 export type Executor = 'claude-code' | 'codex';
 
-export type Runner = (userId: string, command: string, timeoutSec: number) => Promise<{ output: string; exit_code: number }>;
+export type Runner = (userId: string, command: string, timeoutSec: number, allowProvision?: boolean) => Promise<{ output: string; exit_code: number }>;
 
 const COMMANDS: Record<Executor, string> = {
   'claude-code': 'claude -p --permission-mode acceptEdits -- "$(cat ../brief.txt)"',
@@ -37,13 +37,23 @@ export function setRunnerForTests(runner: Runner | null): void {
   runnerOverride = runner;
 }
 
-const defaultRunner: Runner = async (userId, command, timeoutSec) => {
-  const computerId = await ensureComputer(userId);
+/** Thrown when a poll, kill or cancel finds no computer to run on; the caller fails the row instead of provisioning. */
+class ComputerGoneError extends Error {}
+
+const COMPUTER_GONE = 'the computer this ran on no longer exists';
+
+function isComputerGone(e: unknown): boolean {
+  return e instanceof ComputerGoneError || (e instanceof OrgoError && e.status === 404);
+}
+
+const defaultRunner: Runner = async (userId, command, timeoutSec, allowProvision = false) => {
+  const computerId = allowProvision ? await ensureComputer(userId) : existingComputerId(userId);
+  if (!computerId) throw new ComputerGoneError();
   return orgo.bash(computerId, undefined, command, timeoutSec);
 };
 
-async function run(userId: string, command: string, timeoutSec: number): Promise<{ output: string; exit_code: number }> {
-  return (runnerOverride ?? defaultRunner)(userId, command, timeoutSec);
+async function run(userId: string, command: string, timeoutSec: number, allowProvision = false): Promise<{ output: string; exit_code: number }> {
+  return (runnerOverride ?? defaultRunner)(userId, command, timeoutSec, allowProvision);
 }
 
 /**
@@ -63,12 +73,13 @@ export function killCommand(id: string): string {
   );
 }
 
-/** Kill a run; resolves true when the kill call succeeded, false when it failed. */
+/** Kill a run; resolves true when the kill call succeeded, false when it failed. A missing computer throws. */
 export async function killRun(userId: string, id: string): Promise<boolean> {
   try {
     const r = await run(userId, killCommand(id), 60);
     return r.exit_code === 0;
-  } catch {
+  } catch (e) {
+    if (isComputerGone(e)) throw e;
     return false;
   }
 }
@@ -92,7 +103,7 @@ export async function startDelegatedRun(userId: string, id: string, executor: Ex
     `printf '%s\\n' ${script.map((line) => `'${line}'`).join(' ')} > ${dir}/run.sh\n` +
     `nohup setsid bash ${dir}/run.sh </dev/null >/dev/null 2>&1 &\n` +
     'echo started';
-  return run(userId, command, 60);
+  return run(userId, command, 60, true);
 }
 
 export interface DelegationRow {
@@ -136,6 +147,14 @@ function finish(id: string, status: 'review' | 'failed', result: string, at: num
   return r.changes > 0;
 }
 
+/** Fail a running row because its computer is gone, and file the user's Needs you item. */
+function finishComputerGone(id: string, userId: string, at: number): void {
+  if (finish(id, 'failed', COMPUTER_GONE, at)) {
+    const fresh = getRow(userId, id);
+    if (fresh) fileDelegationItem(fresh);
+  }
+}
+
 /** One Needs you item per finished delegation; its title names only the executor. */
 function fileDelegationItem(row: DelegationRow): void {
   fileItem(row.user_id, {
@@ -163,7 +182,11 @@ export async function delegationsTick(at: number = now()): Promise<void> {
         let poll: { output: string; exit_code: number } | null = null;
         try {
           poll = await run(row.user_id, command, 30);
-        } catch {
+        } catch (e) {
+          if (isComputerGone(e)) {
+            finishComputerGone(row.id, row.user_id, at);
+            continue;
+          }
           // A failed poll call leaves the row alone — unless it is older than 24 h.
         }
         if (poll) {
@@ -189,7 +212,15 @@ export async function delegationsTick(at: number = now()): Promise<void> {
           continue;
         }
         if (age > TWO_HOURS_MS) {
-          if (await killRun(row.user_id, row.id)) {
+          let killed: boolean;
+          try {
+            killed = await killRun(row.user_id, row.id);
+          } catch (e) {
+            if (!isComputerGone(e)) throw e;
+            finishComputerGone(row.id, row.user_id, at);
+            continue;
+          }
+          if (killed) {
             if (finish(row.id, 'failed', 'timed out after 2 hours', at)) {
               const fresh = getRow(row.user_id, row.id);
               if (fresh) fileDelegationItem(fresh);
@@ -238,7 +269,15 @@ delegationsApi.post('/:id/cancel', async (c) => {
   const row = getRow(userId, c.req.param('id'));
   if (!row) return c.json({ error: 'not found' }, 404);
   if (row.status !== 'running') return c.json({ error: 'conflict' }, 409);
-  if (!(await killRun(userId, row.id))) return c.json({ error: 'kill failed' }, 502);
+  let killed: boolean;
+  try {
+    killed = await killRun(userId, row.id);
+  } catch (e) {
+    if (!isComputerGone(e)) throw e;
+    db.prepare(`UPDATE delegations SET status='failed', result=?, updated_at=? WHERE id=? AND status='running'`).run(COMPUTER_GONE, now(), row.id);
+    return c.json({ item: delegationItem(getRow(userId, row.id)!) });
+  }
+  if (!killed) return c.json({ error: 'kill failed' }, 502);
   db.prepare(`UPDATE delegations SET status='failed', result='cancelled', updated_at=? WHERE id=? AND status='running'`).run(now(), row.id);
   return c.json({ item: delegationItem(getRow(userId, row.id)!) });
 });
