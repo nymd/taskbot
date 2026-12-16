@@ -34,6 +34,20 @@ Grokbot Clone recreates the Grok Bot experience with a runtime you can run and m
 
 Each user's Bots share one Orgo VM, with up to four separate Bot desktops active at once. Idle computers can sleep and wake when needed.
 
+## Needs you
+
+Bots do more than answer. They check in on their own, work toward goals you give them, and file findings for you.
+
+- **Needs you inbox.** Bots file findings and problems here. Items are deduplicated, ordered by priority (urgent first), and can be snoozed or dismissed. Only urgent items send a push notification: immediately during your working hours, otherwise when your working hours next begin. Everything else waits in the inbox without notifying you.
+- **Objectives.** Multi-day goals owned by a Bot, with steps, blockers, and dependencies. Bots enqueue self turns to make progress (capped at 24 wakes per user per 24 h, 20 active objectives per user), and completion is verified in a separate turn before it counts.
+- **Proactive scan.** Off by default. Turn on **Scan on a schedule** under **Objectives** and Grokbot looks across connected apps and files every 30 minutes (configurable, 15–1440) — but only when you have not written in 20 minutes and have active app accounts.
+- **Pause switch.** **Pause everything grokbot does on its own** (Objectives → Autonomy) stops check-ins, scans, and objective work; your routines keep running. Every self-initiated decision is recorded in a recent-activity feed there.
+- **Asks before changing anything.** On its own turns a Bot may read, research, and draft without asking. Everything else — for example a Composio call with any write in it — pauses for your approval first, and subagent control and blocked tools stay out of reach.
+
+### Web push
+
+To get notifications, open **Needs you** and turn on **Notify me on this device**. Push needs HTTPS (or localhost), so host behind a reverse proxy with TLS. `PUSH_SUBJECT` in `.env` is an optional `https:` or `mailto:` contact sent to push services; left empty, `SERVER_URL` is used when it is https. On iPhone, add the site to the Home Screen first (Share → Add to Home Screen) and open it from there — iOS only delivers web push to sites installed this way.
+
 ## Quick start
 
 ### 1. Get the project
