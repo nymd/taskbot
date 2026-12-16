@@ -5,6 +5,7 @@ import { composioEnabled, listAccounts, clearAccountCache } from './composio.js'
 import { DISCOVERY_META_TOOLS, innerToolCalls } from './app-accounts.js';
 import { strictReadOnly, toolMap } from './agent/tools.js';
 import { expireStaleSelfApprovals } from './agent/loop.js';
+import { recoverTaskThreads } from './task-threads.js';
 import type { ToolCallBody } from './types.js';
 import type { ToolResult } from './agent/tools.js';
 
@@ -332,6 +333,12 @@ export function initReliability(): void {
     recoverFromRestart();
   } catch (e) {
     console.warn('[reliability] restart recovery failed:', (e as Error).message);
+  }
+  try {
+    // A thread task left `working` by the restart is waiting on the user again.
+    recoverTaskThreads();
+  } catch (e) {
+    console.warn('[task-threads] startup task recovery failed:', (e as Error).message);
   }
   setInterval(stallTick, 5 * 60 * 1000).unref();
   setInterval(() => { void healthTick(); }, 60 * 60 * 1000).unref();

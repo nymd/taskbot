@@ -6,7 +6,7 @@ import { orgo } from '../orgo.js';
 import { screenFor } from '../computer.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../store.js';
 import { composioEnabled, executeComposio, isReadOnlySlug, toolkitInfo, listAccounts } from '../composio.js';
-import { innerToolCalls, normalizeComposioArgs, ITEM_LIST_KEYS, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
+import { innerToolCalls, normalizeComposioArgs, ITEM_LIST_KEYS, LIVE_STATUSES, accountLabel, validAlias, DISCOVERY_META_TOOLS } from '../app-accounts.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { routineLimitError } from '../routine-limits.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
@@ -888,9 +888,6 @@ const RESTRICTED_ASK_TOOLS = new Map<string, string>([
   ['spawn_subagent', 'Start a helper'],
   ['message_subagent', 'Message a helper'],
 ]);
-
-/** Composio meta-tools that discover or connect: they run no connected tool, so a restricted bot never asks. */
-const DISCOVERY_META_TOOLS = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']);
 
 /**
  * The restricted gate: an ask (a block for unattended self work) for every tool a task thread or its

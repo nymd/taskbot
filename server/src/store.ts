@@ -50,7 +50,8 @@ export const listBots = (userId: string) =>
 
 export function emitBot(botId: string) {
   const r = getBotRow(botId);
-  if (r) hub.emit(r.user_id, { type: 'bot', bot: toBot(r) });
+  // Task threads never enter the bot list: the user works on them from the task, not the sidebar.
+  if (r && !(Number(r.hidden ?? 0) === 1 && !r.parent_bot_id && r.label === 'Task')) hub.emit(r.user_id, { type: 'bot', bot: toBot(r) });
 }
 
 // ---------- rows ----------

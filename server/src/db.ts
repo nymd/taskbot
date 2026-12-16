@@ -180,6 +180,9 @@ addColumn('meetings', 'doc_dirty', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'doc_rev', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'wait_reason', 'TEXT');
 addColumn('bots', 'turn_origin', "TEXT NOT NULL DEFAULT 'user'");
+// Subagent/task-thread lineage: added here so every database has them, not only ones that ran initSubagents.
+addColumn('bots', 'parent_bot_id', 'TEXT');
+addColumn('bots', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 // The origin that asked for the approval, read back on resolution: a cleared conversation orphans its
 // cards, so the decision must never depend on the card's origin.
