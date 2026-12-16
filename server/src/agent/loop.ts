@@ -109,13 +109,6 @@ setApprovalDismissHandler((userId, approvalId) => resolveApproval(userId, approv
 /** Shell calls can have side effects, so at most this many run at once inside one parallel batch. */
 export const SHELL_PARALLEL_LIMIT = 3;
 
-/** Number of consecutive parallel-safe calls at the head of `calls`. */
-export function parallelHeadCount(calls: { name: string }[]): number {
-  let n = 0;
-  while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) n++;
-  return n;
-}
-
 /** A gate that runs at most `limit` jobs at a time; jobs past the limit wait for a free slot. */
 export function makeLimiter(limit: number) {
   let active = 0;
@@ -701,7 +694,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
 }
 
 /** Length of the parallel-safe run at the head of `calls` whose gate decision, on the call's own arguments, is `allow`. */
-function gatedParallelHead(calls: { name: string; arguments: string }[], gate: (name: string, args: any) => { decision: string }): number {
+export function gatedParallelHead(calls: { name: string; arguments: string }[], gate: (name: string, args: any) => { decision: string }): number {
   let n = 0;
   while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) {
     if (gate(calls[n].name, safeParse(calls[n].arguments) ?? {}).decision !== 'allow') break;
