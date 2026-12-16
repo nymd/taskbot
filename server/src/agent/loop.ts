@@ -633,7 +633,7 @@ function expirePendingApproval(userId: string, botId: string, approvalId: string
 }
 
 /** When a new message arrives while an approval is pending, close the batch with denials. */
-async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string, closingOrigin: Origin) {
+async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string, closingOrigin: Origin, skipOutput = 'Skipped: the user sent a new message before approving this. Do not retry unless they ask.') {
   const { botId } = ctx;
   const wasPending = st.approvalId ? (db.prepare('SELECT status FROM approvals WHERE id=?').get(st.approvalId) as any)?.status === 'pending' : false;
   if (st.approvalId) expirePendingApproval(ctx.userId, botId, st.approvalId);
@@ -650,12 +650,55 @@ async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string, cl
     });
   }
   for (const c of st.calls) {
-    st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: 'Skipped: the user sent a new message before approving this. Do not retry unless they ask.' });
+    st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: skipOutput });
     const row = getRow(botId, c.rowSeq);
     if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Skipped' });
   }
   appendTurnHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o), st.origin === 'self');
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
+}
+
+/** How long an unanswered self request may stay parked before it expires. */
+const STALE_SELF_APPROVAL_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The model-facing output of a call in a batch whose self request expired unanswered. */
+export const STALE_SELF_APPROVAL_OUTPUT = 'Skipped: this request expired unanswered after 7 days. Do not retry unless the user asks.';
+
+/**
+ * Expire self approvals left pending and unanswered for 7 days or more: the parked batch closes the
+ * same way a new message closes it (approval expired, card expired, inbox item resolved, every call
+ * answered, pending state dropped) without running anything or starting a model turn. A bot that is
+ * busy or has a queued resume is skipped until the next tick, and the approval's status is re-read
+ * at the point of closing so an Allow that arrived first wins. Returns how many were closed.
+ */
+export async function expireStaleSelfApprovals(at: number): Promise<number> {
+  const stale = db
+    .prepare("SELECT id, bot_id FROM approvals WHERE origin='self' AND status='pending' AND created_at < ?")
+    .all(at - STALE_SELF_APPROVAL_AFTER_MS) as { id: string; bot_id: string }[];
+  let closed = 0;
+  for (const ap of stale) {
+    try {
+      if (isBotBusy(ap.bot_id)) continue;
+      const bot = getBotRow(ap.bot_id);
+      if (!bot) continue;
+      const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(ap.bot_id) as any;
+      if (!pendingRow) continue;
+      const st = JSON.parse(pendingRow.state) as PendingState;
+      if (st.approvalId !== ap.id) continue;
+      // Re-read the approval's status: an Allow that arrived first wins and leaves the batch alone.
+      const fresh = db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id) as any;
+      if (!fresh || fresh.status !== 'pending') continue;
+      const ctx: ToolCtx = { userId: bot.user_id, botId: ap.bot_id, enqueueBotMessage: () => {}, depth: st.depth, origin: st.origin ?? 'self' };
+      await finishPending(ctx, st, 'expired-unanswered', st.origin ?? 'self', STALE_SELF_APPROVAL_OUTPUT);
+      // No turn ran, so the live state is what runTurn's finally leaves: nothing is waiting anymore.
+      setLive(ap.bot_id, { isRunning: false, activity: null, awaiting: captchaAwaiting(ap.bot_id), startedAt: null });
+      emitBot(ap.bot_id);
+      closed++;
+    } catch (e) {
+      console.error('[agent] stale self approval expiry failed:', e);
+    }
+  }
+  return closed;
 }
 
 // ---------- model call with streaming into a message row ----------
