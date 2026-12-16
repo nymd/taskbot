@@ -11,12 +11,13 @@ export interface DeliverableSummary { id: string; title: string; latestVersion: 
 export interface DeliverableVersion { version: number; title: string; text: string; origin: DeliverableOrigin; status: DeliverableStatus; createdAt: number }
 export interface SaveDeliverableInput { id?: string | null; baseVersion?: number | null; title: string; text: string; botId?: string | null }
 export interface SavedDeliverable { id: string; version: number; status: DeliverableStatus }
-export interface ReadDeliverablePage { id: string; version: number; latestVersion: number; title: string; text: string; status: DeliverableStatus; offset: number; total: number; nextOffset: number | null }
-export interface ReadDeliverableWaiting { id: string; latestVersion: number; note: string }
+export interface ReadDeliverablePage { id: string; version: number; latest_version: number; title: string; text: string; status: DeliverableStatus; offset: number; total: number; next_offset: number | null }
+export interface ReadDeliverableWaiting { id: string; latest_version: number; note: string }
 
 export const TEXT_MAX = 40_000;
 export const TITLE_MAX = 200;
 export const PAGE_CHARS = 12_000;
+const PAGE_JSON_MAX = 28_000;
 const VERSIONS_KEPT = 50;
 const PER_USER_MAX = 200;
 const LIST_MAX = 50;
@@ -168,34 +169,56 @@ export function saveDeliverable(userId: string, input: SaveDeliverableInput, ori
 }
 
 /**
- * One page of the newest version a turn of this origin may see. `latestVersion` is always the newest version
- * that exists, whatever the reader can see, so `base_version` is that and never the `version` returned.
+ * One page of the newest version a turn of this origin may see. `latest_version` is always the newest version
+ * that exists, whatever the reader can see, so `base_version` is that and never the `version` returned. A page
+ * holds at most PAGE_CHARS characters and its serialised form stays under PAGE_JSON_MAX, so escaped text still
+ * arrives whole and `next_offset` is the offset of the first character the page did not return. An id the user
+ * does not own looks exactly like an unknown id.
  */
 export function readDeliverable(userId: string, id: string, origin: DeliverableOrigin | undefined | null, offset?: number): ReadDeliverablePage | ReadDeliverableWaiting {
+  if (!owned(userId, id)) return { id, latest_version: 0, note: 'waiting for the user to review it' };
   const latest = latestVersionOf(id) ?? 0;
-  const row = owned(userId, id) ? newestVisible(id, origin) : null;
-  if (!row) return { id, latestVersion: latest, note: 'waiting for the user to review it' };
+  const row = newestVisible(id, origin);
+  if (!row) return { id, latest_version: latest, note: 'waiting for the user to review it' };
   const start = typeof offset === 'number' && Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 0;
   const total = row.text.length;
-  return {
+  const page = (end: number): ReadDeliverablePage => ({
     id,
     version: row.version,
-    latestVersion: latest,
+    latest_version: latest,
     title: row.title,
-    text: row.text.slice(start, start + PAGE_CHARS),
+    text: row.text.slice(start, end),
     status: row.status,
     offset: start,
     total,
-    nextOffset: start + PAGE_CHARS >= total ? null : start + PAGE_CHARS,
-  };
+    next_offset: end >= total ? null : end,
+  });
+  const fits = (end: number) => JSON.stringify(page(end)).length < PAGE_JSON_MAX;
+  const splitsPair = (end: number) =>
+    end > start && end < total && row.text.charCodeAt(end - 1) >= 0xd800 && row.text.charCodeAt(end - 1) <= 0xdbff && row.text.charCodeAt(end) >= 0xdc00 && row.text.charCodeAt(end) <= 0xdfff;
+  let end = Math.min(start + PAGE_CHARS, total);
+  if (splitsPair(end)) end -= 1;
+  if (!fits(end)) {
+    let lo = start;
+    let hi = end;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(mid)) lo = mid;
+      else hi = mid - 1;
+    }
+    end = lo;
+    if (splitsPair(end)) end -= 1;
+    if (end === start && start < total) end = start + 1;
+  }
+  return page(end);
 }
 
 /** Up to 50 documents, newest first, under the title of the newest version this origin may see. */
-export function listDeliverableTitles(userId: string, origin: DeliverableOrigin | undefined | null): { id: string; latestVersion: number; title?: string }[] {
+export function listDeliverableTitles(userId: string, origin: DeliverableOrigin | undefined | null): { id: string; latest_version: number; title?: string }[] {
   const rows = db.prepare('SELECT id FROM deliverables WHERE user_id=? ORDER BY updated_at DESC, id DESC LIMIT ?').all(userId, LIST_MAX) as any[];
   return rows.map((r) => {
     const row = newestVisible(r.id, origin);
-    return row ? { id: r.id, latestVersion: latestVersionOf(r.id) ?? 0, title: row.title } : { id: r.id, latestVersion: latestVersionOf(r.id) ?? 0 };
+    return row ? { id: r.id, latest_version: latestVersionOf(r.id) ?? 0, title: row.title } : { id: r.id, latest_version: latestVersionOf(r.id) ?? 0 };
   });
 }
 
