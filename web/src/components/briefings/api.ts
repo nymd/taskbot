@@ -9,8 +9,8 @@ export interface Commitment {
   summary: string;
   dueAt: number | null;
   status: CommitmentStatus;
-  createdAt: string;
-  updatedAt: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface BriefingSettings {
