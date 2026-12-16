@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
-import { listRows } from '../src/store.js';
+import { listRows, loadHistory } from '../src/store.js';
 import { enqueue, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
@@ -115,6 +115,30 @@ for (const origin of ['routine', 'user'] as const) {
     assert.deepEqual(shellRuns, ['ls'], 'the denied coding-agent command never runs');
   });
 }
+
+test('routine origin: a parallel head that stops at an ask resumes after Allow with one output per call', async () => {
+  const bot = 'b_ph_routine_allow';
+  seed(bot);
+  script([shellCall('ls', 'c1'), shellCall('pwd', 'c2'), shellCall(CLAUDE, 'c3')], [done]);
+  const turn = enqueue(bot, triggerFor(bot, 'routine'));
+  await waitFor(() => approvalsOf(bot).length === 1);
+  await turn.catch(() => undefined);
+  assert.deepEqual(shellRuns.slice().sort(), ['ls', 'pwd'], 'the parallel head ran while the head stopped at the ask');
+  const ap = approvalsOf(bot)[0];
+  assert.equal(ap.status, 'pending');
+  assert.equal(ap.call_id, 'c3', 'the approval is for the coding-agent command');
+  assert.equal(ap.origin, 'routine');
+  assert.equal(toolCallRows(bot).at(-1).status, 'awaiting-approval');
+
+  resolveApproval(`u_${bot}`, ap.id, 'allow');
+  await settled(bot);
+  assert.deepEqual(shellRuns.slice().sort(), [CLAUDE, 'ls', 'pwd'].sort(), 'the asked call ran exactly once after the resume');
+  const outputs = loadHistory(bot).filter((it: any) => it.type === 'function_call_output');
+  const perCall = new Map<string, number>();
+  for (const o of outputs as any[]) perCall.set(o.call_id, (perCall.get(o.call_id) ?? 0) + 1);
+  assert.equal(outputs.length, 3, 'the whole batch produced outputs');
+  for (const id of ['c1', 'c2', 'c3']) assert.equal(perCall.get(id), 1, `call ${id} has exactly one output`);
+});
 
 test('user origin: the asking call FIRST stops the whole head; nothing runs until the approval is answered', async () => {
   seed('b_ph_first');
