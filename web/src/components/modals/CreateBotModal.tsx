@@ -54,7 +54,7 @@ export function CreateBotModal() {
             autoFocus
             aria-label="Bot name"
           />
-          <div className="shape-grid" role="radiogroup" aria-label="Character shape">
+          <div className="shape-grid" role="radiogroup" aria-label="Icon">
             {ROWS.map((row, i) => (
               <div key={i} className="shape-grid__row">
                 {row.map((s) => (
