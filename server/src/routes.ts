@@ -23,6 +23,7 @@ import { voiceApi } from './voice.js';
 import { deleteConversation, listConversations, openConversation } from './conversations.js';
 import { kickConversationTitles } from './conversation-titles.js';
 import type { AppAccount, AvatarColor, AvatarShape, Toolkit } from './types.js';
+import { parseArea } from './area.js';
 
 export const api = new Hono<AuthVars>();
 
@@ -467,7 +468,19 @@ api.post('/tasks/:id/done', (c) => {
 
 api.get('/tasks', (c) => {
   const rows = db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? ORDER BY t.updated_at DESC LIMIT 200').all(c.get('user').id) as any[];
-  return c.json({ tasks: rows.map((r) => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, updatedAt: r.updated_at })) });
+  return c.json({ tasks: rows.map((r) => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, area: r.area === 'work' || r.area === 'personal' ? r.area : null, updatedAt: r.updated_at })) });
+});
+
+api.patch('/tasks/:id/area', async (c) => {
+  const userId = c.get('user').id;
+  const t = db.prepare('SELECT t.id, t.bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), userId) as any;
+  if (!t) return c.json({ error: 'not found' }, 404);
+  const body = (await c.req.json().catch(() => null)) as { area?: unknown } | null;
+  const area = parseArea(body?.area);
+  if (area === undefined) return c.json({ error: 'area must be "work", "personal" or null' }, 400);
+  db.prepare('UPDATE tasks SET area=? WHERE id=?').run(area ?? 'none', t.id);
+  hub.emit(userId, { type: 'tasks', botId: t.bot_id });
+  return c.json({ ok: true });
 });
 
 api.get('/bots/:id/memories', (c) => {
