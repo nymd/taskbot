@@ -340,6 +340,9 @@ function wakeText(o: Objective): string {
     o.detail ? `Detail: ${o.detail}` : '',
     `Steps:\n${stepsText(o.steps)}`,
     o.status === 'blocked' && o.blocker ? `Blocked on: ${o.blocker}` : '',
+    o.cadenceMin !== null
+      ? `This is a recurring responsibility, checked every ${o.cadenceMin} minutes. Pass check_in_min to update_objective only if it needs attention sooner.`
+      : '',
     '',
     'Work, then record progress with update_objective (update the steps; pass check_in_min for when to check back next).',
     'If you need something from the user, ask through ask_user, or mark the objective blocked with update_objective status=blocked and a blocker.',
@@ -368,7 +371,9 @@ function tickOnce(): boolean {
       continue;
     }
     // Move next_check_at only after a successful enqueue, so a wake that does nothing cannot re-fire every tick.
-    updateObjective(o.id, { next_check_at: clock() + 60 * MIN });
+    // A recurring objective comes back on its own cadence (never sooner than an hour); everything else waits an hour.
+    const next = o.status !== 'verifying' && o.cadenceMin !== null ? Math.max(o.cadenceMin, 60) : 60;
+    updateObjective(o.id, { next_check_at: clock() + next * MIN });
     recordWake(userId);
   }
   // At most one wake per user per tick; other users keep getting their turn.
