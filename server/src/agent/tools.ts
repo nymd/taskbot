@@ -485,8 +485,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'create_task',
-    description: 'Track a piece of work the user asked for, or a to-do you found for them (an email asking for a reply or decision, a comment on one of their documents): always pass state "todo", the area, and source_key when the task comes from an email or a document comment (gmail:<thread id> or gdrive:<file id>:<comment id>).',
-    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] }, source_key: { type: 'string', description: 'Stable id of what the task came from: "gmail:<thread id>" or "gdrive:<file id>:<comment id>"' } }, ['title']),
+    description: 'Track a piece of work the user asked for, or a to-do you found for them (an email asking for a reply or decision, a comment on one of their documents): always pass state "todo", the area, and source_key when the task comes from an email or a document comment ("gmail:<thread id>" or "gmail:<thread id>:<message id>" for the message that asks, "gdrive:<file id>:<comment id>" or "gdrive:<file id>:<comment id>:<reply id>" for a later reply).',
+    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] }, source_key: { type: 'string', description: 'Stable id of what the task came from: "gmail:<thread id>", "gmail:<thread id>:<message id>", "gdrive:<file id>:<comment id>" or "gdrive:<file id>:<comment id>:<reply id>"' } }, ['title']),
     activity: 'working',
     label: 'Making a task',
     impl: async (a, ctx) => {
@@ -498,6 +498,10 @@ export const TOOLS: ToolDef[] = [
       const rawKey = typeof a.source_key === 'string' ? a.source_key.trim() : '';
       if (rawKey.length > 300) return { output: 'source_key must be at most 300 characters; pass a shorter stable id (gmail:<thread id> or gdrive:<file id>:<comment id>).' };
       const sourceKey = rawKey;
+      const sourceParts = sourceKey.split(':');
+      const sourceBaseKey = sourceKey !== '' && ((sourceKey.startsWith('gmail:') && sourceParts.length === 3) || (sourceKey.startsWith('gdrive:') && sourceParts.length === 4))
+        ? sourceParts.slice(0, -1).join(':')
+        : null;
       // A task from a source is a to-do; without one the state is as passed (default working).
       const state = sourceKey !== '' ? 'todo' : a.state === 'todo' ? 'todo' : 'working';
       const clean = sourceKey !== '' || ctx.origin === 'self';
@@ -505,10 +509,25 @@ export const TOOLS: ToolDef[] = [
       const claim = (key: string, taskId: string): boolean =>
         db.prepare('INSERT OR IGNORE INTO task_sources(user_id,source_key,task_id,created_at) VALUES (?,?,?,?)').run(ctx.userId, key, taskId, now()).changes > 0;
       if (sourceKey !== '') {
+        // A three-part Gmail key "gmail:<thread id>:<message id>" (or a four-part Drive key
+        // "gdrive:<file id>:<comment id>:<reply id>") names one request in a thread. The thread or
+        // comment key is claimed alongside it, so a later request in the same thread (with a
+        // different message or reply id) can find the open task here; when that base key is owned
+        // by a task that still exists and is not done, the new request belongs to it.
         const claimed = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, sourceKey) as { task_id: string } | undefined;
         if (claimed) {
           const t = db.prepare('SELECT state FROM tasks WHERE id=?').get(claimed.task_id) as { state: string } | undefined;
           return { output: JSON.stringify({ already: true, id: claimed.task_id, state: t?.state ?? 'done' }) };
+        }
+        if (sourceBaseKey !== null) {
+          const base = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, sourceBaseKey) as { task_id: string } | undefined;
+          if (base) {
+            const bt = db.prepare('SELECT state FROM tasks WHERE id=?').get(base.task_id) as { state: string } | undefined;
+            if (bt && bt.state !== 'done') {
+              claim(sourceKey, base.task_id);
+              return { output: JSON.stringify({ already: true, id: base.task_id, state: bt.state }) };
+            }
+          }
         }
       }
       if (state === 'todo') {
@@ -537,7 +556,10 @@ export const TOOLS: ToolDef[] = [
       const id = newId('task');
       db.transaction(() => {
         db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(id, ctx.botId, title, state, area, now(), now());
-        if (sourceKey !== '') claim(sourceKey, id);
+        if (sourceKey !== '') {
+          claim(sourceKey, id);
+          if (sourceBaseKey !== null) claim(sourceBaseKey, id);
+        }
       })();
       hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
       return { output: JSON.stringify({ task_id: id }) };
