@@ -1,4 +1,5 @@
 import { db, now as dbNow } from './db.js';
+import './p2-schema.js';
 import { getLive } from './store.js';
 import { suspendComputer } from './computer.js';
 import { isBotBusy } from './agent/loop.js';
@@ -49,6 +50,10 @@ export interface IdleDeps {
   viewers(userId: string): number;
   /** Latest activity timestamp from storage (bot rows, computer status changes). */
   lastActivity(userId: string): number;
+  /** Does the user have a delegations row in status 'running'? A delegated run keeps the computer awake. */
+  delegationsRunning(userId: string): boolean;
+  /** Latest updated_at across the user's delegations rows (any status); 0 if none. */
+  delegationsActivity(userId: string): number;
   suspend(userId: string): Promise<void>;
   log(msg: string): void;
 }
@@ -64,12 +69,13 @@ export function createIdleWatcher(deps: IdleDeps, opts: { idleMs: number; dryRun
   function decide(userId: string): IdleDecision {
     const turns = deps.anyTurnRunning(userId);
     const v = deps.viewers(userId);
-    if (turns || v > 0) {
+    const running = deps.delegationsRunning(userId);
+    if (turns || v > 0 || running) {
       busyAt.set(userId, deps.now());
       announced.delete(userId);
-      return { action: 'busy', reason: turns ? 'turn running' : `${v} viewer(s)` };
+      return { action: 'busy', reason: turns ? 'turn running' : v > 0 ? `${v} viewer(s)` : 'delegation running' };
     }
-    const last = Math.max(busyAt.get(userId) ?? startedAt, lastBusy.get(userId) ?? 0, deps.lastActivity(userId));
+    const last = Math.max(busyAt.get(userId) ?? startedAt, lastBusy.get(userId) ?? 0, deps.lastActivity(userId), deps.delegationsActivity(userId));
     const idleMs = deps.now() - last;
     return idleMs >= opts.idleMs ? { action: 'suspend', idleMs } : { action: 'wait', idleMs };
   }
@@ -117,6 +123,12 @@ export function startIdleWatcher() {
         const b = db.prepare('SELECT MAX(updated_at) t FROM bots WHERE user_id=?').get(userId) as any;
         const c = db.prepare('SELECT updated_at t FROM computers WHERE user_id=?').get(userId) as any;
         return Math.max(b?.t ?? 0, c?.t ?? 0);
+      },
+      delegationsRunning: (userId) =>
+        db.prepare("SELECT 1 FROM delegations WHERE user_id=? AND status='running' LIMIT 1").get(userId) !== undefined,
+      delegationsActivity: (userId) => {
+        const d = db.prepare('SELECT MAX(updated_at) t FROM delegations WHERE user_id=?').get(userId) as any;
+        return d?.t ?? 0;
       },
       suspend: (userId) => suspendComputer(userId, 'idle'),
       log: (m) => console.log(m),
