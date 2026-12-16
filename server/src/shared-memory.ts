@@ -6,6 +6,7 @@ import './p1-schema.js';
 
 export type MemoryKind = 'person' | 'org' | 'project' | 'preference' | 'fact';
 export type MemoryStatus = 'active' | 'proposed' | 'outdated';
+export class SharedMemoryValidationError extends Error {}
 export interface SharedMemory { id: string; kind: MemoryKind; subject: string; text: string; status: MemoryStatus; replacesId: string | null; createdAt: number; updatedAt: number; stale: boolean }
 export interface SharedMemoryInput { kind: MemoryKind; subject?: string; text: string; replacesId?: string | null; sourceBotId?: string | null }
 export interface SharedMemoryPatch { kind?: MemoryKind; subject?: string; text?: string; status?: MemoryStatus }
@@ -15,27 +16,27 @@ const STATUSES: MemoryStatus[] = ['active', 'proposed', 'outdated'];
 const STALE_AFTER_MS = 180 * 86_400_000;
 
 function checkKind(v: unknown): MemoryKind {
-  if (typeof v !== 'string' || !KINDS.includes(v as MemoryKind)) throw new Error('kind must be one of person, org, project, preference, fact');
+  if (typeof v !== 'string' || !KINDS.includes(v as MemoryKind)) throw new SharedMemoryValidationError('kind must be one of person, org, project, preference, fact');
   return v as MemoryKind;
 }
 
 function checkStatus(v: unknown): MemoryStatus {
-  if (typeof v !== 'string' || !STATUSES.includes(v as MemoryStatus)) throw new Error('status must be active, proposed or outdated');
+  if (typeof v !== 'string' || !STATUSES.includes(v as MemoryStatus)) throw new SharedMemoryValidationError('status must be active, proposed or outdated');
   return v as MemoryStatus;
 }
 
 function checkSubject(v: unknown): string {
   if (v === undefined || v === null) return '';
-  if (typeof v !== 'string') throw new Error('subject must be a string');
+  if (typeof v !== 'string') throw new SharedMemoryValidationError('subject must be a string');
   const t = v.trim();
-  if (t.length > 120) throw new Error('subject must be at most 120 characters');
+  if (t.length > 120) throw new SharedMemoryValidationError('subject must be at most 120 characters');
   return t;
 }
 
 function checkText(v: unknown): string {
-  if (typeof v !== 'string') throw new Error('text must be a string');
+  if (typeof v !== 'string') throw new SharedMemoryValidationError('text must be a string');
   const t = v.trim();
-  if (t.length < 1 || t.length > 1000) throw new Error('text must be between 1 and 1000 characters');
+  if (t.length < 1 || t.length > 1000) throw new SharedMemoryValidationError('text must be between 1 and 1000 characters');
   return t;
 }
 
@@ -88,7 +89,7 @@ export function updateShared(userId: string, id: string, patch: SharedMemoryPatc
     text: text ?? row.text,
     status: status ?? row.status,
   };
-  const activating = row.status === 'proposed' && next.status === 'active';
+  const activating = row.status !== 'active' && next.status === 'active';
   const at = now();
   db.transaction(() => {
     db.prepare('UPDATE shared_memories SET kind=?, subject=?, text=?, status=?, updated_at=? WHERE id=? AND user_id=?')
@@ -109,7 +110,7 @@ export function deleteShared(userId: string, id: string): boolean {
 
 export function sharedForPrompt(userId: string): string[] {
   const rows = db.prepare("SELECT kind, subject, text FROM shared_memories WHERE user_id=? AND status='active' ORDER BY updated_at DESC, id DESC").all(userId) as any[];
-  const flat = (s: string) => s.replace(/\r\n|\r|\n/g, ' ');
+  const flat = (s: string) => s.replace(/\r\n|\r|\n|\u0085|\u2028|\u2029|\u200b/g, ' ');
   const lines: string[] = [];
   let joined = '';
   for (const r of rows) {
@@ -126,36 +127,40 @@ export function sharedForPrompt(userId: string): string[] {
 export const sharedMemoryApi = new Hono<AuthVars>();
 sharedMemoryApi.use('*', requireUser);
 
-const errorBody = (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) });
+const errorBody = (e: unknown) => (e instanceof SharedMemoryValidationError ? { error: e.message } : { error: 'internal error' });
+
+const handle = (fn: () => any, c: any) => {
+  try {
+    const out = fn();
+    if (out && out.notFound) return c.json({ error: 'not found' }, 404);
+    return c.json(out);
+  } catch (e) {
+    if (e instanceof SharedMemoryValidationError) return c.json(errorBody(e), 400);
+    console.error('shared-memory error', e);
+    return c.json({ error: 'internal error' }, 500);
+  }
+};
 
 sharedMemoryApi.get('/', (c) => {
-  return c.json({ items: listShared(c.get('user').id) });
+  return handle(() => ({ items: listShared(c.get('user').id) }), c);
 });
 
 sharedMemoryApi.post('/', async (c) => {
   let b: any;
   try { b = await c.req.json(); } catch { return c.json({ error: 'invalid body' }, 400); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
-  try {
-    const item = saveShared(c.get('user').id, { kind: b.kind, subject: b.subject, text: b.text }, 'active');
-    return c.json({ item });
-  } catch (e) {
-    return c.json(errorBody(e), 400);
-  }
+  return handle(() => ({ item: saveShared(c.get('user').id, { kind: b.kind, subject: b.subject, text: b.text }, 'active') }), c);
 });
 
 sharedMemoryApi.patch('/:id', async (c) => {
   let b: any;
   try { b = await c.req.json(); } catch { return c.json({ error: 'invalid body' }, 400); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
-  let item;
-  try {
-    item = updateShared(c.get('user').id, c.req.param('id'), { kind: b.kind, subject: b.subject, text: b.text, status: b.status });
-  } catch (e) {
-    return c.json(errorBody(e), 400);
-  }
-  if (!item) return c.json({ error: 'not found' }, 404);
-  return c.json({ item });
+  return handle(() => {
+    const item = updateShared(c.get('user').id, c.req.param('id'), { kind: b.kind, subject: b.subject, text: b.text, status: b.status });
+    if (!item) return { notFound: true };
+    return { item };
+  }, c);
 });
 
 sharedMemoryApi.delete('/:id', (c) => {
