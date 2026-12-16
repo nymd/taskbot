@@ -18,6 +18,7 @@ import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, polic
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
 import { setApprovalDismissHandler } from '../inbox.js';
+import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 
 const llm = llmClient(360_000);
@@ -83,14 +84,17 @@ async function toolsForTurn(userId: string): Promise<any[]> {
 
 /**
  * Enqueue a self-initiated turn: false when the bot is unknown, the user paused grokbot's own work,
- * a turn is running or an approval is pending; otherwise a droppable `system` turn with origin `self`.
+ * a turn is running, an approval is pending, or the user's daily background-turn cap is spent;
+ * otherwise a droppable `system` turn with origin `self`. `manual` (the user's own buttons) skips
+ * the cap and is not counted.
  */
-export function enqueueSelfTurn(botId: string, text: string): boolean {
+export function enqueueSelfTurn(botId: string, text: string, opts?: { manual?: boolean }): boolean {
   const bot = getBotRow(botId);
   if (!bot) return false;
   if (isPaused(bot.user_id)) return false;
   if (isBotBusy(botId)) return false;
   if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) return false;
+  if (!opts?.manual && !admitSelfTurn(bot.user_id, now())) return false;
   void enqueue(botId, { type: 'system', text, origin: 'self' });
   return true;
 }
@@ -218,6 +222,11 @@ export function enqueueBotMessage(fromBotId: string, toBotId: string, text: stri
   const to = getBotRow(toBotId);
   // The target may have been removed while this turn was running (e.g. a stopped subagent): drop the message.
   if (!to) return;
+  // A self bot message is background work and counts against the user's daily cap. A target that is
+  // paused or has a pending approval may still run this message later (the pause lifts, the approval
+  // resolves and the queued resume finishes), so the cap is checked here regardless: a message that
+  // is later dropped has still spent a slot.
+  if (origin === 'self' && !admitSelfTurn(to.user_id, now())) return;
   const fromName = String(from?.name ?? 'A Bot');
   appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: fromName }, ...(origin === 'user' ? {} : { origin }) });
   enqueue(toBotId, { type: 'bot', fromBotId, fromName, text, depth, reply, origin });

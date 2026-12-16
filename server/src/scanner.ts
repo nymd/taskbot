@@ -56,7 +56,7 @@ export async function runScan(userId: string, opts?: { manual?: boolean }): Prom
 
   // Build scan text and enqueue.
   const text = await buildScanText(userId);
-  return enqueueSelf(primary.id, text);
+  return enqueueSelf(primary.id, text, { manual: opts?.manual });
 }
 
 /** Run the periodic scanner tick. */

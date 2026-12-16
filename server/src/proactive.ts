@@ -29,8 +29,8 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
 }
 
 /** Test seam: replaces the self enqueue `fireCheckin` goes through; pass null to restore the real one. */
-let selfEnqueueForTests: ((botId: string, text: string) => boolean) | null = null;
-export function setSelfEnqueueForTests(fn: ((botId: string, text: string) => boolean) | null): void {
+let selfEnqueueForTests: ((botId: string, text: string, opts?: { manual?: boolean }) => boolean) | null = null;
+export function setSelfEnqueueForTests(fn: ((botId: string, text: string, opts?: { manual?: boolean }) => boolean) | null): void {
   selfEnqueueForTests = fn;
 }
 
@@ -177,6 +177,8 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false): Ch
     `[check-in] Scheduled proactive check-in. Look at what's going on (use connected apps like calendar or email if useful, read your memories, check on other Bots if needed). ` +
     `If there is something genuinely useful to tell the user (a decision they owe, something that changed, today's schedule, a finished result), send ONE short message. ` +
     `If not, call stay_silent and send nothing.${silentStreak >= 3 ? ' You have stayed silent several times in a row; that is fine.' : ''}\n${context}`;
-  const accepted = selfEnqueueForTests ? selfEnqueueForTests(primary.id, text) : enqueueSelf(primary.id, text);
+  const accepted = selfEnqueueForTests
+    ? selfEnqueueForTests(primary.id, text, { manual: force })
+    : enqueueSelf(primary.id, text, { manual: force });
   return accepted ? 'sent' : 'refused';
 }
