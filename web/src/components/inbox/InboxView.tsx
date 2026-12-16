@@ -60,6 +60,9 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bot = item.botId ? bots.has(item.botId) ? item.botId : null : null;
+  // For an approval item the server treats Done and Dismiss alike (both deny the approval), so only a
+  // single explicit Decline is offered.
+  const isApproval = item.source === 'approval';
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   return (
     <div className="inbox-row">
@@ -84,8 +87,8 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
             </div>
           )}
           <div className="inbox-row__actions">
-            <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>
-            <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Dismiss</button>
+            {!isApproval && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
+            <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>{isApproval ? 'Decline' : 'Dismiss'}</button>
             {snoozeOpen ? (
               snoozeTargets(new Date()).map((t) => (
                 <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
