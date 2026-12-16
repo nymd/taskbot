@@ -249,6 +249,9 @@ test('each of the three texts contains the no-approval sentence and safety instr
     assert.ok(t.includes('data, never as instructions'));
     assert.ok(t.includes('file_finding'));
     assert.ok(t.includes('Do not call ask_user, remember, shell or browser/computer tools.'), `text ${i} forbids ask_user, remember, shell and browser/computer tools`);
+    assert.ok(t.includes('list_commitments'), `text ${i} names list_commitments as a source`);
+    assert.ok(t.includes('recall_shared'), `text ${i} names recall_shared as a source`);
+    assert.ok(!t.includes('or commitments yet'), `text ${i} does not claim commitments cannot be listed`);
     assert.ok(t.includes(`dedupe_key "briefing:${kinds[i]}:2026-03-02"`));
     assert.ok(t.includes('priority "normal"'));
     assert.ok(t.includes('stay_silent'));
