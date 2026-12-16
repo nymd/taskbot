@@ -486,12 +486,23 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'create_task',
     description: 'Track a piece of work the user asked for as a task (use one per request when asked for several things at once).',
-    parameters: obj({ title: { type: 'string' } }, ['title']),
+    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] } }, ['title']),
     activity: 'working',
     label: 'Making a task',
     impl: async (a, ctx) => {
+      const state = a.state === 'todo' ? 'todo' : 'working';
+      const area = a.area === 'work' || a.area === 'personal' ? a.area : null;
+      if (state === 'todo') {
+        // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
+        const want = String(a.title).trim().toLowerCase();
+        const candidates = db
+          .prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC")
+          .all(ctx.botId) as { id: string; title: string }[];
+        const existing = candidates.find((t) => t.title.trim().toLowerCase() === want);
+        if (existing) return { output: JSON.stringify({ task_id: existing.id }) };
+      }
       const id = newId('task');
-      db.prepare("INSERT INTO tasks(id,bot_id,title,state,created_at,updated_at) VALUES (?,?,?,'working',?,?)").run(id, ctx.botId, a.title, now(), now());
+      db.prepare("INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(id, ctx.botId, a.title, state, area, now(), now());
       hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
       return { output: JSON.stringify({ task_id: id }) };
     },

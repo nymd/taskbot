@@ -181,7 +181,10 @@ export interface Routine {
   enabled: boolean; nextRunAt: number | null; lastRunAt: number | null; description: string;
 }
 
-export interface Task { id: string; botId: string; title: string; state: 'working' | 'needs_input' | 'todo' | 'done'; note: string; updatedAt: number }
+/** Which side of the user's life an item belongs to; null = never set. */
+export type Area = 'work' | 'personal' | null;
+
+export interface Task { id: string; botId: string; title: string; state: 'working' | 'needs_input' | 'todo' | 'done'; note: string; area: Area; updatedAt: number }
 
 export interface Memory { id: string; botId: string; text: string; createdAt: number; source?: 'chat' | 'learned' | 'meeting' }
 
@@ -238,7 +241,7 @@ export type ServerEvent =
 export type InboxKind = 'decision' | 'finding' | 'problem' | 'commitment' | 'opportunity' | 'followup';
 export type InboxPriority = 'urgent' | 'normal' | 'low';
 export type InboxStatus = 'open' | 'done' | 'dismissed' | 'snoozed';
-export interface InboxItem { id: string; botId: string | null; kind: InboxKind; priority: InboxPriority; title: string; body: string; recommendation: string; source: string; dedupeKey: string; dueAt: number | null; status: InboxStatus; snoozedUntil: number | null; createdAt: number; updatedAt: number }
+export interface InboxItem { id: string; botId: string | null; kind: InboxKind; priority: InboxPriority; title: string; body: string; recommendation: string; source: string; dedupeKey: string; dueAt: number | null; status: InboxStatus; snoozedUntil: number | null; area: Area; createdAt: number; updatedAt: number }
 export interface InboxSettings { workStart: string; workEnd: string; timezone: string }
 export type ObjectiveStatus = 'active' | 'waiting' | 'blocked' | 'verifying' | 'paused' | 'done' | 'canceled';
 export interface ObjectiveStep { text: string; done: boolean }
