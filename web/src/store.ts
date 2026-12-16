@@ -277,6 +277,8 @@ export const useStore = create<State>((set, get) => ({
       case 'tasks':
       case 'memories':
       case 'meetings':
+      case 'inbox':
+      case 'objectives':
         // Picked up by configStore.ts (Tasks view, Library/Tasks tabs, bot settings).
         window.dispatchEvent(new CustomEvent('grokbot:event', { detail: ev }));
         return;

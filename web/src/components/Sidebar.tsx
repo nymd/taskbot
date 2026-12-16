@@ -2,6 +2,8 @@ import { memo, useCallback, useState } from 'react';
 import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
 import { MeetingsIsland } from './meetings/MeetingsView';
+import { InboxIsland } from './inbox/InboxView';
+import { ObjectivesIsland } from './objectives/ObjectivesView';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
@@ -90,7 +92,9 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar__scroll">
+        <InboxIsland />
         <TasksIsland />
+        <ObjectivesIsland />
         <MeetingsIsland />
         {primary && (
           <div className="pinned">

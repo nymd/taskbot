@@ -211,7 +211,21 @@ export type ServerEvent =
   | { type: 'memories'; botId: string }
   | { type: 'connections' }
   | { type: 'meetings' }
+  | { type: 'inbox' }
+  | { type: 'objectives' }
   | { type: 'ping' };
+
+export type InboxKind = 'decision' | 'finding' | 'problem' | 'commitment' | 'opportunity' | 'followup';
+export type InboxPriority = 'urgent' | 'normal' | 'low';
+export type InboxStatus = 'open' | 'done' | 'dismissed' | 'snoozed';
+export interface InboxItem { id: string; botId: string | null; kind: InboxKind; priority: InboxPriority; title: string; body: string; recommendation: string; source: string; dedupeKey: string; dueAt: number | null; status: InboxStatus; snoozedUntil: number | null; createdAt: number; updatedAt: number }
+export interface InboxSettings { workStart: string; workEnd: string; timezone: string }
+export type ObjectiveStatus = 'active' | 'waiting' | 'blocked' | 'verifying' | 'paused' | 'done' | 'canceled';
+export interface ObjectiveStep { text: string; done: boolean }
+export interface Objective { id: string; botId: string; title: string; detail: string; status: ObjectiveStatus; steps: ObjectiveStep[]; blocker: string; evidence: string; dependsOn: string[]; cadenceMin: number | null; nextCheckAt: number | null; createdAt: number; updatedAt: number }
+export interface ScannerSettings { enabled: boolean; intervalMin: number }
+export interface AutonomyActivity { id: number; botId: string; botName: string; origin: 'routine' | 'self'; tool: string; decision: 'allow' | 'ask' | 'block'; at: number }
+export interface PermissionRule { id: string; slug: string; account: string; recipient: string; mode: 'always_allow' | 'needs_approval' | 'blocked'; unattended: boolean; createdAt: number }
 
 export type MeetingStatus = 'queued' | 'transcribing' | 'naming' | 'extracting' | 'saving' | 'publishing' | 'done' | 'failed';
 

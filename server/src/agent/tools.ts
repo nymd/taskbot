@@ -14,6 +14,8 @@ import { createSubagent, deleteSubagent, listSubagents, MAX_SUBAGENTS } from './
 import { createRoom, postToRoom } from './rooms.js';
 import { WEB_TOOLS } from './websearch.js';
 import { readPagesTool, readPagesEnabled } from './readpages.js';
+import { INBOX_TOOLS } from './tools-inbox.js';
+import { OBJECTIVE_TOOLS } from './tools-objectives.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { env } from '../env.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
@@ -36,6 +38,7 @@ export interface ToolCtx {
   botId: string;
   enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => void;
   depth: number;
+  origin?: import('./origin.js').Origin;
 }
 
 export interface ToolResult {
@@ -634,6 +637,8 @@ export const TOOLS: ToolDef[] = [
       return { output: `Asked the user to connect ${info.name}. Stop here; you'll be told when it's connected.`, endTurn: true };
     },
   },
+  ...INBOX_TOOLS,
+  ...OBJECTIVE_TOOLS,
   ...WEB_TOOLS,
   ...(readPagesEnabled() ? [readPagesTool] : []),
 ];

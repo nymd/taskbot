@@ -14,6 +14,8 @@ import { ConversationsModal } from './components/modals/ConversationsModal';
 import { ConfigLayer } from './components/config/ConfigLayer';
 import { TasksView } from './components/config/TasksView';
 import { MeetingsView } from './components/meetings/MeetingsView';
+import { InboxView } from './components/inbox/InboxView';
+import { ObjectivesView } from './components/objectives/ObjectivesView';
 import { useConfigUI } from './configStore';
 
 function Shell() {
@@ -86,7 +88,7 @@ function Shell() {
   return (
     <div className={classes}>
       <Sidebar />
-      {view === 'tasks' ? <TasksView /> : view === 'meetings' ? <MeetingsView /> : <ChatView />}
+      {view === 'tasks' ? <TasksView /> : view === 'meetings' ? <MeetingsView /> : view === 'inbox' ? <InboxView /> : view === 'objectives' ? <ObjectivesView /> : <ChatView />}
       {detailsOpen && hasBot && view === 'chat' && <DetailsPanel />}
       {modal === 'create' && <CreateBotModal />}
       {modal === 'group' && <CreateGroupModal />}
