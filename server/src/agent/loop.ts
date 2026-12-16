@@ -15,6 +15,7 @@ import { moveToolImages } from './tool-images.js';
 import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
+import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
 
 const llm = llmClient(360_000);
 
@@ -23,8 +24,8 @@ function builtinTools(): any[] { return builtinToolsFor({ isXai: env.llmIsXai, s
 export type Trigger =
   | { type: 'user'; text: string }
   | { type: 'routine'; routineId: string; name: string; prompt: string }
-  | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number; reply?: boolean }
-  | { type: 'system'; text: string }
+  | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number; reply?: boolean; origin?: Origin }
+  | { type: 'system'; text: string; origin?: Origin; continuation?: boolean }
   | { type: 'resume' };
 
 interface PendingState {
@@ -34,6 +35,7 @@ interface PendingState {
   outputs: any[];
   approvalId: string;
   depth: number;
+  origin: Origin;
 }
 
 const MAX_STEPS = 60;
@@ -52,6 +54,40 @@ export function nextSilentSteps(prev: number, output: any[]): number {
 }
 
 const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'read_pages', 'recall', 'list_subagents', 'shell']);
+
+/** The model call of a turn is replaced by this scripted function in tests (no network). */
+export type ModelCall = (ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal, nudge?: string) => Promise<{ output: any[] }>;
+let modelCallForTests: ModelCall | null = null;
+export function setModelCallForTests(fn: ModelCall | null): void {
+  modelCallForTests = fn;
+}
+
+/** The Composio tool list of a turn; tests replace it so no network call is made. Pass null to restore. */
+type ToolsFn = (userId: string) => Promise<any[]>;
+let composioToolsForTests: ToolsFn | null = null;
+export function setComposioToolsForTests(fn: ToolsFn | null): void {
+  composioToolsForTests = fn;
+}
+async function toolsForTurn(userId: string): Promise<any[]> {
+  return composioToolsForTests ? composioToolsForTests(userId) : composioTools(userId);
+}
+
+/**
+ * Enqueue a self-initiated turn: false when the bot is unknown, the user paused grokbot's own work,
+ * a turn is running or an approval is pending; otherwise a droppable `system` turn with origin `self`.
+ */
+export function enqueueSelfTurn(botId: string, text: string): boolean {
+  const bot = getBotRow(botId);
+  if (!bot) return false;
+  if (isPaused(bot.user_id)) return false;
+  if (isBotBusy(botId)) return false;
+  if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) return false;
+  void enqueue(botId, { type: 'system', text, origin: 'self' });
+  return true;
+}
+
+// `enqueueSelf` (origin.ts) routes self-initiated work through the checks above.
+setSelfEnqueue(enqueueSelfTurn);
 
 /** Shell calls can have side effects, so at most this many run at once inside one parallel batch. */
 export const SHELL_PARALLEL_LIMIT = 3;
@@ -148,14 +184,14 @@ export function runInBotQueue<T>(botId: string, job: () => Promise<T>): Promise<
 
 export const isBotBusy = (botId: string) => queues.has(botId);
 
-export function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number, reply = false) {
+export function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number, reply = false, origin: Origin = 'user') {
   const from = getBotRow(fromBotId);
   const to = getBotRow(toBotId);
   // The target may have been removed while this turn was running (e.g. a stopped subagent): drop the message.
   if (!to) return;
   const fromName = String(from?.name ?? 'A Bot');
-  appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: fromName } });
-  enqueue(toBotId, { type: 'bot', fromBotId, fromName, text, depth, reply });
+  appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: fromName }, ...(origin === 'user' ? {} : { origin }) });
+  enqueue(toBotId, { type: 'bot', fromBotId, fromName, text, depth, reply, origin });
 }
 
 /** The joined output_text of the last assistant message item in a model step's output ('' if none). */
@@ -225,20 +261,33 @@ function triggerItem(t: Trigger): any | null {
 
 // ---------- the turn ----------
 
+/** What grokbot's own work looks like when it did not run: paused, or an approval went unanswered. */
+export const SELF_PAUSED_OUTPUT = "Not run: the user paused grokbot's own work.";
+
 async function runTurn(botId: string, trigger: Trigger) {
   const bot = getBotRow(botId);
   if (!bot) return;
   const userId: string = bot.user_id;
+  // Before anything else: a droppable self trigger (check-in, scanner, a self bot message) leaves
+  // live state exactly as it found it when an approval is pending or the user paused grokbot.
+  // Bot triggers whose origin resolves to self are droppable too.
+  const droppableSelf =
+    (trigger.type === 'system' || trigger.type === 'bot') && trigger.origin === 'self' && !(trigger.type === 'system' && trigger.continuation);
+  if (droppableSelf) {
+    if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId) || isPaused(userId)) return;
+  }
   const ctrl = new AbortController();
   aborts.set(botId, ctrl);
   let depth = trigger.type === 'bot' ? trigger.depth : 0;
 
   const messagedBotIds = new Set<string>();
+  // Resolved below, before the first tool runs; bot messages and auto-replies carry this turn's origin.
+  let origin: Origin = 'user';
   const autoEnqueueBotMessage = (fromBotId: string, toBotId: string, text: string, d: number, reply = false) => {
     messagedBotIds.add(toBotId);
-    enqueueBotMessage(fromBotId, toBotId, text, d, reply);
+    enqueueBotMessage(fromBotId, toBotId, text, d, reply, origin);
   };
-  const ctx: ToolCtx = { userId, botId, enqueueBotMessage: autoEnqueueBotMessage, depth };
+  const ctx: ToolCtx = { userId, botId, enqueueBotMessage: autoEnqueueBotMessage, depth, origin };
   setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null, startedAt: now() });
 
   try {
@@ -246,22 +295,48 @@ async function runTurn(botId: string, trigger: Trigger) {
     const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any;
     if (pendingRow && trigger.type !== 'resume') {
       const st = JSON.parse(pendingRow.state) as PendingState;
-      await finishPending(ctx, st, 'denied-by-new-message');
+      await finishPending(ctx, { ...st, origin: st.origin ?? 'user' }, 'denied-by-new-message');
     }
+    // The origin of this turn: resolved once and kept for the whole turn (resume continues the stored state).
+    const lastOrigin: Origin = pendingRow ? ((JSON.parse(pendingRow.state) as PendingState).origin ?? 'user') : (bot.turn_origin as Origin);
+    const resolved: Origin = trigger.type === 'resume' ? lastOrigin : resolveOrigin(trigger, lastOrigin);
+    origin = resolved;
+    ctx.origin = resolved;
+    db.prepare('UPDATE bots SET turn_origin=? WHERE id=?').run(origin, botId);
     if (trigger.type === 'resume') {
       if (!pendingRow) return;
       const st = JSON.parse(pendingRow.state) as PendingState;
+      st.origin = st.origin ?? 'user';
       depth = st.depth;
+      if (st.origin === 'self' && isPaused(userId)) {
+        // A paused self turn runs nothing: close the batch and drop the pending state.
+        for (const c of st.calls) {
+          const row = getRow(botId, c.rowSeq);
+          if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Not run' });
+          st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT });
+        }
+        appendHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o));
+        db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
+        return;
+      }
       const paused = await processCalls(ctx, st);
       if (paused) return;
     } else {
       const item = triggerItem(trigger);
       if (item) appendHistory(botId, [item]);
+      // A user-caused continuation (an answer, a connect, a solved captcha) while paused is kept for
+      // the record but changes nothing until the user unpauses.
+      if (trigger.type === 'system' && trigger.continuation && origin === 'self' && isPaused(userId)) {
+        appendRow(botId, 'notice', { type: 'notice', text: "Paused: grokbot will not act on this until you unpause.", tone: 'info' });
+        return;
+      }
+      // A droppable self trigger that reached the queue after its checks (paused mid-flight) is dropped here too.
+      if (droppableSelf && isPaused(userId)) return;
     }
 
     const tools = [
       ...functionSchemas(),
-      ...(await composioTools(userId)),
+      ...(await toolsForTurn(userId)),
       ...builtinTools(),
     ];
 
@@ -272,8 +347,9 @@ async function runTurn(botId: string, trigger: Trigger) {
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) throw new Error('interrupted');
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
+      const run = modelCallForTests ?? callModel;
       const result = await withOverflowRecovery(
-        () => callModel(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined),
+        () => run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined),
         {
           budget: () => contextBudget(botId, { refresh: true }),
           compact: async (limit, transcriptChars) => {
@@ -301,9 +377,12 @@ async function runTurn(botId: string, trigger: Trigger) {
         outputs: [],
         approvalId: '',
         depth,
+        origin,
       };
       const paused = await processCalls(ctx, st);
       if (paused) return;
+      // A self batch that ended because the pause switch closed it is over: no further model call this turn.
+      if (origin === 'self' && st.origin === 'self' && isPaused(userId)) return;
       if (st.outputs.some((o: any) => o.__endTurn)) break;
     }
     if (trigger.type !== 'resume') {
@@ -343,15 +422,36 @@ function outputItem(c: { call_id: string }, res: ToolResult): any {
 /** Run function calls in order. Returns true if the turn paused for approval. */
 async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
   const { botId, userId } = ctx;
+  const origin = st.origin;
+  const gate = (name: string, args: any) => policyFor(userId, name, args, { origin, botId });
+  // The activity log is for non-user origins only.
+  const record = (name: string, decision: string) => {
+    if (origin !== 'user') recordActivity(userId, botId, origin, name, decision);
+  };
   while (st.calls.length) {
+    // A self batch re-checks the pause switch before every call.
+    if (origin === 'self' && isPaused(userId)) {
+      const rest = st.calls.splice(0, st.calls.length);
+      for (const c of rest) {
+        st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT });
+        const row = getRow(botId, c.rowSeq);
+        if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Not run' });
+      }
+      const fitted = fitStepOutputs(st.outputs.map(({ __endTurn, ...o }: any) => o), (await contextBudget(botId)).stepOutputChars);
+      appendHistory(botId, fitted);
+      db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
+      setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null });
+      return false;
+    }
     const c = st.calls[0];
     const args = safeParse(c.arguments) ?? {};
     const row = getRow(botId, c.rowSeq);
     const body = (row?.body ?? {}) as ToolCallBody;
 
     // A run of parallel-safe calls at the head of the batch runs concurrently; shell calls are
-    // throttled to SHELL_PARALLEL_LIMIT because they can have side effects.
-    const head = st.approvalId ? 0 : parallelHeadCount(st.calls);
+    // throttled to SHELL_PARALLEL_LIMIT because they can have side effects. Only calls this origin
+    // allows run there: a self batch of shell calls goes through the gate instead.
+    const head = st.approvalId ? 0 : origin === 'self' ? selfParallelHead(st.calls, gate) : parallelHeadCount(st.calls);
     if (head >= 2) {
       const batch = st.calls.slice(0, head);
       const act = activityFor(batch[0].name);
@@ -362,6 +462,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         const run = () => execCall(ctx, st, b, bbody, safeParse(b.arguments) ?? {});
         return b.name === 'shell' ? shellGate(run) : run();
       }));
+      if (origin !== 'user') for (const b of batch) record(b.name, 'allow');
       for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i]));
       st.calls.splice(0, head);
       continue;
@@ -369,35 +470,39 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
 
     // Was this call just approved/denied?
     const ap = st.approvalId ? (db.prepare('SELECT * FROM approvals WHERE id=?').get(st.approvalId) as any) : null;
-    let decision = policyFor(userId, c.name, args).decision;
+    const pol = gate(c.name, args);
+    let decision = pol.decision;
     if (ap && ap.call_id === c.call_id) {
       if (ap.status === 'pending') return true;
       decision = ap.status === 'denied' ? 'block' : 'allow';
       st.approvalId = '';
     } else if (decision === 'ask') {
-      const pol = policyFor(userId, c.name, args);
+      record(c.name, 'ask');
       const approvalId = newId('apr');
-      const tk = pol.toolkit ? await toolkitInfo(pol.toolkit) : undefined;
+      const tk = origin === 'self' || !pol.toolkit ? undefined : await toolkitInfo(pol.toolkit);
       const card = appendRow(botId, 'card', {
-        type: 'card', card: 'approval', approvalId, title: `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`,
-        detail: describeArgs(args), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending',
+        type: 'card', card: 'approval', approvalId, title: origin === 'self' ? `Allow ${getBotRow(botId).name} to ${pol.title}?` : `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`,
+        detail: describeArgs(args), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(origin === 'user' ? {} : { origin }),
       });
-      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, pol.keys.join(','), 'pending', now());
+      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' ? '' : pol.keys.join(','), 'pending', now());
       updateRow(botId, c.rowSeq, { ...body, status: 'awaiting-approval' });
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
-      setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key), since: now() } });
+      setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key || c.name), since: now() } });
       hub.emit(userId, { type: 'tasks', botId });
       return true;
     }
 
     let res: ToolResult;
     if (decision === 'block') {
-      res = { output: 'The user declined this action. Do not retry it. Find another way, or tell the user what you could not do.', summary: 'Not allowed' };
+      record(c.name, 'block');
+      res = origin === 'self'
+        ? { output: 'Skipped: this is grokbot working on its own and the user has not allowed it. Do not retry; tell the user what you could not do.', summary: 'Not allowed' }
+        : { output: 'The user declined this action. Do not retry it. Find another way, or tell the user what you could not do.', summary: 'Not allowed' };
       updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Not allowed' });
     } else {
+      record(c.name, 'allow');
       const act = activityFor(c.name);
-      const pol = policyFor(userId, c.name, args);
       const detail = c.name === 'send_to_bot' ? String(args.bot_name ?? '') : !toolMap.has(c.name) && pol.toolkit ? (await toolkitInfo(pol.toolkit))?.name ?? pol.toolkit : undefined;
       setLive(botId, { isRunning: true, activity: { kind: c.name === 'send_to_bot' ? 'messaging_named' : act.kind, detail, since: now() }, awaiting: null });
       res = await execCall(ctx, st, c, body, args);
@@ -411,6 +516,16 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
   setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null });
   return false;
+}
+
+/** Length of the parallel-safe run at the head of `calls` whose gate decision for this origin is `allow`. */
+function selfParallelHead(calls: { name: string }[], gate: (name: string, args: any) => { decision: string }): number {
+  let n = 0;
+  while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) {
+    if (gate(calls[n].name, {}).decision !== 'allow') break;
+    n++;
+  }
+  return n;
 }
 
 /** When a new message arrives while an approval is pending, close the batch with denials. */
@@ -474,7 +589,7 @@ async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: Abo
   let lastFlush = 0;
   let final: any = null;
   const flush = (streaming: boolean) => {
-    const b: MessageBody = { type: 'message', role: 'assistant', text, streaming };
+    const b: MessageBody = { type: 'message', role: 'assistant', text, streaming, ...(ctx.origin === 'user' ? {} : { origin: ctx.origin }) };
     if (msgSeq === null) msgSeq = appendRow(botId, 'message', b).seq;
     else updateRow(botId, msgSeq, b);
     lastFlush = Date.now();
@@ -495,7 +610,7 @@ async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: Abo
         if (ev.item?.type === 'message' && msgSeq !== null) {
           // finalize this message; a later message in the same response gets its own row
           const citations = (ev.item.content ?? []).flatMap((c: any) => (c.annotations ?? []).filter((a: any) => a.url).map((a: any) => ({ url: a.url, title: a.title })));
-          updateRow(botId, msgSeq, { type: 'message', role: 'assistant', text, streaming: false, citations: citations.length ? citations : undefined });
+          updateRow(botId, msgSeq, { type: 'message', role: 'assistant', text, streaming: false, citations: citations.length ? citations : undefined, ...(ctx.origin === 'user' ? {} : { origin: ctx.origin }) });
           db.prepare('UPDATE bots SET unread = unread + 1 WHERE id=?').run(botId);
           msgSeq = null;
           text = '';

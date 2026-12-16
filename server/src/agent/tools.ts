@@ -1,11 +1,12 @@
 import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
+import type { Origin } from './origin.js';
 import { orgo } from '../orgo.js';
 import { screenFor } from '../computer.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../store.js';
 import { composioEnabled, executeComposio, isReadOnlySlug, toolkitInfo, listAccounts } from '../composio.js';
-import { innerToolCalls, normalizeComposioArgs, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
+import { innerToolCalls, normalizeComposioArgs, ITEM_LIST_KEYS, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { routineLimitError } from '../routine-limits.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
@@ -38,7 +39,7 @@ export interface ToolCtx {
   botId: string;
   enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => void;
   depth: number;
-  origin?: import('./origin.js').Origin;
+  origin: Origin;
 }
 
 export interface ToolResult {
@@ -512,6 +513,9 @@ export const TOOLS: ToolDef[] = [
       if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
       if (target.id === ctx.botId) return { output: 'That is you.' };
       if (target.kind === 'room') return { output: `"${target.name}" is a group chat; use post_to_group instead.` };
+      // A hidden bot cannot see a message nobody can read, so a self turn must not route work through one
+      // (it would sidestep the message_subagent block).
+      if (ctx.origin === 'self' && target.hidden) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       if (ctx.depth >= 3) return { output: 'Too many hops between bots; answer the user directly instead.' };
       ctx.enqueueBotMessage(ctx.botId, target.id, String(a.message), ctx.depth + 1);
       return { output: `Sent to ${target.name}. Their reply will come back to you as a message.`, summary: `Messaged ${target.name}` };
@@ -593,7 +597,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'messaging_named',
     label: 'Posting to the group',
     impl: async (a, ctx) => {
-      const out = postToRoom(ctx.botId, String(a.group_name), String(a.text));
+      const out = postToRoom(ctx.botId, String(a.group_name), String(a.text), ctx.origin);
       return { output: out, summary: `Posted to ${a.group_name}`, endTurn: out === 'Posted to the group.' };
     },
   },
@@ -604,7 +608,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'waiting_for_you',
     label: 'Waiting on you',
     impl: async (a, ctx) => {
-      appendRow(ctx.botId, 'card', { type: 'card', card: 'question', question: a.question, options: (a.options ?? []).slice(0, 6), status: 'pending' });
+      appendRow(ctx.botId, 'card', { type: 'card', card: 'question', question: a.question, options: (a.options ?? []).slice(0, 6), status: 'pending', origin: ctx.origin });
       return { output: 'Question shown to the user. Stop here and wait for their answer.', endTurn: true };
     },
   },
@@ -630,10 +634,10 @@ export const TOOLS: ToolDef[] = [
         const alias = String(a.account).trim().toLowerCase();
         if (!validAlias(alias)) return { output: 'Labels use a-z, 0-9, - and _ (max 32 characters).' };
         if (accounts.some((x) => x.alias === alias)) return { output: `${info.name} already has an account labelled "${alias}".` };
-        appendRow(ctx.botId, 'card', { type: 'card', card: 'connect', toolkit: info.slug, toolkitName: info.name, logo: info.logo, alias, reason: a.reason, status: 'pending' });
+        appendRow(ctx.botId, 'card', { type: 'card', card: 'connect', toolkit: info.slug, toolkitName: info.name, logo: info.logo, alias, reason: a.reason, status: 'pending', origin: ctx.origin });
         return { output: `Asked the user to connect ${info.name} (account "${alias}"). Stop here; you'll be told when it's connected.`, endTurn: true };
       }
-      appendRow(ctx.botId, 'card', { type: 'card', card: 'connect', toolkit: info.slug, toolkitName: info.name, logo: info.logo, reason: a.reason, status: 'pending' });
+      appendRow(ctx.botId, 'card', { type: 'card', card: 'connect', toolkit: info.slug, toolkitName: info.name, logo: info.logo, reason: a.reason, status: 'pending', origin: ctx.origin });
       return { output: `Asked the user to connect ${info.name}. Stop here; you'll be told when it's connected.`, endTurn: true };
     },
   },
@@ -654,7 +658,127 @@ export function functionSchemas() {
 
 export type Decision = 'allow' | 'ask' | 'block';
 
-export function policyFor(userId: string, toolName: string, args: any): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
+/** Built-ins a self-initiated turn may run without asking: read, research and drafting only. */
+const SELF_ALLOWED_TOOLS = new Set([
+  'recall', 'search_history', 'read_history', 'search_meetings', 'read_meeting', 'search_web', 'read_webpage', 'read_pages',
+  'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user',
+  'file_finding', 'list_objectives', 'update_objective', 'complete_objective', 'confirm_objective',
+]);
+
+const SELF_BLOCKED_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'stop_subagent']);
+
+/** Action verbs (right after the toolkit) that mean the slug reads; a slug must start with one. */
+const READ_VERBS = new Set(['GET', 'LIST', 'SEARCH', 'FETCH', 'FIND', 'READ', 'RETRIEVE']);
+
+/** Any token that means the slug writes or moves state; none of these may appear anywhere in the slug. */
+const WRITE_TOKENS = new Set([
+  'AND', 'OR', 'CREATE', 'SEND', 'UPDATE', 'DELETE', 'REMOVE', 'ADD', 'POST', 'PUT', 'PATCH', 'RUN', 'EXECUTE', 'MUTATION', 'SQL', 'QUERY',
+  'MOVE', 'ARCHIVE', 'REPLY', 'FORWARD', 'SET', 'INSERT', 'UPSERT', 'MODIFY', 'WRITE', 'INVITE', 'SHARE', 'TRASH', 'MARK', 'CANCEL', 'ACCEPT',
+  'DECLINE', 'SUBSCRIBE', 'UNSUBSCRIBE', 'DRAFT', 'MERGE', 'CLOSE', 'EDIT', 'FOLLOW', 'UNFOLLOW', 'COPY', 'CLEAR', 'PUBLISH', 'SAVE', 'RENAME',
+  'REPLACE',
+]);
+
+/** Strict read-only check on a Composio slug: the second token must be a read verb and no token may be a write verb. */
+export function strictReadOnly(slug: string): boolean {
+  const tokens = String(slug ?? '').toUpperCase().split('_');
+  if (tokens.length < 2 || !READ_VERBS.has(tokens[1])) return false;
+  return !tokens.some((t) => WRITE_TOKENS.has(t));
+}
+
+/**
+ * The gate for self-initiated turns: `allow` for reads and drafting, `block` for subagent control and
+ * anything the user blocked outright, `ask` for everything else. `always_allow` policies never lift an ask.
+ */
+function itemSlug(t: any): string {
+  return String(t?.tool_slug ?? t?.slug ?? t?.name ?? t?.tool ?? '').trim();
+}
+
+/** Inner calls for the self gate: an item without a slug fails closed (innerToolCalls would skip it). */
+function strictInnerToolCalls(name: string, args: any): { slug: string; account?: string }[] {
+  if (name !== 'COMPOSIO_MULTI_EXECUTE_TOOL') return innerToolCalls(name, args);
+  const norm = normalizeComposioArgs(name, args);
+  const present = ITEM_LIST_KEYS.filter((k) => norm?.[k] !== undefined);
+  if (present.length !== 1) return [];
+  const list = norm[present[0]];
+  if (!Array.isArray(list) || !list.length) return [];
+  const calls: { slug: string; account?: string }[] = [];
+  for (const t of list) {
+    const slug = itemSlug(t);
+    if (!slug) return [];
+    const account = typeof t?.account === 'string' ? t.account.trim() : '';
+    calls.push(account ? { slug, account } : { slug });
+  }
+  return calls;
+}
+
+/** Parseable inner calls of a multi-execute call, gathered from EVERY list key (shape errors aside), for the blocked check. */
+function allInnerSlugs(name: string, args: any): { slug: string; account?: string }[] {
+  if (name !== 'COMPOSIO_MULTI_EXECUTE_TOOL') return innerToolCalls(name, args);
+  let norm: any = args;
+  try { norm = normalizeComposioArgs(name, args); } catch { norm = args; }
+  if (!norm || typeof norm !== 'object') return [];
+  const calls: { slug: string; account?: string }[] = [];
+  for (const k of ITEM_LIST_KEYS) {
+    const list = norm[k];
+    if (!Array.isArray(list)) continue;
+    for (const t of list) {
+      const slug = itemSlug(t);
+      if (!slug) continue;
+      const account = typeof t?.account === 'string' ? t.account.trim() : '';
+      calls.push(account ? { slug, account } : { slug });
+    }
+  }
+  return calls;
+}
+
+/** Same lookup policyFor uses: `slug@account` first, then the bare slug. */
+function policyMode(userId: string, c: { slug: string; account?: string }): string | undefined {
+  if (c.account) {
+    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, `${c.slug}@${c.account}`) as any;
+    if (p) return p.mode;
+  }
+  const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, c.slug) as any;
+  return p?.mode;
+}
+
+export function selfDecision(botId: string, toolName: string, args: any): Decision {
+  const userId = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(botId) as any)?.user_id;
+  if (!userId) return 'ask'; // a self call for a bot nobody owns asks the safest way
+  if (SELF_BLOCKED_TOOLS.has(toolName)) return 'block';
+  if (toolMap.has(toolName)) return SELF_ALLOWED_TOOLS.has(toolName) ? 'allow' : 'ask';
+  // A blocked slug blocks, checked over every parseable slug of a multi-execute call under all list keys
+  // (a shape error must never make a blocked slug approvable). Only a strictly read-only batch that fits
+  // the single-list shape of COMPOSIO_MULTI_EXECUTE_TOOL runs without asking.
+  for (const c of allInnerSlugs(toolName, args)) {
+    if (policyMode(userId, c) === 'blocked') return 'block';
+  }
+  if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+    const calls = strictInnerToolCalls(toolName, args);
+    if (!calls.length) return 'ask';
+    if (calls.every((c) => strictReadOnly(c.slug))) return 'allow';
+    return 'ask';
+  }
+  if (!innerToolCalls(toolName, args).length) return 'allow'; // discovery meta-tools run no connected tool
+  return 'ask';
+}
+
+export function policyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
+  if (opts?.origin === 'self') {
+    const hidden = !!(db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden;
+    const self = selfDecision(opts.botId, toolName, args);
+    if (self === 'ask' && hidden) return { decision: 'block', key: '', keys: [], title: toolName };
+    if (self !== 'ask') return { decision: self, key: '', keys: [], title: toolName };
+    // Every self approval names the items that are not strictly read-only, over all list keys of a
+    // multi-execute call (a policy row never turns it into an allow).
+    const failing = allInnerSlugs(toolName, args).filter((c) => !strictReadOnly(c.slug));
+    if (!failing.length) return { decision: 'ask', key: toolName, keys: [], title: toolName };
+    const accounts = new Set(failing.map((c) => c.account?.toLowerCase()).filter(Boolean) as string[]);
+    const key = failing[0].account ? `${failing[0].slug}@${failing[0].account.toLowerCase()}` : failing[0].slug;
+    const slugOfKey = key.split('@')[0];
+    const named = failing.map((c) => c.slug).join(', ');
+    const title = accounts.size ? `${named} (${[...accounts].join(', ')} account${accounts.size > 1 ? 's' : ''})` : named;
+    return { decision: 'ask', key, keys: [], toolkit: slugOfKey.split('_')[0].toLowerCase(), title };
+  }
   if (toolMap.has(toolName)) return { decision: 'allow', key: toolName, keys: [], title: toolName };
   const calls = innerToolCalls(toolName, args);
   if (!calls.length) return { decision: 'allow', key: toolName, keys: [], title: toolName };

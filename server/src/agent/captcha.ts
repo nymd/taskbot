@@ -4,6 +4,7 @@ import { orgo } from '../orgo.js';
 import { computerState } from '../computer.js';
 import { appendRow, getBotRow, getLive, setLive } from '../store.js';
 import { enqueue, isTurnAborted } from './loop.js';
+import type { Origin } from './origin.js';
 import type { ToolCtx, ToolResult } from './tools.js';
 
 export interface CdpTarget {
@@ -139,6 +140,8 @@ interface WaitEntry {
   handoffSeq: number;
   /** Consecutive `clear` probe results; the watcher resumes only at 2. */
   clears: number;
+  /** The origin of the turn that created the wait; continuations keep it. */
+  origin: Origin;
 }
 
 const waits = new Map<string, WaitEntry>();
@@ -177,11 +180,11 @@ export async function handOff(ctx: ToolCtx, what: string, page?: Captcha): Promi
     `🧩 I've hit ${what}${page && host ? ` on ${host}` : ''} and won't try to get past it myself. ` +
     `Please solve it on my screen: ${screenLink(botId)}` +
     `${page ? "\nI'll carry on by myself once it's gone." : "\nReply here when it's done and I'll carry on."}`;
-  const row = appendRow(botId, 'message', { type: 'message', role: 'assistant', text });
+  const row = appendRow(botId, 'message', { type: 'message', role: 'assistant', text, ...(ctx.origin === 'user' ? {} : { origin: ctx.origin }) });
   const bot = getBotRow(botId);
   const reason = `Solve the check on ${bot?.name ?? botId}'s screen`;
   const since = now();
-  waits.set(botId, { reason, since, handoffSeq: row.seq, clears: 0 });
+  waits.set(botId, { reason, since, handoffSeq: row.seq, clears: 0, origin: ctx.origin });
   setLive(botId, { awaiting: { reason, since } });
   if (page) startWatcher(ctx, host);
   return text;
@@ -214,9 +217,12 @@ function userWroteSince(botId: string, seq: number): boolean {
 }
 
 /** Watcher enqueue seam; tests replace it to count system messages. Pass null to restore. */
-let enqueueSystem: (botId: string, text: string) => void = (botId, text) => void enqueue(botId, { type: 'system', text });
-export function setCaptchaEnqueueForTest(fn: ((botId: string, text: string) => void) | null): void {
-  enqueueSystem = fn ?? ((botId, text) => void enqueue(botId, { type: 'system', text }));
+function defaultEnqueueSystem(botId: string, text: string, origin: Origin) {
+  void enqueue(botId, { type: 'system', text, origin, continuation: origin !== 'user' });
+}
+let enqueueSystem: (botId: string, text: string, origin: Origin) => void = defaultEnqueueSystem;
+export function setCaptchaEnqueueForTest(fn: ((botId: string, text: string, origin: Origin) => void) | null): void {
+  enqueueSystem = fn ?? defaultEnqueueSystem;
 }
 
 /** One watcher pass. Returns true while the bot should keep polling. Exported for tests. */
@@ -241,18 +247,21 @@ export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> 
   if (probe.state === 'clear') {
     entry.clears += 1;
     if (entry.clears >= 2) {
+      // Take the wait's origin before clearing it, so a self turn resumes as self even after the entry is gone.
+      const origin = entry.origin;
       clearCaptchaWait(botId);
       settleLive(botId);
-      enqueueSystem(botId, `The check on ${host || 'the page'} is gone. Take a screenshot and continue the task.`);
+      enqueueSystem(botId, `The check on ${host || 'the page'} is gone. Take a screenshot and continue the task.`, origin);
       return false;
     }
   } else {
     entry.clears = 0; // a captcha or an unknown check breaks the consecutive-clear streak
   }
   if (Date.now() - entry.since >= env.captchaWaitMin * 60_000) {
+    const origin = entry.origin;
     clearCaptchaWait(botId);
     settleLive(botId);
-    enqueueSystem(botId, `The check on ${host || 'the page'} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`);
+    enqueueSystem(botId, `The check on ${host || 'the page'} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`, origin);
     return false;
   }
   return true;

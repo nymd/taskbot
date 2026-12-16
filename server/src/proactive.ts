@@ -1,4 +1,5 @@
 import { db, now } from './db.js';
+import { enqueueSelf } from './agent/origin.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -21,6 +22,12 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
   enqueueFn = enqueue;
   setInterval(tick, 60_000).unref();
   console.log(`[proactive] ${(db.prepare('SELECT COUNT(*) n FROM proactivity WHERE enabled=1').get() as any).n} user(s) with check-ins`);
+}
+
+/** Test seam: replaces the self enqueue `fireCheckin` goes through; pass null to restore the real one. */
+let selfEnqueueForTests: ((botId: string, text: string) => boolean) | null = null;
+export function setSelfEnqueueForTests(fn: ((botId: string, text: string) => boolean) | null): void {
+  selfEnqueueForTests = fn;
 }
 
 export function getCheckins(userId: string) {
@@ -77,7 +84,7 @@ const minutesBetween = (from: string, to: string) => {
 
 export function fireCheckin(userId: string, silentStreak = 0, force = false) {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
-  if (!primary || !enqueueFn) return;
+  if (!primary) return;
   // Don't interrupt an active conversation.
   const lastUser = db.prepare("SELECT MAX(created_at) t FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND kind='message' AND json_extract(body,'$.role')='user'").get(userId) as any;
   if (!force && lastUser?.t && now() - lastUser.t < 20 * 60_000) return;
@@ -95,11 +102,10 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false) {
     otherBots.length ? `Team: ${otherBots.map((b) => `${b.name}${b.label ? ` (${b.label})` : ''}`).join(', ')}` : '',
   ].filter(Boolean).join('\n');
 
-  enqueueFn(primary.id, {
-    type: 'system',
-    text:
-      `[check-in] Scheduled proactive check-in. Look at what's going on (use connected apps like calendar or email if useful, read your memories, check on other Bots if needed). ` +
-      `If there is something genuinely useful to tell the user (a decision they owe, something that changed, today's schedule, a finished result), send ONE short message. ` +
-      `If not, call stay_silent and send nothing.${silentStreak >= 3 ? ' You have stayed silent several times in a row; that is fine.' : ''}\n${context}`,
-  });
+  const text =
+    `[check-in] Scheduled proactive check-in. Look at what's going on (use connected apps like calendar or email if useful, read your memories, check on other Bots if needed). ` +
+    `If there is something genuinely useful to tell the user (a decision they owe, something that changed, today's schedule, a finished result), send ONE short message. ` +
+    `If not, call stay_silent and send nothing.${silentStreak >= 3 ? ' You have stayed silent several times in a row; that is fine.' : ''}\n${context}`;
+  if (selfEnqueueForTests) { selfEnqueueForTests(primary.id, text); return; }
+  enqueueSelf(primary.id, text);
 }

@@ -81,7 +81,7 @@ export function planConnect(accounts: AppAccount[], toolkit: string, alias?: str
 /** Composio meta-tools that only discover; they run no connected tool, so they need no approval. */
 export const DISCOVERY_META_TOOLS = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']);
 
-const ITEM_LIST_KEYS = ['tools', 'tool_calls', 'actions'] as const;
+export const ITEM_LIST_KEYS = ['tools', 'tool_calls', 'actions'] as const;
 
 /**
  * Models often put the account selector inside an item's `arguments`; Composio only reads it at the item level.
