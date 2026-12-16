@@ -47,7 +47,8 @@ function createBot(userId: string, b: { name: string; label?: string; descriptio
   return getBot(id)!;
 }
 
-function findOrCreateUser(email: string, name?: string, preferId?: string): { id: string; isNew: boolean } | null {
+function findOrCreateUser(rawEmail: string, name?: string, preferId?: string): { id: string; isNew: boolean } | null {
+  const email = rawEmail.trim().toLowerCase();
   if (!isAllowedEmail(email)) return null;
   const existing = db.prepare('SELECT * FROM users WHERE lower(email)=lower(?)').get(email) as any;
   if (existing) return { id: existing.id as string, isNew: false };
@@ -83,10 +84,14 @@ api.get('/auth/google/callback', async (c) => {
   try {
     const profile = await googleProfile(caId, attempt.provisional_user_id);
     const found = findOrCreateUser(profile.email, profile.name, attempt.provisional_user_id);
-    if (!found) return c.json({ error: PRIVATE_MSG }, 403);
+    if (!found) {
+      // Refused by the allowlist: drop the Gmail connection made for this sign-in so it does not linger.
+      try { await deleteConnection(caId); } catch { /* ignore */ }
+      return c.json({ error: PRIVATE_MSG }, 403);
+    }
     const { id, isNew } = found;
     // Existing user: the Gmail connection made for sign-in belongs to a throwaway id; remove it.
-    if (!isNew && id !== attempt.provisional_user_id) await deleteConnection(caId);
+    if (!isNew && id !== attempt.provisional_user_id) await deleteConnection(caId).catch(() => {});
     createSession(c, id);
     return c.redirect(`${env.appUrl}/`);
   } catch (e: any) {
@@ -97,7 +102,7 @@ api.get('/auth/google/callback', async (c) => {
 
 api.post('/auth/dev', async (c) => {
   for (const h of ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'tailscale-user-login']) {
-    if (c.req.header(h)) return c.json({ error: 'not found' }, 404);
+    if (c.req.header(h) !== undefined) return c.json({ error: 'not found' }, 404);
   }
   if (!env.devLogin) return c.json({ error: 'disabled' }, 403);
   const { email, name } = await c.req.json<{ email: string; name?: string }>();

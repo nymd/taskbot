@@ -16,6 +16,13 @@ export function isAllowedEmail(email: string | undefined): boolean {
   return !!email && list.includes(email.trim().toLowerCase());
 }
 
+/** True when the user may have background work run for them: an empty allowlist allows everyone,
+ *  otherwise the user's email must be in it. Used by routines and the other self-initiated triggers. */
+export function isAllowedUser(userId: string): boolean {
+  const r = db.prepare('SELECT email FROM users WHERE id=?').get(userId) as any;
+  return isAllowedEmail(r?.email);
+}
+
 export type AuthVars = { Variables: { user: User } };
 
 export function createSession(c: Context, userId: string) {

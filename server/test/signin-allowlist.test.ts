@@ -35,6 +35,18 @@ test('an allowed email signs in regardless of case', async () => {
   delete process.env.ALLOWED_EMAILS;
 });
 
+test('a surrounding-whitespace email is normalised for the check, the lookup and the insert', async () => {
+  process.env.ALLOWED_EMAILS = ' owner@ok.test ';
+  env.devLogin = true;
+  const app = new Hono().route('/api', api);
+  const res = await app.request('/api/auth/dev', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: ' Owner@Ok.Test ' }) });
+  assert.equal(res.status, 200);
+  const row = db.prepare('SELECT email FROM users WHERE id=(SELECT user_id FROM auth_sessions ORDER BY created_at DESC LIMIT 1)').get();
+  assert.ok(row, 'user row exists');
+  assert.equal((row as any).email, 'owner@ok.test', 'stored email is normalised');
+  delete process.env.ALLOWED_EMAILS;
+});
+
 test('a disallowed email gets 403 and no user row', async () => {
   process.env.ALLOWED_EMAILS = 'owner@allowed.test';
   env.devLogin = true;
@@ -76,5 +88,13 @@ test('dev login behind a proxy answers 404 whatever DEV_LOGIN says', async () =>
     body: JSON.stringify({ email: 'anyone@any.test' }),
   });
   assert.equal(res2.status, 404);
+  assert.equal(userRow('anyone@any.test'), undefined);
+  // A proxy header with an empty value is still a sign of a proxy: 404, not truthiness.
+  const res3 = await app.request('/api/auth/dev', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '' },
+    body: JSON.stringify({ email: 'anyone@any.test' }),
+  });
+  assert.equal(res3.status, 404);
   assert.equal(userRow('anyone@any.test'), undefined);
 });

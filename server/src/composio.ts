@@ -369,6 +369,6 @@ export async function googleProfile(connectedAccountId: string, userId: string):
   return { email, name: undefined };
 }
 
-export async function deleteConnection(id: string) {
-  try { await composio.connectedAccounts.delete(id); } catch { /* ignore */ }
+export function deleteConnection(id: string) {
+  return accountsApi.remove(id);
 }

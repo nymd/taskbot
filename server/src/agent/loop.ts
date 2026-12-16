@@ -17,6 +17,7 @@ import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
+import { isAllowedUser } from '../lib/auth.js';
 import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
@@ -93,6 +94,7 @@ async function toolsForTurn(userId: string): Promise<any[]> {
 export function enqueueSelfTurn(botId: string, text: string, opts?: { manual?: boolean }): boolean {
   const bot = getBotRow(botId);
   if (!bot) return false;
+  if (!isAllowedUser(bot.user_id)) return false;
   if (isPaused(bot.user_id)) return false;
   if (isBotBusy(botId)) return false;
   if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) return false;

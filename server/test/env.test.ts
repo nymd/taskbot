@@ -167,6 +167,24 @@ test('desktopTimezone default and override', () => {
   assert.equal(o.desktopTimezone, 'Europe/Paris');
 });
 
+test('ALLOWED_EMAILS parses to a normalised list', () => {
+  const e = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ALLOWED_EMAILS: ' A@B.test , c@d.test ' });
+  assert.deepEqual(e.allowedEmails, ['a@b.test', 'c@d.test']);
+});
+
+test('whitespace-only ALLOWED_EMAILS counts as unset', () => {
+  const e = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ALLOWED_EMAILS: '   ' });
+  assert.deepEqual(e.allowedEmails, []);
+});
+
+test('non-blank ALLOWED_EMAILS without any address fails at startup', () => {
+  for (const bad of [',,,', ', , ']) {
+    const r = loadEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ALLOWED_EMAILS: bad });
+    assert.notEqual(r.status, 0, `expected failure for ${JSON.stringify(bad)}`);
+    assert.match(r.stderr.toString(), /ALLOWED_EMAILS/);
+  }
+});
+
 test('composio is optional', () => {
   const env = okEnv({ SESSION_SECRET: 'y', ...LOCAL });
   assert.equal(env.composioKey, '');
