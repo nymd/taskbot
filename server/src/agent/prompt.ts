@@ -3,6 +3,7 @@ import { getBotRow, listRoutines } from '../store.js';
 import { composioEnabled, activeAccounts } from '../composio.js';
 import { describeAccounts } from '../app-accounts.js';
 import { memoriesForPrompt } from './memory.js';
+import { sharedForPrompt } from '../shared-memory.js';
 import { MAX_SUBAGENTS } from './subagents.js';
 import { SHELL_PARALLEL_LIMIT } from './loop.js';
 import { env } from '../env.js';
@@ -17,6 +18,7 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
   // Bounded: most relevant to the last few user messages, then most recent, within a character budget.
   const mem = memoriesForPrompt(botId);
   const memories = mem.lines.length ? mem.lines.join('\n') + (mem.omitted ? `\n(${mem.omitted} older memories not shown; use recall to search them.)` : '') : '';
+  const sharedMem = sharedForPrompt(userId).join('\n');
   const skills = (db.prepare('SELECT name, body FROM skills WHERE bot_id=?').all(botId) as any[]).map((s) => `### ${s.name}\n${s.body}`).join('\n\n');
   const composio = composioEnabled();
   const routines = listRoutines(botId).map((r) => `- ${r.name} (${r.id}): ${r.enabled ? r.description : 'paused'}; ${r.prompt.slice(0, 120)}`).join('\n');
@@ -63,6 +65,7 @@ ${parallel}${composio ? '\n- Prefer connected apps (Composio tools) over the bro
 - Connected apps: ${apps || 'none yet'}
 ${team ? `- Other Bots on the team:\n${team}` : '- You are the only Bot on the team so far.'}
 ${routines ? `\n## Your routines\n${routines}` : ''}
+${sharedMem ? `\n## Shared memory (approved by the user)\n${sharedMem}` : ''}
 ${memories ? `\n## What you remember\n${memories}` : ''}
 ${skills ? `\n## Your skills\n${skills}` : ''}
 ${bot.instructions ? `\n## Instructions from the user\n${bot.instructions}` : ''}

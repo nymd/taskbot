@@ -11,6 +11,7 @@ import type { AuthVars } from './lib/auth.js';
 import { appendRow, emitBot, getBotRow, getLive, listRoutines, listTasks, updateRow } from './store.js';
 import { enqueue } from './agent/loop.js';
 import { computerState } from './computer.js';
+import { sharedForPrompt } from './shared-memory.js';
 import type { ActivityKind, EventBody, MessageBody, RowBody, VoiceCallRecord, VoiceOption } from './types.js';
 
 export const voiceApi = new Hono<AuthVars>();
@@ -166,10 +167,11 @@ export const VOICE_TOOLS = [
   },
 ];
 
-function voiceInstructions(userId: string, bot: any, language: string): string {
+export function voiceInstructions(userId: string, bot: any, language: string): string {
   const user = db.prepare('SELECT name, email FROM users WHERE id=?').get(userId) as any;
   const firstName = String(user?.name ?? '').split(/\s+/)[0] || 'the user';
   const memories = (db.prepare('SELECT text FROM memories WHERE bot_id=? ORDER BY created_at DESC LIMIT 12').all(bot.id) as any[]).map((m) => `- ${clip(m.text, 200)}`).join('\n');
+  const sharedMem = sharedForPrompt(userId).slice(0, 12);
   const routines = listRoutines(bot.id).filter((r) => r.enabled).slice(0, 6).map((r) => `- ${r.name}: ${r.description}`).join('\n');
   const recent = recentMessages(bot.id, 14).map((m) => `[${ago(m.at)}] ${m.who}: ${clip(m.text.replace(/\s+/g, ' '), 400)}`).join('\n');
   const lang = language !== 'auto' ? langName(language) : null;
@@ -216,7 +218,7 @@ Only report a task as done once its result has actually come back. If you handed
 - ${firstName}'s full name: ${user?.name ?? 'unknown'}${user?.email ? ` <${user.email}>` : ''}
 - What you're doing right now:
 ${activitySnapshot(bot.id).split('\n').map((l) => `  ${l}`).join('\n')}
-${routines ? `\n## Your routines\n${routines}\n` : ''}${memories ? `\n## What you remember about ${firstName}\n${memories}\n` : ''}${bot.instructions ? `\n## Instructions ${firstName} gave you\n${clip(bot.instructions, 2000)}\n` : ''}
+${routines ? `\n## Your routines\n${routines}\n` : ''}${sharedMem.length ? `\n## Shared memory (approved by the user)\n${sharedMem.join('\n')}\n` : ''}${memories ? `\n## What you remember about ${firstName}\n${memories}\n` : ''}${bot.instructions ? `\n## Instructions ${firstName} gave you\n${clip(bot.instructions, 2000)}\n` : ''}
 ## Recent text chat (oldest first)
 ${recent || '(no messages yet)'}`;
 }
