@@ -1,8 +1,4 @@
 self.addEventListener('push', (event) => {
-  const fallback = self.registration.showNotification('Grokbot needs you', {
-    body: 'Open the inbox to see what needs your attention.',
-    tag: 'grokbot-inbox-generic',
-  });
   event.waitUntil((async () => {
     let item = null;
     try {
@@ -14,7 +10,12 @@ self.addEventListener('push', (event) => {
     } catch {
       item = null;
     }
-    if (!item || typeof item.title !== 'string') return fallback;
+    if (!item || typeof item.title !== 'string') {
+      return self.registration.showNotification('Grokbot needs you', {
+        body: 'Open the inbox to see what needs your attention.',
+        tag: 'grokbot-inbox-generic',
+      });
+    }
     const text = (typeof item.recommendation === 'string' && item.recommendation) || (typeof item.body === 'string' ? item.body : '');
     return self.registration.showNotification(item.title, {
       body: String(text).slice(0, 200),

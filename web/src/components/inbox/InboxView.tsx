@@ -58,8 +58,9 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const [open, setOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const bot = item.botId ? bots.has(item.botId) ? item.botId : null : null;
-  const run = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); } catch { /* keep row; event refetch will follow */ } finally { setBusy(false); } };
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   return (
     <div className="inbox-row">
       <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -104,6 +105,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
               </button>
             )}
           </div>
+          {error && <div className="inbox-row__error" role="alert">{error}</div>}
         </div>
       )}
     </div>
