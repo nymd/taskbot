@@ -1,0 +1,117 @@
+/* ---------- two-pane tasks workspace (list + detail); all colors via tokens ---------- */
+
+.tasks-screen { flex-direction: row; min-width: 0; background: var(--color-bg-pane); }
+.tasks-screen__list { width: 400px; flex-shrink: 0; min-width: 0; display: flex; flex-direction: column; border-right: 0.5px solid var(--color-border-tertiary); }
+.tasks-screen__detail { flex: 1 1 0; min-width: 0; overflow-y: auto; background: var(--color-bg-chrome); }
+.tasks-screen__empty { margin: auto; padding: 24px; font-size: 14px; line-height: 20px; color: var(--color-text-tertiary); text-align: center; }
+
+.ws-list { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; padding: 0 10px; }
+.ws-head { display: flex; align-items: center; gap: 8px; height: 60px; flex-shrink: 0; }
+.ws-head__title { flex: 1 1 0; min-width: 0; font-size: 17px; font-weight: 600; line-height: 24px; color: var(--color-text-primary); }
+.ws-search-toggle {
+  display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0;
+  border-radius: var(--radius-full); color: var(--color-icon-secondary);
+}
+.ws-search-toggle:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.ws-search-toggle.is-active { background: var(--color-bg-tertiary); color: var(--color-text-primary); }
+.ws-tabs { flex-shrink: 0; padding-bottom: 8px; }
+.ws-area-bar { flex-shrink: 0; padding-bottom: 8px; }
+.ws-search { flex-shrink: 0; margin-bottom: 8px; }
+
+.ws-add { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-bottom: 6px; }
+.ws-add__input { flex: 1 1 0; min-width: 0; }
+.ws-add__submit {
+  display: inline-flex; align-items: center; justify-content: center; width: 35px; height: 35px; flex-shrink: 0;
+  border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-on-primary);
+}
+.ws-add__submit:hover:not(:disabled) { background: var(--color-bg-primary-hover); }
+.ws-add__submit:disabled { opacity: 0.4; cursor: default; }
+
+.ws-error { flex-shrink: 0; margin: 0 0 8px; font-size: 12px; line-height: 16px; color: var(--color-danger-text); overflow-wrap: anywhere; }
+.ws-error--row { margin: 2px 0 6px 12px; }
+
+.ws-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
+
+.ws-section { margin-top: 6px; }
+.ws-section__head {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 4px 6px;
+  border-radius: 8px; text-align: left; color: var(--color-icon-secondary);
+}
+.ws-section__head:hover { background: var(--color-bg-hover); }
+.ws-section__label { font-size: 12px; font-weight: 500; line-height: 16px; letter-spacing: 0.3px; text-transform: uppercase; color: var(--color-text-secondary); }
+.ws-section__count { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.ws-section__rows { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+
+/* rows: quiet and dense, no card borders; the selected row gets a filled rounded background */
+.ws-row { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; border-radius: 10px; transition: background-color 120ms; }
+.ws-row:hover { background: var(--color-bg-hover); }
+.ws-row.is-selected { background: var(--color-bg-tertiary); }
+.ws-row__main {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0;
+  padding: 7px 4px 7px 2px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer;
+}
+.ws-status { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex-shrink: 0; color: var(--color-text-tertiary); }
+.ws-status__done { color: var(--color-text-quaternary); }
+.ws-status__icon { display: inline-flex; }
+.ws-status__ring { width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--color-text-quaternary); }
+.ws-status__ring.is-ready { border-color: var(--color-success); }
+.ws-status__ring.is-working { border-color: var(--color-success); border-top-color: transparent; animation: cfg-spin 1.4s linear infinite; }
+.ws-status__ring.is-needs { border-color: var(--color-bot-yellow); }
+.ws-row__text { display: flex; flex-direction: column; gap: 1px; flex: 1 1 0; min-width: 0; }
+.ws-row__title { font-size: 13px; line-height: 18px; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-row__sub { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-row__sub.is-ready { color: var(--color-success-text); }
+.ws-row__sub.is-needs { color: var(--color-bot-yellow); }
+.ws-row__sub.is-working { color: var(--color-text-secondary); }
+.ws-row__age { flex-shrink: 0; font-size: 11px; line-height: 16px; color: var(--color-text-quaternary); }
+.ws-row__start {
+  flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary); color: var(--color-text-primary); font-size: 12px; line-height: 16px;
+  box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset;
+}
+.ws-row__start:hover { background: var(--color-bg-secondary-hover); }
+.ws-row .area-tag-wrap { flex-shrink: 0; margin-right: 4px; }
+
+.ws-more { align-self: flex-start; margin: 4px 0 4px 12px; padding: 4px 6px; border-radius: 6px; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
+.ws-more:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+
+/* Scheduled tab: read-only routines of every bot */
+.ws-routines { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
+.ws-routine { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 6px 7px 2px; }
+.ws-routine__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-text-quaternary); flex-shrink: 0; }
+.ws-routine__dot.is-on { background: var(--color-success); }
+.ws-routine__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ws-routine__name { font-size: 13px; line-height: 18px; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-routine__meta { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- detail pane stub and draft card stub ---------- */
+
+.task-detail { display: flex; flex-direction: column; gap: 10px; padding: 20px; min-width: 0; }
+.task-detail__head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.task-detail__back { flex-shrink: 0; min-height: 32px; }
+.task-detail__title { flex: 1 1 0; min-width: 0; margin: 0; font-size: 17px; font-weight: 600; line-height: 24px; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.task-detail__nav { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.task-detail__pos { margin-right: 4px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.task-detail__navbtn {
+  display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  border-radius: var(--radius-full); color: var(--color-icon-secondary);
+}
+.task-detail__navbtn:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.task-detail__navbtn:disabled { opacity: 0.35; cursor: default; }
+.task-detail__note { margin: 0; font-size: 14px; line-height: 21px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+
+.draft-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 12px 14px; border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-card);
+}
+.draft-card__subject { min-width: 0; font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- phone: the list is full screen; detail replaces it with a back button ---------- */
+
+@media (max-width: 700px) {
+  .tasks-screen__list { width: 100%; border-right: 0; }
+  .tasks-screen__detail { width: 100%; }
+  .ws-search-toggle, .ws-section__head, .ws-more, .task-detail__navbtn { min-height: 32px; }
+  .ws-row__start { min-height: 32px; }
+  .ws-row .area-tag--btn { min-height: 32px; }
+}
