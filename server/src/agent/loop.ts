@@ -901,7 +901,11 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
       }
     } catch { /* unreadable pending state: not a delegate call */ }
   }
-  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend) ? 'allow' : decision;
+  // A truncated card hides "Always allow" in the UI: the user could not read the whole request, so a
+  // POST of "always" (however it arrived) is downgraded to a one-off allow, like self and delegations.
+  const row = getRow(ap.bot_id, ap.row_seq);
+  const truncated = row?.kind === 'card' && (row.body as any)?.card === 'approval' && (row.body as any)?.truncated === true && (row.body as any)?.approvalId === approvalId;
+  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated) ? 'allow' : decision;
   const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
   if (effective === 'always') {

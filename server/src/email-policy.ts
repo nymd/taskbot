@@ -57,7 +57,8 @@ export type EmailBlockKind = 'send' | 'runner';
 function slugOf(item: any): string {
   for (const k of ITEM_SLUG_KEYS) {
     const v = item?.[k];
-    if (v !== undefined && v !== null && String(v).trim()) return String(v).trim();
+    // Only a real string is a slug: a number or an object must not count as readable.
+    if (typeof v === 'string' && v.trim()) return v.trim();
   }
   return '';
 }

@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { listRows } from '../src/store.js';
-import { enqueue, isBotBusy, MAX_APPROVAL_DETAIL, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { enqueue, isBotBusy, MAX_APPROVAL_DETAIL, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { listItems } from '../src/inbox.js';
@@ -126,3 +126,16 @@ test('an over-limit user ask stays pending with a truncated card showing the fir
   const item = approvalItems('u_b_ac_big')[0];
   assert.ok(item.body.includes('too large to show here'), 'the item body tells the user to open the chat');
 });
+
+for (const origin of ['user', 'routine'] as const) {
+  test(`an over-limit ${origin} ask answered with "always" writes no policy row`, async () => {
+    seed(`b_ac_always_${origin}`);
+    const command = 'x'.repeat(20_001);
+    const ap = await askUntil(`b_ac_always_${origin}`, origin, { command });
+    const card = approvalCards(`b_ac_always_${origin}`).find((c) => c.approvalId === ap.id)!;
+    assert.equal(card.truncated, true, 'the card is truncated, so Always allow is hidden in the UI');
+    resolveApproval(`u_b_ac_always_${origin}`, ap.id, 'always');
+    assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'allowed', '"always" is downgraded to a one-off allow');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM policies').get()!.n, 0, 'no standing policy row is written for a request the user could not read');
+  });
+}
