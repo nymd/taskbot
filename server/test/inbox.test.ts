@@ -71,14 +71,25 @@ test('an update keeps the fields the caller left out', () => {
   const second = fileItem('u_ib', { kind: 'followup', title: 'Call again', body: 'newer', priority: 'urgent', dedupeKey: 'k' });
   assert.equal(second.created, false);
   assert.equal(second.item.body, 'newer', 'body is one of the fields an update replaces');
-  assert.equal(second.item.recommendation, '', 'recommendation is one of the fields an update replaces');
+  assert.equal(second.item.recommendation, 'book', 'a field the caller left out keeps its stored value');
   assert.equal(second.item.source, 'clinic');
-  assert.equal(second.item.dueAt, null, 'dueAt is one of the fields an update replaces');
+  assert.equal(second.item.dueAt, START + DAY, 'a field the caller left out keeps its stored value');
   assert.equal(second.item.status, 'snoozed');
   assert.equal(second.item.snoozedUntil, t + HOUR);
   assert.equal(second.item.createdAt, first.item.createdAt);
   assert.equal(second.item.updatedAt, t);
   assert.equal(second.item.priority, 'urgent', 'the fields the caller named are replaced');
+});
+
+test('an update without a priority keeps a stored urgent and does not push again', () => {
+  const first = fileItem('u_ib', { kind: 'problem', title: 'Urgent', priority: 'urgent', dedupeKey: 'keep' });
+  assert.equal(pushed.join(), 'u_ib');
+  t = START + 8 * HOUR; // outside the 09:00-18:00 window
+  const second = fileItem('u_ib', { kind: 'problem', title: 'Still urgent', dedupeKey: 'keep' });
+  assert.equal(second.created, false);
+  assert.equal(second.item.priority, 'urgent');
+  assert.equal(pushed.length, 1, 'an omitted priority is not a raise to urgent, so no push');
+  assert.equal(rowOf(first.item.id).push_pending, 0);
 });
 
 test('the title and the text fields are clamped', () => {
@@ -170,6 +181,30 @@ test('the tick flushes the deferred push once the window opens again', () => {
   inboxTick();
   assert.equal(rowOf(late.item.id).push_pending, 0);
   assert.equal(pushed.length, 1, 'one push for the user, not one per item');
+});
+
+test('an urgent item older than newer low items still wins the limit', () => {
+  fileItem('u_ib', { kind: 'problem', title: 'Old urgent', priority: 'urgent', dedupeKey: 'old' });
+  t += 1000;
+  for (let i = 0; i < 3; i++) fileItem('u_ib', { kind: 'finding', title: `low ${i}`, priority: 'low', dedupeKey: `l${i}` });
+  assert.deepEqual(listItems('u_ib', { limit: 2 }).map((i) => i.title), ['Old urgent', 'low 2']);
+});
+
+test('a snoozed item raised to urgent waits for its window, then the tick pushes it once', () => {
+  const item = fileItem('u_ib', { kind: 'problem', title: 'Snoozed', dedupeKey: 'snore' });
+  db.prepare("UPDATE inbox_items SET status='snoozed', snoozed_until=?, updated_at=? WHERE id=?").run(t + 2 * HOUR, t, item.item.id);
+  t = START + 12 * HOUR; // 22:00, outside the 09:00-18:00 window
+  const raised = fileItem('u_ib', { kind: 'problem', title: 'Snoozed', priority: 'urgent', dedupeKey: 'snore' });
+  assert.equal(raised.created, false);
+  assert.equal(raised.item.priority, 'urgent');
+  assert.equal(pushed.length, 0, 'a snoozed item is not pushed before it reopens');
+  assert.equal(rowOf(item.item.id).push_pending, 1);
+
+  t = START + 23 * HOUR; // 09:00 the next morning, the window is open and the snooze is past
+  inboxTick();
+  assert.equal(rowOf(item.item.id).status, 'open');
+  assert.equal(rowOf(item.item.id).push_pending, 0);
+  assert.equal(pushed.join(), 'u_ib', 'exactly one push once it reopens inside the window');
 });
 
 test('a snoozed item reopens on the tick', () => {

@@ -210,9 +210,20 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
 
   if (prev && (prev.status === 'open' || prev.status === 'snoozed')) {
     const urgent = priority === 'urgent' && prev.priority !== 'urgent';
-    db.prepare('UPDATE inbox_items SET title=?, body=?, recommendation=?, priority=?, due_at=?, updated_at=? WHERE id=?')
-      .run(title, body, recommendation, priority, dueAt, t, prev.id);
-    if (urgent) setPushPending(userId, prev.id, t, !inWorkingHours(userId, t));
+    db.prepare('UPDATE inbox_items SET title=?, body=CASE WHEN ? IS NULL THEN body ELSE ? END, recommendation=CASE WHEN ? IS NULL THEN recommendation ELSE ? END, priority=CASE WHEN ? IS NULL THEN priority ELSE ? END, due_at=CASE WHEN ? IS NULL THEN due_at ELSE ? END, updated_at=? WHERE id=?')
+      .run(title,
+        typeof input.body === 'string' ? body : null, body,
+        typeof input.recommendation === 'string' ? recommendation : null, recommendation,
+        input.priority === 'urgent' || input.priority === 'low' ? priority : null, priority,
+        typeof input.dueAt === 'number' && Number.isFinite(input.dueAt) ? dueAt : null, dueAt,
+        t, prev.id);
+    if (urgent) {
+      if (prev.status === 'snoozed') {
+        db.prepare('UPDATE inbox_items SET push_pending=1 WHERE id=?').run(prev.id); // a snoozed item waits for its window after it reopens
+      } else {
+        setPushPending(userId, prev.id, t, !inWorkingHours(userId, t));
+      }
+    }
     hub.emit(userId, { type: 'inbox' });
     return { item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(prev.id)), created: false };
   }
@@ -236,9 +247,11 @@ export function listItems(userId: string, opts?: { status?: InboxStatus; limit?:
   const raw = opts?.limit;
   const n = typeof raw === 'string' || typeof raw === 'number' ? Number(raw) : NaN;
   const limit = !Number.isFinite(n) || n < 1 ? DEFAULT_LIMIT : Math.min(Math.trunc(n), MAX_LIMIT);
-  const rows = db.prepare('SELECT * FROM inbox_items WHERE user_id=? AND status=? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(userId, status, limit) as any[];
-  const rank = new Map(PRIORITY_ORDER.map((p, i) => [p, i] as const));
-  return rows.map(rowItem).sort((a, b) => (rank.get(a.priority)! - rank.get(b.priority)!) || (b.createdAt - a.createdAt));
+  const rank = PRIORITY_ORDER.map((p, i) => `${p}=${i}`).join(',');
+  const rows = db.prepare(
+    `SELECT *, instr('${rank}', priority)/6 AS prank FROM inbox_items WHERE user_id=? AND status=? ORDER BY prank, created_at DESC, rowid DESC LIMIT ?`,
+  ).all(userId, status, limit) as any[];
+  return rows.map(rowItem);
 }
 
 /** Mark every open/snoozed item with this dedupe key done; leaves the source dismissal counts alone. */
