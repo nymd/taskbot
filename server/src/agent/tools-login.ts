@@ -24,6 +24,13 @@ const requestLogin: ToolDef = {
     const reason = typeof a.reason === 'string' ? a.reason.trim() : '';
     if (!site || site.length > 200) return { output: 'request_login needs a site of 1 to 200 characters.' };
     if (!reason || reason.length > 500) return { output: 'request_login needs a reason of 1 to 500 characters.' };
+    const running = db.prepare(`SELECT 1 FROM delegations WHERE user_id=? AND status='running' LIMIT 1`).get(ctx.userId);
+    if (running) {
+      return {
+        output:
+          'Not asked: a coding agent is running on the computer, and the user should not type a password while it runs. Tell the user they can wait for it to finish or cancel it, and ask again after that.',
+      };
+    }
     if (openLoginWait(ctx.userId)) return { output: 'The user is already signing in somewhere else. Wait until they are done, then try again.' };
     const waitId = newId('lw');
     db.prepare('INSERT INTO login_waits(id,user_id,bot_id,site,reason,origin,status,created_at) VALUES (?,?,?,?,?,?,?,?)')

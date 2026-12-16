@@ -8,7 +8,8 @@ const MAX_RUNNING = 3;
 
 const delegateCodingTask: ToolDef = {
   name: 'delegate_coding_task',
-  description: 'Delegate a coding task to a coding agent (claude-code or codex) that runs on the user\u2019s computer. The user approves first; the task runs on its own and you can check on it later.',
+  description:
+    'Delegate a coding task to a coding agent (claude-code or codex) that runs on the user\u2019s computer. The user approves first; the task runs on its own and its result is put in the user\u2019s Needs you inbox when it ends. You cannot check on it yourself, so do not promise to.',
   parameters: {
     type: 'object',
     properties: {
