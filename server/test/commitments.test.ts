@@ -208,7 +208,7 @@ test('moving dueAt later then passing it files again', async () => {
   assert.equal(cmtRow(c.id).notified_at, later);
 });
 
-test('a status change alone never resets notified_at: reopening the same dueAt does not notify again', async () => {
+test('reopening a done or dropped commitment with a past due date notifies again', async () => {
   const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
@@ -216,13 +216,37 @@ test('a status change alone never resets notified_at: reopening the same dueAt d
   t += DAY;
   const closed = await req('u_cmt_a', 'PATCH', `/${c.id}`, { status: 'done' });
   assert.equal(closed.status, 200);
+  assert.equal(cmtRow(c.id).notified_at, T0 + DAY, 'done keeps notified_at');
   const reopened = await req('u_cmt_a', 'PATCH', `/${c.id}`, { status: 'open' });
   assert.equal(reopened.status, 200);
   assert.equal((await json(reopened)).item.status, 'open');
-  assert.equal(cmtRow(c.id).notified_at, T0 + DAY, 'a status-only change keeps notified_at');
-  t += DAY;
+  assert.equal(cmtRow(c.id).notified_at, null, 'reopening clears notified_at');
   commitmentsTick(t);
-  assert.equal(itemsOf('u_cmt_a').length, 1, 'the same due time does not notify again');
+  const rows = itemsOf('u_cmt_a');
+  assert.equal(rows.length, 2, 'the reopened commitment files again');
+  assert.equal(openItems('u_cmt_a').length, 1);
+  assert.equal(cmtRow(c.id).notified_at, t);
+
+  const dropped = await req('u_cmt_a', 'PATCH', `/${c.id}`, { status: 'dropped' });
+  assert.equal(dropped.status, 200);
+  const reopened2 = await req('u_cmt_a', 'PATCH', `/${c.id}`, { status: 'open' });
+  assert.equal(reopened2.status, 200);
+  assert.equal(cmtRow(c.id).notified_at, null, 'dropping then reopening clears notified_at');
+  commitmentsTick(t + DAY);
+  assert.equal(itemsOf('u_cmt_a').length, 3, 'the dropped-then-reopened commitment files again');
+});
+
+test('a summary-only patch does not reset notified_at', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  assert.equal(itemsOf('u_cmt_a').length, 1);
+  t += DAY;
+  const patched = await req('u_cmt_a', 'PATCH', `/${c.id}`, { summary: 'y' });
+  assert.equal(patched.status, 200);
+  assert.equal(cmtRow(c.id).notified_at, T0 + DAY, 'a summary-only patch keeps notified_at');
+  commitmentsTick(t);
+  assert.equal(itemsOf('u_cmt_a').length, 1, 'no second item files');
 });
 
 test('completing the commitment closes its open item', async () => {

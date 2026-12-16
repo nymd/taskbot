@@ -201,6 +201,7 @@ async function fetchUserEvents(userId: string, at: number): Promise<CalEvent[] |
     if (expired) return null; // the deadline passed while the accounts lookup ran
     const multi = accounts.length > 1;
     for (const acc of accounts) {
+      if (expired) return null; // the deadline passed while a previous fetch ran
       const label = acc.alias ?? undefined;
       const accountArg = multi ? label ?? acc.id : undefined; // an unlabelled account is still addressed, by its id
       let data: any;
@@ -216,6 +217,7 @@ async function fetchUserEvents(userId: string, at: number): Promise<CalEvent[] |
         console.warn(`[calendar-watch] ${userId} account ${label ?? ''}: fetch failed:`, e?.message ?? String(e));
         return null; // failed fetch: nothing more for this user this bucket
       }
+      if (expired) return null; // the deadline passed during the fetch
       const normalized = normalizeEvents(data);
       if (!normalized) {
         console.warn(`[calendar-watch] ${userId} account ${label ?? ''}: unreadable response`);
