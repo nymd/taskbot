@@ -38,10 +38,13 @@
 .obj-activity { display: flex; flex-direction: column; gap: 8px; }
 .obj-activity__time { flex-shrink: 0; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 
-.cfg-row .obj-scan__interval { width: 90px; flex-shrink: 0; }
-.cfg-row select.obj-scan__interval { width: auto; max-width: 160px; min-width: 90px; }
-.cfg-row .obj-scan__timezone { flex: 1 1 120px; min-width: 0; width: auto; }
-.cfg-row { flex-wrap: wrap; }
+.obj-view .cfg-row { flex-wrap: wrap; }
+.obj-view .cfg-row__text { flex: 1 1 180px; }
+.obj-view .cfg-row__title { white-space: normal; overflow-wrap: anywhere; }
+.obj-view .cfg-row .obj-scan__interval { width: 90px; flex-shrink: 0; }
+.obj-view .cfg-row input.obj-scan__time { width: 130px; flex-shrink: 0; }
+.obj-view .cfg-row select.obj-scan__interval { width: auto; max-width: 160px; min-width: 90px; }
+.obj-view .cfg-row .obj-scan__timezone { flex: 1 1 120px; min-width: 0; width: auto; }
 
 .obj-add__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
 .obj-add__check { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--color-text-primary); cursor: pointer; }
