@@ -1,0 +1,12 @@
+{
+  "name": "Grokbot",
+  "short_name": "Grokbot",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FCFCFC",
+  "theme_color": "#FCFCFC",
+  "icons": [
+    { "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" }
+  ]
+}
