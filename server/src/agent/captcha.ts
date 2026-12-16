@@ -3,6 +3,7 @@ import { env } from '../env.js';
 import { orgo } from '../orgo.js';
 import { computerState } from '../computer.js';
 import { appendRow, getBotRow, getLive, setLive } from '../store.js';
+import { loginWaitSince, openLoginWait } from '../login-waits.js';
 import { enqueue, isTurnAborted } from './loop.js';
 import type { Origin } from './origin.js';
 import type { ToolCtx, ToolResult } from './tools.js';
@@ -174,6 +175,10 @@ function settleLive(botId: string) {
 
 /** Post the handoff message, mark the bot as waiting on the user, and (for page checks) start the watcher. */
 export async function handOff(ctx: ToolCtx, what: string, page?: Captcha): Promise<string> {
+  // A login wait that is open, or opened since this call started, owns the screen: no handoff row
+  // (it would carry what the browser showed just before the sign-in) and no watcher.
+  const covered = typeof ctx.callStartedAt === 'number' ? loginWaitSince(ctx.userId, ctx.callStartedAt) : openLoginWait(ctx.userId);
+  if (covered) return '';
   const { botId } = ctx;
   const host = page ? pageHost(page.url) : '';
   const text =

@@ -45,6 +45,8 @@ export interface ToolCtx {
   enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => void;
   depth: number;
   origin: Origin;
+  /** When the current tool call started (set by the agent loop), so a login wait opened mid-call is noticed. */
+  callStartedAt?: number;
 }
 
 export interface ToolResult {
@@ -573,7 +575,8 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const { interrupt } = await import('./loop.js');
       interrupt(String(a.subagent_id));
-      return { output: deleteSubagent(ctx.botId, String(a.subagent_id)) ? 'Stopped and removed.' : 'No such subagent.' };
+      const removed = deleteSubagent(ctx.botId, String(a.subagent_id));
+      return { output: removed.ok ? 'Stopped and removed.' : removed.error ?? 'No such subagent.' };
     },
   },
   {

@@ -2,12 +2,15 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
+import { env } from '../src/env.js';
 import { listRows } from '../src/store.js';
 import { initSubagents, deleteSubagent } from '../src/agent/subagents.js';
 import { api } from '../src/routes.js';
 import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { TOOLS, toolMap, type ToolCtx } from '../src/agent/tools.js';
+import { checkAfterAction, captchaAwaiting } from '../src/agent/captcha.js';
+import { recoverFromRestart } from '../src/reliability.js';
 import { orgo } from '../src/orgo.js';
 import {
   LOGIN_WAIT_GATED_TOOLS,
@@ -252,6 +255,21 @@ test('a gated tool that opens a login wait while it runs returns only the refusa
     const hist = JSON.stringify(historyOf('b_lw_inflight'));
     assert.ok(hist.includes(LOGIN_WAIT_REFUSAL), 'the refusal is in the history');
     assert.ok(!hist.includes('REAL OUTPUT MARKER'), 'the real output never reaches the model or the row');
+    // The ledger only ever stored the refusal: a restart cannot copy the real output back into history.
+    const gen = (db.prepare('SELECT generation FROM bots WHERE id=?').get('b_lw_inflight') as any).generation;
+    const callRow = listRows('b_lw_inflight').find((r) => r.kind === 'tool-call')!;
+    const ledger = db.prepare('SELECT state, result FROM action_ledger WHERE bot_id=? AND call_id=?').get('b_lw_inflight', `${gen}:${callRow.seq}:c1`) as any;
+    assert.equal(ledger.state, 'done');
+    assert.ok(String(ledger.result).includes(LOGIN_WAIT_REFUSAL), 'the ledger stores the refusal');
+    assert.ok(!String(ledger.result).includes('REAL OUTPUT MARKER'), 'the ledger never stores the real output');
+    db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(
+      'b_lw_inflight',
+      JSON.stringify({ calls: [{ call_id: 'c1', name: 'shell', arguments: '{"command":"echo x"}', rowSeq: callRow.seq }], outputs: [], approvalId: '', depth: 0, origin: 'user' }),
+    );
+    recoverFromRestart();
+    const after = JSON.stringify(historyOf('b_lw_inflight'));
+    assert.ok(!after.includes('REAL OUTPUT MARKER'), 'a restart replays only the refusal');
+    assert.ok(after.includes(LOGIN_WAIT_REFUSAL));
   } finally {
     toolMap.get('shell')!.impl = saved;
   }
@@ -275,6 +293,34 @@ test('a gated tool whose wait was already closed during the call is still refuse
     assert.ok(hist.includes(LOGIN_WAIT_REFUSAL));
   } finally {
     toolMap.get('shell')!.impl = saved;
+  }
+});
+
+test('a click that opens a wait mid-call leaves no handoff row with the host and no watcher', async () => {
+  seed('b_lw_handoff');
+  seedComputer('u_b_lw_handoff', 'b_lw_handoff', 'screen-lw-handoff');
+  const savedAutopass = env.captchaAutopassSec;
+  env.captchaAutopassSec = 0;
+  const savedBash = orgo.bash;
+  orgo.bash = async () => ({ exit_code: 0, success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Just a moment...', url: 'https://shop.example.com/' }]) });
+  const savedClick = toolMap.get('computer_click')!.impl;
+  toolMap.get('computer_click')!.impl = async (_a, ctx) => {
+    insertWait(ctx.userId, ctx.botId, now());
+    return checkAfterAction(ctx, { output: 'Clicked.' }, async () => ({ output: 'fresh screenshot' }));
+  };
+  try {
+    script([[call('computer_click', { x: 1, y: 1 }, 'c1')], [msg('x')]]);
+    await enqueue('b_lw_handoff', { type: 'user', text: 'go' });
+    const msgs = listRows('b_lw_handoff').filter((r) => r.kind === 'message');
+    assert.ok(!msgs.some((r) => JSON.stringify(r.body).includes('shop.example.com')), 'no handoff row carries the host');
+    assert.equal(captchaAwaiting('b_lw_handoff'), null, 'no watcher was started');
+    const outputs = historyOf('b_lw_handoff').flatMap((items: any[]) => items).filter((it: any) => it.type === 'function_call_output');
+    assert.ok(outputs.some((o: any) => o.output === LOGIN_WAIT_REFUSAL), 'the call output is the refusal');
+    assert.ok(!JSON.stringify(outputs).includes('fresh screenshot'), 'the retaken screenshot never reaches the model');
+  } finally {
+    toolMap.get('computer_click')!.impl = savedClick;
+    orgo.bash = savedBash;
+    env.captchaAutopassSec = savedAutopass;
   }
 });
 
@@ -362,15 +408,45 @@ test('waits older than 30 minutes are cancelled by the expiry tick', async () =>
   assert.ok(seen.some((s) => s.includes(LOGIN_CANCEL_TEXT)), 'the cancel continuation was enqueued');
 });
 
-test('deleting a bot cancels its open waits, through the route and deleteSubagent', async () => {
+test('a model-initiated removal cannot end an open wait, while the user route still cancels it', async () => {
   const cookie = seed('b_lw_del_p', 'u_lw_del');
   seed('b_lw_del_s', 'u_lw_del');
-  db.prepare('UPDATE bots SET parent_bot_id=? WHERE id=?').run('b_lw_del_p', 'b_lw_del_s');
-  const wP = insertWait('u_lw_del', 'b_lw_del_p', now());
+  db.prepare('UPDATE bots SET parent_bot_id=?, hidden=1 WHERE id=?').run('b_lw_del_p', 'b_lw_del_s');
   const wS = insertWait('u_lw_del', 'b_lw_del_s', now());
-  assert.equal(deleteSubagent('b_lw_del_p', 'b_lw_del_s'), true);
-  assert.equal(waitStatus(wS), 'cancelled');
-  const res = await botApp.request('/api/bots/b_lw_del_p', { method: 'DELETE', headers: { cookie } });
+  // deleteSubagent refuses while the wait is open, and the wait stays open.
+  const refused = deleteSubagent('b_lw_del_p', 'b_lw_del_s');
+  assert.equal(refused.ok, false);
+  assert.equal(waitStatus(wS), 'open');
+  assert.ok(db.prepare('SELECT 1 FROM bots WHERE id=?').get('b_lw_del_s'), 'the subagent is still there');
+  // The stop_subagent tool reports the refusal instead of stopping the subagent.
+  script([[call('stop_subagent', { subagent_id: 'b_lw_del_s' }, 'c1')], [msg('x')]]);
+  await enqueue('b_lw_del_p', { type: 'user', text: 'stop the helper' });
+  assert.ok(db.prepare('SELECT 1 FROM bots WHERE id=?').get('b_lw_del_s'), 'stop_subagent kept the subagent');
+  assert.equal(waitStatus(wS), 'open');
+  const outputs = historyOf('b_lw_del_p').flatMap((items: any[]) => items).filter((it: any) => it.type === 'function_call_output');
+  assert.ok(outputs.some((o: any) => String(o.output).includes('signing in')), 'the tool reports the refusal');
+  // The user's own route keeps cancelling the wait.
+  const res = await botApp.request('/api/bots/b_lw_del_s', { method: 'DELETE', headers: { cookie } });
   assert.equal(res.status, 200);
-  assert.equal(waitStatus(wP), 'cancelled');
+  assert.equal(waitStatus(wS), 'cancelled');
+  assert.ok(!db.prepare('SELECT 1 FROM bots WHERE id=?').get('b_lw_del_s'));
+});
+
+test('spawn_subagent eviction skips the subagent that holds the open wait', async () => {
+  seed('b_lw_ev_p', 'u_lw_ev');
+  for (const id of ['b_lw_ev_s', 'b_lw_ev_t', 'b_lw_ev_u', 'b_lw_ev_v']) seed(id, 'u_lw_ev');
+  db.prepare("UPDATE bots SET parent_bot_id='b_lw_ev_p', hidden=1 WHERE id IN ('b_lw_ev_s','b_lw_ev_t','b_lw_ev_u','b_lw_ev_v')").run();
+  const wS = insertWait('u_lw_ev', 'b_lw_ev_s', now());
+  let n = 0;
+  setModelCallForTests(async (ctx) => {
+    if (ctx.botId === 'b_lw_ev_p' && n++ === 0) return { output: [call('spawn_subagent', { goal: 'more work' }, 'c1')] };
+    return { output: [msg('done')] };
+  });
+  await enqueue('b_lw_ev_p', { type: 'user', text: 'spawn another helper' });
+  await settleAll();
+  assert.ok(db.prepare('SELECT 1 FROM bots WHERE id=?').get('b_lw_ev_s'), 'the subagent with the open wait survived eviction');
+  assert.equal(waitStatus(wS), 'open');
+  assert.ok(!db.prepare('SELECT 1 FROM bots WHERE id=?').get('b_lw_ev_t'), 'an idle subagent was evicted to make room');
+  const children = (db.prepare("SELECT id FROM bots WHERE parent_bot_id='b_lw_ev_p' AND hidden=1").all() as any[]).length;
+  assert.equal(children, 4, 'the cap is still respected');
 });
