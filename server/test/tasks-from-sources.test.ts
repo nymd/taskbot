@@ -34,6 +34,7 @@ function makeBot(userId: string, id: string, primary = 1): void {
 }
 
 const create = TOOLS.find((t) => t.name === 'create_task')!;
+const update = TOOLS.find((t) => t.name === 'update_task')!;
 const createTask = async (userId: string, botId: string, args: any, origin: 'user' | 'self' = 'user') =>
   JSON.parse((await create.impl(args, ctxOf(userId, botId, origin))).output as string);
 
@@ -119,6 +120,18 @@ test('the same key for another user does insert', async () => {
   assert.equal(taskCount('u_sk6'), 1);
 });
 
+test('the keyless title dedupe stays per bot: two bots each keep their own "Buy milk"', async () => {
+  login('u_sk5b');
+  makeBot('u_sk5b', 'b_sk5b1');
+  makeBot('u_sk5b', 'b_sk5b2');
+  const one = await createTask('u_sk5b', 'b_sk5b1', { title: 'Buy milk', state: 'todo' });
+  const two = await createTask('u_sk5b', 'b_sk5b2', { title: 'Buy milk', state: 'todo' });
+  assert.ok(one.task_id);
+  assert.ok(two.task_id);
+  assert.notEqual(two.task_id, one.task_id, 'another bot of the same user is not blocked by this bot\'s open todo');
+  assert.equal(taskCount('u_sk5b'), 2);
+});
+
 // ---------- 2. source_key composes with the title dedupe ----------
 
 test('a keyless todo of the same title is claimed instead of inserting a second task', async () => {
@@ -179,16 +192,44 @@ test('create_task without source_key behaves as before', async () => {
   assert.equal((db.prepare('SELECT count(*) AS n FROM task_sources WHERE user_id=?').get('u_sk10') as any).n, 0, 'a blank key claims nothing');
 });
 
-test('a too-long source_key is not stored', async () => {
+test('a source_key with no state is stored as todo', async () => {
+  login('u_sk11a');
+  makeBot('u_sk11a', 'b_sk11a');
+  const out = await createTask('u_sk11a', 'b_sk11a', { title: 'Review the contract', source_key: 'gdrive:f9:c9' });
+  assert.ok(out.task_id);
+  const row = db.prepare('SELECT state FROM tasks WHERE id=?').get(out.task_id) as any;
+  assert.equal(row.state, 'todo');
+  const claimed = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get('u_sk11a', 'gdrive:f9:c9') as any;
+  assert.equal(claimed.task_id, out.task_id);
+});
+
+test('a too-long source_key is refused with a message, not treated as no key', async () => {
   login('u_sk11');
   makeBot('u_sk11', 'b_sk11');
   const long = 'x'.repeat(301);
-  const out = await createTask('u_sk11', 'b_sk11', { title: 'Thing', state: 'todo', source_key: long });
-  assert.ok(out.task_id);
+  const out = await create.impl({ title: 'Thing', state: 'todo', source_key: long }, ctxOf('u_sk11', 'b_sk11')) as any;
+  assert.ok(typeof out.output === 'string' && out.output.includes('300'), 'the model is told: ' + out.output);
+  assert.equal(taskCount('u_sk11'), 0, 'no task is created for a refused key');
   assert.equal((db.prepare('SELECT count(*) AS n FROM task_sources WHERE user_id=?').get('u_sk11') as any).n, 0);
 });
 
-// ---------- 4. title cleaning ----------
+// ---------- 4. note cleaning ----------
+
+test('a self-origin update_task note is stored as one clean line', async () => {
+  login('u_sk11n');
+  makeBot('u_sk11n', 'b_sk11n');
+  const made = await createTask('u_sk11n', 'b_sk11n', { title: 'File the tax return', state: 'todo' });
+  await update.impl({ task_id: made.task_id, state: 'working', note: 'Sam\u200b sent the\n\nnumbers\u0000  ' + 'y'.repeat(200) }, ctxOf('u_sk11n', 'b_sk11n', 'self'));
+  const selfRow = db.prepare('SELECT note FROM tasks WHERE id=?').get(made.task_id) as any;
+  assert.equal(selfRow.note, 'Sam sent the numbers ' + 'y'.repeat(120 - 'Sam sent the numbers '.length));
+  assert.ok(selfRow.note.length <= 120);
+  assert.ok(!selfRow.note.includes('\n') && !selfRow.note.includes('\u200b') && !selfRow.note.includes('\u0000'));
+  await update.impl({ task_id: made.task_id, state: 'working', note: 'typed by the\nuser' }, ctxOf('u_sk11n', 'b_sk11n', 'user'));
+  const userRow = db.prepare('SELECT note FROM tasks WHERE id=?').get(made.task_id) as any;
+  assert.equal(userRow.note, 'typed by the\nuser', 'a user-origin note is stored as typed');
+});
+
+// ---------- 5. title cleaning ----------
 
 test('a sourced title is stored as one clean line, capped at 120 characters', async () => {
   login('u_sk12');
@@ -267,65 +308,91 @@ async function waitFor(check: () => boolean, ms = 15_000): Promise<void> {
   assert.ok(check(), 'the condition never became true');
 }
 
-test('a self turn with a read-only Drive comments batch and create_task needs no approval and the task lands', async () => {
-  setComposioToolsForTests(async () => []);
-  setContextTokensForTests(null);
-  setSelfEnqueue(enqueueSelfTurn);
-  const botId = 'b_src_self1';
-  const userId = seedSelf(botId);
-  setAccountsApiForTests({
-    async list() { return [{ id: 'ca_1', toolkit: { slug: 'googledrive' }, alias: null, status: 'ACTIVE' }]; },
-    async authorize() { throw new Error('unused'); },
-    async setAlias() {},
-    async remove() {},
-    async refresh() { throw new Error('unused'); },
+/** Run the test script with email sends off (the test script sets ALLOW_EMAIL_SEND=1) so the run proves a
+ *  scan works under drafts-only, then restore the flag whatever the test does. */
+async function withEmailSendsOff(run: () => Promise<void>): Promise<void> {
+  const had = process.env.ALLOW_EMAIL_SEND;
+  delete process.env.ALLOW_EMAIL_SEND;
+  try {
+    await run();
+  } finally {
+    if (had === undefined) delete process.env.ALLOW_EMAIL_SEND;
+    else process.env.ALLOW_EMAIL_SEND = had;
+  }
+}
+
+test('a self turn with a read-only Gmail fetch and Drive comments batch and create_task needs no approval and the task lands', async () => {
+  await withEmailSendsOff(async () => {
+    setComposioToolsForTests(async () => []);
+    setContextTokensForTests(null);
+    setSelfEnqueue(enqueueSelfTurn);
+    const botId = 'b_src_self1';
+    const userId = seedSelf(botId);
+    setAccountsApiForTests({
+      async list() { return [{ id: 'ca_1', toolkit: { slug: 'googledrive' }, alias: null, status: 'ACTIVE' }]; },
+      async authorize() { throw new Error('unused'); },
+      async setAlias() {},
+      async remove() {},
+      async refresh() { throw new Error('unused'); },
+    });
+    const executed: { name: string; args: any }[] = [];
+    setComposioExecuteForTests(async (_u, name, args) => {
+      executed.push({ name, args });
+      if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+        const slugs = ((args?.tools ?? []) as any[]).map((t) => t?.tool_slug);
+        if (slugs.includes('GOOGLEDRIVE_LIST_COMMENTS')) return { data: { results: [{ tool_slug: 'GOOGLEDRIVE_LIST_COMMENTS', index: 0, comments: [{ id: 'c1', isResolved: false }] }] }, resultType: 'completed' };
+        return { data: { results: [{ tool_slug: 'GMAIL_FETCH_EMAILS', index: 0, threads: [] }] }, resultType: 'completed' };
+      }
+      return { data: {}, resultType: 'completed' };
+    });
+
+    const gmailCall = {
+      type: 'function_call',
+      call_id: 'c0',
+      name: 'COMPOSIO_MULTI_EXECUTE_TOOL',
+      arguments: JSON.stringify({ tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', account: 'work', arguments: { q: 'newer_than:7d -category:promotions -category:social', max_results: 25 } }] }),
+    };
+    const multiCall = {
+      type: 'function_call',
+      call_id: 'c1',
+      name: 'COMPOSIO_MULTI_EXECUTE_TOOL',
+      arguments: JSON.stringify({ tools: [{ tool_slug: 'GOOGLEDRIVE_LIST_COMMENTS', account: 'work', arguments: { file_id: 'file1', fields: 'comments(id,resolved,replies,author)' } }] }),
+    };
+    const taskCall = {
+      type: 'function_call',
+      call_id: 'c2',
+      name: 'create_task',
+      arguments: JSON.stringify({ title: 'Reply to Priya\n\non the budget doc', state: 'todo', area: 'work', source_key: 'gdrive:file1:c1' }),
+    };
+    let step = 0;
+    setModelCallForTests(async () => { step++; return { output: step === 1 ? [gmailCall] : step === 2 ? [multiCall] : step === 3 ? [taskCall] : [doneMsg] }; });
+
+    const ok = enqueueSelfTurn(botId, '[proactive scan] drive check');
+    assert.equal(ok, true);
+    await waitFor(() => !isBotBusy(botId));
+    await waitFor(() => !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId));
+
+    assert.equal(executed.length, 2, 'both multi-executes ran without asking');
+    assert.ok(executed.every((e) => JSON.stringify(e.args.tools ?? []).includes('GMAIL_FETCH_EMAILS') || JSON.stringify(e.args.tools ?? []).includes('GOOGLEDRIVE_LIST_COMMENTS')));
+    const approvals = (db.prepare('SELECT * FROM approvals WHERE bot_id=?').all(botId) as any[]);
+    assert.equal(approvals.length, 0, 'no approval was created');
+
+    const login2 = login(userId);
+    const res = await app.request('/api/tasks', { headers: { cookie: login2 } });
+    assert.equal(res.status, 200);
+    const body = await res.json() as any;
+    const rowsDb = db.prepare('SELECT id,title,state FROM tasks WHERE bot_id=?').all(botId);
+    assert.equal(body.tasks.length, 1, 'the task is listed: ' + JSON.stringify(body) + ' rows=' + JSON.stringify(rowsDb));
+    assert.equal(body.tasks[0].title, 'Reply to Priya on the budget doc');
+    assert.equal(body.tasks[0].state, 'todo');
+    assert.equal(body.tasks[0].area, 'work');
+    const claimed = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(userId, 'gdrive:file1:c1') as any;
+    assert.equal(claimed.task_id, body.tasks[0].id);
+
+    for (const b of db.prepare('SELECT id FROM bots').all() as any[]) await waitFor(() => !isBotBusy(b.id));
+    setModelCallForTests(null);
+    setComposioExecuteForTests(null);
+    setComposioToolsForTests(null);
+    setSelfEnqueue(null);
   });
-  const executed: { name: string; args: any }[] = [];
-  setComposioExecuteForTests(async (_u, name, args) => {
-    executed.push({ name, args });
-    if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') return { data: { results: [{ tool_slug: 'GOOGLEDRIVE_LIST_COMMENTS', index: 0, comments: [{ id: 'c1', isResolved: false }] }] }, resultType: 'completed' };
-    return { data: {}, resultType: 'completed' };
-  });
-
-  const multiCall = {
-    type: 'function_call',
-    call_id: 'c1',
-    name: 'COMPOSIO_MULTI_EXECUTE_TOOL',
-    arguments: JSON.stringify({ tools: [{ tool_slug: 'GOOGLEDRIVE_LIST_COMMENTS', account: 'work', arguments: { file_id: 'file1', fields: 'comments(id,resolved,replies,author)' } }] }),
-  };
-  const taskCall = {
-    type: 'function_call',
-    call_id: 'c2',
-    name: 'create_task',
-    arguments: JSON.stringify({ title: 'Reply to Priya\n\non the budget doc', state: 'todo', area: 'work', source_key: 'gdrive:file1:c1' }),
-  };
-  let step = 0;
-  setModelCallForTests(async () => { step++; return { output: step === 1 ? [multiCall] : step === 2 ? [taskCall] : [doneMsg] }; });
-
-  const ok = enqueueSelfTurn(botId, '[proactive scan] drive check');
-  assert.equal(ok, true);
-  await waitFor(() => !isBotBusy(botId));
-  await waitFor(() => !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId));
-
-  assert.equal(executed.length, 1, 'the multi-execute ran without asking');
-  const approvals = (db.prepare('SELECT * FROM approvals WHERE bot_id=?').all(botId) as any[]);
-  assert.equal(approvals.length, 0, 'no approval was created');
-
-  const login2 = login(userId);
-  const res = await app.request('/api/tasks', { headers: { cookie: login2 } });
-  assert.equal(res.status, 200);
-  const body = await res.json() as any;
-  const rowsDb = db.prepare('SELECT id,title,state FROM tasks WHERE bot_id=?').all(botId);
-  assert.equal(body.tasks.length, 1, 'the task is listed: ' + JSON.stringify(body) + ' rows=' + JSON.stringify(rowsDb));
-  assert.equal(body.tasks[0].title, 'Reply to Priya on the budget doc');
-  assert.equal(body.tasks[0].state, 'todo');
-  assert.equal(body.tasks[0].area, 'work');
-  const claimed = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(userId, 'gdrive:file1:c1') as any;
-  assert.equal(claimed.task_id, body.tasks[0].id);
-
-  for (const b of db.prepare('SELECT id FROM bots').all() as any[]) await waitFor(() => !isBotBusy(b.id));
-  setModelCallForTests(null);
-  setComposioExecuteForTests(null);
-  setComposioToolsForTests(null);
-  setSelfEnqueue(null);
 });

@@ -490,14 +490,16 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Making a task',
     impl: async (a, ctx) => {
-      const state = a.state === 'todo' ? 'todo' : 'working';
       const area = a.area === 'work' || a.area === 'personal' ? a.area : null;
-      // Titles come from text other people wrote and open titles later go into the voice agent's
-      // instructions: a sourced or self-origin task title is forced to one clean line, capped.
+      // Titles and notes come from text other people wrote and open titles and notes later go into the
+      // voice agent's instructions: a sourced or self-origin task title is forced to one clean line, capped.
       const singleLine = (s: string): string =>
         String(s).replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
       const rawKey = typeof a.source_key === 'string' ? a.source_key.trim() : '';
-      const sourceKey = rawKey.length > 0 && rawKey.length <= 300 ? rawKey : '';
+      if (rawKey.length > 300) return { output: 'source_key must be at most 300 characters; pass a shorter stable id (gmail:<thread id> or gdrive:<file id>:<comment id>).' };
+      const sourceKey = rawKey;
+      // A task from a source is a to-do; without one the state is as passed (default working).
+      const state = sourceKey !== '' ? 'todo' : a.state === 'todo' ? 'todo' : 'working';
       const clean = sourceKey !== '' || ctx.origin === 'self';
       const title = clean ? singleLine(a.title) : a.title;
       const claim = (key: string, taskId: string): boolean =>
@@ -512,9 +514,11 @@ export const TOOLS: ToolDef[] = [
       if (state === 'todo') {
         // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
         const want = title.trim().toLowerCase();
-        const candidates = db
-          .prepare("SELECT t.id, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state<>'done' ORDER BY t.created_at DESC")
-          .all(ctx.userId) as { id: string; title: string }[];
+        // Without a source key the title dedupe is per Bot, as before; with one it spans the user's
+        // tasks, so the same thread never becomes a second task on another Bot.
+        const candidates = sourceKey === ''
+          ? (db.prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC").all(ctx.botId) as { id: string; title: string }[])
+          : (db.prepare("SELECT t.id, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state<>'done' ORDER BY t.created_at DESC").all(ctx.userId) as { id: string; title: string }[]);
         const existing = candidates.find((t) => t.title.trim().toLowerCase() === want);
         if (existing) {
           if (sourceKey === '') return { output: JSON.stringify({ task_id: existing.id }) };
@@ -546,7 +550,11 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Updating a task',
     impl: async (a, ctx) => {
-      db.prepare('UPDATE tasks SET state=?, note=COALESCE(?, note), updated_at=? WHERE id=? AND bot_id=?').run(a.state, a.note ?? null, now(), a.task_id, ctx.botId);
+      // Notes reach the voice agent's instructions like titles do: a self-origin note is one clean line.
+      const note = typeof a.note === 'string' && ctx.origin === 'self'
+        ? a.note.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+        : a.note ?? null;
+      db.prepare('UPDATE tasks SET state=?, note=COALESCE(?, note), updated_at=? WHERE id=? AND bot_id=?').run(a.state, note, now(), a.task_id, ctx.botId);
       hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
       return { output: 'Updated.' };
     },
