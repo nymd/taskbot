@@ -54,7 +54,7 @@ export function CreateBotModal() {
             autoFocus
             aria-label="Bot name"
           />
-          <div className="shape-grid" role="radiogroup" aria-label="Character shape">
+          <div className="shape-grid" role="radiogroup" aria-label="Icon">
             {ROWS.map((row, i) => (
               <div key={i} className="shape-grid__row">
                 {row.map((s) => (
@@ -78,11 +78,11 @@ export function CreateBotModal() {
           </div>
           <div className="mode-pick" role="radiogroup" aria-label="Bot type">
             <button type="button" role="radio" aria-checked={mode === 'personal'} className={`mode-pick__opt${mode === 'personal' ? ' is-active' : ''}`} onClick={() => setMode('personal')}>
-              <span className="mode-pick__title">Personal assistant</span>
+              <span className="mode-pick__title">Private</span>
               <span className="mode-pick__sub">Works for you, with your apps</span>
             </button>
             <button type="button" role="radio" aria-checked={mode === 'teammate'} className={`mode-pick__opt${mode === 'teammate' ? ' is-active' : ''}`} onClick={() => setMode('teammate')}>
-              <span className="mode-pick__title">Teammate</span>
+              <span className="mode-pick__title">Shared</span>
               <span className="mode-pick__sub">Works with your whole team</span>
             </button>
           </div>

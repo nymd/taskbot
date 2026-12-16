@@ -154,7 +154,7 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           <Segmented label="Thinking effort" value={draft.effort} options={EFFORTS} onChange={(v) => put('effort', v)} />
         </Field>
         <Field label="Used as">
-          <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Personal assistant' }, { value: 'teammate', label: 'Teammate' }]} onChange={(v) => put('mode', v)} />
+          <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Private' }, { value: 'teammate', label: 'Shared' }]} onChange={(v) => put('mode', v)} />
         </Field>
       </section>
 
@@ -223,7 +223,7 @@ const SHAPE_ROWS = [PICKER_SHAPES.slice(0, 7), PICKER_SHAPES.slice(7)];
 function LookPicker({ shape, color, onShape, onColor }: { shape: AvatarShape; color: AvatarColor; onShape: (s: AvatarShape) => void; onColor: (c: AvatarColor) => void }) {
   return (
     <div className="cfg-picker">
-      <div className="shape-grid" role="radiogroup" aria-label="Character shape">
+      <div className="shape-grid" role="radiogroup" aria-label="Icon">
         {SHAPE_ROWS.map((row, i) => (
           <div key={i} className="shape-grid__row">
             {row.map((s) => (

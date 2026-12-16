@@ -24,6 +24,9 @@
   background: var(--color-bg-tertiary); border-radius: 8px;
 }
 
+/* login card: the footer note keeps the same 16px bottom padding as the other cards */
+.login-card .approval-card__self { padding-bottom: 16px; }
+
 /* question card (screen 01) */
 .question-card { width: 560px; box-shadow: var(--color-border-tertiary) 0 0 0 1px inset; }
 .question-card__head { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px 4px; }

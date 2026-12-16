@@ -14,8 +14,8 @@
 .modal__close:hover { background: var(--color-bg-hover); }
 .modal__footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 12px 12px 16px; border-top: 0.5px solid var(--color-border-secondary); }
 
-/* Create New Bot: 440 wide */
-.create-modal { width: 440px; }
+/* Create New Bot: 440 wide, never wider than the viewport minus the page padding */
+.create-modal { width: 440px; max-width: 100%; }
 .create-modal form { display: flex; flex-direction: column; min-height: 0; }
 .create-modal__body { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; overflow-y: auto; }
 .create-modal__name { width: 407px; max-width: 100%; text-align: center; }
@@ -30,12 +30,12 @@
 .swatch { width: 24px; height: 24px; border-radius: 50%; transition: box-shadow 120ms; }
 .swatch-cell:hover .swatch:not(.is-selected) { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-secondary) 0 0 0 4px; }
 .swatch.is-selected { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-primary) 0 0 0 4px; }
-.mode-pick { display: flex; gap: 8px; width: 407px; max-width: 100%; padding-top: 4px; }
-.mode-pick__opt { flex: 1 1 0; display: flex; flex-direction: column; gap: 1px; padding: 10px 12px; border-radius: 12px; border: 0.5px solid var(--color-border-secondary); text-align: left; transition: background-color 120ms, box-shadow 120ms; }
+.mode-pick { display: flex; flex-wrap: wrap; gap: 8px; width: 407px; max-width: 100%; padding-top: 4px; }
+.mode-pick__opt { flex: 1 1 160px; display: flex; flex-direction: column; gap: 1px; padding: 10px 12px; border-radius: 12px; border: 0.5px solid var(--color-border-secondary); text-align: left; transition: background-color 120ms, box-shadow 120ms; }
 .mode-pick__opt:hover { background: var(--color-bg-hover); }
 .mode-pick__opt.is-active { box-shadow: var(--color-primary) 0 0 0 1px inset; border-color: transparent; }
 .mode-pick__title { font-size: 13px; font-weight: 500; line-height: 18px; letter-spacing: 0.195px; color: var(--color-ink); }
-.mode-pick__sub { font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); }
+.mode-pick__sub { font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
 
 /* Search palette: 641x561 */
 .modal-root:has(.search-modal) { align-items: flex-start; padding-top: max(24px, calc(50vh - 280px)); }

@@ -60,6 +60,7 @@ export function PermissionsSection() {
         </div>
       )}
       <div className="cfg-editor obj-add">
+        <div className="obj-add__title">Add a rule</div>
         <div className="obj-add__grid">
           <Field label="Tool slug" htmlFor="obj-perm-slug">
             <input id="obj-perm-slug" className="text-input" placeholder="GMAIL_SEND_EMAIL" value={slug} onChange={(e) => setSlug(e.target.value)} />

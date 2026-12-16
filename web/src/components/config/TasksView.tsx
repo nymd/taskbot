@@ -6,6 +6,8 @@ import { configApi } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
+import { AreaTag, areaOf } from '../AreaTag';
+import { AREA_FILTER_LABEL, AreaFilterBar, matchesAreaFilter, useAreaFilter } from '../areaFilter';
 import { Glyph } from './glyphs';
 import './ui';
 
@@ -19,10 +21,11 @@ function when(t: Task): string {
   return t.state === 'done' ? `Completed ${ago}` : t.state === 'needs_input' ? `Asked ${ago}` : t.state === 'todo' ? `Added ${ago}` : `Updated ${ago}`;
 }
 
-function TaskRow({ t, bot, showBot }: { t: Task; bot?: Bot; showBot: boolean }) {
+function TaskRow({ t, bot, showBot, compact = false }: { t: Task; bot?: Bot; showBot: boolean; compact?: boolean }) {
   const open = () => { if (bot) { useStore.getState().selectBot(bot.id); useConfigUI.getState().setView('chat'); } };
+  const area = areaOf(t);
   return (
-    <div className={`task-row is-${t.state}`}>
+    <div className={`task-row is-${t.state} area-stripe is-${area ?? 'none'}`}>
       <button type="button" className="task-row__open" onClick={open} disabled={!bot} title={bot ? `Open ${bot.name}` : undefined}>
         <span className={`task-row__check is-${t.state}`} aria-hidden>{t.state === 'done' ? <Glyph name="check_circle" size={18} /> : <span className="task-row__ring" />}</span>
         <span className="task-row__text">
@@ -34,6 +37,7 @@ function TaskRow({ t, bot, showBot }: { t: Task; bot?: Bot; showBot: boolean }) 
           </span>
         </span>
       </button>
+      <AreaTag row={t} target={{ kind: 'task', id: t.id }} value={area} size={compact ? 'sm' : 'md'} />
       <span className={`task-chip is-${t.state}`}>{STATE_LABEL[t.state]}</span>
       {t.state === 'todo' && (
         <button type="button" className="cfg-btn cfg-btn--secondary task-row__dismiss" onClick={() => { api.completeTask(t.id).catch(() => {}); }} title="Mark done">Done</button>
@@ -67,9 +71,12 @@ export function TasksView() {
   const tasks = useTasks();
   const formFactor = useFormFactor();
   const [filter, setFilter] = useState<Filter>('open');
+  const [area, setAreaFilter] = useAreaFilter('tasks');
   const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const counts = useMemo(() => ({ open: tasks?.filter((t) => t.state !== 'done').length ?? 0, done: tasks?.filter((t) => t.state === 'done').length ?? 0 }), [tasks]);
-  const shown = useMemo(() => sortTasks((tasks ?? []).filter((t) => filter === 'all' || (filter === 'done' ? t.state === 'done' : t.state !== 'done'))), [tasks, filter]);
+  const stateShown = useMemo(() => (tasks ?? []).filter((t) => filter === 'all' || (filter === 'done' ? t.state === 'done' : t.state !== 'done')), [tasks, filter]);
+  const shown = useMemo(() => sortTasks(stateShown.filter((t) => matchesAreaFilter(areaOf(t), area))), [stateShown, area]);
+  const hiddenByArea = useMemo(() => stateShown.filter((t) => !matchesAreaFilter(areaOf(t), area)).length, [stateShown, area]);
 
   return (
     <main className="chat tasks-view">
@@ -92,13 +99,25 @@ export function TasksView() {
           ))}
         </div>
       </header>
+      <div className="tasks-view__area-bar">
+        <AreaFilterBar value={area} onChange={setAreaFilter} label="Filter tasks by area" />
+      </div>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner">
           {tasks === null ? <div className="cfg-empty">Loading…</div> : shown.length === 0 ? (
             <div className="tasks-empty">
               <Glyph name="tasks" size={28} opacity={0.35} />
-              <div className="tasks-empty__title">{filter === 'done' ? 'Nothing finished yet' : 'Nothing in progress'}</div>
-              <div className="tasks-empty__sub">Give a Bot a multi-part request and every piece gets its own row here, so progress is easy to follow.</div>
+              {area !== 'all' && hiddenByArea > 0 ? (
+                <>
+                  <div className="tasks-empty__title">No {AREA_FILTER_LABEL[area].toLowerCase()} tasks</div>
+                  <div className="tasks-empty__sub">The {AREA_FILTER_LABEL[area]} filter is hiding {hiddenByArea === 1 ? 'a task' : `${hiddenByArea} tasks`}. Show them all, or set a task’s area from its row.</div>
+                </>
+              ) : (
+                <>
+                  <div className="tasks-empty__title">{filter === 'done' ? 'Nothing finished yet' : 'Nothing in progress'}</div>
+                  <div className="tasks-empty__sub">Give a Bot a multi-part request and every piece gets its own row here, so progress is easy to follow.</div>
+                </>
+              )}
             </div>
           ) : (
             <div className="task-list">{shown.map((t) => <TaskRow key={t.id} t={t} bot={byId.get(t.botId)} showBot />)}</div>
@@ -135,9 +154,13 @@ export function BotTasks({ bot }: { bot: Bot }) {
           <button type="button" className="link-btn link-btn--small" onClick={() => useConfigUI.getState().setView('tasks')}>See all</button>
         </div>
         {tasks === null ? <div className="panel-card"><div className="panel-empty">Loading…</div></div> : sorted.length === 0 ? (
-          <div className="panel-card"><div className="panel-empty">No tasks yet. Ask {bot.name} for a few things at once and they’ll be tracked here.</div></div>
+          <div className="panel-card">
+            <div className="panel-empty">
+              {`No tasks yet. Ask ${bot.name} for a few things at once and they’ll be tracked here.`}
+            </div>
+          </div>
         ) : (
-          <div className="panel-card task-list task-list--compact">{sorted.map((t) => <TaskRow key={t.id} t={t} bot={bot} showBot={false} />)}</div>
+          <div className="panel-card task-list task-list--compact">{sorted.map((t) => <TaskRow key={t.id} t={t} bot={bot} showBot={false} compact />)}</div>
         )}
       </section>
     </div>

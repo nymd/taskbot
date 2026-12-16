@@ -3,7 +3,7 @@ import type { MeetingAttendee, MeetingDetail, MeetingNotes, MeetingResponse, Mee
 import { api, ApiError } from '../../lib/api';
 import { clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
-import { useFormFactor } from '../../store';
+import { useStore, useFormFactor } from '../../store';
 import { Glyph } from '../config/glyphs';
 import { shortDate } from '../config/ui';
 import '../../styles/meetings.css';
@@ -402,6 +402,17 @@ export function MeetingsView() {
   const list = (
     <div className="meetings-list-pane">
       <header className="meetings-header">
+        {phone && (
+          <button
+            type="button"
+            className="back-btn"
+            onClick={() => { useStore.getState().set({ mobilePane: 'list' }); useConfigUI.getState().setView('chat'); }}
+            aria-label="Back to bots"
+            title="Back to bots"
+          >
+            <Glyph name="arrow_left" size={18} opacity={0.8} />
+          </button>
+        )}
         <div className="tasks-view__title">Meetings</div>
       </header>
       <div className="meetings-list__scroll">
@@ -412,7 +423,7 @@ export function MeetingsView() {
             <div className="tasks-empty">
               <Glyph name="doc" size={28} opacity={0.35} />
               <div className="tasks-empty__title">No meetings yet</div>
-              <div className="tasks-empty__sub">Start one with "PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec start", or join a Zoom or Meet call and it starts by itself.</div>
+              <div className="tasks-empty__sub">Start one with "python3 -m meetrec start" from the meetrec checkout, or join a Zoom or Meet call and it starts by itself.</div>
             </div>
           ) : (
             <div className="meeting-list">{sorted.map((m) => <MeetingRow key={m.id} m={m} selected={m.id === selectedId} onOpen={() => openDetail(m.id)} />)}</div>

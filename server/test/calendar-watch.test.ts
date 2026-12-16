@@ -247,6 +247,27 @@ test('a user whose accounts lookup hangs does not stop the other users', async (
   assert.deepEqual(slotRows('u_slowacct'), [`poll:${Math.floor(AT / BUCKET)}`]);
 });
 
+test('a second account is not fetched when the first fetch exceeds the deadline', async () => {
+  setFetchTimeoutMsForTests(50);
+  addUser('u_expiry', { conflictsEnabled: true });
+  setAccountsApiForTests(fakeAccounts([calAccount('a1', 'main'), calAccount('a2', 'work')]));
+  let resolveSlow: (value: any) => void = () => {};
+  const slow = new Promise<any>((resolve) => { resolveSlow = resolve; });
+  const items = { items: [rawEv('e1', 'e1', AT + HOUR, AT + 2 * HOUR)] };
+  const { calls } = stubRunner((_slug, _args, account) => {
+    return account === 'main' ? slow : items;
+  });
+  await calendarTick(AT);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].account, 'main');
+  assert.deepEqual(wakes, []);
+  assert.deepEqual(slotRows('u_expiry'), [`poll:${Math.floor(AT / BUCKET)}`]);
+  resolveSlow(items);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(calls.length, 1, 'the second account is never fetched');
+  assert.equal(wakes.length, 0);
+});
+
 test('no fetch when both settings are off or the user is paused', async () => {
   addUser('u_off', {});
   addUser('u_paused', { conflictsEnabled: true });
