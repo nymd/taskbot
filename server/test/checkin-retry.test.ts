@@ -19,7 +19,7 @@ function seed(userId: string) {
   const t = Date.now();
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)')
-    .run(`b_${userId}`, userId, 'Quinn', 1, t, t);
+    .run(`b_${userId}`, userId, 'Assistant', 1, t, t);
   setCheckins(userId, { enabled: true, times: ['09:00'], timezone: 'UTC' });
 }
 

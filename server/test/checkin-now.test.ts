@@ -37,7 +37,7 @@ const post = (cookie: string) => api().request('/api/checkins/now', { method: 'P
 
 test('an accepted check-in now answers 200 ok', async () => {
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)')
-    .run('b_now', 'u_now', 'Quinn', 1, Date.now(), Date.now());
+    .run('b_now', 'u_now', 'Assistant', 1, Date.now(), Date.now());
   const res = await post('grokbot_session=tok_now');
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { ok: true });
@@ -45,7 +45,7 @@ test('an accepted check-in now answers 200 ok', async () => {
 
 test('a refused check-in now answers 409 with the busy text', async () => {
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)')
-    .run('b_now', 'u_now', 'Quinn', 1, Date.now(), Date.now());
+    .run('b_now', 'u_now', 'Assistant', 1, Date.now(), Date.now());
   accept = false;
   const res = await post('grokbot_session=tok_now');
   assert.equal(res.status, 409);
@@ -54,7 +54,7 @@ test('a refused check-in now answers 409 with the busy text', async () => {
 
 test('a refused check-in for a paused user answers 409 with the paused text', async () => {
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)')
-    .run('b_now', 'u_now', 'Quinn', 1, Date.now(), Date.now());
+    .run('b_now', 'u_now', 'Assistant', 1, Date.now(), Date.now());
   accept = false;
   setPaused('u_now', true);
   try {

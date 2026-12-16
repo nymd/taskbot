@@ -40,7 +40,7 @@ let botId = null;
 
 await step('app loads with sidebar', async () => {
   await page.goto(BASE);
-  await page.getByText('Quinn').first().waitFor({ timeout: 15000 });
+  await page.getByText('Assistant').first().waitFor({ timeout: 15000 });
   await shot('01-loaded');
 });
 
@@ -98,11 +98,11 @@ await step('computer viewer: watch, take control, hand back', async () => {
   await page.keyboard.press('Escape');
 });
 
-await step('search palette opens Quinn', async () => {
+await step('search palette opens Assistant', async () => {
   await page.keyboard.press('Control+k');
-  await page.getByPlaceholder(/Search Bots/).fill('Quinn');
+  await page.getByPlaceholder(/Search Bots/).fill('Assistant');
   await page.keyboard.press('Enter');
-  await page.getByPlaceholder(/Message Quinn/).first().waitFor({ timeout: 10000 });
+  await page.getByPlaceholder(/Message Assistant/).first().waitFor({ timeout: 10000 });
   await shot('07-search');
 });
 
@@ -160,7 +160,7 @@ await step('group chat: members reply via @mention', async () => {
 });
 
 await step('bot settings: general, skills, memories, routines', async () => {
-  await page.getByText('Quinn').first().click();
+  await page.getByText('Assistant').first().click();
   await page.getByLabel('Bot settings').click();
   const nav = page.getByLabel('Bot settings sections');
   await nav.waitFor({ timeout: 10000 });
