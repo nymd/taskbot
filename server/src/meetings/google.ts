@@ -61,6 +61,11 @@ async function run(userId: string, slug: string, args: Record<string, unknown>, 
   return (runnerForTests ?? defaultAppToolRunner)(userId, slug, args, account);
 }
 
+/** Run an app tool for a user (test seam for the private runner). */
+export function runAppTool(userId: string, slug: string, args: Record<string, unknown>, account?: string): Promise<any> {
+  return run(userId, slug, args, account);
+}
+
 export interface CalendarMatch { account: string | null; title: string; attendees: MeetingAttendee[] }
 
 const RESPONSE_STATUSES = new Set<string>(['accepted', 'declined', 'tentative', 'needsAction'] satisfies MeetingResponse[]);
