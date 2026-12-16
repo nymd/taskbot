@@ -200,8 +200,11 @@ api.post('/bots/:id/messages', async (c) => {
   // A pending question card from self-initiated work continues that turn, not the conversation:
   // a typed reply to it escalates like the card-answer route does — but only while the card is the
   // newest thing the bot said, is recent, and (for a self card) the user has not paused grokbot.
-  // Anything else is an ordinary user message, and a stale self/routine card cannot capture it.
+  // A user-origin card (or one with no origin) never continues: its typed reply is an ordinary user
+  // message, exactly as before this feature existed. Any pending question card of this generation,
+  // however stale, still means the user answered something: waiting tasks resume either way.
   const isRoom = b.kind === 'room';
+  const pendingQuestionCard = isRoom ? null : newestPendingQuestionCard(b.id, b.generation);
   const card = isRoom ? null : continuationCard(userId, b.id, b.generation);
   const row = appendRow(b.id, 'message', { type: 'message', role: 'user', text: text.trim() });
   // Group chats dispatch to their member Bots instead of running their own loop.
@@ -210,7 +213,7 @@ api.post('/bots/:id/messages', async (c) => {
     updateRow(b.id, card.seq, { ...card, status: 'answered', answer: text.trim() });
     enqueue(b.id, { type: 'system', text: text.trim(), origin: (card as any).origin as Origin, continuation: true });
   } else enqueue(b.id, { type: 'user', text: text.trim() });
-  if (card) resumeWaitingTasks(userId, b.id);
+  if (pendingQuestionCard) resumeWaitingTasks(userId, b.id);
   return c.json({ row });
 });
 
@@ -359,12 +362,14 @@ function newestPendingQuestionCard(botId: string, generation: number): any | nul
 const CARD_FRESH_MS = 30 * 60_000;
 
 /**
- * The pending question card a typed message may continue, or null. A user card always may. A self or
- * routine card only when ALL hold: it is the newest message-or-card row of this generation (checked
- * before the new message row is appended), it was created less than 30 minutes ago, and — for a self
- * card — the user has not paused grokbot's own work. When a self/routine card exists but fails any of
- * those checks, every pending self/routine question card of the generation is dismissed first, so it
- * can never capture a later message either.
+ * The pending question card a typed message may continue, or null. Only a card whose stored origin is
+ * exactly `self` or `routine` may continue, and then only when ALL hold: it is the newest
+ * message-or-card row of this generation (checked before the new message row is appended), it was
+ * created less than 30 minutes ago, and — for a self card — the user has not paused grokbot's own
+ * work. A user-origin card, or one with no origin, never continues: its typed reply is an ordinary
+ * user message and the card is left as it is. When a self/routine card exists but fails any of those
+ * checks, every pending self/routine question card of the generation is dismissed first, so it can
+ * never capture a later message either.
  */
 function continuationCard(userId: string, botId: string, generation: number): any | null {
   const rows = db.prepare("SELECT seq, body, created_at, kind FROM rows WHERE bot_id=? AND generation=? AND kind IN ('message','card') ORDER BY seq").all(botId, generation) as any[];
@@ -380,8 +385,9 @@ function continuationCard(userId: string, botId: string, generation: number): an
     dismissStaleQuestionCards(botId, generation);
     return null;
   }
-  const origin: string = (card as any).origin ?? 'user';
-  if (origin === 'user') return card;
+  const origin: string = (card as any).origin ?? '';
+  // A user-origin card and a card with no origin are answered like any ordinary message.
+  if (origin !== 'self' && origin !== 'routine') return null;
   const fresh = now() - (card.created_at as number) < CARD_FRESH_MS;
   const notPaused = origin !== 'self' || !isPaused(userId);
   if (fresh && notPaused) return card;

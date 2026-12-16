@@ -58,8 +58,14 @@ export function nextSilentSteps(prev: number, output: any[]): number {
 
 const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'read_pages', 'recall', 'list_subagents', 'shell']);
 
+/** The model input of one call, built from history: the request items plus the history length usage is measured against. */
+export interface PreparedInput {
+  input: any[];
+  historyLen: number;
+}
+
 /** The model call of a turn is replaced by this scripted function in tests (no network). */
-export type ModelCall = (ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal, nudge?: string) => Promise<{ output: any[] }>;
+export type ModelCall = (ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal, nudge?: string, input?: PreparedInput) => Promise<{ output: any[] }>;
 let modelCallForTests: ModelCall | null = null;
 export function setModelCallForTests(fn: ModelCall | null): void {
   modelCallForTests = fn;
@@ -266,6 +272,51 @@ export function pruneImages(items: any[]): any[] {
   return out;
 }
 
+// ---------- what self-initiated work leaves visible ----------
+
+/** What content a self turn read looks like to the next turn that is not self. */
+export const SELF_OMITTED_OUTPUT = "[omitted: read during grokbot's own background work]";
+const SELF_TRIGGER_PLACEHOLDER = '[grokbot background work started]';
+
+/** Stamp the items a self-origin turn appended so a later non-self turn can hide what the bot read. */
+function markSelf(items: any[]): any[] {
+  return items.map((it) => ({ ...it, __self: true }));
+}
+
+/** Append history items for a turn, stamping them `__self` when the turn was self-initiated. */
+function appendTurnHistory(botId: string, items: any[], isSelf: boolean): void {
+  appendHistory(botId, isSelf ? markSelf(items) : items);
+}
+
+/**
+ * History as the model of a turn with this origin sees it. A self turn sees its own history
+ * unsanitised; every other origin sees what self-initiated work read replaced by short placeholders.
+ * The private `__self` marker never reaches the model in either case.
+ */
+function prepareHistoryForModel(items: any[], origin: Origin): any[] {
+  const strip = (it: any) => { const { __self, ...rest } = it; return rest; };
+  if (origin === 'self') return items.map(strip);
+  return items.flatMap((it: any) => {
+    if (!it || !it.__self) return [it];
+    const rest = strip(it);
+    if (it.type === 'function_call_output') return [{ ...rest, output: SELF_OMITTED_OUTPUT }];
+    if (it.type === 'function_call') return [{ ...rest, arguments: '{}' }];
+    if (it.role === 'user') return [{ role: 'user', content: SELF_TRIGGER_PLACEHOLDER }];
+    if (it.type === 'reasoning') return [];
+    return [rest];
+  });
+}
+
+/** Build the request input for one model call: the system prompt over the repaired, origin-prepared, pruned history. */
+async function buildPreparedInput(botId: string, system: string, origin: Origin): Promise<PreparedInput> {
+  const budget = await contextBudget(botId);
+  // Runs inside the bot's serial queue, so compaction can't race a turn.
+  // The model is only called when no approval is pending, so every orphaned call can be repaired.
+  const history = await maybeCompact(botId, loadHistory(botId), { limit: budget.compactChars, transcriptChars: budget.transcriptChars }).catch(() => loadHistory(botId));
+  const input = [{ role: 'system', content: system }, ...pruneImages(prepareHistoryForModel(repairHistory(history), origin))];
+  return { input: env.llmToolImages === 'message' ? moveToolImages(input) : input, historyLen: history.length };
+}
+
 function triggerItem(t: Trigger): any | null {
   switch (t.type) {
     case 'user': return { role: 'user', content: t.text };
@@ -340,7 +391,7 @@ async function runTurn(botId: string, trigger: Trigger) {
           if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Not run' });
           st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT });
         }
-        appendHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o));
+        appendTurnHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o), st.origin === 'self');
         db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
         return;
       }
@@ -348,7 +399,7 @@ async function runTurn(botId: string, trigger: Trigger) {
       if (paused) return;
     } else {
       const item = triggerItem(trigger);
-      if (item) appendHistory(botId, [item]);
+      if (item) appendTurnHistory(botId, [item], origin === 'self');
       // A user-caused continuation (an answer, a connect, a solved captcha) while paused is kept for
       // the record but changes nothing until the user unpauses.
       if (trigger.type === 'system' && trigger.continuation && origin === 'self' && isPaused(userId)) {
@@ -374,7 +425,7 @@ async function runTurn(botId: string, trigger: Trigger) {
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
       const run = modelCallForTests ?? callModel;
       const result = await withOverflowRecovery(
-        () => run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined),
+        async () => run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined, await buildPreparedInput(botId, system, origin)),
         {
           budget: () => contextBudget(botId, { refresh: true }),
           compact: async (limit, transcriptChars) => {
@@ -386,7 +437,7 @@ async function runTurn(botId: string, trigger: Trigger) {
         },
         ctrl.signal,
       );
-      appendHistory(botId, result.output);
+      appendTurnHistory(botId, result.output, origin === 'self');
       silentSteps = nudged ? 0 : nextSilentSteps(silentSteps, result.output);
       const t = finalAssistantText(result.output);
       if (t.trim() !== '') lastText = t;
@@ -468,7 +519,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Not run' });
       }
       const fitted = fitStepOutputs(st.outputs.map(({ __endTurn, ...o }: any) => o), (await contextBudget(botId)).stepOutputChars);
-      appendHistory(botId, fitted);
+      appendTurnHistory(botId, fitted, st.origin === 'self');
       db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
       setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null });
       return false;
@@ -555,7 +606,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
   }
   // Batch complete: persist outputs (strip internal markers), fitted to the step output budget.
   const fitted = fitStepOutputs(st.outputs.map(({ __endTurn, ...o }: any) => o), (await contextBudget(botId)).stepOutputChars);
-  appendHistory(botId, fitted);
+  appendTurnHistory(botId, fitted, st.origin === 'self');
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
   setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null });
   return false;
@@ -591,21 +642,17 @@ async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string) {
     const row = getRow(botId, c.rowSeq);
     if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Skipped' });
   }
-  appendHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o));
+  appendTurnHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o), st.origin === 'self');
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
 }
 
 // ---------- model call with streaming into a message row ----------
 
-async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal, nudge?: string): Promise<{ output: any[] }> {
+async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: AbortSignal, nudge?: string, prepared?: PreparedInput): Promise<{ output: any[] }> {
   const { botId, userId } = ctx;
   const bot = getBotRow(botId);
-  // Runs inside the bot's serial queue, so compaction can't race a turn.
-  const budget = await contextBudget(botId);
-  const history = await maybeCompact(botId, loadHistory(botId), { limit: budget.compactChars, transcriptChars: budget.transcriptChars }).catch(() => loadHistory(botId));
-  // The model is only called when no approval is pending, so every orphaned call can be repaired.
-  const input = [{ role: 'system', content: system }, ...pruneImages(repairHistory(history))];
-  const sent = env.llmToolImages === 'message' ? moveToolImages(input) : input;
+  const built = prepared ?? (await buildPreparedInput(botId, system, ctx.origin));
+  const sent = built.input;
   // Appended to the model input only; never written to history, so the request prefix stays cache-stable.
   if (nudge) sent.push({ role: 'user', content: nudge });
 
@@ -674,7 +721,7 @@ async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: Abo
   }
   if (msgSeq !== null) flush(false);
   if (!final) throw new Error('model stream ended without a response');
-  if (final.usage?.input_tokens) noteUsage(botId, final.usage.input_tokens, history.length);
+  if (final.usage?.input_tokens) noteUsage(botId, final.usage.input_tokens, built.historyLen);
   return { output: final.output ?? [] };
 }
 

@@ -33,6 +33,10 @@ const fileFinding: ToolDef = {
     if (!isKind(a.kind)) return { output: `file_finding needs a kind of ${KINDS.join(', ')}`, summary: 'Nothing noted' };
     const priority = a.priority === undefined || a.priority === null ? 'normal' : a.priority;
     if (!isPriority(priority)) return { output: `file_finding needs a priority of ${PRIORITIES.join(', ')}`, summary: 'Nothing noted' };
+    // The approval inbox owns its own items: a finding may not collide with an approval's source or dedupe key.
+    const source = typeof a.source === 'string' ? a.source.trim().toLowerCase() : '';
+    const dedupeKey = typeof a.dedupe_key === 'string' ? a.dedupe_key.trim().toLowerCase() : '';
+    if (source === 'approval' || dedupeKey.startsWith('approval:')) return { output: 'file_finding cannot use the reserved source "approval" or a dedupe_key starting with "approval:": those belong to the approval inbox.', summary: 'Nothing noted' };
     let dueAt: number | null | undefined;
     if (a.due_at !== undefined && a.due_at !== null && a.due_at !== '') {
       const n = typeof a.due_at === 'string' ? Date.parse(a.due_at) : NaN;
