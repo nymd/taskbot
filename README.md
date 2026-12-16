@@ -38,7 +38,7 @@ Each user's Bots share one Orgo VM, with up to four separate Bot desktops active
 
 Bots do more than answer. They check in on their own, work toward goals you give them, and file findings for you.
 
-- **Needs you inbox.** Bots file findings and problems here. Items are deduplicated, ordered by priority (urgent first), and can be snoozed or dismissed. Urgent items are pushed inside your working hours; the rest wait until the window opens.
+- **Needs you inbox.** Bots file findings and problems here. Items are deduplicated, ordered by priority (urgent first), and can be snoozed or dismissed. Only urgent items send a push notification: immediately during your working hours, otherwise when your working hours next begin. Everything else waits in the inbox without notifying you.
 - **Objectives.** Multi-day goals owned by a Bot, with steps, blockers, and dependencies. Bots enqueue self turns to make progress (capped at 24 wakes per user per 24 h, 20 active objectives per user), and completion is verified in a separate turn before it counts.
 - **Proactive scan.** Off by default. Turn on **Scan on a schedule** under **Objectives** and Grokbot looks across connected apps and files every 30 minutes (configurable, 15–1440) — but only when you have not written in 20 minutes and have active app accounts.
 - **Pause switch.** **Pause everything grokbot does on its own** (Objectives → Autonomy) stops check-ins, scans, and objective work; your routines keep running. Every self-initiated decision is recorded in a recent-activity feed there.
