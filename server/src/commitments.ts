@@ -77,10 +77,10 @@ export function updateCommitment(userId: string, id: string, patch: CommitmentPa
   const sets: string[] = [];
   const vals: any[] = [];
   let dueChanged = false;
-  if (patch && 'direction' in patch) { sets.push('direction=?'); vals.push(pickDirection(patch.direction)); }
-  if (patch && 'counterparty' in patch) { sets.push('counterparty=?'); vals.push(pickCounterparty(patch.counterparty)); }
-  if (patch && 'summary' in patch) { sets.push('summary=?'); vals.push(pickSummary(patch.summary)); }
-  if (patch && 'dueAt' in patch) {
+  if (patch && 'direction' in patch && patch.direction !== undefined) { sets.push('direction=?'); vals.push(pickDirection(patch.direction)); }
+  if (patch && 'counterparty' in patch && patch.counterparty !== undefined) { sets.push('counterparty=?'); vals.push(pickCounterparty(patch.counterparty)); }
+  if (patch && 'summary' in patch && patch.summary !== undefined) { sets.push('summary=?'); vals.push(pickSummary(patch.summary)); }
+  if (patch && 'dueAt' in patch && patch.dueAt !== undefined) {
     const v = pickDueAt(patch.dueAt);
     if ((row.due_at ?? null) !== v) {
       dueChanged = true;
@@ -88,19 +88,22 @@ export function updateCommitment(userId: string, id: string, patch: CommitmentPa
       vals.push(v);
     }
   }
-  if (patch && 'status' in patch) { sets.push('status=?'); vals.push(pickStatus(patch.status)); }
+  if (patch && 'status' in patch && patch.status !== undefined) { sets.push('status=?'); vals.push(pickStatus(patch.status)); }
   sets.push('updated_at=?');
   vals.push(now());
-  db.prepare(`UPDATE commitments SET ${sets.join(',')} WHERE id=?`).run(...vals, id);
-  if (dueChanged || (patch && (patch.status === 'done' || patch.status === 'dropped'))) resolveByPrefix(userId, `commitment:${id}:`);
+  db.transaction(() => {
+    db.prepare(`UPDATE commitments SET ${sets.join(',')} WHERE id=?`).run(...vals, id);
+    if (dueChanged || (patch && (patch.status === 'done' || patch.status === 'dropped'))) resolveByPrefix(userId, `commitment:${id}:`);
+  })();
   return toCommitment(rowById(id));
 }
 
 export function deleteCommitment(userId: string, id: string): boolean {
-  const r = db.prepare('DELETE FROM commitments WHERE id=? AND user_id=?').run(id, userId);
-  if (!r.changes) return false;
-  resolveByPrefix(userId, `commitment:${id}:`);
-  return true;
+  return db.transaction(() => {
+    const r = db.prepare('DELETE FROM commitments WHERE id=? AND user_id=?').run(id, userId);
+    if (r.changes) resolveByPrefix(userId, `commitment:${id}:`);
+    return r.changes > 0;
+  })();
 }
 
 /** File one Needs you item per open commitment that fell due and was never notified; a failing row rolls back its own notification only. */
@@ -116,7 +119,7 @@ export function commitmentsTick(at: number): void {
           title: `Due: ${row.summary}`,
           body: `Summary: ${row.summary}\nDirection: ${row.direction}\nCounterparty: ${row.counterparty}`,
           source: 'commitment',
-          dedupeKey: `commitment:${row.id}:${row.due_at}`,
+          dedupeKey: `commitment:${row.id}:${row.due_at}:${at}`,
           botId: row.bot_id ?? null,
         });
       })();

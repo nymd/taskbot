@@ -1,7 +1,7 @@
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
-import { commitmentsApi, commitmentsTick, createCommitment } from '../src/commitments.js';
+import { commitmentsApi, commitmentsTick, createCommitment, updateCommitment } from '../src/commitments.js';
 import { inboxApi, setInboxClockForTests } from '../src/inbox.js';
 
 const T0 = Date.parse('2026-03-05T10:00:00.000Z');
@@ -147,7 +147,7 @@ test('the tick files one open due commitment once and never again', async () => 
   assert.equal(r.source, 'commitment');
   assert.equal(r.status, 'open');
   assert.equal(r.bot_id, null);
-  assert.equal(r.dedupe_key, `commitment:${c.id}:${T0 + DAY}`);
+  assert.equal(r.dedupe_key, `commitment:${c.id}:${T0 + DAY}:${t}`);
   assert.equal(r.title, ('Due: ' + 'S'.repeat(250)).slice(0, 200), 'the title is clamped to 200');
   assert.ok(r.body.includes('S'.repeat(250)), 'the body carries the full summary');
   assert.ok(r.body.includes('by_user'));
@@ -189,7 +189,7 @@ test('moving dueAt later then passing it files again', async () => {
   t = T0 + DAY;
   commitmentsTick(t);
   const first = itemsOf('u_cmt_a')[0];
-  assert.equal(first.dedupe_key, `commitment:${c.id}:${T0 + DAY}`);
+  assert.equal(first.dedupe_key, `commitment:${c.id}:${T0 + DAY}:${T0 + DAY}`);
 
   const later = T0 + 3 * DAY;
   t = later;
@@ -202,7 +202,7 @@ test('moving dueAt later then passing it files again', async () => {
   commitmentsTick(later);
   const rows = itemsOf('u_cmt_a');
   assert.equal(rows.length, 2);
-  const second = rows.find((r) => r.dedupe_key === `commitment:${c.id}:${later}`);
+  const second = rows.find((r) => r.dedupe_key === `commitment:${c.id}:${later}:${later}`);
   assert.ok(second, 'the new due time files again');
   assert.equal(second!.status, 'open');
   assert.equal(cmtRow(c.id).notified_at, later);
@@ -258,7 +258,7 @@ test('a dismissed item does not block the next due time: a new open item exists'
   commitmentsTick(later);
   const rows = itemsOf('u_cmt_a');
   assert.equal(rows.length, 2);
-  const second = rows.find((r) => r.dedupe_key === `commitment:${c.id}:${later}`);
+  const second = rows.find((r) => r.dedupe_key === `commitment:${c.id}:${later}:${later}`);
   assert.ok(second, 'the new due time files a new item');
   assert.equal(second!.status, 'open');
   assert.equal(itemRow(first.id).status, 'dismissed', 'the dismissed item stays dismissed');
@@ -282,14 +282,14 @@ test('moving dueAt while the item is open resolves it; the later tick leaves exa
 test('a trigger aborting one key keeps notified_at NULL; dropping it files on the next tick', async () => {
   const a = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'a', dueAt: T0 + DAY }, 'open');
   const b = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'b', dueAt: T0 + DAY }, 'open');
-  const keyA = `commitment:${a.id}:${T0 + DAY}`;
+  const keyA = `commitment:${a.id}:${T0 + DAY}:${T0 + DAY}`;
   db.exec(`CREATE TRIGGER cmt_abort BEFORE INSERT ON inbox_items WHEN NEW.dedupe_key='${keyA}' BEGIN SELECT RAISE(ABORT, 'boom'); END;`);
   try {
     t = T0 + DAY;
     commitmentsTick(t);
     assert.equal(cmtRow(a.id).notified_at, null, 'the aborted row keeps notified_at NULL');
     assert.equal(cmtRow(b.id).notified_at, t, 'the other due row is filed');
-    assert.deepEqual(itemsOf('u_cmt_a').map((r) => r.dedupe_key), [`commitment:${b.id}:${T0 + DAY}`]);
+    assert.deepEqual(itemsOf('u_cmt_a').map((r) => r.dedupe_key), [`commitment:${b.id}:${T0 + DAY}:${T0 + DAY}`]);
   } finally {
     db.exec('DROP TRIGGER cmt_abort');
   }
@@ -297,5 +297,52 @@ test('a trigger aborting one key keeps notified_at NULL; dropping it files on th
   commitmentsTick(t);
   assert.equal(cmtRow(a.id).notified_at, t, 'the next tick files the row that stayed unnotified');
   assert.equal(itemsOf('u_cmt_a').length, 2);
-  assert.ok(itemsOf('u_cmt_a').some((r) => r.dedupe_key === keyA));
+  assert.ok(itemsOf('u_cmt_a').some((r) => r.dedupe_key === `commitment:${a.id}:${T0 + DAY}:${t}`), 'the retry files under the new tick key');
+});
+
+test('moving dueAt back to a dismissed due time files again', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const first = itemsOf('u_cmt_a')[0];
+  const dismissed = await inboxApi.request(`/${first.id}`, { method: 'PATCH', headers: { cookie: cookie('u_cmt_a') }, body: JSON.stringify({ status: 'dismissed' }) });
+  assert.equal(dismissed.status, 200);
+
+  const later = T0 + 2 * DAY;
+  t = later;
+  assert.equal((await req('u_cmt_a', 'PATCH', `/${c.id}`, { dueAt: later })).status, 200);
+  assert.equal(cmtRow(c.id).notified_at, null);
+  t += DAY;
+  assert.equal((await req('u_cmt_a', 'PATCH', `/${c.id}`, { dueAt: T0 + DAY })).status, 200);
+  assert.equal(cmtRow(c.id).notified_at, null);
+
+  commitmentsTick(t);
+  const rows = itemsOf('u_cmt_a');
+  assert.equal(rows.length, 2, 'the dismissed item stays and a new one is filed');
+  assert.ok(rows.some((r) => r.status === 'open' && r.dedupe_key === `commitment:${c.id}:${T0 + DAY}:${t}`), 'the returned-to due time files again');
+  assert.equal(itemRow(first.id).status, 'dismissed');
+  assert.equal(cmtRow(c.id).notified_at, t);
+});
+
+test('a patch key present with undefined leaves the field unchanged; null still clears dueAt', () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const unchanged = updateCommitment('u_cmt_a', c.id, { direction: undefined, counterparty: undefined, summary: undefined, dueAt: undefined, status: undefined });
+  assert.equal(unchanged!.direction, 'by_user');
+  assert.equal(unchanged!.counterparty, 'Alice');
+  assert.equal(unchanged!.summary, 'x');
+  assert.equal(unchanged!.dueAt, T0 + DAY);
+  assert.equal(unchanged!.status, 'open');
+  const cleared = updateCommitment('u_cmt_a', c.id, { dueAt: null });
+  assert.equal(cleared!.dueAt, null);
+});
+
+test('deleting a commitment with an open item closes the item', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const item = itemsOf('u_cmt_a')[0];
+  const deleted = await req('u_cmt_a', 'DELETE', `/${c.id}`);
+  assert.equal(deleted.status, 200);
+  assert.equal(itemRow(item.id).status, 'done');
+  assert.equal(openItems('u_cmt_a').length, 0);
 });
