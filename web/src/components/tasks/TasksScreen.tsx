@@ -47,7 +47,7 @@ export function TasksScreen() {
   };
 
   const addTask = (t: WorkspaceTask) => {
-    setTasks((list) => [t, ...(list ?? [])]);
+    setTasks((list) => [t, ...(list ?? []).filter((x) => x.id !== t.id)]);
     setSelectedId(t.id);
   };
 
@@ -79,6 +79,15 @@ export function TasksScreen() {
         <div className="tasks-screen__detail">
           <TaskDetail key={selected.id} task={selected} index={index} count={flat.length} onPrev={() => move(-1)} onNext={() => move(1)} onBack={() => setSelectedId(null)} />
         </div>
+      </main>
+    );
+  }
+
+  // Phone with nothing selected: the list alone, no detail pane at all.
+  if (formFactor === 'phone') {
+    return (
+      <main className="chat tasks-screen">
+        <div className="tasks-screen__list">{list}</div>
       </main>
     );
   }
