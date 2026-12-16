@@ -34,9 +34,14 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   const [body, setBody] = useState(draft.body);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  // After a 409 the draft changed on the server: the action stays disabled until the
-  // refetched draft has rendered and the user presses "Review changes".
-  const [needsReview, setNeedsReview] = useState(false);
+  // After a 409 the draft changed on the server: record the rev that 409'd. "Review changes"
+  // is disabled until the refetched draft has a newer rev; Send and Save stay disabled until
+  // the user has pressed "Review changes" for the current rev, and a rev that changes again
+  // after the press requires it again.
+  const [staleRev, setStaleRev] = useState<number | null>(null);
+  const [reviewedRev, setReviewedRev] = useState<number | null>(null);
+  const needsReview = staleRev !== null || (reviewedRev !== null && draft.rev > reviewedRev);
+  const canReview = staleRev === null || draft.rev > staleRev;
 
   const syncFields = (d: TaskDraft) => {
     setTo(d.to.join(', '));
@@ -61,7 +66,8 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   const reviewChanges = () => {
     syncFields(draft);
     setErr(null);
-    setNeedsReview(false);
+    setStaleRev(null);
+    setReviewedRev(draft.rev);
   };
 
   const discard = async () => {
@@ -95,7 +101,8 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setErr('This draft changed. Review the changes before saving again.');
-        setNeedsReview(true);
+        setStaleRev(draft.rev);
+        setReviewedRev(null);
         onChanged();
       } else {
         setErr(errorMessage(e, 'Could not save the draft.'));
@@ -115,7 +122,8 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setErr('This draft changed. Review the changes before sending again.');
-        setNeedsReview(true);
+        setStaleRev(draft.rev);
+        setReviewedRev(null);
         onChanged();
       } else {
         setErr(errorMessage(e, 'Could not send the draft.'));
@@ -186,7 +194,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
             <button type="button" className="btn btn--secondary btn--sm" onClick={cancel} disabled={busy}>Cancel</button>
             <span className="draft-card__buttons-right">
               {needsReview && (
-                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges}>Review changes</button>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges} disabled={!canReview}>Review changes</button>
               )}
               <button type="button" className="btn btn--primary btn--sm" onClick={save} disabled={busy || needsReview}>Save</button>
             </span>
@@ -242,7 +250,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
             )}
             <span className="draft-card__buttons-right">
               {needsReview && (
-                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges}>Review changes</button>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges} disabled={!canReview}>Review changes</button>
               )}
               {draft.status !== 'unknown' && (
                 <button type="button" className="btn btn--primary btn--sm" onClick={() => send()} disabled={busy || !draft.from || needsReview}>

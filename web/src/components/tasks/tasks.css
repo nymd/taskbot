@@ -131,7 +131,7 @@
 .task-detail__thread { display: flex; flex-direction: column; gap: 16px; }
 /* assistant messages render as rounded bubbles inside the task detail */
 .task-detail__thread .bubble.is-agent { border-radius: 18px; padding: 12px 16px; background: var(--color-bg-elevated); }
-.earlier-steps { align-self: flex-start; padding: 4px 8px; border-radius: var(--radius-sm); font-size: 12px; line-height: 16px; color: var(--color-text-secondary); background: var(--color-bg-subtle); }
+.earlier-steps { align-self: flex-start; display: inline-flex; align-items: center; padding: 4px 8px; border-radius: var(--radius-sm); font-size: 12px; line-height: 16px; color: var(--color-text-secondary); background: var(--color-bg-subtle); }
 .earlier-steps:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 
 .task-detail__error { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-danger-bg); color: var(--color-danger-text); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
@@ -196,6 +196,9 @@
   .ws-row .area-tag--btn { min-height: 32px; }
   .task-detail__check, .task-detail__menu-btn { min-width: 32px; min-height: 32px; }
   .task-detail .btn, .task-detail .area-tag--btn { min-height: 32px; }
+  .earlier-steps { min-height: 32px; }
+  /* two classes beat `.icon-btn--plain` (styles/base.css), which sizes the Discard button at 24x24 */
+  .task-detail .draft-card__close { width: 32px; height: 32px; }
   .task-detail__composer-send { width: 32px; height: 32px; }
   .task-detail__composer-input { font-size: 16px; }
   .task-detail__composer-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
