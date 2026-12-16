@@ -53,6 +53,26 @@ function Shell() {
     return () => { stop(); window.removeEventListener('message', onMsg); };
   }, []);
 
+  // A push notification click (sw.js) or the /?view=inbox deep link opens the inbox.
+  useEffect(() => {
+    const openInbox = () => useConfigUI.getState().setView('inbox');
+    const params = new URLSearchParams(location.search);
+    if (params.get('view') === 'inbox') {
+      params.delete('view');
+      const qs = params.toString();
+      history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : '') + location.hash);
+      // The initial loadBots may pick a default bot, which flips the view back to chat,
+      // so set the inbox view only after that settles.
+      useStore.getState().loadBots().then(openInbox, openInbox);
+    }
+    const onSwMsg = (e: MessageEvent) => {
+      if ((e.data as { type?: string })?.type === 'grokbot-open-inbox') openInbox();
+    };
+    const sw = navigator.serviceWorker;
+    sw?.addEventListener('message', onSwMsg);
+    return () => { sw?.removeEventListener('message', onSwMsg); };
+  }, []);
+
   // Opening Tasks on a phone replaces the chat pane, so the back button has somewhere to go.
   useEffect(() => {
     if (view !== 'chat') useStore.getState().set({ mobilePane: 'chat' });
