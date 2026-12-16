@@ -264,7 +264,10 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
   const quiet = !escalated && source !== '' && source !== 'commitment' && dismissalsOf(userId, source) >= DISMISS_BEFORE_QUIET && kind !== 'decision';
   const finalPriority = quiet ? 'low' : priority;
   const id = newId('inb');
-  insertItem.run(id, userId, input.botId ?? null, kind, finalPriority, title, body, recommendation, source, dedupeKey, dueAt, area, t, t);
+  // A re-file after the previous row is done or dismissed keeps the area the owner set (including 'none');
+  // automatic writers only fill NULL.
+  const storedArea = prev && prev.area != null ? prev.area : area;
+  insertItem.run(id, userId, input.botId ?? null, kind, finalPriority, title, body, recommendation, source, dedupeKey, dueAt, storedArea, t, t);
   if (finalPriority === 'urgent') setPushPending(userId, id, t, !inWorkingHours(userId, t));
   hub.emit(userId, { type: 'inbox' });
   return { item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(id)), created: true };

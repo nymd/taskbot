@@ -109,6 +109,9 @@ const file = process.env.DB_PATH;
   m('m_d', 'u_m1', '100%_review', 'work', S);
   m('m_e', 'u_m1', '100abc_review', 'personal', S);
   m('m_f', 'u_m2', 'Solo', 'work', S);
+  m('m_g', 'u_m1', 'Review "Q4" plan', 'work', S);
+  m('m_h', 'u_m1', 'Split sync', 'work', S);
+  m('m_i', 'u_m1', 'Split sync', 'main', S);
   k('t_a', 'b_m1', 'A', note('Team sync', S));
   k('t_b', 'b_m1', 'B', note('Life chat', S));
   k('t_c', 'b_m1', 'C', note('Team sync', S + 365 * 24 * 3600_000)); // date does not match the meeting
@@ -116,6 +119,8 @@ const file = process.env.DB_PATH;
   k('t_e', 'b_m2', 'E', note('Team sync', S)); // u_m2's own meeting
   k('t_f', 'b_m1', 'F', note('100%_review', S));
   k('t_g', 'b_m1', 'G', note('100abc_review', S));
+  k('t_h', 'b_m1', 'H', note('Review "Q4" plan', S));
+  k('t_i', 'b_m1', 'I', note('Split sync', S));
   db.close();
 }
 const mod = await import(process.env.DB_TS);
@@ -141,6 +146,40 @@ test('the area column is added to an old tasks table and the backfill fills it',
   assert.equal(areas.t_e, 'personal', 'the other user\'s own task backfills from their own meeting');
   assert.equal(areas.t_f, 'work', 'a title containing % and _ matches by string comparison');
   assert.equal(areas.t_g, 'personal', 'the exact-title meeting wins for a % title');
+  assert.equal(areas.t_h, 'work', 'a title containing quotes is matched by prefix, not parsed out of the note');
+  assert.equal(areas.t_i, null, 'matching meetings on different accounts leave the task NULL');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('an invalid DESKTOP_TIMEZONE does not stop startup: the backfill failure is caught and logged', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'area-tz-'));
+  const file = path.join(dir, 'badtz.db');
+  const dbTs = fileURLToPath(new URL('../src/db.ts', import.meta.url));
+  const script = `
+    import Database from 'better-sqlite3';
+    {
+      const db = new Database(process.env.DB_PATH);
+      db.exec(\`
+        CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, name TEXT, created_at INTEGER);
+        CREATE TABLE bots (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+        CREATE TABLE tasks (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'working', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+        CREATE TABLE meetings (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL, calendar_account TEXT, status TEXT NOT NULL DEFAULT 'queued', saved INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      \`);
+      db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_tz', 'u_tz@e.test', 'A', 1);
+      db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('b_tz', 'u_tz', 'B', 1, 1);
+      db.prepare('INSERT INTO meetings(id,user_id,title,started_at,ended_at,calendar_account,status,saved,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)').run('m_tz', 'u_tz', 'Sync', ${START}, ${START + 1}, 'work', 'done', 1, 1, 1);
+      db.prepare('INSERT INTO tasks(id,bot_id,title,state,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run('t_tz', 'b_tz', 'T', 'todo', 'From "Sync" (${dayOf(START)}): "x"', 1, 1);
+      db.close();
+    }
+    const mod = await import(process.env.DB_TS);
+    process.stdout.write(JSON.stringify(mod.db.prepare('SELECT area FROM tasks WHERE id=?').get('t_tz')));
+  `;
+  const out = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    env: { ...process.env, DB_PATH: file, DB_TS: pathToFileURL(dbTs).href, DESKTOP_TIMEZONE: 'Mars/Olympus_Mons' },
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  assert.deepEqual(JSON.parse(out), { area: null }, 'the backfill threw on the bad timezone but the database still loaded');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -156,12 +195,19 @@ test('backfillTaskAreas fills NULL areas from meetings and never overwrites', ()
   addTask('bf_t3', 'b_bf', `From "Retro 100%" (${dayOf(START + DAY)}): "x"`); // wrong date
   addTask('bf_t4', 'b_bf', `From "Retro 100%" (${dayOf(START)}): "x"`, 'personal'); // already set
   addTask('bf_t5', 'b_bf', `From "Retro 100%" (${dayOf(START)}): "x"`, 'none'); // user chose None
+  addMeeting('bf_m3', 'u_bf', 'Review "Q4" plan', 'work', START);
+  addTask('bf_t6', 'b_bf', `From "Review "Q4" plan" (${dayOf(START)}): "x"`);
+  addMeeting('bf_m4', 'u_bf', 'Split sync', 'work', START);
+  addMeeting('bf_m5', 'u_bf', 'Split sync', 'main', START);
+  addTask('bf_t7', 'b_bf', `From "Split sync" (${dayOf(START)}): "x"`);
   backfillTaskAreas();
   assert.equal(taskArea('bf_t1'), 'work');
   assert.equal(taskArea('bf_t2'), 'personal');
   assert.equal(taskArea('bf_t3'), null);
   assert.equal(taskArea('bf_t4'), 'personal', 'a set area is never overwritten');
   assert.equal(taskArea('bf_t5'), 'none', 'None stays None after the backfill runs again');
+  assert.equal(taskArea('bf_t6'), 'work', 'a title containing quotes is backfilled');
+  assert.equal(taskArea('bf_t7'), null, 'meetings of one user matching on different accounts leave the task NULL');
   backfillTaskAreas();
   assert.equal(taskArea('bf_t5'), 'none', 'None stays None after the backfill runs again');
 });
@@ -208,6 +254,13 @@ test('create_task defaults to working with no area, and todo dedupes by title', 
   const again = JSON.parse((await create.impl({ title: '  book THE dentist  ', state: 'todo' }, ctxOf('u_ct', 'b_ct'))).output as string);
   assert.equal(again.task_id, todo.task_id, 'a todo with the same trimmed, case-insensitive title is not inserted again');
   assert.equal((db.prepare("SELECT count(*) AS n FROM tasks WHERE bot_id='b_ct' AND state='todo'").get() as any).n, 1);
+  const accented = JSON.parse((await create.impl({ title: 'Écrire à Marie', state: 'todo' }, ctxOf('u_ct', 'b_ct'))).output as string);
+  const accentedAgain = JSON.parse((await create.impl({ title: '  écrire à marie\n', state: 'todo' }, ctxOf('u_ct', 'b_ct'))).output as string);
+  assert.equal(accentedAgain.task_id, accented.task_id, 'accents are normalised in JS, which SQLite lower() does not do');
+  const bank = JSON.parse((await create.impl({ title: 'Call bank\n', state: 'todo' }, ctxOf('u_ct', 'b_ct'))).output as string);
+  const bankAgain = JSON.parse((await create.impl({ title: 'call bank', state: 'todo' }, ctxOf('u_ct', 'b_ct'))).output as string);
+  assert.equal(bankAgain.task_id, bank.task_id, 'a trailing newline is normalised in JS, which SQLite trim() does not do');
+  assert.equal((db.prepare("SELECT count(*) AS n FROM tasks WHERE bot_id='b_ct' AND state='todo'").get() as any).n, 3);
   db.prepare("UPDATE tasks SET state='done' WHERE id=?").run(todo.task_id);
   const afterDone = JSON.parse((await create.impl({ title: 'Book the dentist', state: 'todo' }, ctxOf('u_ct', 'b_ct'))).output as string);
   assert.notEqual(afterDone.task_id, todo.task_id, 'a done task no longer blocks a new todo');
@@ -229,6 +282,15 @@ test('file_finding stores area and a re-file without area keeps it', async () =>
   const third = JSON.parse((await file.impl({ kind: 'finding', title: 'Leak update 2', dedupe_key: 'ff-1', area: 'personal' }, ctxOf('u_ff', 'b_ff'))).output as string);
   assert.equal(third.id, first.id);
   assert.equal(listItems('u_ff').find((i) => i.id === first.id)!.area, 'work', 'an automatic writer never overwrites a set area');
+  db.prepare("UPDATE inbox_items SET status='done' WHERE id=?").run(first.id);
+  const fourth = JSON.parse((await file.impl({ kind: 'finding', title: 'Leak again', dedupe_key: 'ff-1', area: 'personal' }, ctxOf('u_ff', 'b_ff'))).output as string);
+  assert.equal(fourth.created, true, 'a re-file after the item is done starts a new item');
+  assert.notEqual(fourth.id, first.id);
+  assert.equal(listItems('u_ff').find((i) => i.id === fourth.id)!.area, 'work', 'the new row inherits the previous row\'s area, not the caller\'s');
+  db.prepare("UPDATE inbox_items SET status='done', area='none' WHERE id=?").run(fourth.id);
+  const fifth = JSON.parse((await file.impl({ kind: 'finding', title: 'Leak again 2', dedupe_key: 'ff-1', area: 'personal' }, ctxOf('u_ff', 'b_ff'))).output as string);
+  assert.equal(fifth.created, true);
+  assert.equal(listItems('u_ff').find((i) => i.id === fifth.id)!.area, null, 'a chosen None is inherited too and reads as null');
 });
 
 // ---------- 7/8. PATCH routes and GET mappers ----------

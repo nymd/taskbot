@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { env } from './env.js';
-import { areaForAccount } from './area.js';
+import { areaForAccount, type Area } from './area.js';
 
 fs.mkdirSync(path.dirname(env.dbPath), { recursive: true });
 export const db = new Database(env.dbPath);
@@ -261,27 +261,32 @@ rebuildRowsFtsIfStale();
 
 // Backfill task areas from meeting notes: a task whose note starts with `From "<title>" (<YYYY-MM-DD>)`
 // gets the area of the meeting with that exact title and date. Only fills NULL; never overwrites.
+// When several of the user's meetings match the same note with different areas, the task stays NULL.
 export function backfillTaskAreas(): void {
   const rows = db.prepare("SELECT id, bot_id, note FROM tasks WHERE area IS NULL AND note LIKE 'From \"%'").all() as { id: string; bot_id: string; note: string }[];
   if (rows.length === 0) return;
   const bot = db.prepare('SELECT user_id FROM bots WHERE id=?');
-  const meetings = db.prepare('SELECT started_at, calendar_account FROM meetings WHERE user_id=? AND title=?');
+  const meetingsFor = db.prepare('SELECT title, started_at, calendar_account FROM meetings WHERE user_id=?');
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' });
   const set = db.prepare('UPDATE tasks SET area=? WHERE id=?');
   for (const r of rows) {
-    const m = /^From "([^"]*)" \((\d{4}-\d{2}-\d{2})\)/.exec(r.note);
-    if (!m) continue;
     const b = bot.get(r.bot_id) as { user_id: string } | undefined;
     if (!b) continue;
-    const ms = meetings.all(b.user_id, m[1]) as { started_at: number; calendar_account: string | null }[];
+    const ms = meetingsFor.all(b.user_id) as { title: string; started_at: number; calendar_account: string | null }[];
+    const areas = new Set<Area>();
     for (const mt of ms) {
-      const d = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(mt.started_at));
-      if (d !== m[2]) continue;
-      const area = areaForAccount(mt.calendar_account);
-      if (area) set.run(area, r.id);
-      break;
+      if (!r.note.startsWith(`From "${mt.title}" (${fmt.format(new Date(mt.started_at))})`)) continue;
+      areas.add(areaForAccount(mt.calendar_account));
     }
+    if (areas.size !== 1) continue;
+    const area = areas.values().next().value as Area | undefined;
+    if (area) set.run(area, r.id);
   }
 }
-backfillTaskAreas();
+try {
+  backfillTaskAreas();
+} catch (err) {
+  console.warn('[grokbot] task area backfill failed:', err instanceof Error ? err.message : err);
+}
 
 export const now = () => Date.now();

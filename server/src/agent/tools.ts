@@ -492,9 +492,12 @@ export const TOOLS: ToolDef[] = [
       const state = a.state === 'todo' ? 'todo' : 'working';
       const area = a.area === 'work' || a.area === 'personal' ? a.area : null;
       if (state === 'todo') {
-        const existing = db
-          .prepare("SELECT id FROM tasks WHERE bot_id=? AND state<>'done' AND lower(trim(title))=lower(trim(?)) ORDER BY created_at DESC LIMIT 1")
-          .get(ctx.botId, String(a.title)) as { id: string } | undefined;
+        // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
+        const want = String(a.title).trim().toLowerCase();
+        const candidates = db
+          .prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC")
+          .all(ctx.botId) as { id: string; title: string }[];
+        const existing = candidates.find((t) => t.title.trim().toLowerCase() === want);
         if (existing) return { output: JSON.stringify({ task_id: existing.id }) };
       }
       const id = newId('task');
