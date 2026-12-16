@@ -18,6 +18,9 @@
 .mem-edit { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 0.5px solid var(--color-border-tertiary); }
 .mem-edit .cfg-error { margin-top: 0; }
 
+.mem-add__title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-primary); }
+.mem-add__toggle { align-self: flex-end; gap: 6px; }
+
 .mem-add__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
 
 .mem-error { display: flex; align-items: flex-start; gap: 8px; }

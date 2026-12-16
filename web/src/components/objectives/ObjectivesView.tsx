@@ -1,6 +1,7 @@
 import { useConfigUI } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
 import { Glyph } from '../config/glyphs';
+import { Icon } from '../Icon';
 import '../config/ui';
 import './objectives.css';
 import { AutonomySection } from './AutonomySection';
@@ -52,7 +53,7 @@ export function ObjectivesIsland() {
   const blocked = objectives?.filter((o) => o.status === 'blocked').length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'objectives' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'objectives' ? 'chat' : 'objectives')} title="Objectives" aria-pressed={view === 'objectives'}>
-      <span className="sidebar-island__icon"><Glyph name="tasks" size={18} /></span>
+      <span className="sidebar-island__icon"><Icon name="clock" size={18} /></span>
       <span className="sidebar-island__label">Objectives</span>
       {blocked > 0 && <span className="sidebar-island__count" aria-label={`${blocked} blocked`}>{blocked}</span>}
     </button>
