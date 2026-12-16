@@ -99,6 +99,16 @@ CREATE TABLE IF NOT EXISTS policies (
   mode TEXT NOT NULL,
   PRIMARY KEY (user_id, tool)
 );
+CREATE TABLE IF NOT EXISTS permission_rules (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  account TEXT NOT NULL,
+  recipient TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  unattended INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS routines (
   id TEXT PRIMARY KEY,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
