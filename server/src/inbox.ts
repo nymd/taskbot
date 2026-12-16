@@ -249,8 +249,9 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
     return { item: rowItem(prev), created: false }; // dismissed recently: stay quiet about the same matter
   }
 
-  // A silenced source stays silenced; an escalation keeps the urgency the caller asked for.
-  const quiet = !escalated && source !== '' && dismissalsOf(userId, source) >= DISMISS_BEFORE_QUIET && kind !== 'decision';
+  // A silenced source stays silenced; an escalation keeps the urgency the caller asked for. Due
+  // commitments are tracked on purpose, so their source is exempt from the dismissal demotion.
+  const quiet = !escalated && source !== '' && source !== 'commitment' && dismissalsOf(userId, source) >= DISMISS_BEFORE_QUIET && kind !== 'decision';
   const finalPriority = quiet ? 'low' : priority;
   const id = newId('inb');
   insertItem.run(id, userId, input.botId ?? null, kind, finalPriority, title, body, recommendation, source, dedupeKey, dueAt, t, t);
