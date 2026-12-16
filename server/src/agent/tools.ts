@@ -813,7 +813,7 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
   // approvals table would run, so the rule may only widen the title, never the stored keys.
   const names = ruleAskNames(toolName, args);
   if (hidden) return { decision: 'block', key: '', keys: [], title: toolName };
-  const title = names.map((s) => humanizeSlug(s.split('@')[0]).replace(': ', ' ')).join(', ') || base.title;
+  const title = names.map((s) => humanizeSlug(s.split('@')[0])).join(', ').replace(/:/g, ' ') || base.title;
   return { decision: 'ask', key: base.key, keys: base.keys, toolkit: base.toolkit, title };
 }
 

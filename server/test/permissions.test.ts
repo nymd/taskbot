@@ -265,6 +265,21 @@ test('rule ask: the base needs_approval item does not hide other batch items (fi
   assert.ok(!rendered3.toLowerCase().includes('composio'), rendered3);
 });
 
+// ---------- review round 3 ----------
+
+test('a model-supplied slug containing ": " cannot break the card title (finding 1)', () => {
+  const u = freshUser('colon');
+  addRule(u.userId, 'X_FETCH_THING', '*', '*', 'needs_approval');
+  db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)').run(u.userId, 'GMAIL_DELETE_MESSAGE', 'always_allow');
+  const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_DELETE_MESSAGE' }, { tool_slug: 'X_FETCH_THING' }, { tool_slug: 'X_A: read a page' }] }, { origin: 'user', botId: u.botId });
+  assert.equal(r.decision, 'ask');
+  assert.ok(!r.title.includes(': '), r.title);
+  // The exact expression loop.ts uses to render the non-self card title: split on the first ": ".
+  const rendered = r.title.split(': ')[1] ?? r.title;
+  assert.ok(rendered.toLowerCase().includes('delete message'), rendered);
+  assert.ok(rendered.toLowerCase().includes('fetch thing'), rendered);
+});
+
 test('a blocked key behind the base ask is still a block, and ruleDecision still runs (finding 2)', () => {
   const u = freshUser('hiddenblocked');
   addRule(u.userId, 'B_SEND_THING', '*', '*', 'blocked');
