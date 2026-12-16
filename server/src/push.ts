@@ -70,7 +70,7 @@ function concat04(x: string, y: string): Buffer {
 function vapidJwt(endpoint: string, privateKey: KeyObject): string {
   const encode = (o: unknown): string => b64url(Buffer.from(JSON.stringify(o), 'utf8'));
   const header = encode({ typ: 'JWT', alg: 'ES256' });
-  const claims = encode({ aud: new URL(endpoint).origin, exp: Math.floor(now() / 1000) + 12 * 3600, sub: process.env.PUSH_SUBJECT?.trim() || pushSubject() });
+  const claims = encode({ aud: new URL(endpoint).origin, exp: Math.floor(now() / 1000) + 12 * 3600, sub: pushSubject() });
   const data = `${header}.${claims}`;
   const sig = sign('sha256', Buffer.from(data, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' });
   return `${data}.${b64url(sig)}`;
