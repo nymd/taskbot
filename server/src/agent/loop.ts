@@ -17,6 +17,7 @@ import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
+import { isAllowedUser } from '../lib/auth.js';
 import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
@@ -93,6 +94,7 @@ async function toolsForTurn(userId: string): Promise<any[]> {
 export function enqueueSelfTurn(botId: string, text: string, opts?: { manual?: boolean }): boolean {
   const bot = getBotRow(botId);
   if (!bot) return false;
+  if (!isAllowedUser(bot.user_id)) return false;
   if (isPaused(bot.user_id)) return false;
   if (isBotBusy(botId)) return false;
   if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) return false;
@@ -108,13 +110,6 @@ setApprovalDismissHandler((userId, approvalId) => resolveApproval(userId, approv
 
 /** Shell calls can have side effects, so at most this many run at once inside one parallel batch. */
 export const SHELL_PARALLEL_LIMIT = 3;
-
-/** Number of consecutive parallel-safe calls at the head of `calls`. */
-export function parallelHeadCount(calls: { name: string }[]): number {
-  let n = 0;
-  while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) n++;
-  return n;
-}
 
 /** A gate that runs at most `limit` jobs at a time; jobs past the limit wait for a free slot. */
 export function makeLimiter(limit: number) {
@@ -701,7 +696,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
 }
 
 /** Length of the parallel-safe run at the head of `calls` whose gate decision, on the call's own arguments, is `allow`. */
-function gatedParallelHead(calls: { name: string; arguments: string }[], gate: (name: string, args: any) => { decision: string }): number {
+export function gatedParallelHead(calls: { name: string; arguments: string }[], gate: (name: string, args: any) => { decision: string }): number {
   let n = 0;
   while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) {
     if (gate(calls[n].name, safeParse(calls[n].arguments) ?? {}).decision !== 'allow') break;

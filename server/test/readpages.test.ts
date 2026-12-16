@@ -6,7 +6,7 @@ import { readPages, readPagesTool, setReadPagesDepsForTests, READER_BROWSER_SLOT
 import type { PageFinding } from '../src/agent/readpages.js';
 import type { ToolCtx } from '../src/agent/tools.js';
 import type { PageSource, ReaderResult } from '../src/agent/reader.js';
-import { parallelHeadCount } from '../src/agent/loop.js';
+import { gatedParallelHead } from '../src/agent/loop.js';
 import { systemPrompt } from '../src/agent/prompt.js';
 import { initSubagents } from '../src/agent/subagents.js';
 
@@ -370,7 +370,7 @@ test('read_pages tool: usage message, then JSON pages and a counted summary', as
 });
 
 test('read_pages runs beside other read-only calls', () => {
-  assert.equal(parallelHeadCount([{ name: 'read_pages' }, { name: 'search_web' }]), 2);
+  assert.equal(gatedParallelHead([{ name: 'read_pages', arguments: '{}' }, { name: 'search_web', arguments: '{}' }], () => ({ decision: 'allow' })), 2);
 });
 
 test('the parallel bullet only mentions read_pages when the reader is on', async () => {

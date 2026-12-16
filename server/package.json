@@ -7,7 +7,7 @@
     "start": "node --env-file=../.env dist/index.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "COMPOSIO_API_KEY=test SESSION_SECRET=test-secret DB_PATH=:memory: LLM_BASE_URL=http://127.0.0.1:9/v1 SEARXNG_URL=http://127.0.0.1:9 COMPUTER_PROVIDER=local ALLOW_EMAIL_SEND=1 node --import tsx --test 'test/**/*.test.ts'"
+    "test": "COMPOSIO_API_KEY=test SESSION_SECRET=test-secret DB_PATH=:memory: LLM_BASE_URL=http://127.0.0.1:9/v1 SEARXNG_URL=http://127.0.0.1:9 COMPUTER_PROVIDER=local ALLOW_EMAIL_SEND=1 TELEMETRY_DISABLED=true node --import tsx --test 'test/**/*.test.ts'"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
