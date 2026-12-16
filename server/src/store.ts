@@ -181,9 +181,13 @@ export function scrubSelfItem(item: any): any | null {
   const { __self, ...rest } = item;
   if (item.type === 'function_call_output') return { ...rest, output: SELF_OMITTED_OUTPUT };
   if (item.type === 'function_call') return { ...rest, arguments: '{}' };
-  if (item.role === 'user') return { role: 'user', content: SELF_TRIGGER_PLACEHOLDER };
+  if (item.role === 'user') {
+    return { role: 'user', content: item.__answer ? `[Answer to a question from grokbot's background work] ${item.__answer}` : SELF_TRIGGER_PLACEHOLDER };
+  }
   if (item.type === 'reasoning') return null;
-  return { ...rest };
+  // Fail closed: anything we do not recognise is dropped rather than kept raw.
+  if (item.role === 'assistant' || (item.type === 'message' && item.role === 'assistant')) return { ...rest };
+  return null;
 }
 
 /**

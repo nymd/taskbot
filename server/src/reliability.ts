@@ -167,9 +167,14 @@ function closeBatch(botId: string, st: PendingState): void {
     if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status, summary: status === 'done' ? 'done' : 'Interrupted by a restart' });
   }
   const stripped = outputs.map(({ __endTurn, ...o }: any) => o);
-  // A self batch's outputs (including any raw reads it produced before the crash) are stamped so the
-  // restart scrub below can replace them with the scrubbed form.
-  appendHistory(botId, st.origin === 'self' ? stripped.map((o: any) => ({ ...o, __self: true })) : stripped);
+  // A self batch's outputs are stamped so the restart scrub below can replace them with the scrubbed
+  // form. The "nothing was read" notes carry no content, so they are left as they are.
+  appendHistory(
+    botId,
+    st.origin === 'self'
+      ? stripped.map((o: any) => (o.output === OUTCOME_UNKNOWN || o.output === NOT_RUN_OUTPUT ? o : { ...o, __self: true }))
+      : stripped,
+  );
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
 }
 

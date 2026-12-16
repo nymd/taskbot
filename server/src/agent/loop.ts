@@ -293,7 +293,7 @@ function appendTurnHistory(botId: string, items: any[], isSelf: boolean): void {
  * read is replaced by short placeholders. The private `__self` marker never reaches the model either way.
  */
 function prepareHistoryForModel(items: any[], origin: Origin): any[] {
-  if (origin === 'self') return items.map((it) => { const { __self, ...rest } = it; return rest; });
+  if (origin === 'self') return items.map((it) => { const { __self, __answer, ...rest } = it; return rest; });
   return items.flatMap((it: any) => {
     const scrubbed = scrubSelfItem(it);
     return scrubbed === null ? [] : [scrubbed];
@@ -395,10 +395,18 @@ async function runTurn(botId: string, trigger: Trigger) {
       if (paused) return;
     } else {
       const item = triggerItem(trigger);
-      // A continuation (an answer, a connect, a solved captcha) is the user's own words: even when it
-      // resumes a self-originated batch it stays raw, so later readers see what the user actually said.
-      const keepTriggerRaw = trigger.type === 'system' && trigger.continuation;
-      if (item) appendTurnHistory(botId, [item], origin === 'self' && !keepTriggerRaw);
+      // A continuation carries the user's own answer. Its trigger is stamped like the rest of the turn,
+      // but the answer is kept as `__answer` and replayed to later turns without the question it answers.
+      if (item && origin === 'self' && trigger.type === 'system' && trigger.continuation) {
+        const m = /\[Answer to "[\s\S]*"\] ([\s\S]*)$/.exec(String(item.content ?? ''));
+        if (m) {
+          // Greedy prefix: the answer is everything after the LAST `"] `.
+          const text = m[1];
+          const i = text.lastIndexOf('"] ');
+          item.__answer = (i >= 0 ? text.slice(i + 3) : text).trim();
+        }
+      }
+      if (item) appendTurnHistory(botId, [item], origin === 'self');
       // A user-caused continuation (an answer, a connect, a solved captcha) while paused is kept for
       // the record but changes nothing until the user unpauses.
       if (trigger.type === 'system' && trigger.continuation && origin === 'self' && isPaused(userId)) {
