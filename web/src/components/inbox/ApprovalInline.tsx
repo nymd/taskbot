@@ -10,6 +10,35 @@ const APPROVAL_OUTCOME: Record<Exclude<ApprovalRecord['status'], 'pending'>, str
   expired: 'Expired',
 };
 
+/** The server serializes approval arguments as one JSON string; try to present it as readable text. */
+export function formatApprovalDetail(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return raw;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+  const lines: string[] = [];
+  const walk = (value: unknown, key?: string) => {
+    if (value !== null && typeof value === 'object') {
+      lines.push(`${key ? `${key}:` : ''}${Array.isArray(value) ? '' : ' {'}`);
+      if (Array.isArray(value)) {
+        for (const v of value) walk(v);
+      } else {
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) walk(v, k);
+      }
+      lines.push('}');
+      return;
+    }
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    lines.push(`${key ? `${key}: ` : ''}${text ?? 'null'}`);
+  };
+  walk(parsed);
+  return lines.join('\n').trim();
+}
+
 export function ApprovalInline({ approvalId, onDecided }: { approvalId: string; onDecided: () => void }) {
   const [approval, setApproval] = useState<ApprovalRecord | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -54,9 +83,8 @@ export function ApprovalInline({ approvalId, onDecided }: { approvalId: string; 
       {!loadError && approval === null && <div className="inbox-approval__loading">Loading…</div>}
       {!loadError && approval !== null && (
         <>
-          <div className="inbox-approval__title">{approval.title}</div>
-          <div className="inbox-approval__tool">{approval.tool.replace(/_/g, ' ')}</div>
-          <pre className="inbox-approval__detail">{approval.detail}</pre>
+          <div className="inbox-approval__tool">{approval.tool.replace(/_/g, ' ').toLowerCase()}</div>
+          <pre className="inbox-approval__detail">{formatApprovalDetail(approval.detail)}</pre>
           {approval.status === 'pending' ? (
             <>
               <div className="inbox-approval__actions">
