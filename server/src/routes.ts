@@ -6,7 +6,7 @@ import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { createSession, destroySession, requireUser, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
-import { enqueue, interrupt, resolveApproval } from './agent/loop.js';
+import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
 import { isPaused } from './agent/origin.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
@@ -260,6 +260,35 @@ api.delete('/bots/:id/conversations/:generation', (c) => {
   const r = deleteConversation(b.id, gen);
   if (!r.ok) return c.json({ error: r.error }, r.status);
   return c.json({ ok: true });
+});
+
+api.get('/approvals/:id', (c) => {
+  const userId = c.get('user').id;
+  const ap = db.prepare('SELECT a.*, b.user_id FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE a.id=?').get(c.req.param('id')) as any;
+  if (!ap || ap.user_id !== userId) return c.json({ error: 'not found' }, 404);
+  const card = getRow(ap.bot_id, ap.row_seq);
+  const body: any = card?.body;
+  // The card must still be this approval's: a cleared conversation or a reused row number hides it, and
+  // the UI shows Allow next to the detail, so an approval is never returned without its card text.
+  if (!card || body.type !== 'card' || body.card !== 'approval' || body.approvalId !== ap.id) return c.json({ error: 'not found' }, 404);
+  const origin: Origin = ap.origin;
+  // detail is recomputed from the stored args for every origin: the stored detail is truncated and drops
+  // nested values, so it is never returned.
+  if (body.args === undefined) return c.json({ error: 'not found' }, 404);
+  const detail = describeSelfArgs(body.args);
+  if (detail.length > MAX_APPROVAL_DETAIL) return c.json({ error: 'not found' }, 404);
+  return c.json({
+    approval: {
+      id: ap.id,
+      botId: ap.bot_id,
+      status: ap.status,
+      origin,
+      title: body.title,
+      tool: body.tool,
+      detail,
+      paused: origin === 'self' && isPaused(userId),
+    },
+  });
 });
 
 api.post('/approvals/:id', async (c) => {
