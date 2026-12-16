@@ -35,6 +35,9 @@
 .inbox-approval__outcome.is-allowed, .inbox-approval__outcome.is-always { color: var(--color-success-text); }
 .inbox-approval__outcome.is-denied, .inbox-approval__outcome.is-expired { color: var(--color-text-tertiary); }
 .inbox-approval__loading { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.inbox-approval__message { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; box-shadow: var(--color-border-secondary) 0 0 0 1px inset; background: var(--color-bg-elevated); }
+.inbox-approval__message-label { font-size: 11px; font-weight: 600; letter-spacing: 0.3px; text-transform: uppercase; color: var(--color-text-tertiary); }
+.inbox-approval__message-body { font-size: 12px; line-height: 18px; color: var(--color-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
 .inbox-approval__loaderror { display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--color-danger-text); flex-wrap: wrap; }
 
 .inbox-error { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--color-danger-bg); color: var(--color-danger-text); font-size: 13px; line-height: 19px; margin-bottom: 12px; }

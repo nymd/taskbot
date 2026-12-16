@@ -76,6 +76,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   // button could only fail: the server writes the "too large to show here" text into the item body.
   const unreviewable = isApproval && !!item.body?.includes('too large to show here');
   const [reviewing, setReviewing] = useState(false);
+  const [approvalPairVisible, setApprovalPairVisible] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   return (
     <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}`}>
@@ -96,7 +97,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
       {open && (
         <div className="inbox-row__body">
           {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
-          {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} />}
+          {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} onPairStateChange={setApprovalPairVisible} />}
           {!reviewing && item.recommendation && (
             <div className="inbox-row__rec">
               <div className="inbox-row__rec-label">Recommendation</div>
@@ -105,6 +106,9 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
           )}
           <div className="inbox-row__actions">
             {approvalId && !reviewing && !unreviewable && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
+            {approvalId && reviewing && !approvalPairVisible && (
+              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Decline</button>
+            )}
             {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
             {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Dismiss</button>}
             {(!approvalId || reviewing) && (
@@ -141,9 +145,7 @@ const browserZone = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolved
 function friendlySaveError(e: unknown, timezone: string): string {
   const raw = e instanceof Error ? e.message : '';
   if (raw.includes('must be HH:MM') || raw.includes('real zone')) {
-    const validZone = timezone.trim() !== '' && !Number.isNaN(new Date().toLocaleString('en-US', { timeZone: timezone.trim() }));
-    if (!validZone) return `We couldn't save that. "${timezone.trim() || '(empty)'}" is not a timezone we recognize — try a name like ${browserZone || 'America/New_York'}, or a blank offset like UTC.`;
-    return "We couldn't save that. Working hours need to be times in HH:MM format — pick both a start and an end.";
+    return `"${timezone.trim() || '(empty)'}" isn't a timezone. Use a name like ${browserZone || 'America/New_York'}.`;
   }
   return raw || 'Could not save settings.';
 }
@@ -156,9 +158,13 @@ function SettingsSection() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    inboxApi.settings().then((s) => { if (alive) { setSettings(s); setDraft(s); } }).catch(() => { if (alive) { setSettings(null); } });
+    inboxApi.settings().then((s) => { if (alive) { setSettings(s); setDraft(s); } })
+      .catch(() => { if (alive) setLoadFailed(true); })
+      .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, []);
   const save = async () => {
@@ -168,12 +174,21 @@ function SettingsSection() {
     catch (e) { setError(friendlySaveError(e, draft.timezone)); }
     finally { setBusy(false); }
   };
-  if (!settings || !draft) return null;
+  if (loading) return <section className="inbox-settings"><h2 className="inbox-settings__heading">When we send urgent pushes</h2><div className="inbox-approval__loading">Loading…</div></section>;
+  if (loadFailed || !settings || !draft) {
+    return (
+      <section className="inbox-settings">
+        <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
+        {loadFailed && <div className="inbox-strip__msg" role="alert">Could not load your settings.</div>}
+        <PushToggle />
+      </section>
+    );
+  }
   const zoneDiffers = browserZone && browserZone !== settings.timezone;
   return (
     <section className="inbox-settings">
       <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
-      <p className="inbox-settings__hint">Urgent items reach you outside these hours on the next device notification. Set your working window and timezone below.</p>
+      <p className="inbox-settings__hint">Outside these hours, urgent items wait until your working window opens before you are pushed. Set your working window and timezone below.</p>
       <button type="button" className="inbox-settings__toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <Icon name={open ? 'chev_down' : 'chev_right'} size={14} />
         <span>{open ? 'Hide settings' : 'Working hours and timezone'}</span>
