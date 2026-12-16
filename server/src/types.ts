@@ -78,6 +78,8 @@ export interface ToolCallBody {
   summary?: string;
   /** Data URL thumbnail for computer actions. */
   screenshot?: string;
+  /** Origin of the turn that created this tool-call row; `self` marks grokbot's own work. */
+  origin?: 'user' | 'routine' | 'self';
 }
 
 export type CardBody =

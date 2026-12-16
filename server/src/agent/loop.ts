@@ -446,7 +446,7 @@ async function runTurn(botId: string, trigger: Trigger) {
       const st: PendingState = {
         calls: calls.map((c: any) => {
           const act = activityFor(c.name);
-          const row = appendRow(botId, 'tool-call', { type: 'tool-call', callId: c.call_id, name: c.name, label: act.label, status: 'running', args: safeParse(c.arguments) } satisfies ToolCallBody);
+          const row = appendRow(botId, 'tool-call', { type: 'tool-call', callId: c.call_id, name: c.name, label: act.label, status: 'running', args: safeParse(c.arguments), ...(origin === 'self' ? { origin: 'self' as const } : {}) } satisfies ToolCallBody);
           return { call_id: c.call_id, name: c.name, arguments: c.arguments, rowSeq: row.seq };
         }),
         outputs: [],
