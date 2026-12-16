@@ -25,6 +25,7 @@ import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
+import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
 import type { ActivityKind } from '../types.js';
@@ -492,18 +493,20 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const state = a.state === 'todo' ? 'todo' : 'working';
       const area = a.area === 'work' || a.area === 'personal' ? a.area : null;
+      // A task made from a thread (or its helper) belongs to the thread's task: the owner's Bot.
+      const homeBot = taskBotFor(ctx.botId);
       if (state === 'todo') {
         // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
         const want = String(a.title).trim().toLowerCase();
         const candidates = db
           .prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC")
-          .all(ctx.botId) as { id: string; title: string }[];
+          .all(homeBot) as { id: string; title: string }[];
         const existing = candidates.find((t) => t.title.trim().toLowerCase() === want);
         if (existing) return { output: JSON.stringify({ task_id: existing.id }) };
       }
       const id = newId('task');
-      db.prepare("INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(id, ctx.botId, a.title, state, area, now(), now());
-      hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
+      db.prepare("INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(id, homeBot, a.title, state, area, now(), now());
+      hub.emit(ctx.userId, { type: 'tasks', botId: homeBot });
       return { output: JSON.stringify({ task_id: id }) };
     },
   },
@@ -532,9 +535,13 @@ export const TOOLS: ToolDef[] = [
       if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
       if (target.id === ctx.botId) return { output: 'That is you.' };
       if (target.kind === 'room') return { output: `"${target.name}" is a group chat; use post_to_group instead.` };
+      // A task thread is not a team member: only a helper reporting back to the thread that started it may target one.
+      const senderParent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(ctx.botId) as any)?.parent_bot_id;
+      if (isTaskThreadRow(target) && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       // A hidden bot cannot see a message nobody can read, so a self turn must not route work through one
-      // (it would sidestep the message_subagent block).
-      if (ctx.origin === 'self' && target.hidden) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
+      // (it would sidestep the message_subagent block). The Bot's own parent is the exception: a helper
+      // reports back to the thread that started it.
+      if (ctx.origin === 'self' && target.hidden && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       if (ctx.depth >= 3) return { output: 'Too many hops between bots; answer the user directly instead.' };
       const queued = ctx.enqueueBotMessage(ctx.botId, target.id, String(a.message), ctx.depth + 1);
       if (!queued) return { output: `Not sent: ${target.name} cannot take a message right now (it is waiting on the user, background work is paused, or today's background limit is used up). No reply will come. Carry on without it, or tell the user.`, summary: 'Not sent' };
@@ -605,7 +612,8 @@ export const TOOLS: ToolDef[] = [
       const missing: string[] = [];
       for (const n of (a.bot_names ?? []) as string[]) {
         const b = botByName(ctx.userId, n);
-        if (b && b.kind !== 'room') ids.push(b.id); else missing.push(n);
+        // Task threads are not team members: a group cannot include one.
+        if (b && b.kind !== 'room' && !isTaskThreadRow(b)) ids.push(b.id); else missing.push(n);
       }
       if (ids.length < 2) return { output: `A group needs at least 2 Bots. Not found: ${missing.join(', ') || 'none'}.` };
       const id = createRoom(ctx.userId, String(a.name), [...new Set(ids)]);
@@ -864,6 +872,64 @@ export function selfDecision(botId: string, toolName: string, args: any): Decisi
   return 'ask';
 }
 
+/** Built-in tools a task thread (or any bot under one) must ask about, with the card title each uses.
+ *  The coding-delegation gate and the shell-coding-CLI check in policyFor ask for their own calls first. */
+const RESTRICTED_ASK_TOOLS = new Map<string, string>([
+  ['shell', 'Run a command on your computer'],
+  ['open_browser', 'Open the browser'],
+  ['remember', 'Save a memory'],
+  ['remember_shared', 'Save a shared memory'],
+  ['save_file', 'Save a file'],
+  ['create_routine', 'Create a routine'],
+  ['update_routine', 'Update a routine'],
+  ['delete_routine', 'Delete a routine'],
+  ['create_event_routine', 'Create an event routine'],
+  ['send_to_bot', 'Message a Bot'],
+  ['spawn_subagent', 'Start a helper'],
+  ['message_subagent', 'Message a helper'],
+]);
+
+/** Composio meta-tools that discover or connect: they run no connected tool, so a restricted bot never asks. */
+const DISCOVERY_META_TOOLS = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']);
+
+/**
+ * The restricted gate: an ask (a block for unattended self work) for every tool a task thread or its
+ * helpers must not run unwatched; null when the call stays allowed. Policy rows and permission rules
+ * never lift it, and resolveApproval makes "Always allow" a one-off there.
+ */
+function restrictedGate(userId: string, botId: string, toolName: string, args: any, origin: Origin, base: { key: string; keys: string[]; toolkit?: string; title: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } | null {
+  const decision: Decision = origin === 'self' ? 'block' : 'ask';
+  const ask = (key: string, title: string) => ({ decision, key, keys: base.keys, toolkit: base.toolkit, title });
+  // A helper reporting back to the Bot that started it never asks; every other target does.
+  if (toolName === 'send_to_bot') {
+    const parent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(botId) as any)?.parent_bot_id;
+    const target = parent ? botByName(userId, String(args?.bot_name ?? '')) : null;
+    if (target && target.id === parent) return null;
+    return ask('send_to_bot', RESTRICTED_ASK_TOOLS.get('send_to_bot') ?? 'Message a Bot');
+  }
+  const builtIn = RESTRICTED_ASK_TOOLS.get(toolName);
+  if (builtIn || toolName.startsWith('computer_')) return ask(toolName, builtIn ?? 'Use the computer');
+  if (toolName.startsWith('COMPOSIO_')) {
+    if (DISCOVERY_META_TOOLS.has(toolName)) return null;
+    // A batch a restricted bot cannot read asks (fail closed); a purely read-only batch stays allowed.
+    const strict = strictInnerToolCalls(toolName, args);
+    if (!strict.length) return ask(toolName, toolName);
+    if (strict.every((c) => strictReadOnly(c.slug))) return null;
+    const failing = allInnerSlugs(toolName, args).filter((c) => !strictReadOnly(c.slug));
+    const accounts = new Set(failing.map((c) => c.account?.toLowerCase()).filter(Boolean) as string[]);
+    const key = failing.length ? (failing[0].account ? `${failing[0].slug}@${failing[0].account.toLowerCase()}` : failing[0].slug) : toolName;
+    const named = failing.map((c) => c.slug).join(', ') || toolName;
+    const title = accounts.size ? `${named} (${[...accounts].join(', ')} account${accounts.size > 1 ? 's' : ''})` : named;
+    return { decision, key, keys: [], toolkit: key.split('@')[0].split('_')[0].toLowerCase(), title };
+  }
+  if (!toolMap.has(toolName)) {
+    // A connected tool used by its own slug: allowed only when it strictly reads.
+    if (strictReadOnly(toolName)) return null;
+    return ask(base.key || toolName, base.title || toolName);
+  }
+  return null;
+}
+
 export function policyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
   // The email rule comes first: no policy row, permission rule or Always-allow can lift it, on any origin.
   if (emailSendBlocked(toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
@@ -886,6 +952,12 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
   if (toolName === 'shell' && (origin === 'user' || origin === 'routine') && mentionsCodingAgentCli(args?.command)) {
     if (policyMode(userId, { slug: 'shell' }) === 'blocked') return { decision: 'block', key: '', keys: [], title: toolName };
     return { decision: 'ask', key: 'shell', keys: [], title: 'Run a command on your computer' };
+  }
+  // The restricted gate for task threads (and any bot under one): every call a thread must not run
+  // unwatched asks, decided before any policy row, permission rule or Always-allow can lift it.
+  if (isRestrictedBot(opts?.botId)) {
+    const gated = restrictedGate(userId, opts?.botId ?? '', toolName, args, origin, base);
+    if (gated) return gated;
   }
   const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
   // A blocked row hidden behind an ask is still a block: the rule may not make any item approvable.
