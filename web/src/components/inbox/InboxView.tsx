@@ -6,6 +6,7 @@ import { useFormFactor, useStore } from '../../store';
 import { AreaTag, areaOf } from '../AreaTag';
 import { AREA_FILTER_LABEL, AreaFilterBar, matchesAreaFilter, useAreaFilter } from '../areaFilter';
 import { Glyph } from '../config/glyphs';
+import { Icon } from '../Icon';
 import { Switch, shortDate } from '../config/ui';
 import { inboxApi } from './inboxApi';
 import { ApprovalInline } from './ApprovalInline';
@@ -72,14 +73,16 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const isApproval = item.source === 'approval';
   const approvalId = item.dedupeKey.startsWith('approval:') ? item.dedupeKey.slice('approval:'.length) : null;
   // An approval whose arguments exceed MAX_APPROVAL_DETAIL 404s on GET /api/approvals/:id, so its Review
-  // button could only fail: the server writes the "too large to show here" text into the item body.
+  // button could only fail: the server writes the "too large to show here" text into the item body. Such an
+  // item has no decision pair (Review is suppressed), so the row's Decline stays visible for it.
   const unreviewable = isApproval && !!item.body?.includes('too large to show here');
   const [reviewing, setReviewing] = useState(false);
+  const [approvalPairVisible, setApprovalPairVisible] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   return (
     <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}`}>
       <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className={`inbox-row__chev${open ? ' is-open' : ''}`} aria-hidden><Glyph name="arrow_left" size={14} /></span>
+        <span className={`inbox-row__chev${open ? ' is-open' : ''}`} aria-hidden><Icon name={open ? 'chev_down' : 'chev_right'} size={14} /></span>
         <span className="inbox-row__text">
           <span className="inbox-row__title">{item.title}</span>
           <span className="inbox-row__meta">
@@ -95,7 +98,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
       {open && (
         <div className="inbox-row__body">
           {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
-          {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} />}
+          {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} onPairStateChange={setApprovalPairVisible} />}
           {!reviewing && item.recommendation && (
             <div className="inbox-row__rec">
               <div className="inbox-row__rec-label">Recommendation</div>
@@ -104,14 +107,19 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
           )}
           <div className="inbox-row__actions">
             {approvalId && !reviewing && !unreviewable && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
-            {!isApproval && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
-            <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>{isApproval ? 'Decline' : 'Dismiss'}</button>
-            {snoozeOpen ? (
-              snoozeTargets(new Date()).map((t) => (
-                <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
-              ))
-            ) : (
-              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => setSnoozeOpen(true)}>Snooze</button>
+            {approvalId && !approvalPairVisible && (
+              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Decline</button>
+            )}
+            {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
+            {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Dismiss</button>}
+            {(!approvalId || reviewing) && (
+              snoozeOpen ? (
+                snoozeTargets(new Date()).map((t) => (
+                  <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
+                ))
+              ) : (
+                <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => setSnoozeOpen(true)}>Snooze</button>
+              )
             )}
             {item.botId && (
               <button
@@ -134,51 +142,84 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
 
 const browserZone = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
 
-function SettingsStrip() {
+/** The server validates the working window and timezone together; turn its raw message into a sentence. */
+function friendlySaveError(e: unknown, timezone: string): string {
+  const raw = e instanceof Error ? e.message : '';
+  if (raw.includes('must be HH:MM') || raw.includes('real zone')) {
+    return `"${timezone.trim() || '(empty)'}" isn't a timezone. Use a name like ${browserZone || 'America/New_York'}.`;
+  }
+  return raw || 'Could not save settings.';
+}
+
+/** Collapsed-by-default settings section that scrolls with the list; controls when urgent pushes are sent. */
+function SettingsSection() {
+  const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<InboxSettings | null>(null);
   const [draft, setDraft] = useState<InboxSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    inboxApi.settings().then((s) => { if (alive) { setSettings(s); setDraft(s); } }).catch(() => { if (alive) { setSettings(null); } });
+    inboxApi.settings().then((s) => { if (alive) { setSettings(s); setDraft(s); } })
+      .catch(() => { if (alive) setLoadFailed(true); })
+      .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, []);
   const save = async () => {
     if (!draft) return;
     setBusy(true); setError(null); setSaved(false);
     try { await inboxApi.saveSettings(draft); setSettings(draft); setSaved(true); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not save settings.'); }
+    catch (e) { setError(friendlySaveError(e, draft.timezone)); }
     finally { setBusy(false); }
   };
-  if (!settings || !draft) return null;
+  if (loading) return <section className="inbox-settings"><h2 className="inbox-settings__heading">When we send urgent pushes</h2><div className="inbox-approval__loading">Loading…</div></section>;
+  if (loadFailed || !settings || !draft) {
+    return (
+      <section className="inbox-settings">
+        <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
+        {loadFailed && <div className="inbox-strip__msg" role="alert">Could not load your settings.</div>}
+        <PushToggle />
+      </section>
+    );
+  }
   const zoneDiffers = browserZone && browserZone !== settings.timezone;
   return (
-    <div className="inbox-strip">
-      <div className="inbox-strip__inner">
-        <div className="inbox-strip__row">
-          <div className="inbox-strip__field">
-            <label className="inbox-strip__label" htmlFor="inbox-work-start">Working hours</label>
-            <input id="inbox-work-start" type="time" className="text-input" value={draft.workStart} onChange={(e) => setDraft({ ...draft, workStart: e.target.value })} />
+    <section className="inbox-settings">
+      <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
+      <p className="inbox-settings__hint">Outside these hours, urgent items wait until your working window opens before you are pushed. Set your working window and timezone below.</p>
+      <button type="button" className="inbox-settings__toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Icon name={open ? 'chev_down' : 'chev_right'} size={14} />
+        <span>{open ? 'Hide settings' : 'Working hours and timezone'}</span>
+      </button>
+      {open && (
+        <div className="inbox-settings__body">
+          <div className="inbox-strip__row">
+            <div className="inbox-strip__hours">
+              <label className="inbox-strip__label" htmlFor="inbox-work-start">Working hours</label>
+              <div className="inbox-strip__hours-controls">
+                <input id="inbox-work-start" type="time" className="text-input" aria-label="Working hours start" value={draft.workStart} onChange={(e) => setDraft({ ...draft, workStart: e.target.value })} />
+                <span className="inbox-strip__to">to</span>
+                <input id="inbox-work-end" type="time" className="text-input" aria-label="Working hours end" value={draft.workEnd} onChange={(e) => setDraft({ ...draft, workEnd: e.target.value })} />
+              </div>
+            </div>
+            <div className="inbox-strip__field">
+              <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
+              <input id="inbox-timezone" type="text" className="text-input" value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
+            </div>
+            {zoneDiffers && (
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft, timezone: browserZone })}>Use {browserZone}</button>
+            )}
+            <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy} onClick={save}>Save</button>
           </div>
-          <div className="inbox-strip__field">
-            <label className="inbox-strip__label" htmlFor="inbox-work-end">to</label>
-            <input id="inbox-work-end" type="time" className="text-input" value={draft.workEnd} onChange={(e) => setDraft({ ...draft, workEnd: e.target.value })} />
-          </div>
-          <div className="inbox-strip__field">
-            <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
-            <input id="inbox-timezone" type="text" className="text-input" value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
-          </div>
-          {zoneDiffers && (
-            <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft, timezone: browserZone })}>Use {browserZone}</button>
-          )}
-          <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy} onClick={save}>Save</button>
+          {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
+          {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
+          <PushToggle />
         </div>
-        {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
-        {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
-      </div>
-    </div>
+      )}
+    </section>
   );
 }
 
@@ -296,7 +337,7 @@ export function InboxView() {
           {items === null && !error && <div className="cfg-empty">Loading…</div>}
           {items !== null && shown.length === 0 && !error && (
             <div className="tasks-empty">
-              <Glyph name="tasks" size={28} opacity={0.35} />
+              <Icon name="star" size={28} opacity={0.35} />
               {area !== 'all' && hidden > 0 ? (
                 <>
                   <div className="tasks-empty__title">No {AREA_FILTER_LABEL[area].toLowerCase()} items</div>
@@ -317,11 +358,8 @@ export function InboxView() {
               </section>
             );
           })}
+          <SettingsSection />
         </div>
-      </div>
-      <SettingsStrip />
-      <div className="inbox-strip" style={{ borderTop: 0, paddingTop: 0 }}>
-        <div className="inbox-strip__inner"><PushToggle /></div>
       </div>
     </main>
   );
@@ -334,7 +372,7 @@ export function InboxIsland() {
   const waiting = items?.filter((i) => i.priority === 'urgent' || i.priority === 'normal').length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'inbox' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'inbox' ? 'chat' : 'inbox')} title="Needs you" aria-pressed={view === 'inbox'}>
-      <span className="sidebar-island__icon"><Glyph name="tasks" size={18} /></span>
+      <span className="sidebar-island__icon"><Icon name="star" size={18} /></span>
       <span className="sidebar-island__label">Needs you</span>
       {waiting > 0 && <span className="sidebar-island__count" aria-label={`${waiting} for you`}>{waiting}</span>}
     </button>
