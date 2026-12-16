@@ -513,6 +513,9 @@ export const TOOLS: ToolDef[] = [
       if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
       if (target.id === ctx.botId) return { output: 'That is you.' };
       if (target.kind === 'room') return { output: `"${target.name}" is a group chat; use post_to_group instead.` };
+      // A hidden bot cannot see a message nobody can read, so a self turn must not route work through one
+      // (it would sidestep the message_subagent block).
+      if (ctx.origin === 'self' && target.hidden) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       if (ctx.depth >= 3) return { output: 'Too many hops between bots; answer the user directly instead.' };
       ctx.enqueueBotMessage(ctx.botId, target.id, String(a.message), ctx.depth + 1);
       return { output: `Sent to ${target.name}. Their reply will come back to you as a message.`, summary: `Messaged ${target.name}` };
@@ -686,6 +689,10 @@ export function strictReadOnly(slug: string): boolean {
  * The gate for self-initiated turns: `allow` for reads and drafting, `block` for subagent control and
  * anything the user blocked outright, `ask` for everything else. `always_allow` policies never lift an ask.
  */
+function itemSlug(t: any): string {
+  return String(t?.tool_slug ?? t?.slug ?? t?.name ?? t?.tool ?? '').trim();
+}
+
 /** Inner calls for the self gate: an item without a slug fails closed (innerToolCalls would skip it). */
 function strictInnerToolCalls(name: string, args: any): { slug: string; account?: string }[] {
   if (name !== 'COMPOSIO_MULTI_EXECUTE_TOOL') return innerToolCalls(name, args);
@@ -696,7 +703,7 @@ function strictInnerToolCalls(name: string, args: any): { slug: string; account?
   if (!Array.isArray(list) || !list.length) return [];
   const calls: { slug: string; account?: string }[] = [];
   for (const t of list) {
-    const slug = String(t?.tool_slug ?? t?.slug ?? t?.name ?? t?.tool ?? '');
+    const slug = itemSlug(t);
     if (!slug) return [];
     const account = typeof t?.account === 'string' ? t.account.trim() : '';
     calls.push(account ? { slug, account } : { slug });
@@ -704,29 +711,54 @@ function strictInnerToolCalls(name: string, args: any): { slug: string; account?
   return calls;
 }
 
+/** Parseable inner calls of a multi-execute call, gathered from EVERY list key (shape errors aside), for the blocked check. */
+function allInnerSlugs(name: string, args: any): { slug: string; account?: string }[] {
+  if (name !== 'COMPOSIO_MULTI_EXECUTE_TOOL') return innerToolCalls(name, args);
+  let norm: any = args;
+  try { norm = normalizeComposioArgs(name, args); } catch { norm = args; }
+  if (!norm || typeof norm !== 'object') return [];
+  const calls: { slug: string; account?: string }[] = [];
+  for (const k of ITEM_LIST_KEYS) {
+    const list = norm[k];
+    if (!Array.isArray(list)) continue;
+    for (const t of list) {
+      const slug = itemSlug(t);
+      if (!slug) continue;
+      const account = typeof t?.account === 'string' ? t.account.trim() : '';
+      calls.push(account ? { slug, account } : { slug });
+    }
+  }
+  return calls;
+}
+
+/** Same lookup policyFor uses: `slug@account` first, then the bare slug. */
+function policyMode(userId: string, c: { slug: string; account?: string }): string | undefined {
+  if (c.account) {
+    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, `${c.slug}@${c.account}`) as any;
+    if (p) return p.mode;
+  }
+  const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, c.slug) as any;
+  return p?.mode;
+}
+
 export function selfDecision(botId: string, toolName: string, args: any): Decision {
   const userId = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(botId) as any)?.user_id;
   if (!userId) return 'ask'; // a self call for a bot nobody owns asks the safest way
   if (SELF_BLOCKED_TOOLS.has(toolName)) return 'block';
   if (toolMap.has(toolName)) return SELF_ALLOWED_TOOLS.has(toolName) ? 'allow' : 'ask';
-  // Any other call is decided by its inner slugs: a blocked one blocks, and only a strictly read-only
-  // batch that fits the single-list shape of COMPOSIO_MULTI_EXECUTE_TOOL runs without asking.
-  const calls = toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL' ? strictInnerToolCalls(toolName, args) : innerToolCalls(toolName, args);
-  if (!calls.length) return toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL' ? 'ask' : 'allow'; // discovery meta-tools run no connected tool
-  for (const c of calls) {
-    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, c.slug) as any;
-    if (p?.mode === 'blocked') return 'block';
+  // A blocked slug blocks, checked over every parseable slug of a multi-execute call under all list keys
+  // (a shape error must never make a blocked slug approvable). Only a strictly read-only batch that fits
+  // the single-list shape of COMPOSIO_MULTI_EXECUTE_TOOL runs without asking.
+  for (const c of allInnerSlugs(toolName, args)) {
+    if (policyMode(userId, c) === 'blocked') return 'block';
   }
   if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
-    const norm = normalizeComposioArgs(toolName, args);
-    const present = ITEM_LIST_KEYS.filter((k) => norm?.[k] !== undefined);
-    if (present.length !== 1) return 'ask';
-    const list = norm[present[0]];
-    if (!Array.isArray(list) || !list.length) return 'ask';
-    if (list.some((t: any) => !String(t?.tool_slug ?? t?.slug ?? t?.name ?? t?.tool ?? '').trim())) return 'ask';
+    const calls = strictInnerToolCalls(toolName, args);
+    if (!calls.length) return 'ask';
     if (calls.every((c) => strictReadOnly(c.slug))) return 'allow';
     return 'ask';
   }
+  if (!innerToolCalls(toolName, args).length) return 'allow'; // discovery meta-tools run no connected tool
   return 'ask';
 }
 
@@ -736,8 +768,9 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
     const self = selfDecision(opts.botId, toolName, args);
     if (self === 'ask' && hidden) return { decision: 'block', key: '', keys: [], title: toolName };
     if (self !== 'ask') return { decision: self, key: '', keys: [], title: toolName };
-    // Every self approval names the items that are not strictly read-only (a policy row never turns it into an allow).
-    const failing = innerToolCalls(toolName, args).filter((c) => !strictReadOnly(c.slug));
+    // Every self approval names the items that are not strictly read-only, over all list keys of a
+    // multi-execute call (a policy row never turns it into an allow).
+    const failing = allInnerSlugs(toolName, args).filter((c) => !strictReadOnly(c.slug));
     if (!failing.length) return { decision: 'ask', key: toolName, keys: [], title: toolName };
     const accounts = new Set(failing.map((c) => c.account?.toLowerCase()).filter(Boolean) as string[]);
     const key = failing[0].account ? `${failing[0].slug}@${failing[0].account.toLowerCase()}` : failing[0].slug;

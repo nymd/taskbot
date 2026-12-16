@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { db } from './db.js';
+import { getLive } from './store.js';
 import { interrupt } from './agent/loop.js';
 import { isPaused, setPaused } from './agent/origin.js';
 import type { AutonomyActivity } from './types.js';
@@ -16,10 +17,13 @@ autonomyApi.put('/', async (c) => {
   if (typeof body?.paused !== 'boolean') return c.json({ error: 'paused must be a boolean' }, 400);
   const userId = c.get('user').id;
   setPaused(userId, body.paused);
-  // Pause interrupts every running self-origin turn of this user.
+  // Pause interrupts only the running self-origin turns of this user; interrupting an idle bot would
+  // also clear a pending captcha wait it is not running.
   if (body.paused) {
     const bots = db.prepare("SELECT id FROM bots WHERE user_id=? AND turn_origin='self'").all(userId) as any[];
-    for (const b of bots) interrupt(b.id);
+    for (const b of bots) {
+      if (getLive(b.id).isRunning) interrupt(b.id);
+    }
   }
   return c.json({ paused: body.paused });
 });

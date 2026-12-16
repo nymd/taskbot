@@ -270,8 +270,9 @@ async function runTurn(botId: string, trigger: Trigger) {
   const userId: string = bot.user_id;
   // Before anything else: a droppable self trigger (check-in, scanner, a self bot message) leaves
   // live state exactly as it found it when an approval is pending or the user paused grokbot.
+  // Bot triggers whose origin resolves to self are droppable too.
   const droppableSelf =
-    trigger.type === 'system' && trigger.origin === 'self' && !trigger.continuation;
+    (trigger.type === 'system' || trigger.type === 'bot') && trigger.origin === 'self' && !(trigger.type === 'system' && trigger.continuation);
   if (droppableSelf) {
     if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId) || isPaused(userId)) return;
   }
@@ -330,7 +331,7 @@ async function runTurn(botId: string, trigger: Trigger) {
         return;
       }
       // A droppable self trigger that reached the queue after its checks (paused mid-flight) is dropped here too.
-      if (trigger.type === 'system' && trigger.origin === 'self' && !trigger.continuation && isPaused(userId)) return;
+      if (droppableSelf && isPaused(userId)) return;
     }
 
     const tools = [
@@ -380,6 +381,8 @@ async function runTurn(botId: string, trigger: Trigger) {
       };
       const paused = await processCalls(ctx, st);
       if (paused) return;
+      // A self batch that ended because the pause switch closed it is over: no further model call this turn.
+      if (origin === 'self' && st.origin === 'self' && isPaused(userId)) return;
       if (st.outputs.some((o: any) => o.__endTurn)) break;
     }
     if (trigger.type !== 'resume') {
@@ -421,6 +424,10 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
   const { botId, userId } = ctx;
   const origin = st.origin;
   const gate = (name: string, args: any) => policyFor(userId, name, args, { origin, botId });
+  // The activity log is for non-user origins only.
+  const record = (name: string, decision: string) => {
+    if (origin !== 'user') recordActivity(userId, botId, origin, name, decision);
+  };
   while (st.calls.length) {
     // A self batch re-checks the pause switch before every call.
     if (origin === 'self' && isPaused(userId)) {
@@ -455,6 +462,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         const run = () => execCall(ctx, st, b, bbody, safeParse(b.arguments) ?? {});
         return b.name === 'shell' ? shellGate(run) : run();
       }));
+      if (origin !== 'user') for (const b of batch) record(b.name, 'allow');
       for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i]));
       st.calls.splice(0, head);
       continue;
@@ -469,7 +477,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       decision = ap.status === 'denied' ? 'block' : 'allow';
       st.approvalId = '';
     } else if (decision === 'ask') {
-      recordActivity(userId, botId, origin, c.name, 'ask');
+      record(c.name, 'ask');
       const approvalId = newId('apr');
       const tk = origin === 'self' || !pol.toolkit ? undefined : await toolkitInfo(pol.toolkit);
       const card = appendRow(botId, 'card', {
@@ -487,13 +495,13 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
 
     let res: ToolResult;
     if (decision === 'block') {
-      recordActivity(userId, botId, origin, c.name, 'block');
+      record(c.name, 'block');
       res = origin === 'self'
         ? { output: 'Skipped: this is grokbot working on its own and the user has not allowed it. Do not retry; tell the user what you could not do.', summary: 'Not allowed' }
         : { output: 'The user declined this action. Do not retry it. Find another way, or tell the user what you could not do.', summary: 'Not allowed' };
       updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Not allowed' });
     } else {
-      recordActivity(userId, botId, origin, c.name, 'allow');
+      record(c.name, 'allow');
       const act = activityFor(c.name);
       const detail = c.name === 'send_to_bot' ? String(args.bot_name ?? '') : !toolMap.has(c.name) && pol.toolkit ? (await toolkitInfo(pol.toolkit))?.name ?? pol.toolkit : undefined;
       setLive(botId, { isRunning: true, activity: { kind: c.name === 'send_to_bot' ? 'messaging_named' : act.kind, detail, since: now() }, awaiting: null });

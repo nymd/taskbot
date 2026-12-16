@@ -154,21 +154,23 @@ test('bot-to-bot: a message sent from a self turn resolves to self on the receiv
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_b2b', 'b2b@example.test', 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_loop7a', 'u_b2b', 'BotA', t, t, 0);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_loop7b', 'u_b2b', 'BotB', t, t, 0);
-  const seen: string[] = [];
+  const seenBySender: string[] = [];
+  const seenByReceiver: string[] = [];
   let aCalled = false;
   setModelCallForTests(async (ctx) => {
     if (ctx.botId === 'b_loop7a') {
       if (aCalled) return { output: [msg('done')] };
       aCalled = true;
-      seen.push(ctx.origin);
+      seenBySender.push(ctx.origin);
       return { output: [call('send_to_bot', { bot_name: 'BotB', message: 'hello' }, 'c1')] };
     }
-    seen.push(ctx.origin);
+    seenByReceiver.push(ctx.origin);
     return { output: [msg('ack')] };
   });
   await enqueue('b_loop7a', { type: 'system', text: 'go', origin: 'self' });
   await new Promise((r) => setTimeout(r, 150));
-  assert.ok(seen.includes('self'), `expected self origin, got ${JSON.stringify(seen)}`);
+  // Assert what the RECEIVING bot saw, not the sender (the sender satisfies `self` by itself).
+  assert.deepEqual(seenByReceiver, ['self'], `the receiving bot must see origin self, got ${JSON.stringify(seenByReceiver)}`);
   const rows = listRows('b_loop7b').filter((r) => r.kind === 'message');
   assert.ok(rows.length > 0, 'expected at least one message on b_loop7b');
   assert.equal((rows[0].body as any).origin, 'self');

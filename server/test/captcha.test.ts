@@ -219,7 +219,7 @@ test('the watcher resumes only after two consecutive clear probes', async () => 
   seedScreen('u_w1', 'bot_w1', 'screen-w1');
   const savedBash = orgo.bash;
   const enqueued: string[] = [];
-  setCaptchaEnqueueForTest((_b, text) => enqueued.push(text));
+  setCaptchaEnqueueForTest((b, text) => enqueued.push(text));
   try {
     const ctx: ToolCtx = { userId: 'u_w1', botId: 'bot_w1', enqueueBotMessage: () => {}, depth: 0 };
     orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
@@ -242,7 +242,7 @@ test('an unknown probe resets the consecutive-clear count', async () => {
   seedScreen('u_w2', 'bot_w2', 'screen-w2');
   const savedBash = orgo.bash;
   const enqueued: string[] = [];
-  setCaptchaEnqueueForTest((_b, text) => enqueued.push(text));
+  setCaptchaEnqueueForTest((b, text) => enqueued.push(text));
   try {
     const ctx: ToolCtx = { userId: 'u_w2', botId: 'bot_w2', enqueueBotMessage: () => {}, depth: 0 };
     await handOff(ctx, 'a Cloudflare check');
@@ -264,7 +264,7 @@ test('an unknown probe resets the consecutive-clear count', async () => {
 
 test('the watcher stops for a deleted bot or a non-running computer, with no enqueue', async () => {
   const enqueued: string[] = [];
-  setCaptchaEnqueueForTest((_b, text) => enqueued.push(text));
+  setCaptchaEnqueueForTest((b, text) => enqueued.push(text));
   try {
     seedUser('u_w3', 'bot_w3', 'Scout');
     seedScreen('u_w3', 'bot_w3', 'screen-w3');

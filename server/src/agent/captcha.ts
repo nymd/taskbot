@@ -217,12 +217,11 @@ function userWroteSince(botId: string, seq: number): boolean {
 }
 
 /** Watcher enqueue seam; tests replace it to count system messages. Pass null to restore. */
-function defaultEnqueueSystem(botId: string, text: string) {
-  const origin = waits.get(botId)?.origin ?? 'user';
+function defaultEnqueueSystem(botId: string, text: string, origin: Origin) {
   void enqueue(botId, { type: 'system', text, origin, continuation: origin !== 'user' });
 }
-let enqueueSystem: (botId: string, text: string) => void = defaultEnqueueSystem;
-export function setCaptchaEnqueueForTest(fn: ((botId: string, text: string) => void) | null): void {
+let enqueueSystem: (botId: string, text: string, origin: Origin) => void = defaultEnqueueSystem;
+export function setCaptchaEnqueueForTest(fn: ((botId: string, text: string, origin: Origin) => void) | null): void {
   enqueueSystem = fn ?? defaultEnqueueSystem;
 }
 
@@ -248,18 +247,21 @@ export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> 
   if (probe.state === 'clear') {
     entry.clears += 1;
     if (entry.clears >= 2) {
+      // Take the wait's origin before clearing it, so a self turn resumes as self even after the entry is gone.
+      const origin = entry.origin;
       clearCaptchaWait(botId);
       settleLive(botId);
-      enqueueSystem(botId, `The check on ${host || 'the page'} is gone. Take a screenshot and continue the task.`);
+      enqueueSystem(botId, `The check on ${host || 'the page'} is gone. Take a screenshot and continue the task.`, origin);
       return false;
     }
   } else {
     entry.clears = 0; // a captcha or an unknown check breaks the consecutive-clear streak
   }
   if (Date.now() - entry.since >= env.captchaWaitMin * 60_000) {
+    const origin = entry.origin;
     clearCaptchaWait(botId);
     settleLive(botId);
-    enqueueSystem(botId, `The check on ${host || 'the page'} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`);
+    enqueueSystem(botId, `The check on ${host || 'the page'} was not solved within ${env.captchaWaitMin} minutes. Don't try to solve or get around it; tell the user where you stopped.`, origin);
     return false;
   }
   return true;

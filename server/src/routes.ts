@@ -281,7 +281,7 @@ api.post('/bots/:id/cards/:seq/dismiss', (c) => {
   updateRow(b.id, row.seq, body);
   if (row.body.card === 'connect') {
     const skipOrigin: Origin = (row.body as any).origin ?? 'user';
-    if (skipOrigin === 'user') enqueue(b.id, { type: 'system', text: `The user skipped connecting ${row.body.toolkitName}. Continue without it.` });
+    if (skipOrigin === 'user') enqueue(b.id, { type: 'system', text: `The user skipped connecting ${row.body.toolkitName}. Continue without it.`, origin: 'user' });
     else enqueue(b.id, { type: 'system', text: `The user skipped connecting ${row.body.toolkitName}. Continue without it.`, origin: skipOrigin, continuation: true });
   }
   return c.json({ ok: true });
@@ -507,7 +507,7 @@ api.get('/apps/callback', async (c) => {
           }
         }
         const connectText = `The user connected ${info?.name ?? slug}${matchedAlias ? ` (account "${matchedAlias}")` : ''}. Continue with what you were doing.`;
-        if (cardOrigin === 'user') enqueue(botId, { type: 'system', text: connectText });
+        if (cardOrigin === 'user') enqueue(botId, { type: 'system', text: connectText, origin: 'user' });
         else enqueue(botId, { type: 'system', text: connectText, origin: cardOrigin, continuation: true });
       }
     }
