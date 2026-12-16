@@ -29,8 +29,11 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of clients) {
-      if ('focus' in client) return client.focus();
+      if ('focus' in client) {
+        client.postMessage({ type: 'grokbot-open-inbox' });
+        return client.focus();
+      }
     }
-    return self.clients.openWindow('/');
+    return self.clients.openWindow('/?view=inbox');
   })());
 });
