@@ -143,11 +143,12 @@ export const TOO_LARGE_OUTPUT = 'This action is too large to show the user for a
 export const MAX_APPROVAL_DETAIL = 20_000;
 
 /**
- * The complete arguments of a self call: every key, every value, no per-value cut. Bidi overrides and
- * zero-width characters are escaped, so a command cannot hide its real text behind a look-alike.
+ * The complete arguments of a self call: every key, every value, no per-value cut. Every format, private-use
+ * and tag character is escaped, so a command cannot hide its real text behind a look-alike that renders as
+ * nothing. Newlines and tabs stay as they are.
  */
 export function describeSelfArgs(args: any): string {
-  return JSON.stringify(args, null, 2).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`);
+  return JSON.stringify(args, null, 2).replace(/[\p{Cf}\p{Co}\u{E0000}-\u{E007F}\u0085\u115F\u1160\u3164\uFFA0]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`);
 }
 
 export type OverflowHooks = {
@@ -820,13 +821,15 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') throw new Error('invalid decision');
   // "Always allow" writes a policy that also covers chat and routines, which a self ask never grants:
   // for a self approval it is a one-off allow, whatever the client sent. A coding delegation is never a
-  // standing permission either: "Always allow" is a one-off allow for that call alone.
+  // standing permission either: "Always allow" is a one-off allow for that call alone. Only the call the
+  // card is for decides: a delegate later in the same batch must not change what Always does to another card.
   let delegateCall = false;
   const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(ap.bot_id) as any;
   if (pendingRow) {
     try {
       const st = JSON.parse(pendingRow.state) as { calls?: { call_id: string; name: string }[] };
-      delegateCall = !!st.calls?.some((c) => c.call_id === ap.call_id && c.name === DELEGATE_CODING_TASK);
+      const head = st.calls?.[0];
+      delegateCall = !!head && head.call_id === ap.call_id && head.name === DELEGATE_CODING_TASK;
     } catch { /* unreadable pending state: not a delegate call */ }
   }
   const effective = decision === 'always' && (ap.origin === 'self' || delegateCall) ? 'allow' : decision;

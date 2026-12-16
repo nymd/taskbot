@@ -79,6 +79,16 @@ const statusOf = (id: string) => (db.prepare('SELECT status FROM approvals WHERE
 const policyCount = (userId: string) => (db.prepare('SELECT count(*) n FROM policies WHERE user_id=?').get(userId) as any).n;
 const toolCallRows = (botId: string) => listRows(botId).filter((r) => r.kind === 'tool-call').map((r) => r.body as any);
 
+/** Serve the Composio catalog offline; returns the fetch to restore. */
+function offlineCatalog(): typeof fetch {
+  const saved = globalThis.fetch;
+  globalThis.fetch = (async (input: any) =>
+    String(input).includes('/toolkits')
+      ? new Response(JSON.stringify({ items: [{ slug: 'gmail', name: 'Gmail', meta: {} }] }), { headers: { 'content-type': 'application/json' } })
+      : saved(input)) as typeof globalThis.fetch;
+  return saved;
+}
+
 /** Run one turn of `origin` that asks for `c`, and return the approval it leaves pending. */
 async function askUntil(botId: string, origin: Origin, c: any) {
   const before = new Set(approvalsOf(botId).map((r) => r.id));
@@ -195,6 +205,39 @@ test('resolving with always leaves the approval and card allowed and writes no p
   assert.equal(delegateRuns, 1, 'the allowed call ran once');
 });
 
+test('always on a batch head that is not the delegation keeps that card policy row', async () => {
+  seed('b_dg_head');
+  const savedFetch = offlineCatalog();
+  try {
+    // Both calls carry the same call_id: only the head of the batch decides what Always does to this card.
+    script(
+      [call('GMAIL_SEND_EMAIL', { to: 'a@example.test', subject: 'hi' }, 'c1'), delegateCall({ executor: 'codex', brief: 'x' }, 'c1')],
+      [done],
+    );
+    const turn = enqueue('b_dg_head', { type: 'user', text: 'do it' });
+    await waitFor(() => approvalsOf('b_dg_head').length === 1);
+    await turn.catch(() => undefined);
+    const ap = approvalsOf('b_dg_head')[0];
+    assert.equal(ap.tool, 'GMAIL_SEND_EMAIL');
+    resolveApproval('u_b_dg_head', ap.id, 'always');
+    assert.equal(statusOf(ap.id), 'always');
+    assert.deepEqual(
+      (db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all('u_b_dg_head') as any[]).map((p) => [p.tool, p.mode]),
+      [['GMAIL_SEND_EMAIL', 'always_allow']],
+      'the Gmail card keeps its standing permission',
+    );
+    await waitFor(() => approvalsOf('b_dg_head').length === 2);
+    const ap2 = approvalsOf('b_dg_head')[1];
+    assert.equal(ap2.status, 'pending', 'the delegation still waits for its own approval');
+    assert.equal(delegateRuns, 0);
+    resolveApproval('u_b_dg_head', ap2.id, 'deny');
+    await settled('b_dg_head');
+    assert.equal(delegateRuns, 0, 'the denied delegation never runs');
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
+});
+
 // ---------- an expired approval runs nothing ----------
 
 test('an approval expired while its pending row remains runs nothing on resume', async () => {
@@ -252,6 +295,20 @@ for (const origin of ['user', 'routine'] as const) {
     assert.equal(delegateRuns, 0);
   });
 }
+
+test('a user origin ask escapes every invisible character of the brief', async () => {
+  seed('b_dg_invis');
+  const hidden = ['\u{E0041}', '\u2060', '\uFEFF', '\u061C', '\u00AD'];
+  const ap = await askUntil('b_dg_invis', 'user', delegateCall({ executor: 'codex', brief: `fix ${hidden.join('-')} the login bug` }, 'c1'));
+  const card = approvalCards('b_dg_invis').find((c) => c.approvalId === ap.id)!;
+  for (const h of hidden) {
+    const hex = h.codePointAt(0)!.toString(16).padStart(4, '0');
+    assert.ok(!card.detail.includes(h), `the raw U+${hex} reached the card`);
+    assert.ok(card.detail.includes(`\\u${hex}`), `U+${hex} is escaped in the detail`);
+  }
+  assert.ok(card.detail.includes('the login bug'), 'the visible words of the brief are still in the detail');
+  assert.equal(delegateRuns, 0);
+});
 
 for (const origin of ['user', 'routine'] as const) {
   test(`a ${origin} origin ask with a 25,000-char brief creates no approval and never runs`, async () => {
