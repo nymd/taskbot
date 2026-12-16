@@ -1,7 +1,11 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { db } from '../src/db.js';
-import { delegationsApi, delegationsTick, setRunnerForTests, type Runner } from '../src/delegations.js';
+import { delegationsApi, delegationsTick, setRunnerForTests, setDelegationsDirForTests, startDelegatedRun, type Runner } from '../src/delegations.js';
 import { DELEGATION_TOOLS } from '../src/agent/tools-delegations.js';
 
 const AT = Date.parse('2026-06-01T00:00:00.000Z');
@@ -58,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setRunnerForTests(null);
+  setDelegationsDirForTests(null);
 });
 
 // ---------- start ----------
@@ -126,6 +131,61 @@ test('a 4th concurrent delegation is refused and nothing starts', async () => {
   const res = await tool.impl({ executor: 'codex', brief: 'd' }, ctx());
   assert.notEqual(res.output, JSON.stringify({ id: 'x', status: 'running' }));
   assert.equal(calls.length, 0, 'nothing started');
+});
+
+// ---------- the generated commands really run under bash ----------
+
+function bash(command: string, cwd: string, env: Record<string, string> = {}) {
+  return spawnSync('bash', ['-c', command], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+}
+
+function withStubBin(name: string, body: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deleg-bin-'));
+  fs.writeFileSync(path.join(dir, name), body);
+  fs.chmodSync(path.join(dir, name), 0o755);
+  return dir;
+}
+
+test('an uncreatable run directory makes the start command exit non-zero', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deleg-root-'));
+  const inner = path.join(root, 'inner');
+  fs.mkdirSync(inner);
+  fs.chmodSync(inner, 0o500);
+  setDelegationsDirForTests(inner);
+  let command = '';
+  setRunnerForTests(async (_u, c) => {
+    command = c;
+    return { output: '', exit_code: 0 };
+  });
+  await startDelegatedRun('u_d', 'g_bash1', 'codex', 'brief');
+  const out = bash(command, os.tmpdir());
+  assert.notEqual(out.status, 0, `bash exits non-zero when the run directory cannot be created; stderr: ${out.stderr}`);
+});
+
+test('the start command returns in under 2 s with a 5 s stub agent', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deleg-root-'));
+  const bin = withStubBin('codex', '#!/bin/sh\nsleep 5\n');
+  setDelegationsDirForTests(root);
+  let command = '';
+  setRunnerForTests(async (_u, c) => {
+    command = c;
+    return { output: '', exit_code: 0 };
+  });
+  await startDelegatedRun('u_d', 'g_bash2', 'codex', 'brief');
+  const started = Date.now();
+  const out = bash(command, os.tmpdir(), { PATH: `${bin}:${process.env.PATH}` });
+  const elapsed = Date.now() - started;
+  assert.equal(out.status, 0);
+  assert.ok(elapsed < 2000, `stdout closed in ${elapsed} ms, expected under 2000 ms`);
+});
+
+test('a non-zero exit_code from the start call marks the row failed', async () => {
+  seedUser('u_d');
+  handler = () => ({ output: 'nope', exit_code: 1 });
+  const res = await tool.impl({ executor: 'codex', brief: 'go' }, ctx());
+  assert.equal(res.output, 'could not start the coding agent');
+  const r = row((db.prepare('SELECT id FROM delegations').get() as any).id);
+  assert.equal(r.status, 'failed');
 });
 
 // ---------- tick ----------

@@ -21,11 +21,16 @@ const COMMANDS: Record<Executor, string> = {
   codex: 'codex exec --skip-git-repo-check --sandbox workspace-write -- "$(cat ../brief.txt)"',
 };
 
-export const DELEGATIONS_DIR = '/root/grokbot/delegations';
+export let DELEGATIONS_DIR = '/root/grokbot/delegations';
 const TWO_HOURS_MS = 2 * 3_600_000;
 const TWENTY_FOUR_HOURS_MS = 24 * 3_600_000;
 
 let runnerOverride: Runner | null = null;
+
+/** Test seam: point the run directory elsewhere (used with real bash tests). */
+export function setDelegationsDirForTests(dir: string | null): void {
+  DELEGATIONS_DIR = dir ?? '/root/grokbot/delegations';
+}
 
 /** Test seam: replace the computer runner; null restores the default (Orgo bash). */
 export function setRunnerForTests(runner: Runner | null): void {
@@ -50,11 +55,11 @@ async function run(userId: string, command: string, timeoutSec: number): Promise
 export function killCommand(id: string): string {
   const dir = `${DELEGATIONS_DIR}/${id}`;
   return (
-    `mkdir -p ${dir} && touch ${dir}/cancel; ` +
+    `mkdir -p ${dir} && touch ${dir}/cancel || exit 1; ` +
     `if [ -f ${dir}/pid ]; then p=$(cat ${dir}/pid 2>/dev/null); ` +
     `case "$p" in ''|*[!0-9]*) : ;; *) ` +
     `if [ "$p" -gt 1 ] && tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q ${dir}; then ` +
-    `pkill -TERM -s "$p"; sleep 10; pkill -KILL -s "$p" || true; fi ;; esac; fi; true`
+    `pkill -TERM -s "$p"; sleep 10; pkill -KILL -s "$p" || true; fi ;; esac; fi`
   );
 }
 
@@ -77,13 +82,16 @@ export async function startDelegatedRun(userId: string, id: string, executor: Ex
     'echo $$ > pid',
     'if [ -f cancel ]; then exit 0; fi',
     'cd work || exit 1',
-    `timeout -k 30 7200 ${COMMANDS[executor]} </dev/null > ../out.txt`,
+    `timeout -k 30 7200 ${COMMANDS[executor]} </dev/null > ../out.txt 2>&1`,
     'echo $? > ../exit',
   ];
   const command =
-    `mkdir -p ${dir}/work && printf '%s' '${b64}' | base64 -d > ${dir}/brief.txt && ` +
-    `printf '%s\\n' ${script.map((line) => `'${line}'`).join(' ')} > ${dir}/run.sh && ` +
-    `nohup setsid bash ${dir}/run.sh </dev/null >/dev/null 2>&1 & echo started`;
+    `set -e\n` +
+    `mkdir -p ${dir}/work\n` +
+    `printf '%s' '${b64}' | base64 -d > ${dir}/brief.txt\n` +
+    `printf '%s\\n' ${script.map((line) => `'${line}'`).join(' ')} > ${dir}/run.sh\n` +
+    `nohup setsid bash ${dir}/run.sh </dev/null >/dev/null 2>&1 &\n` +
+    'echo started';
   return run(userId, command, 60);
 }
 
@@ -134,8 +142,8 @@ function fileDelegationItem(row: DelegationRow): void {
     botId: row.bot_id,
     kind: 'finding',
     priority: 'normal',
-    title: `Delegated coding task (${row.executor}) needs your review`,
-    source: 'delegations',
+    title: row.status === 'failed' ? `${row.executor} run failed` : `Delegated coding task (${row.executor}) needs your review`,
+    source: 'delegation',
     dedupeKey: `delegation:${row.id}`,
   });
 }
