@@ -1,0 +1,79 @@
+/* ---------- area colours (work / personal), one definition for both themes ---------- */
+:root {
+  --area-work: #1E86FC;
+  --area-work-bg: #1E86FC1F;
+  --area-work-text: #17509E;
+  --area-personal: #D97706;
+  --area-personal-bg: #D977061F;
+  --area-personal-text: #8A4B04;
+}
+:root[data-theme='dark'] {
+  --area-work: #4C9BFF;
+  --area-work-bg: #4C9BFF24;
+  --area-work-text: #9CC6FF;
+  --area-personal: #F0A73C;
+  --area-personal-bg: #F0A73C24;
+  --area-personal-text: #FFC879;
+}
+
+/* ---------- pill ---------- */
+.area-tag-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-width: 0; max-width: 100%; }
+.area-tag {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border-radius: var(--radius-full);
+  font-size: 11px; font-weight: 600; line-height: 18px; letter-spacing: 0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--color-bg-tertiary); color: var(--color-text-secondary);
+}
+.area-tag.is-work { background: var(--area-work-bg); color: var(--area-work-text); }
+.area-tag.is-personal { background: var(--area-personal-bg); color: var(--area-personal-text); }
+.area-tag--sm { line-height: 16px; padding: 0 6px; }
+.area-tag--btn { border: 0; padding: 0 10px; font-family: inherit; cursor: pointer; min-height: 24px; }
+.area-tag--btn:hover { box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; }
+.area-tag--btn.is-none { color: var(--color-text-tertiary); }
+.area-tag--btn.is-busy { opacity: 0.6; cursor: progress; }
+.area-tag__error { font-size: 11px; line-height: 16px; color: var(--color-danger-text); }
+
+/* ---------- three-option chooser ---------- */
+.area-menu {
+  position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; display: flex; flex-direction: column; gap: 2px;
+  min-width: 132px; padding: 4px; border-radius: 10px; background: var(--color-bg-elevated); box-shadow: var(--shadow-popover);
+}
+.area-menu__item {
+  display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; text-align: left;
+  font-family: inherit; font-size: 13px; line-height: 18px; color: var(--color-text-primary); cursor: pointer; background: transparent;
+}
+.area-menu__item:hover { background: var(--color-bg-hover); }
+.area-menu__item.is-active { background: var(--color-bg-tertiary); font-weight: 500; }
+.area-menu__item::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--color-text-quaternary); flex-shrink: 0; }
+.area-menu__item:nth-child(1)::before { background: var(--area-work); }
+.area-menu__item:nth-child(2)::before { background: var(--area-personal); }
+
+/* ---------- left stripe on rows ---------- */
+.area-stripe { position: relative; padding-left: 12px; }
+.area-stripe::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 3px 0 0 3px; background: transparent;
+}
+.area-stripe.is-work::before { background: var(--area-work); }
+.area-stripe.is-personal::before { background: var(--area-personal); }
+
+/* ---------- filter row above the list ---------- */
+.tasks-view__area-bar { display: flex; align-items: center; gap: 8px; padding: 10px 20px 0; flex-shrink: 0; }
+.area-filter { padding: 2px; border-radius: var(--radius-full); background: var(--color-bg-subtle); }
+.area-filter button { min-height: 32px; padding: 0 14px; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
+.area-filter button.is-active { background: var(--color-bg-tertiary); }
+
+@media (max-width: 480px) {
+  .tasks-view__area-bar { padding: 10px 12px 0; }
+  .area-filter { flex-wrap: wrap; }
+  .area-tag-wrap, .area-tag { max-width: 100%; }
+}
+
+/* ---------- 390px: keep the rows inside the viewport, keep touch targets usable ---------- */
+@media (max-width: 420px) {
+  .task-row { flex-wrap: wrap; gap: 8px; }
+  .task-row__open { flex: 1 1 100%; }
+  .task-row .area-tag, .task-row .task-chip, .task-row__dismiss { min-height: 32px; }
+  .task-row .area-tag--sm { padding: 0 10px; }
+  .inbox-row__open { align-items: center; }
+  .inbox-row .area-tag { min-height: 32px; padding: 0 10px; }
+  .area-menu { min-width: 120px; }
+}
