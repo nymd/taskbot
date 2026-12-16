@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Row } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
 import { relativeShort } from '../../lib/time';
@@ -86,7 +86,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
     let alive = true;
     setDraftsErr(null);
     tasksApi.drafts(task.id)
-      .then((r) => { if (alive) { setDrafts(r.drafts); setDraftsRev((n) => n + 1); } })
+      .then((r) => { if (alive) setDrafts(r.drafts); })
       .catch((e) => { if (alive) { setDrafts(null); setDraftsErr(errorMessage(e, 'Could not load drafts.')); } });
     return () => { alive = false; };
   }, [task.id, v, draftsRev]);
@@ -152,11 +152,11 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   }, [task.state]);
 
   const meta = useMemo(() => {
-    const parts = [statusLine.text];
+    const parts: string[] = [];
     if (task.dueAt) parts.push(`Due ${new Date(task.dueAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`);
     parts.push(`Updated ${relativeShort(task.updatedAt)} ago`);
     return parts;
-  }, [task.dueAt, task.updatedAt, statusLine]);
+  }, [task.dueAt, task.updatedAt]);
 
   return (
     <div className="task-detail" key={task.id}>
@@ -167,6 +167,12 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           </button>
         )}
         <div className="task-detail__head-spacer" />
+        <span className="task-detail__menu-anchor">
+          <button type="button" className="task-detail__menu-btn icon-btn icon-btn--plain" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
+            <Icon name="more" size={18} opacity={0.66} />
+          </button>
+          {menu && <Menu align="right" onClose={() => setMenu(false)} items={[{ label: 'Dismiss task', danger: true, onSelect: dismiss }]} />}
+        </span>
         <div className="task-detail__nav">
           {count > 0 && <span className="task-detail__pos">{index >= 0 ? index + 1 : 1} of {count}</span>}
           <button type="button" className="task-detail__navbtn" onClick={onPrev} disabled={index <= 0} aria-label="Previous task">‹</button>
@@ -175,12 +181,6 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
         <button type="button" className="task-detail__check icon-btn icon-btn--plain" onClick={complete} aria-label="Mark resolved" title="Mark resolved">
           <Icon name="check" size={18} opacity={0.66} />
         </button>
-        <span className="task-detail__menu-anchor">
-          <button type="button" className="task-detail__menu-btn icon-btn icon-btn--plain" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
-            <Icon name="more" size={18} opacity={0.66} />
-          </button>
-          {menu && <Menu onClose={() => setMenu(false)} items={[{ label: 'Dismiss task', danger: true, onSelect: dismiss }]} />}
-        </span>
       </header>
 
       <div className="task-detail__body">
@@ -188,10 +188,12 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
         {desc && <p className="task-detail__desc">{desc}</p>}
         <div className="task-detail__meta">
           <span className={`task-detail__status${statusLine.cls ? ` ${statusLine.cls}` : ''}`}>{statusLine.text}</span>
-          <span className="task-detail__meta-sep">·</span>
-          <span>{meta[meta.length - 2]}</span>
-          <span className="task-detail__meta-sep">·</span>
-          <span>{meta[meta.length - 1]}</span>
+          {meta.map((p) => (
+            <Fragment key={p}>
+              <span className="task-detail__meta-sep">·</span>
+              <span>{p}</span>
+            </Fragment>
+          ))}
           <AreaTag row={task as RowWithArea} target={{ kind: 'task', id: task.id }} value={area} size="sm" />
         </div>
 

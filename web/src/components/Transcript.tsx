@@ -137,8 +137,12 @@ export function TranscriptBody({ items, running, live, rows, collapseBeforeLastA
     return -1;
   }, [items, collapseBeforeLastAssistant]);
 
-  const fold = collapse >= 0 ? items.slice(0, collapse) : [];
-  const foldCount = fold.filter((it) => it.kind === 'steps' || it.kind === 'row').reduce((n, it) => n + (it.kind === 'steps' ? it.rows.length : 1), 0);
+  // Only tool-call steps and activity (event/notice) rows may fold; message groups and cards
+  // (including pending question/approval cards) always render.
+  const foldable = (it: Item): boolean =>
+    it.kind === 'steps' || (it.kind === 'row' && (it.row.body.type === 'event' || it.row.body.type === 'notice'));
+  const pre = collapse >= 0 ? items.slice(0, collapse) : [];
+  const foldCount = pre.filter(foldable).reduce((n, it) => n + (it.kind === 'steps' ? it.rows.length : 1), 0);
   const [foldOpen, setFoldOpen] = useState(false);
 
   const renderItem = (it: Item) => {
@@ -170,11 +174,10 @@ export function TranscriptBody({ items, running, live, rows, collapseBeforeLastA
 
   return (
     <>
-      {fold.length > 0 && (
-        foldOpen
-          ? fold.map(renderItem)
-          : <button type="button" className="earlier-steps" onClick={() => setFoldOpen(true)}>{foldCount} earlier {foldCount === 1 ? 'step' : 'steps'}</button>
+      {foldCount > 0 && !foldOpen && (
+        <button type="button" className="earlier-steps" onClick={() => setFoldOpen(true)}>{foldCount} earlier {foldCount === 1 ? 'step' : 'steps'}</button>
       )}
+      {pre.map((it) => (foldable(it) && !foldOpen ? null : renderItem(it)))}
       {items.slice(collapse >= 0 ? collapse : 0).map(renderItem)}
       {showActivity && <ActivityLine live={live} rows={rows} />}
     </>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ApiError } from '../../lib/api';
+import { Icon } from '../Icon';
 import { tasksApi, type TaskDraft } from './tasksApi';
 
 function escapeCf(s: string): string {
@@ -8,6 +9,20 @@ function escapeCf(s: string): string {
 
 function errorMessage(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
+}
+
+/** Split on commas that are outside double quotes, so `"Smith, Michelle" <m@x.io>` stays one recipient. */
+function splitRecipients(s: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (const ch of s) {
+    if (ch === '"') { quoted = !quoted; cur += ch; }
+    else if (ch === ',' && !quoted) { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
 }
 
 export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: () => void }) {
@@ -19,14 +34,35 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   const [body, setBody] = useState(draft.body);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // After a 409 the draft changed on the server: the action stays disabled until the
+  // refetched draft has rendered and the user presses "Review changes".
+  const [needsReview, setNeedsReview] = useState(false);
 
+  const syncFields = (d: TaskDraft) => {
+    setTo(d.to.join(', '));
+    setCc(d.cc.join(', '));
+    setBcc(d.bcc.join(', '));
+    setSubject(d.subject);
+    setBody(d.body);
+  };
+
+  // A refetched draft replaces the fields only while not editing, so typing is never overwritten.
   useEffect(() => {
-    setTo(draft.to.join(', '));
-    setCc(draft.cc.join(', '));
-    setBcc(draft.bcc.join(', '));
-    setSubject(draft.subject);
-    setBody(draft.body);
-  }, [draft.to, draft.cc, draft.bcc, draft.subject, draft.body]);
+    if (editing) return;
+    syncFields(draft);
+  }, [draft, editing]);
+
+  const cancel = () => {
+    syncFields(draft);
+    setErr(null);
+    setEditing(false);
+  };
+
+  const reviewChanges = () => {
+    syncFields(draft);
+    setErr(null);
+    setNeedsReview(false);
+  };
 
   const discard = async () => {
     if (!confirm('Discard this draft?')) return;
@@ -46,9 +82,9 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     setBusy(true);
     setErr(null);
     const patch = {
-      to: to.split(',').map((s) => s.trim()).filter(Boolean),
-      cc: cc.split(',').map((s) => s.trim()).filter(Boolean),
-      bcc: bcc.split(',').map((s) => s.trim()).filter(Boolean),
+      to: splitRecipients(to),
+      cc: splitRecipients(cc),
+      bcc: splitRecipients(bcc),
       subject,
       body,
     };
@@ -57,7 +93,13 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       setEditing(false);
       onChanged();
     } catch (e) {
-      setErr(errorMessage(e, 'Could not save the draft.'));
+      if (e instanceof ApiError && e.status === 409) {
+        setErr('This draft changed. Review the changes before saving again.');
+        setNeedsReview(true);
+        onChanged();
+      } else {
+        setErr(errorMessage(e, 'Could not save the draft.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -72,7 +114,8 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       onChanged();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
-        setErr('This draft changed. Check it again before sending.');
+        setErr('This draft changed. Review the changes before sending again.');
+        setNeedsReview(true);
         onChanged();
       } else {
         setErr(errorMessage(e, 'Could not send the draft.'));
@@ -105,7 +148,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
 
   return (
     <div className="draft-card">
-      <div className="draft-card__head">
+      <div className="draft-card__top">
         <div className="draft-card__title">Email</div>
         {!editing && (
           <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard" title="Discard">
@@ -132,34 +175,39 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
           </label>
           <label className="draft-card__field">
             <span className="draft-card__label">Subject</span>
-            <input type="text" className="text-input" value={subject} onChange={(e) => setSubject(e.target.value)} disabled={busy} />
+            <input type="text" className="text-input" value={subject} onChange={(e) => setSubject(e.target.value)} disabled={busy} readOnly={!!draft.threadId} />
           </label>
           <label className="draft-card__field">
             <span className="draft-card__label">Body</span>
             <textarea className="text-input draft-card__body-input" value={body} onChange={(e) => setBody(e.target.value)} rows={8} disabled={busy} />
           </label>
           {err && <div className="draft-card__error" role="alert">{err}</div>}
-          <div className="draft-card__actions">
-            <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(false)} disabled={busy}>Cancel</button>
-            <button type="button" className="btn btn--primary btn--sm" onClick={save} disabled={busy}>Save</button>
+          <div className="draft-card__buttons">
+            <button type="button" className="btn btn--secondary btn--sm" onClick={cancel} disabled={busy}>Cancel</button>
+            <span className="draft-card__buttons-right">
+              {needsReview && (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges}>Review changes</button>
+              )}
+              <button type="button" className="btn btn--primary btn--sm" onClick={save} disabled={busy || needsReview}>Save</button>
+            </span>
           </div>
         </div>
       ) : (
         <>
           <div className="draft-card__row">
             <span className="draft-card__label">To</span>
-            <span className="draft-card__value">{escapeCf(draft.to.join(', ')) || '—'}</span>
+            <span className="draft-card__value">{escapeCf(draft.to.join('\n')) || '—'}</span>
           </div>
           {draft.cc.length > 0 && (
             <div className="draft-card__row">
               <span className="draft-card__label">Cc</span>
-              <span className="draft-card__value">{escapeCf(draft.cc.join(', '))}</span>
+              <span className="draft-card__value">{escapeCf(draft.cc.join('\n'))}</span>
             </div>
           )}
           {draft.bcc.length > 0 && (
             <div className="draft-card__row">
               <span className="draft-card__label">Bcc</span>
-              <span className="draft-card__value">{escapeCf(draft.bcc.join(', '))}</span>
+              <span className="draft-card__value">{escapeCf(draft.bcc.join('\n'))}</span>
             </div>
           )}
           <div className="draft-card__row">
@@ -182,26 +230,29 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
           )}
           {err && <div className="draft-card__error" role="alert">{err}</div>}
 
-          <div className="draft-card__actions">
+          <div className="draft-card__buttons">
             {draft.status === 'unknown' ? (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => send(true)} disabled={busy}>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => send(true)} disabled={busy || needsReview}>
                 I checked, send it
               </button>
             ) : (
-              <>
-                <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(true)} disabled={busy}>
-                  Edit
-                </button>
-                <button type="button" className="btn btn--primary btn--sm" onClick={() => send()} disabled={busy || !draft.from}>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(true)} disabled={busy}>
+                Edit
+              </button>
+            )}
+            <span className="draft-card__buttons-right">
+              {needsReview && (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges}>Review changes</button>
+              )}
+              {draft.status !== 'unknown' && (
+                <button type="button" className="btn btn--primary btn--sm" onClick={() => send()} disabled={busy || !draft.from || needsReview}>
                   Send
                 </button>
-              </>
-            )}
+              )}
+            </span>
           </div>
         </>
       )}
     </div>
   );
 }
-
-import { Icon } from '../Icon';
