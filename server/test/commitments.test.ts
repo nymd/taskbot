@@ -1,0 +1,301 @@
+import { test, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { db, now } from '../src/db.js';
+import { commitmentsApi, commitmentsTick, createCommitment } from '../src/commitments.js';
+import { inboxApi, setInboxClockForTests } from '../src/inbox.js';
+
+const T0 = Date.parse('2026-03-05T10:00:00.000Z');
+const DAY = 86_400_000;
+let t = T0;
+
+db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_cmt_a', 'u_cmt_a@example.test', 'A', T0);
+db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_cmt_b', 'u_cmt_b@example.test', 'B', T0);
+for (const userId of ['u_cmt_a', 'u_cmt_b']) {
+  db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, now(), now() + 30 * DAY);
+}
+const cookie = (u: string) => `grokbot_session=tok_${u}`;
+
+setInboxClockForTests(() => t);
+
+const itemsOf = (userId: string) => (db.prepare('SELECT * FROM inbox_items WHERE user_id=?').all(userId) as any[]);
+const openItems = (userId: string) => itemsOf(userId).filter((r) => r.status === 'open');
+const itemRow = (id: string) => db.prepare('SELECT * FROM inbox_items WHERE id=?').get(id) as any;
+const cmtRow = (id: string) => db.prepare('SELECT * FROM commitments WHERE id=?').get(id) as any;
+
+function req(userId: string, method: string, path: string, body?: unknown) {
+  return commitmentsApi.request(path, {
+    method,
+    headers: { cookie: cookie(userId), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+/** A raw (non-JSON.stringify) body with a valid session, for the non-object and unparsable cases. */
+function rawReq(method: string, path: string, body: string) {
+  return commitmentsApi.request(path, { method, headers: { cookie: cookie('u_cmt_a') }, body });
+}
+
+const json = async (res: Response) => (await res.json()) as any;
+
+beforeEach(() => {
+  db.prepare("DELETE FROM commitments WHERE user_id IN ('u_cmt_a','u_cmt_b')").run();
+  db.prepare("DELETE FROM inbox_items WHERE user_id IN ('u_cmt_a','u_cmt_b')").run();
+  t = T0;
+});
+
+after(() => {
+  setInboxClockForTests(null);
+});
+
+test('the api requires a session', async () => {
+  assert.equal((await commitmentsApi.request('/')).status, 401);
+});
+
+test('CRUD through the router', async () => {
+  const created = await req('u_cmt_a', 'POST', '/', { direction: 'by_user', counterparty: '  Alice  ', summary: '  send the report  ', dueAt: T0 + DAY });
+  assert.equal(created.status, 200);
+  const item = (await json(created)).item as any;
+  assert.equal(item.status, 'open');
+  assert.equal(item.direction, 'by_user');
+  assert.equal(item.counterparty, 'Alice', 'the counterparty is stored trimmed');
+  assert.equal(item.summary, 'send the report', 'the summary is stored trimmed');
+  assert.equal(item.dueAt, T0 + DAY);
+
+  const patched = await req('u_cmt_a', 'PATCH', `/${item.id}`, { summary: 'send it now', status: 'done' });
+  assert.equal(patched.status, 200);
+  const patchedItem = (await json(patched)).item as any;
+  assert.equal(patchedItem.summary, 'send it now');
+  assert.equal(patchedItem.status, 'done');
+  assert.equal(patchedItem.counterparty, 'Alice', 'a patch keeps the fields it does not name');
+  assert.equal(cmtRow(item.id).notified_at, null);
+
+  const deleted = await req('u_cmt_a', 'DELETE', `/${item.id}`);
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await json(deleted), { ok: true });
+  assert.equal((await req('u_cmt_a', 'DELETE', `/${item.id}`)).status, 404, 'deleting twice is 404');
+  assert.equal((await req('u_cmt_a', 'GET', '/')).status, 200);
+  assert.deepEqual((await json(await req('u_cmt_a', 'GET', '/'))).items, []);
+});
+
+test('GET lists newest first and only the user rows', async () => {
+  const first = (await json(await req('u_cmt_a', 'POST', '/', { direction: 'to_user', summary: 'one' }))).item as any;
+  const second = (await json(await req('u_cmt_a', 'POST', '/', { direction: 'to_user', summary: 'two' }))).item as any;
+  const ids = (await json(await req('u_cmt_a', 'GET', '/'))).items.map((i: any) => i.id);
+  assert.deepEqual(ids, [second.id, first.id], 'newest first');
+  assert.deepEqual((await json(await req('u_cmt_b', 'GET', '/'))).items, [], 'the other user sees nothing');
+});
+
+test('a foreign id is 404 on patch and delete', async () => {
+  const item = (await json(await req('u_cmt_a', 'POST', '/', { direction: 'by_user', summary: 'x' }))).item as any;
+  assert.equal((await req('u_cmt_b', 'PATCH', `/${item.id}`, { status: 'done' })).status, 404);
+  assert.equal((await req('u_cmt_b', 'DELETE', `/${item.id}`)).status, 404);
+  assert.equal(cmtRow(item.id).status, 'open', 'the foreign patch changed nothing');
+  assert.equal((await req('u_cmt_a', 'PATCH', '/missing', { status: 'done' })).status, 404);
+});
+
+test('POST ignores status and botId and always creates open', async () => {
+  const item = (await json(await req('u_cmt_a', 'POST', '/', { direction: 'by_user', summary: 'x', status: 'done', botId: 'bot_x' }))).item as any;
+  assert.equal(item.status, 'open');
+  assert.equal(cmtRow(item.id).bot_id, null);
+});
+
+test('invalid input is a 400 with a readable error', async () => {
+  const bad: any[] = [
+    { direction: 'both', summary: 'x' },
+    { summary: 'x' },
+    { direction: 'by_user' },
+    { direction: 'by_user', summary: '   ' },
+    { direction: 'by_user', summary: 'x'.repeat(501) },
+    { direction: 'by_user', summary: 'x', counterparty: 'x'.repeat(201) },
+    { direction: 'by_user', summary: 'x', dueAt: 0 },
+    { direction: 'by_user', summary: 'x', dueAt: -5 },
+    { direction: 'by_user', summary: 'x', dueAt: 1.5 },
+    { direction: 'by_user', summary: 'x', dueAt: 'tomorrow' },
+  ];
+  for (const b of bad) {
+    const res = await req('u_cmt_a', 'POST', '/', b);
+    assert.equal(res.status, 400, JSON.stringify(b));
+    const error = (await json(res)).error;
+    assert.equal(typeof error, 'string');
+    assert.ok((error as string).length > 0);
+  }
+  assert.equal((await rawReq('POST', '/', '[1,2]')).status, 400, 'an array body');
+  assert.equal((await rawReq('POST', '/', '"str"')).status, 400, 'a string body');
+  assert.equal((await rawReq('POST', '/', 'null')).status, 400, 'a null body');
+  assert.equal((await rawReq('POST', '/', '{oops')).status, 400, 'unparsable JSON');
+  const item = (await json(await req('u_cmt_a', 'POST', '/', { direction: 'by_user', summary: 'x' }))).item as any;
+  for (const patch of [{ status: 'bogus' }, { summary: 5 }, { dueAt: 0 }, { direction: 'sideways' }]) {
+    const res = await req('u_cmt_a', 'PATCH', `/${item.id}`, patch);
+    assert.equal(res.status, 400, JSON.stringify(patch));
+    assert.ok(((await json(res)).error as string).length > 0);
+  }
+  const edge = (await json(await req('u_cmt_a', 'POST', '/', { direction: 'by_user', summary: 'x'.repeat(500), counterparty: 'y'.repeat(200), dueAt: 1 }))).item as any;
+  assert.equal(edge.summary.length, 500);
+  assert.equal(edge.counterparty.length, 200);
+  assert.equal(edge.dueAt, 1);
+});
+
+test('the tick files one open due commitment once and never again', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'S'.repeat(250), dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const rows = itemsOf('u_cmt_a');
+  assert.equal(rows.length, 1);
+  const r = rows[0];
+  assert.equal(r.kind, 'commitment');
+  assert.equal(r.priority, 'normal');
+  assert.equal(r.source, 'commitment');
+  assert.equal(r.status, 'open');
+  assert.equal(r.bot_id, null);
+  assert.equal(r.dedupe_key, `commitment:${c.id}:${T0 + DAY}`);
+  assert.equal(r.title, ('Due: ' + 'S'.repeat(250)).slice(0, 200), 'the title is clamped to 200');
+  assert.ok(r.body.includes('S'.repeat(250)), 'the body carries the full summary');
+  assert.ok(r.body.includes('by_user'));
+  assert.ok(r.body.includes('Alice'));
+  assert.equal(cmtRow(c.id).notified_at, t);
+
+  t += DAY;
+  commitmentsTick(t);
+  assert.equal(itemsOf('u_cmt_a').length, 1, 'a second tick files nothing');
+  assert.equal(cmtRow(c.id).notified_at, T0 + DAY, 'the notified_at stays');
+});
+
+test('a third tick files nothing after the user marks the item done', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const first = itemsOf('u_cmt_a')[0];
+  const res = await inboxApi.request(`/${first.id}`, { method: 'PATCH', headers: { cookie: cookie('u_cmt_a') }, body: JSON.stringify({ status: 'done' }) });
+  assert.equal(res.status, 200);
+  t += DAY;
+  commitmentsTick(t);
+  assert.equal(itemsOf('u_cmt_a').length, 1, 'notified_at keeps a done item from being re-filed');
+});
+
+test('proposed, done and not-yet-due rows file nothing', async () => {
+  const proposed = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'p', dueAt: T0 - DAY }, 'proposed');
+  const done = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'd', dueAt: T0 - DAY }, 'done');
+  const future = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'f', dueAt: T0 + DAY }, 'open');
+  t = T0;
+  commitmentsTick(t);
+  assert.deepEqual(itemsOf('u_cmt_a'), []);
+  assert.equal(cmtRow(proposed.id).notified_at, null);
+  assert.equal(cmtRow(done.id).notified_at, null);
+  assert.equal(cmtRow(future.id).notified_at, null);
+});
+
+test('moving dueAt later then passing it files again', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'pay rent', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const first = itemsOf('u_cmt_a')[0];
+  assert.equal(first.dedupe_key, `commitment:${c.id}:${T0 + DAY}`);
+
+  const later = T0 + 3 * DAY;
+  t = later;
+  const patched = await req('u_cmt_a', 'PATCH', `/${c.id}`, { dueAt: later });
+  assert.equal(patched.status, 200);
+  assert.equal(cmtRow(c.id).due_at, later);
+  assert.equal(cmtRow(c.id).notified_at, null, 'a new due time clears the notification');
+  assert.equal(itemRow(first.id).status, 'done', 'the old item is resolved');
+
+  commitmentsTick(later);
+  const rows = itemsOf('u_cmt_a');
+  assert.equal(rows.length, 2);
+  const second = rows.find((r) => r.dedupe_key === `commitment:${c.id}:${later}`);
+  assert.ok(second, 'the new due time files again');
+  assert.equal(second!.status, 'open');
+  assert.equal(cmtRow(c.id).notified_at, later);
+});
+
+test('a status change alone never resets notified_at: reopening the same dueAt does not notify again', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  assert.equal(itemsOf('u_cmt_a').length, 1);
+  t += DAY;
+  const closed = await req('u_cmt_a', 'PATCH', `/${c.id}`, { status: 'done' });
+  assert.equal(closed.status, 200);
+  const reopened = await req('u_cmt_a', 'PATCH', `/${c.id}`, { status: 'open' });
+  assert.equal(reopened.status, 200);
+  assert.equal((await json(reopened)).item.status, 'open');
+  assert.equal(cmtRow(c.id).notified_at, T0 + DAY, 'a status-only change keeps notified_at');
+  t += DAY;
+  commitmentsTick(t);
+  assert.equal(itemsOf('u_cmt_a').length, 1, 'the same due time does not notify again');
+});
+
+test('completing the commitment closes its open item', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'to_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const item = itemsOf('u_cmt_a')[0];
+  const closed = await req('u_cmt_a', 'PATCH', `/${c.id}`, { status: 'done' });
+  assert.equal(closed.status, 200);
+  assert.equal(itemRow(item.id).status, 'done');
+  assert.equal(openItems('u_cmt_a').length, 0);
+
+  const c2 = createCommitment('u_cmt_a', { direction: 'to_user', summary: 'y', dueAt: T0 + DAY }, 'open');
+  t += DAY;
+  commitmentsTick(t);
+  const dropped = await req('u_cmt_a', 'PATCH', `/${c2.id}`, { status: 'dropped' });
+  assert.equal(dropped.status, 200);
+  assert.equal(openItems('u_cmt_a').length, 0, 'dropping also closes the item');
+});
+
+test('a dismissed item does not block the next due time: a new open item exists', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const first = itemsOf('u_cmt_a')[0];
+  const dismissed = await inboxApi.request(`/${first.id}`, { method: 'PATCH', headers: { cookie: cookie('u_cmt_a') }, body: JSON.stringify({ status: 'dismissed' }) });
+  assert.equal(dismissed.status, 200);
+
+  const later = T0 + 2 * DAY;
+  t = later;
+  const patched = await req('u_cmt_a', 'PATCH', `/${c.id}`, { dueAt: later });
+  assert.equal(patched.status, 200);
+  commitmentsTick(later);
+  const rows = itemsOf('u_cmt_a');
+  assert.equal(rows.length, 2);
+  const second = rows.find((r) => r.dedupe_key === `commitment:${c.id}:${later}`);
+  assert.ok(second, 'the new due time files a new item');
+  assert.equal(second!.status, 'open');
+  assert.equal(itemRow(first.id).status, 'dismissed', 'the dismissed item stays dismissed');
+});
+
+test('moving dueAt while the item is open resolves it; the later tick leaves exactly one open item', async () => {
+  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  t = T0 + DAY;
+  commitmentsTick(t);
+  const first = itemsOf('u_cmt_a')[0];
+  const later = T0 + 2 * DAY;
+  t = later;
+  const patched = await req('u_cmt_a', 'PATCH', `/${c.id}`, { dueAt: later });
+  assert.equal(patched.status, 200);
+  assert.equal(itemRow(first.id).status, 'done', 'the open item is resolved by the move');
+  commitmentsTick(later);
+  assert.equal(itemsOf('u_cmt_a').length, 2);
+  assert.equal(openItems('u_cmt_a').length, 1);
+});
+
+test('a trigger aborting one key keeps notified_at NULL; dropping it files on the next tick', async () => {
+  const a = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'a', dueAt: T0 + DAY }, 'open');
+  const b = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'b', dueAt: T0 + DAY }, 'open');
+  const keyA = `commitment:${a.id}:${T0 + DAY}`;
+  db.exec(`CREATE TRIGGER cmt_abort BEFORE INSERT ON inbox_items WHEN NEW.dedupe_key='${keyA}' BEGIN SELECT RAISE(ABORT, 'boom'); END;`);
+  try {
+    t = T0 + DAY;
+    commitmentsTick(t);
+    assert.equal(cmtRow(a.id).notified_at, null, 'the aborted row keeps notified_at NULL');
+    assert.equal(cmtRow(b.id).notified_at, t, 'the other due row is filed');
+    assert.deepEqual(itemsOf('u_cmt_a').map((r) => r.dedupe_key), [`commitment:${b.id}:${T0 + DAY}`]);
+  } finally {
+    db.exec('DROP TRIGGER cmt_abort');
+  }
+  t += DAY;
+  commitmentsTick(t);
+  assert.equal(cmtRow(a.id).notified_at, t, 'the next tick files the row that stayed unnotified');
+  assert.equal(itemsOf('u_cmt_a').length, 2);
+  assert.ok(itemsOf('u_cmt_a').some((r) => r.dedupe_key === keyA));
+});
