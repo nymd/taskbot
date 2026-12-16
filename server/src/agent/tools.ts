@@ -485,24 +485,56 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'create_task',
-    description: 'Track a piece of work the user asked for as a task (use one per request when asked for several things at once).',
-    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] } }, ['title']),
+    description: 'Track a piece of work the user asked for, or a to-do you found for them (an email asking for a reply or decision, a comment on one of their documents): always pass state "todo", the area, and source_key when the task comes from an email or a document comment (gmail:<thread id> or gdrive:<file id>:<comment id>).',
+    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] }, source_key: { type: 'string', description: 'Stable id of what the task came from: "gmail:<thread id>" or "gdrive:<file id>:<comment id>"' } }, ['title']),
     activity: 'working',
     label: 'Making a task',
     impl: async (a, ctx) => {
       const state = a.state === 'todo' ? 'todo' : 'working';
       const area = a.area === 'work' || a.area === 'personal' ? a.area : null;
+      // Titles come from text other people wrote and open titles later go into the voice agent's
+      // instructions: a sourced or self-origin task title is forced to one clean line, capped.
+      const singleLine = (s: string): string =>
+        String(s).replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const rawKey = typeof a.source_key === 'string' ? a.source_key.trim() : '';
+      const sourceKey = rawKey.length > 0 && rawKey.length <= 300 ? rawKey : '';
+      const clean = sourceKey !== '' || ctx.origin === 'self';
+      const title = clean ? singleLine(a.title) : a.title;
+      const claim = (key: string, taskId: string): boolean =>
+        db.prepare('INSERT OR IGNORE INTO task_sources(user_id,source_key,task_id,created_at) VALUES (?,?,?,?)').run(ctx.userId, key, taskId, now()).changes > 0;
+      if (sourceKey !== '') {
+        const claimed = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, sourceKey) as { task_id: string } | undefined;
+        if (claimed) {
+          const t = db.prepare('SELECT state FROM tasks WHERE id=?').get(claimed.task_id) as { state: string } | undefined;
+          return { output: JSON.stringify({ already: true, id: claimed.task_id, state: t?.state ?? 'done' }) };
+        }
+      }
       if (state === 'todo') {
         // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
-        const want = String(a.title).trim().toLowerCase();
+        const want = title.trim().toLowerCase();
         const candidates = db
-          .prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC")
-          .all(ctx.botId) as { id: string; title: string }[];
+          .prepare("SELECT t.id, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state<>'done' ORDER BY t.created_at DESC")
+          .all(ctx.userId) as { id: string; title: string }[];
         const existing = candidates.find((t) => t.title.trim().toLowerCase() === want);
-        if (existing) return { output: JSON.stringify({ task_id: existing.id }) };
+        if (existing) {
+          if (sourceKey === '') return { output: JSON.stringify({ task_id: existing.id }) };
+          // With a source key: a not-done task of the same title that owns no key of its own gets this
+          // key claimed against it and no new task. A task that already has a different key keeps it:
+          // two threads can both be "Reply to Sam".
+          const hasOwnKey = !!db.prepare('SELECT 1 FROM task_sources WHERE user_id=? AND task_id=?').get(ctx.userId, existing.id);
+          if (!hasOwnKey) {
+            if (claim(sourceKey, existing.id)) {
+              const st = db.prepare('SELECT state FROM tasks WHERE id=?').get(existing.id) as { state: string } | undefined;
+              return { output: JSON.stringify({ already: true, id: existing.id, state: st?.state ?? 'todo' }) };
+            }
+          }
+        }
       }
       const id = newId('task');
-      db.prepare("INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(id, ctx.botId, a.title, state, area, now(), now());
+      db.transaction(() => {
+        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(id, ctx.botId, title, state, area, now(), now());
+        if (sourceKey !== '') claim(sourceKey, id);
+      })();
       hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
       return { output: JSON.stringify({ task_id: id }) };
     },
