@@ -24,7 +24,7 @@ export function AutonomySection() {
         <div className="cfg-row">
           <div className="cfg-row__text">
             <div className="cfg-row__title">Pause everything grokbot does on its own</div>
-            <div className="cfg-row__sub">{paused ? 'Self-initiated routines and scans are paused.' : 'Routines and proactive scans may run on their own.'}</div>
+            <div className="cfg-row__sub">{paused ? 'Check-ins, scans and objective work are paused. Your routines keep running.' : 'Grokbot may check in, scan and work on objectives by itself, and asks before changing anything.'}</div>
           </div>
           <Switch on={paused === true} onChange={toggle} label="Pause everything grokbot does on its own" disabled={paused === null} />
         </div>
