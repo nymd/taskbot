@@ -2,7 +2,7 @@ import { db, now } from '../db.js';
 
 export type Origin = 'user' | 'routine' | 'self';
 
-export type SelfEnqueueFn = (botId: string, text: string) => boolean;
+export type SelfEnqueueFn = (botId: string, text: string, opts?: { manual?: boolean }) => boolean;
 
 let selfEnqueue: SelfEnqueueFn | null = null;
 
@@ -10,8 +10,8 @@ export function setSelfEnqueue(fn: SelfEnqueueFn | null): void {
   selfEnqueue = fn;
 }
 
-export function enqueueSelf(botId: string, text: string): boolean {
-  return selfEnqueue ? selfEnqueue(botId, text) : false;
+export function enqueueSelf(botId: string, text: string, opts?: { manual?: boolean }): boolean {
+  return selfEnqueue ? selfEnqueue(botId, text, opts) : false;
 }
 
 db.exec(`CREATE TABLE IF NOT EXISTS autonomy_settings (

@@ -18,6 +18,7 @@ import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, polic
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
 import { setApprovalDismissHandler } from '../inbox.js';
+import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, loginWaitSince, openLoginWait } from '../login-waits.js';
 
@@ -84,14 +85,17 @@ async function toolsForTurn(userId: string): Promise<any[]> {
 
 /**
  * Enqueue a self-initiated turn: false when the bot is unknown, the user paused grokbot's own work,
- * a turn is running or an approval is pending; otherwise a droppable `system` turn with origin `self`.
+ * a turn is running, an approval is pending, or the user's daily background-turn cap is spent;
+ * otherwise a droppable `system` turn with origin `self`. `manual` (the user's own buttons) skips
+ * the cap and is not counted.
  */
-export function enqueueSelfTurn(botId: string, text: string): boolean {
+export function enqueueSelfTurn(botId: string, text: string, opts?: { manual?: boolean }): boolean {
   const bot = getBotRow(botId);
   if (!bot) return false;
   if (isPaused(bot.user_id)) return false;
   if (isBotBusy(botId)) return false;
   if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) return false;
+  if (!opts?.manual && !admitSelfTurn(bot.user_id, now())) return false;
   void enqueue(botId, { type: 'system', text, origin: 'self' });
   return true;
 }
@@ -219,6 +223,11 @@ export function enqueueBotMessage(fromBotId: string, toBotId: string, text: stri
   const to = getBotRow(toBotId);
   // The target may have been removed while this turn was running (e.g. a stopped subagent): drop the message.
   if (!to) return;
+  // A self bot message is background work and counts against the user's daily cap. A target that is
+  // paused or has a pending approval may still run this message later (the pause lifts, the approval
+  // resolves and the queued resume finishes), so the cap is checked here regardless: a message that
+  // is later dropped has still spent a slot.
+  if (origin === 'self' && !admitSelfTurn(to.user_id, now())) return;
   const fromName = String(from?.name ?? 'A Bot');
   appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: fromName }, ...(origin === 'user' ? {} : { origin }) });
   enqueue(toBotId, { type: 'bot', fromBotId, fromName, text, depth, reply, origin });
@@ -492,28 +501,36 @@ async function runTurn(botId: string, trigger: Trigger) {
 async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls'][number], body: ToolCallBody, args: any): Promise<ToolResult> {
   const gated = LOGIN_WAIT_GATED_TOOLS.has(c.name);
   const startedAt = now();
+  const refusal = (): ToolResult => ({ output: LOGIN_WAIT_REFUSAL, summary: 'Not run' });
   const refused = (): ToolResult => {
     updateRow(ctx.botId, c.rowSeq, { ...body, status: 'denied', summary: LOGIN_WAIT_REFUSAL });
-    return { output: LOGIN_WAIT_REFUSAL, summary: 'Not run' };
+    return refusal();
   };
   try {
     // While the user is signing in on the computer, every gated tool of this user is refused, unrun.
     if (gated && openLoginWait(ctx.userId)) return refused();
     const impl = toolMap.get(c.name);
-    const invoke = async (): Promise<ToolResult> =>
-      impl ? await impl.impl(args, { ...ctx, depth: st.depth }) : await runComposioTool(ctx, c.name, args);
+    // The overlap check runs inside the function `runLedgered` invokes, so the ledger only ever stores
+    // the refusal: a gated call that overlapped a login wait cannot replay its real output after a restart.
+    const invoke = async (): Promise<ToolResult> => {
+      const run = async (): Promise<ToolResult> =>
+        impl ? await impl.impl(args, { ...ctx, depth: st.depth, callStartedAt: startedAt }) : await runComposioTool(ctx, c.name, args);
+      if (!gated) return run();
+      // The user may have started signing in while this gated call ran: its output (and any images) is
+      // replaced, even when the impl threw.
+      let res: ToolResult;
+      try {
+        res = await run();
+      } catch (e) {
+        if (loginWaitSince(ctx.userId, startedAt)) return refusal();
+        throw e;
+      }
+      return loginWaitSince(ctx.userId, startedAt) ? refusal() : res;
+    };
     // An external change (a Composio write or shell) is ledgered so a crash can never repeat it.
-    let res: ToolResult;
-    try {
-      res = isLedgeredCall(c.name, args)
-        ? await runLedgered(ctx.botId, ledgerKeyFor(ctx.botId, c), invoke)
-        : await invoke();
-    } catch (e) {
-      // A gated call that had a login wait open during it is refused even when its impl threw.
-      if (gated && loginWaitSince(ctx.userId, startedAt)) return refused();
-      throw e;
-    }
-    // The user may have started signing in while this gated call ran: its output (and any images) is replaced.
+    const res = isLedgeredCall(c.name, args)
+      ? await runLedgered(ctx.botId, ledgerKeyFor(ctx.botId, c), invoke)
+      : await invoke();
     if (gated && loginWaitSince(ctx.userId, startedAt)) return refused();
     updateRow(ctx.botId, c.rowSeq, { ...body, status: 'done', summary: res.summary });
     return res;

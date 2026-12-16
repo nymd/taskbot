@@ -192,7 +192,7 @@ test('deleting a subagent with a pending user-origin approval leaves no open ite
   const sub = createSubagent('b_ao6', 'a goal');
   const ap = await askUntilComposio(sub.id, 'user', call('GMAIL_SEND_EMAIL', { command: 'true' }, 'c1'));
   assert.equal(openItems('u_b_ao6').length, 1, 'the subagent approval filed an item');
-  assert.equal(deleteSubagent('b_ao6', sub.id), true);
+  assert.equal(deleteSubagent('b_ao6', sub.id).ok, true);
   assert.equal(openItems('u_b_ao6').length, 0, 'deleting the bot closes its approval items');
 });
 

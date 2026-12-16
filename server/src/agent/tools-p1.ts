@@ -4,6 +4,7 @@ import { env } from '../env.js';
 import { parseWhen } from './history-search.js';
 import { saveShared, listShared } from '../shared-memory.js';
 import { createCommitment, listCommitments } from '../commitments.js';
+import { getBriefingSettings } from '../briefings.js';
 
 const MAX_PROPOSED = 100;
 const RECALL_MAX = 30;
@@ -14,6 +15,10 @@ const proposedSharedCount = (userId: string) =>
   (db.prepare("SELECT COUNT(*) AS n FROM shared_memories WHERE user_id=? AND status='proposed'").get(userId) as any).n;
 const proposedCommitmentCount = (userId: string) =>
   (db.prepare("SELECT COUNT(*) AS n FROM commitments WHERE user_id=? AND status='proposed'").get(userId) as any).n;
+
+/** A date the user typed means their own wall clock, not the server's; fall back to the server zone when they set no briefing timezone. */
+const userTimezone = (userId: string) =>
+  (db.prepare('SELECT 1 AS has FROM briefing_settings WHERE user_id=?').get(userId) ? getBriefingSettings(userId).timezone : env.desktopTimezone);
 
 const rememberShared: ToolDef = {
   name: 'remember_shared',
@@ -112,7 +117,7 @@ const trackCommitment: ToolDef = {
     let dueAt: number | null | undefined;
     if (a.due_at !== undefined && a.due_at !== null && String(a.due_at).trim() !== '') {
       try {
-        dueAt = parseWhen(String(a.due_at), env.desktopTimezone) ?? null;
+        dueAt = parseWhen(String(a.due_at), userTimezone(ctx.userId)) ?? null;
       } catch (e: any) {
         return { output: String(e?.message ?? e), summary: 'Nothing proposed' };
       }

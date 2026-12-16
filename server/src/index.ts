@@ -30,7 +30,7 @@ import { scannerApi, initScanner } from './scanner.js';
 import { sharedMemoryApi } from './shared-memory.js';
 import { commitmentsApi, initCommitments } from './commitments.js';
 import { deliverablesApi } from './deliverables.js';
-import { delegationsApi } from './delegations.js';
+import { delegationsApi, initDelegations } from './delegations.js';
 import { selfBudgetApi } from './self-budget.js';
 import { initLoginWaits, loginWaitsApi } from './login-waits.js';
 import { briefingsApi, initBriefings } from './briefings.js';
@@ -98,6 +98,7 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   initObjectives();
   initScanner();
   initCommitments();
+  initDelegations();
   initBriefings();
   initCalendarWatch();
   initReliability();

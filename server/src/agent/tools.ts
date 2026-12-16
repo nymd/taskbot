@@ -45,6 +45,8 @@ export interface ToolCtx {
   enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => void;
   depth: number;
   origin: Origin;
+  /** When the current tool call started (set by the agent loop), so a login wait opened mid-call is noticed. */
+  callStartedAt?: number;
 }
 
 export interface ToolResult {
@@ -205,7 +207,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'save_file',
-    description: "Save a deliverable (report, notes, CSV, code, markdown) to your Library so the user can open and download it. Saved under /root/grokbot/files/<your id>/ on your computer.",
+    description: "Save a file to your Library so the user can open and download it. Use it for files on your computer: data files, exports, images, code. For reports, notes or other written documents the user reads or reviews, use save_deliverable instead. Saved under /root/grokbot/files/<your id>/ on your computer.",
     parameters: obj({ filename: { type: 'string', description: 'e.g. briefing-2026-11-09.md' }, content: { type: 'string' } }, ['filename', 'content']),
     activity: 'drafting_file',
     label: 'Saving notes',
@@ -573,7 +575,8 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const { interrupt } = await import('./loop.js');
       interrupt(String(a.subagent_id));
-      return { output: deleteSubagent(ctx.botId, String(a.subagent_id)) ? 'Stopped and removed.' : 'No such subagent.' };
+      const removed = deleteSubagent(ctx.botId, String(a.subagent_id));
+      return { output: removed.ok ? 'Stopped and removed.' : removed.error ?? 'No such subagent.' };
     },
   },
   {
@@ -673,6 +676,7 @@ const SELF_ALLOWED_TOOLS = new Set([
   'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user', 'request_login',
   'file_finding', 'list_objectives', 'update_objective', 'complete_objective', 'confirm_objective',
   'remember_shared', 'recall_shared', 'track_commitment', 'list_commitments',
+  'save_deliverable', 'read_deliverable', 'list_deliverables',
 ]);
 
 const SELF_BLOCKED_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'stop_subagent']);
