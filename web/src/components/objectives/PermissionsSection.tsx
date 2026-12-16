@@ -31,6 +31,15 @@ export function PermissionsSection() {
     setFormError(null);
     return permissionsApi.remove(id).then(load).catch((e: Error) => setFormError(e.message));
   };
+  const alwaysAllowInvalid = mode === 'always_allow' && (
+    (() => {
+      const r = recipient.trim();
+      if (r === '' || r === '*') return true;
+      if (slug.includes('*')) return true;
+      if (slug.trim().toUpperCase().startsWith('COMPOSIO')) return true;
+      return false;
+    })()
+  );
   return (
     <Section title="Standing permissions" error={error} onRetry={load}>
       {rules === null ? <div className="cfg-empty cfg-empty--flat">Loading…</div> : rules.length === 0 ? (
@@ -75,9 +84,12 @@ export function PermissionsSection() {
             <span>Also allow when grokbot works on its own</span>
           </label>
         )}
+        {mode === 'always_allow' && (
+          <div className="cfg-empty cfg-empty--flat">Always allow needs a full tool name (no *) and one specific recipient, e.g. alice@example.com.</div>
+        )}
         {formError && <div className="cfg-error cfg-error--small">{formError}</div>}
         <div className="cfg-editor__actions">
-          <button type="button" className="cfg-btn cfg-btn--primary" onClick={add} disabled={!slug.trim()}>Add rule</button>
+          <button type="button" className="cfg-btn cfg-btn--primary" onClick={add} disabled={!slug.trim() || alwaysAllowInvalid}>Add rule</button>
         </div>
       </div>
     </Section>
