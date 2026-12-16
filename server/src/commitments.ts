@@ -77,6 +77,7 @@ export function updateCommitment(userId: string, id: string, patch: CommitmentPa
   const sets: string[] = [];
   const vals: any[] = [];
   let dueChanged = false;
+  let notifyReset = false;
   if (patch && 'direction' in patch && patch.direction !== undefined) { sets.push('direction=?'); vals.push(pickDirection(patch.direction)); }
   if (patch && 'counterparty' in patch && patch.counterparty !== undefined) { sets.push('counterparty=?'); vals.push(pickCounterparty(patch.counterparty)); }
   if (patch && 'summary' in patch && patch.summary !== undefined) { sets.push('summary=?'); vals.push(pickSummary(patch.summary)); }
@@ -84,11 +85,18 @@ export function updateCommitment(userId: string, id: string, patch: CommitmentPa
     const v = pickDueAt(patch.dueAt);
     if ((row.due_at ?? null) !== v) {
       dueChanged = true;
-      sets.push('due_at=?', 'notified_at=NULL');
+      notifyReset = true;
+      sets.push('due_at=?');
       vals.push(v);
     }
   }
-  if (patch && 'status' in patch && patch.status !== undefined) { sets.push('status=?'); vals.push(pickStatus(patch.status)); }
+  if (patch && 'status' in patch && patch.status !== undefined) {
+    const st = pickStatus(patch.status);
+    sets.push('status=?');
+    vals.push(st);
+    if (st === 'open' && (row.status === 'done' || row.status === 'dropped')) notifyReset = true;
+  }
+  if (notifyReset) sets.push('notified_at=NULL');
   sets.push('updated_at=?');
   vals.push(now());
   db.transaction(() => {
