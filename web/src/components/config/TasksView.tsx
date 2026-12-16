@@ -74,8 +74,9 @@ export function TasksView() {
   const [area, setAreaFilter] = useAreaFilter('tasks');
   const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const counts = useMemo(() => ({ open: tasks?.filter((t) => t.state !== 'done').length ?? 0, done: tasks?.filter((t) => t.state === 'done').length ?? 0 }), [tasks]);
-  const shown = useMemo(() => sortTasks((tasks ?? []).filter((t) => (filter === 'all' || (filter === 'done' ? t.state === 'done' : t.state !== 'done')) && matchesAreaFilter(areaOf(t), area))), [tasks, filter, area]);
-  const hiddenByArea = useMemo(() => (tasks ?? []).filter((t) => !matchesAreaFilter(areaOf(t), area)).length, [tasks, area]);
+  const stateShown = useMemo(() => (tasks ?? []).filter((t) => filter === 'all' || (filter === 'done' ? t.state === 'done' : t.state !== 'done')), [tasks, filter]);
+  const shown = useMemo(() => sortTasks(stateShown.filter((t) => matchesAreaFilter(areaOf(t), area))), [stateShown, area]);
+  const hiddenByArea = useMemo(() => stateShown.filter((t) => !matchesAreaFilter(areaOf(t), area)).length, [stateShown, area]);
 
   return (
     <main className="chat tasks-view">
@@ -144,9 +145,7 @@ export function TasksIsland() {
 /** Tasks for one bot (details panel → Tasks tab). */
 export function BotTasks({ bot }: { bot: Bot }) {
   const tasks = useTasks(bot.id);
-  const [area, setAreaFilter] = useAreaFilter(`tasks:${bot.id}`);
-  const sorted = useMemo(() => sortTasks((tasks ?? []).filter((t) => matchesAreaFilter(areaOf(t), area))), [tasks, area]);
-  const hidden = useMemo(() => (tasks ?? []).filter((t) => !matchesAreaFilter(areaOf(t), area)).length, [tasks, area]);
+  const sorted = useMemo(() => sortTasks(tasks ?? []), [tasks]);
   return (
     <div className="details__sections">
       <section>
@@ -154,13 +153,10 @@ export function BotTasks({ bot }: { bot: Bot }) {
           <span>Tasks</span>
           <button type="button" className="link-btn link-btn--small" onClick={() => useConfigUI.getState().setView('tasks')}>See all</button>
         </div>
-        <AreaFilterBar value={area} onChange={setAreaFilter} label={`Filter ${bot.name}’s tasks by area`} />
         {tasks === null ? <div className="panel-card"><div className="panel-empty">Loading…</div></div> : sorted.length === 0 ? (
           <div className="panel-card">
             <div className="panel-empty">
-              {area !== 'all' && hidden > 0
-                ? `No ${AREA_FILTER_LABEL[area].toLowerCase()} tasks. The ${AREA_FILTER_LABEL[area]} filter is hiding ${hidden === 1 ? 'one' : `${hidden}`} of ${bot.name}’s tasks.`
-                : `No tasks yet. Ask ${bot.name} for a few things at once and they’ll be tracked here.`}
+              {`No tasks yet. Ask ${bot.name} for a few things at once and they’ll be tracked here.`}
             </div>
           </div>
         ) : (

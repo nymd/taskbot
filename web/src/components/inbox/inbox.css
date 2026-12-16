@@ -4,12 +4,15 @@
 
 .inbox-row { display: flex; flex-direction: column; gap: 0; border-radius: 10px; box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); margin-bottom: 8px; }
 .inbox-row__open { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+/* Leave room in the header for the absolutely-positioned area tag on the right. */
+.inbox-row__open { padding-right: 108px; }
 .inbox-row__open:hover { background: var(--color-bg-hover); border-radius: 10px; }
 .inbox-row__chev { display: flex; align-self: center; color: var(--color-text-tertiary); flex-shrink: 0; transition: transform 0.15s ease; }
 .inbox-row__chev.is-open { transform: rotate(90deg); }
 .inbox-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .inbox-row__title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-primary); overflow-wrap: anywhere; }
 .inbox-row__meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.inbox-row__area { position: absolute; top: 10px; right: 12px; display: inline-flex; align-items: center; max-width: 40%; }
 .inbox-chip { padding: 1px 6px; border-radius: var(--radius-full); font-size: 11px; font-weight: 600; line-height: 16px; background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
 .inbox-chip.is-urgent { background: var(--color-danger-bg); color: var(--color-danger-text); }
 .inbox-chip.is-normal { background: var(--color-warn-bg); color: var(--color-warn-text); }

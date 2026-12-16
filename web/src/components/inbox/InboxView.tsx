@@ -80,13 +80,15 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
         <span className="inbox-row__text">
           <span className="inbox-row__title">{item.title}</span>
           <span className="inbox-row__meta">
-            <AreaTag row={item} target={{ kind: 'inbox', id: item.id }} value={areaOf(item)} size="sm" />
             <span className={`inbox-chip is-${item.priority}`}>{KIND_LABEL[item.kind]}</span>
             <span>{relativeShort(item.createdAt) === 'now' ? 'just now' : `${relativeShort(item.createdAt)} ago`}</span>
             {item.dueAt !== null && <><span aria-hidden>·</span><span className="inbox-row__due">Due {shortDate(item.dueAt)}{new Date(item.dueAt).toDateString() === new Date().toDateString() ? ` ${clock(item.dueAt)}` : ''}</span></>}
           </span>
         </span>
       </button>
+      <span className="inbox-row__area">
+        <AreaTag row={item} target={{ kind: 'inbox', id: item.id }} value={areaOf(item)} size="sm" />
+      </span>
       {open && (
         <div className="inbox-row__body">
           {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
