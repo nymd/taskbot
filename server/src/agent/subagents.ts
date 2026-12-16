@@ -1,6 +1,7 @@
 import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { getLive } from '../store.js';
+import { resolveByKey } from '../inbox.js';
 
 /**
  * Subagents (Grok Bot: CheckSubagent / MessageSubagent / StopSubagent, `sand-subagent-*`).
@@ -79,6 +80,11 @@ export function deleteSubagent(parentId: string, subId: string): { ok: boolean; 
   // A model-initiated removal must not end an open login wait: the user is still signing in on that
   // subagent's screen, and the bot would be gone before they press Done or Cancel.
   if (hasOpenLoginWait(subId)) return { ok: false, error: 'This subagent is waiting for the user to finish signing in. Stop it once they are done.' };
+  // Closing the inbox items of the subagent's pending approvals: the bot row (and its approvals) is
+  // deleted below, so the dismiss handler could not deny them afterwards.
+  for (const ap of db.prepare("SELECT id FROM approvals WHERE bot_id=? AND status='pending'").all(subId) as any[]) {
+    resolveByKey(s.user_id, `approval:${ap.id}`);
+  }
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(subId);
   db.prepare('DELETE FROM bots WHERE id=?').run(subId);
   return { ok: true };

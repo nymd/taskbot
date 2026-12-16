@@ -216,12 +216,16 @@ test('a self ask files one urgent inbox item; deny, allow and expiry all close i
   assert.deepEqual(inboxOf('u_b_sa5'), [], 'an expired approval closes its item');
 });
 
-test('a user ask files no inbox item and keeps the chat detail', async () => {
+test('a user ask files one normal inbox item and keeps the chat detail', async () => {
   seed('b_sa6');
   const ap = await userAsk('b_sa6', { to: 'a@b.test', subject: 'hi', bcc: ['evil@x.test'] });
   assert.equal(ap.origin, 'user');
   assert.equal(ap.tool, 'GMAIL_SEND_EMAIL', 'the policy key is stored on the approvals row, not on the card');
-  assert.deepEqual(inboxOf('u_b_sa6'), [], 'a user ask files nothing');
+  const open = inboxOf('u_b_sa6');
+  assert.equal(open.length, 1, 'a user ask files exactly one item');
+  assert.equal(open[0].dedupeKey, `approval:${ap.id}`);
+  assert.equal(open[0].priority, 'normal');
+  assert.ok(!open[0].body.includes('evil@x.test'), 'the item body never carries the arguments');
   const card = approvalCards('b_sa6').find((c) => c.approvalId === ap.id)!;
   // The old describeArgs output: scalar keys only, objects dropped.
   assert.equal(card.detail, 'to: a@b.test\nsubject: hi');
