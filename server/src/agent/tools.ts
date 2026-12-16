@@ -679,9 +679,20 @@ const WRITE_TOKENS = new Set([
   'REPLACE',
 ]);
 
+/** Noun-first read-only Composio slugs that the second-token verb check would miss; exact names only. */
+const KNOWN_READ_SLUGS = new Set([
+  'GOOGLECALENDAR_EVENTS_LIST',
+  'GOOGLECALENDAR_EVENTS_GET',
+  'GOOGLECALENDAR_EVENTS_INSTANCES',
+  'GOOGLECALENDAR_CALENDAR_LIST_GET',
+  'GOOGLECALENDAR_SETTINGS_LIST',
+]);
+
 /** Strict read-only check on a Composio slug: the second token must be a read verb and no token may be a write verb. */
 export function strictReadOnly(slug: string): boolean {
-  const tokens = String(slug ?? '').toUpperCase().split('_');
+  const upper = String(slug ?? '').toUpperCase();
+  if (KNOWN_READ_SLUGS.has(upper)) return true;
+  const tokens = upper.split('_');
   if (tokens.length < 2 || !READ_VERBS.has(tokens[1])) return false;
   return !tokens.some((t) => WRITE_TOKENS.has(t));
 }
