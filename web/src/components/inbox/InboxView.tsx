@@ -73,7 +73,8 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const isApproval = item.source === 'approval';
   const approvalId = item.dedupeKey.startsWith('approval:') ? item.dedupeKey.slice('approval:'.length) : null;
   // An approval whose arguments exceed MAX_APPROVAL_DETAIL 404s on GET /api/approvals/:id, so its Review
-  // button could only fail: the server writes the "too large to show here" text into the item body.
+  // button could only fail: the server writes the "too large to show here" text into the item body. Such an
+  // item has no decision pair (Review is suppressed), so the row's Decline stays visible for it.
   const unreviewable = isApproval && !!item.body?.includes('too large to show here');
   const [reviewing, setReviewing] = useState(false);
   const [approvalPairVisible, setApprovalPairVisible] = useState(false);
@@ -106,7 +107,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
           )}
           <div className="inbox-row__actions">
             {approvalId && !reviewing && !unreviewable && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
-            {approvalId && reviewing && !approvalPairVisible && (
+            {approvalId && !approvalPairVisible && (
               <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Decline</button>
             )}
             {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
