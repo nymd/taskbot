@@ -304,6 +304,7 @@ function clipText(text: string): string {
 }
 
 function toolCallText(body: any): string {
+  if (body.origin === 'self') return String(body.name ?? '');
   const label = String(body.label ?? body.name ?? '');
   const summary = String(body.summary ?? '').trim();
   const args = body.args !== undefined ? JSON.stringify(body.args).slice(0, 300) : '';
