@@ -6,6 +6,7 @@ import { useFormFactor, useStore } from '../../store';
 import { Glyph } from '../config/glyphs';
 import { Switch, shortDate } from '../config/ui';
 import { inboxApi } from './inboxApi';
+import { ApprovalInline } from './ApprovalInline';
 import '../config/ui';
 import './inbox.css';
 
@@ -45,6 +46,10 @@ async function patchItem(item: InboxItem, status: InboxItem['status'], snoozedUn
   useConfigUI.getState().bump('inbox');
 }
 
+function reloadInbox() {
+  useConfigUI.getState().bump('inbox');
+}
+
 function snoozeTargets(now: Date): { label: string; at: number }[] {
   const hour = new Date(now.getTime() + 3_600_000);
   const tomorrow = new Date(now);
@@ -63,6 +68,8 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   // For an approval item the server treats Done and Dismiss alike (both deny the approval), so only a
   // single explicit Decline is offered.
   const isApproval = item.source === 'approval';
+  const approvalId = item.dedupeKey.startsWith('approval:') ? item.dedupeKey.slice('approval:'.length) : null;
+  const [reviewing, setReviewing] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   return (
     <div className="inbox-row">
@@ -79,14 +86,16 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
       </button>
       {open && (
         <div className="inbox-row__body">
-          {item.body && <div className="inbox-row__text-block">{item.body}</div>}
-          {item.recommendation && (
+          {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
+          {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} />}
+          {!reviewing && item.recommendation && (
             <div className="inbox-row__rec">
               <div className="inbox-row__rec-label">Recommendation</div>
               {item.recommendation}
             </div>
           )}
           <div className="inbox-row__actions">
+            {approvalId && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
             {!isApproval && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
             <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>{isApproval ? 'Decline' : 'Dismiss'}</button>
             {snoozeOpen ? (

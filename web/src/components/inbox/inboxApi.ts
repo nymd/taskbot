@@ -25,8 +25,20 @@ async function req<T>(method: string, path: string, body?: unknown, key?: keyof 
   return data as T;
 }
 
+export interface ApprovalRecord {
+  id: string;
+  botId: string;
+  status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired';
+  origin: 'user' | 'routine' | 'self';
+  title: string;
+  tool: string;
+  detail: string;
+  paused: boolean;
+}
+
 export const inboxApi = {
   list: () => req<{ items: InboxItem[] }>('GET', '/inbox?status=open', undefined, 'items'),
+  approval: (id: string) => req<{ approval: ApprovalRecord }>('GET', `/approvals/${encodeURIComponent(id)}`, undefined, 'approval'),
   update: (id: string, p: { status: InboxItem['status']; snoozedUntil?: number }) => req<{ item: InboxItem }>('PATCH', `/inbox/${encodeURIComponent(id)}`, p, 'item'),
   settings: () => req<InboxSettings>('GET', '/inbox/settings'),
   saveSettings: (s: InboxSettings) => req<InboxSettings>('PUT', '/inbox/settings', s),

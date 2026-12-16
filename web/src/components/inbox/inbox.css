@@ -22,6 +22,19 @@
 .inbox-row__action { height: 26px; padding: 0 10px; font-size: 12px; }
 .inbox-row__error { font-size: 12px; line-height: 16px; color: var(--color-danger-text); }
 
+.inbox-approval { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--color-bg-subtle); min-width: 0; }
+.inbox-approval__title { font-size: 14px; font-weight: 600; line-height: 20px; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.inbox-approval__tool { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+.inbox-approval__detail { margin: 0; max-height: 220px; overflow-y: auto; padding: 8px 10px; border-radius: 8px; background: var(--color-bg-elevated); font-size: 12px; line-height: 18px; color: var(--color-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox-approval__actions { display: flex; gap: 8px; }
+.inbox-approval__action { flex: 1 1 0; min-width: 0; }
+.inbox-approval__paused { font-size: 12px; line-height: 16px; color: var(--color-warn-text); }
+.inbox-approval__outcome { font-size: 13px; line-height: 18px; color: var(--color-text-secondary); }
+.inbox-approval__outcome.is-allowed, .inbox-approval__outcome.is-always { color: var(--color-success-text); }
+.inbox-approval__outcome.is-denied, .inbox-approval__outcome.is-expired { color: var(--color-text-tertiary); }
+.inbox-approval__loading { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.inbox-approval__loaderror { display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--color-danger-text); flex-wrap: wrap; }
+
 .inbox-error { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--color-danger-bg); color: var(--color-danger-text); font-size: 13px; line-height: 19px; margin-bottom: 12px; }
 
 .inbox-strip { border-top: 0.5px solid var(--color-border-tertiary); padding: 14px 20px 20px; flex-shrink: 0; }
