@@ -148,7 +148,7 @@ export const MAX_APPROVAL_DETAIL = 20_000;
  * nothing. Newlines and tabs stay as they are.
  */
 export function describeSelfArgs(args: any): string {
-  return JSON.stringify(args, null, 2).replace(/[\p{Cf}\p{Co}\u{E0000}-\u{E007F}\u0085\u115F\u1160\u3164\uFFA0]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`);
+  return JSON.stringify(args, null, 2).replace(/[\p{Cf}\p{Co}\p{Default_Ignorable_Code_Point}\u{E0000}-\u{E007F}\u0085\u115F\u1160\u3164\uFFA0\u2028\u2029]/gu, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`);
 }
 
 export type OverflowHooks = {
