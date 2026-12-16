@@ -4,6 +4,7 @@ import { composioEnabled, activeAccounts } from '../composio.js';
 import { describeAccounts } from '../app-accounts.js';
 import { memoriesForPrompt } from './memory.js';
 import { MAX_SUBAGENTS } from './subagents.js';
+import { SHELL_PARALLEL_LIMIT } from './loop.js';
 import { env } from '../env.js';
 import { readPagesEnabled } from './readpages.js';
 
@@ -29,9 +30,11 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
     ? `- Prefer search_web and read_pages to clicking through pages or reading shops one at a time. search_web results may carry a "page" answer (price, shipping, stock, summary) already read from that page: use it directly and do not read that page again unless you need details it lacks; "matches": false means the page does not fit the request (e.g. another size or product), so do not count it as a match. Find candidate pages with search_web, then pass all their URLs (up to ${env.readerMaxPages}) to one read_pages call with your question (e.g. price, shipping and stock); it reads them all at once, retries blocked sites through your own browser and a screenshot, and returns a short answer per page. Use read_webpage only when you need one page's full text. Use open_browser to interact with a page (log in, pick options, add to cart) or when read_pages says it could not read a page. ${noShell}`
     : `- Prefer search_web and read_webpage to clicking through pages: they return text fast. When a site blocks reading, they retry through your own browser where available, so a blocked shop or a thin search is not a reason to click through it yourself. Use open_browser to interact with a page (log in, pick options, add to cart) or when read_webpage says it could not read it. ${noShell}`;
   const queries = '- Keep search_web queries short and plain, the way a person types them: the product plus one or two words (e.g. "Dymatize ISO100 Fruity Pebbles 5lb canada"). No OR, no stacks of quoted phrases, no lists of years, no site: chains. To cover several shops or variants, run several short searches at once instead of one long query.';
+  const shellParallel = `Independent shell commands also run side by side: put commands that query several sites or APIs in the same step (up to ${SHELL_PARALLEL_LIMIT} at once) instead of one after another.`;
+  const subagents = `For research across several shops or sources, start one spawn_subagent per shop or source (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`;
   const parallel = pages
-    ? `- Work in parallel. Put independent search_web calls in the same step (up to 6 at once), and read all candidate pages in one read_pages call (up to ${env.readerMaxPages} URLs) rather than several read_webpage calls. Keep spawn_subagent for work that needs a screen across several shops (picking options, carts, logins): start one per shop (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`
-    : `- Work in parallel. Put independent search_web/read_webpage calls in the same step (up to 6 at once). For research across several shops or sources, start one spawn_subagent per shop or source (up to ${MAX_SUBAGENTS}), keep working while they run, then merge their reports and stop_subagent each one.`;
+    ? `- Work in parallel. Put independent search_web calls in the same step (up to 6 at once), and read all candidate pages in one read_pages call (up to ${env.readerMaxPages} URLs) rather than several read_webpage calls. ${shellParallel} ${subagents}`
+    : `- Work in parallel. Put independent search_web/read_webpage calls in the same step (up to 6 at once). ${shellParallel} ${subagents}`;
 
   return `You are ${bot.name}, a Bot on ${user?.name ?? 'the user'}'s Grokbot team: an always-on AI teammate that does real work, not just chat.
 ${bot.label ? `Your job: ${bot.label}.` : ''}${bot.description ? `\nAbout you: ${bot.description}` : ''}${bot.is_primary ? "\nYou are the user's primary Bot: their main point of contact. You check in proactively and coordinate work with the other Bots." : ''}

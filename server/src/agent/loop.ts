@@ -51,13 +51,32 @@ export function nextSilentSteps(prev: number, output: any[]): number {
   return acted ? prev + 1 : prev;
 }
 
-const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'read_pages', 'recall', 'list_subagents']);
+const PARALLEL_SAFE = new Set(['search_web', 'read_webpage', 'read_pages', 'recall', 'list_subagents', 'shell']);
 
-/** Number of consecutive read-only calls at the head of `calls`. */
+/** Shell calls can have side effects, so at most this many run at once inside one parallel batch. */
+export const SHELL_PARALLEL_LIMIT = 3;
+
+/** Number of consecutive parallel-safe calls at the head of `calls`. */
 export function parallelHeadCount(calls: { name: string }[]): number {
   let n = 0;
   while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) n++;
   return n;
+}
+
+/** A gate that runs at most `limit` jobs at a time; jobs past the limit wait for a free slot. */
+export function makeLimiter(limit: number) {
+  let active = 0;
+  const queue: (() => void)[] = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
+    active += 1;
+    try {
+      return await fn();
+    } finally {
+      active -= 1;
+      queue.shift()?.();
+    }
+  };
 }
 
 /** A 400 with more tools than our own is a bad Composio schema, unless it is a context overflow. */
@@ -129,10 +148,14 @@ export function runInBotQueue<T>(botId: string, job: () => Promise<T>): Promise<
 
 export const isBotBusy = (botId: string) => queues.has(botId);
 
-function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number, reply = false) {
+export function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number, reply = false) {
   const from = getBotRow(fromBotId);
-  appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: from.name } });
-  enqueue(toBotId, { type: 'bot', fromBotId, fromName: from.name, text, depth, reply });
+  const to = getBotRow(toBotId);
+  // The target may have been removed while this turn was running (e.g. a stopped subagent): drop the message.
+  if (!to) return;
+  const fromName = String(from?.name ?? 'A Bot');
+  appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: fromName } });
+  enqueue(toBotId, { type: 'bot', fromBotId, fromName, text, depth, reply });
 }
 
 /** The joined output_text of the last assistant message item in a model step's output ('' if none). */
@@ -326,15 +349,18 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     const row = getRow(botId, c.rowSeq);
     const body = (row?.body ?? {}) as ToolCallBody;
 
-    // A run of read-only calls at the head of the batch is safe to run concurrently.
+    // A run of parallel-safe calls at the head of the batch runs concurrently; shell calls are
+    // throttled to SHELL_PARALLEL_LIMIT because they can have side effects.
     const head = st.approvalId ? 0 : parallelHeadCount(st.calls);
     if (head >= 2) {
       const batch = st.calls.slice(0, head);
       const act = activityFor(batch[0].name);
       setLive(botId, { isRunning: true, activity: { kind: act.kind, since: now() }, awaiting: null });
+      const shellGate = makeLimiter(SHELL_PARALLEL_LIMIT);
       const results = await Promise.all(batch.map(async (b) => {
         const bbody = (getRow(botId, b.rowSeq)?.body ?? {}) as ToolCallBody;
-        return execCall(ctx, st, b, bbody, safeParse(b.arguments) ?? {});
+        const run = () => execCall(ctx, st, b, bbody, safeParse(b.arguments) ?? {});
+        return b.name === 'shell' ? shellGate(run) : run();
       }));
       for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i]));
       st.calls.splice(0, head);

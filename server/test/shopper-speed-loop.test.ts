@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pruneImages, parallelHeadCount, nextSilentSteps, PROGRESS_NUDGE_STEPS } from '../src/agent/loop.js';
+import { pruneImages, parallelHeadCount, makeLimiter, SHELL_PARALLEL_LIMIT, nextSilentSteps, PROGRESS_NUDGE_STEPS } from '../src/agent/loop.js';
 
 const shot = (id: string) => ({
   type: 'function_call_output',
@@ -25,6 +25,33 @@ test('parallelHeadCount', () => {
   assert.equal(parallelHeadCount([{ name: 'search_web' }, { name: 'read_webpage' }, { name: 'computer_click' }, { name: 'search_web' }]), 2);
   assert.equal(parallelHeadCount([{ name: 'computer_click' }, { name: 'search_web' }]), 0);
   assert.equal(parallelHeadCount([{ name: 'recall' }, { name: 'list_subagents' }, { name: 'read_webpage' }]), 3);
+  assert.equal(parallelHeadCount([{ name: 'shell' }, { name: 'search_web' }, { name: 'computer_click' }, { name: 'shell' }]), 2);
+  assert.equal(parallelHeadCount([{ name: 'shell' }]), 1);
+});
+
+test('makeLimiter caps concurrency and still runs every queued job', async () => {
+  const gate = makeLimiter(2);
+  let active = 0;
+  let peak = 0;
+  const finished: number[] = [];
+  const jobs = [1, 2, 3, 4, 5].map((n) =>
+    gate(async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active -= 1;
+      finished.push(n);
+      return n;
+    }),
+  );
+  const out = await Promise.all(jobs);
+  assert.equal(peak, 2);
+  assert.deepEqual(out, [1, 2, 3, 4, 5]);
+  assert.deepEqual(finished, [1, 2, 3, 4, 5]);
+});
+
+test('the shell parallel cap is a small number', () => {
+  assert.ok(SHELL_PARALLEL_LIMIT >= 2 && SHELL_PARALLEL_LIMIT <= 4);
 });
 
 test('nextSilentSteps counts silent tool steps and resets on user-visible text', () => {

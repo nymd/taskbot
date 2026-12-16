@@ -1,8 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoReplyFor, finalAssistantText, type Trigger } from '../src/agent/loop.js';
+import { db, now } from '../src/db.js';
+import { autoReplyFor, finalAssistantText, enqueueBotMessage, type Trigger } from '../src/agent/loop.js';
 
 const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
+
+const t0 = now();
+db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('br-u', 'br@example.test', 'BR', t0);
+db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('br-from', 'br-u', 'From Bot', t0, t0);
+db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('br-to', 'br-u', 'To Bot', t0, t0);
 
 test('finalAssistantText: picks the last assistant message text', () => {
   const output = [
@@ -56,4 +62,18 @@ test('autoReplyFor: null at depth 3', () => {
 
 test('autoReplyFor: null for a user trigger', () => {
   assert.equal(autoReplyFor({ type: 'user', text: 'hi' }, new Set<string>(), 'hello', 0), null);
+});
+
+test('enqueueBotMessage: drops the message when the target bot was removed mid-turn', () => {
+  db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('br-gone', 'br-u', 'Gone Bot', t0, t0);
+  db.prepare('DELETE FROM bots WHERE id=?').run('br-gone');
+  enqueueBotMessage('br-from', 'br-gone', 'report text', 1); // must not throw on the missing bots row
+  const n = db.prepare('SELECT COUNT(*) AS n FROM rows WHERE bot_id=?').get('br-gone') as { n: number };
+  assert.equal(n.n, 0);
+});
+
+test('enqueueBotMessage: appends the message row when the target exists', () => {
+  enqueueBotMessage('br-from', 'br-to', 'ping', 0);
+  const r = db.prepare("SELECT body FROM rows WHERE bot_id='br-to' AND kind='message'").get() as { body: string };
+  assert.equal(JSON.parse(r.body).text, 'ping');
 });
