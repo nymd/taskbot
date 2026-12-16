@@ -366,9 +366,9 @@ function tickOnce(): boolean {
     // Move next_check_at only after a successful enqueue, so a wake that does nothing cannot re-fire every tick.
     updateObjective(o.id, { next_check_at: clock() + 60 * MIN });
     recordWake(userId);
-    return true;
   }
-  return false;
+  // At most one wake per user per tick; other users keep getting their turn.
+  return true;
 }
 
 /** One scheduler tick: at most one wake per user, oldest due first. Exported for tests. */

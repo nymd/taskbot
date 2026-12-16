@@ -182,6 +182,33 @@ test('24 wakes in a day -> the 25th due objective is not woken; after the window
   assert.equal(wakes.length, 25, 'woken after the window passed');
 });
 
+// ---------- per-tick fan-out ----------
+
+test('one tick wakes both users: at most one wake per user, but never starving another user', () => {
+  const a = create('b1', { title: 'User one' }, 'u1');
+  const b = create('b3', { title: 'User two' }, 'u2');
+  db.prepare('UPDATE objectives SET next_check_at=?').run(t);
+  objectivesTick();
+  assert.equal(wakes.length, 2, 'both users get a wake in one tick');
+  const botIds = wakes.map((w) => w.botId).sort();
+  assert.deepEqual(botIds, ['b1', 'b3']);
+  assert.equal(row(a.id).next_check_at, t + 60 * 60_000);
+  assert.equal(row(b.id).next_check_at, t + 60 * 60_000);
+});
+
+test('one user with two due objectives on different bots -> one wake in one tick', () => {
+  const a = create('b1', { title: 'First' });
+  const b = create('b2', { title: 'Second' });
+  db.prepare('UPDATE objectives SET next_check_at=?').run(t);
+  objectivesTick();
+  assert.equal(wakes.length, 1, 'one user, one wake');
+  assert.ok(['b1', 'b2'].includes(wakes[0].botId));
+  const wokenId = wakes[0].botId === 'b1' ? a.id : b.id;
+  const skippedId = wakes[0].botId === 'b1' ? b.id : a.id;
+  assert.equal(row(wokenId).next_check_at, t + 60 * 60_000, 'the woken one is moved');
+  assert.equal(row(skippedId).next_check_at, t, 'the skipped one stays due');
+});
+
 // ---------- dependencies ----------
 
 test('B depending on A is not woken until A is confirmed, then is due at once', async () => {
