@@ -1,11 +1,20 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { db, now } from '../db.js';
+import { env } from '../env.js';
 import { token } from './ids.js';
 import type { User } from '../types.js';
 
 const COOKIE = 'grokbot_session';
 const TTL_MS = 30 * 24 * 3600 * 1000;
+
+export const PRIVATE_MSG = 'This grokbot is private.';
+
+export function isAllowedEmail(email: string | undefined): boolean {
+  const list = env.allowedEmails;
+  if (list.length === 0) return true;
+  return !!email && list.includes(email.trim().toLowerCase());
+}
 
 export type AuthVars = { Variables: { user: User } };
 
@@ -26,7 +35,9 @@ export function userFromToken(t: string | undefined): User | null {
   const r = db
     .prepare('SELECT u.* FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>?')
     .get(t, now()) as any;
-  return r ? { id: r.id, email: r.email, name: r.name, avatarUrl: r.avatar_url } : null;
+  if (!r) return null;
+  if (!isAllowedEmail(r.email)) return null;
+  return { id: r.id, email: r.email, name: r.name, avatarUrl: r.avatar_url };
 }
 
 export function userFromCookieHeader(cookieHeader: string | undefined): User | null {

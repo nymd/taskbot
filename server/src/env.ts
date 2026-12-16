@@ -118,6 +118,10 @@ export const env = {
   modelLeaseHolder: str('MODEL_LEASE_HOLDER', 'grokbot'),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
+  /** Comma-separated emails allowed to sign in; empty means everyone is allowed. */
+  get allowedEmails(): string[] {
+    return (process.env.ALLOWED_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  },
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
 };
 
