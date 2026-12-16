@@ -20,10 +20,10 @@ test('listItems stub returns empty', () => {
   assert.deepEqual(listItems('u'), []);
 });
 
-test('fileItem stub returns unsaved item, isPaused stub is false', () => {
+test('fileItem returns an item, isPaused stub is false', () => {
   const r = fileItem('u', { kind: 'finding', title: 't' });
-  assert.equal(r.created, false);
   assert.equal(isPaused('u'), false);
+  assert.equal(r.created, true);
 });
 
 test('inboxApi requires a session', async () => {
