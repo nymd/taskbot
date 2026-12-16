@@ -7,12 +7,23 @@ import { claimSlot, claimsSince, releaseSlot } from './p1-slots.js';
 import { activeAccounts } from './composio.js';
 import { runAppTool } from './meetings/google.js';
 import { validAlias } from './app-accounts.js';
+import type { AppAccount } from './types.js';
 
 export interface CalEvent { id: string; icalUid: string; account: string | null; start: number; end: number; allDay: boolean; declined: boolean; free: boolean }
 
 const DAY = 24 * 3600_000;
 const BUCKET_MS = 900000;
 const LOOKAHEAD_MS = 48 * 3600_000;
+
+const DEFAULT_FETCH_TIMEOUT_MS = 20_000;
+let fetchTimeoutMs = DEFAULT_FETCH_TIMEOUT_MS;
+
+/** Override the per-user fetch deadline for tests; pass null to restore the default. */
+export function setFetchTimeoutMsForTests(ms: number | null): void {
+  fetchTimeoutMs = ms ?? DEFAULT_FETCH_TIMEOUT_MS;
+}
+
+const FETCH_TIMEOUT = Symbol('calendar_fetch_timeout');
 
 const sha16 = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -175,6 +186,56 @@ async function tryConflictWake(userId: string, botId: string, s: ReturnType<type
   return false;
 }
 
+/** Fetch every google-calendar account's events for one user, raced against the fetch deadline.
+ * Null means the fetch failed or timed out (both already logged); the bucket is then skipped.
+ * A fetch that resolves after its deadline is ignored: no wake and no claim. */
+async function fetchUserEvents(userId: string, at: number, accounts: AppAccount[]): Promise<CalEvent[] | null> {
+  const multi = accounts.length > 1;
+  const events: CalEvent[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = (async (): Promise<CalEvent[] | null> => {
+    for (const acc of accounts) {
+      const label = acc.alias ?? undefined;
+      const accountArg = multi ? label ?? acc.id : undefined; // an unlabelled account is still addressed, by its id
+      let data: any;
+      try {
+        data = await runAppTool(userId, 'GOOGLECALENDAR_EVENTS_LIST', {
+          calendarId: 'primary',
+          timeMin: iso(at),
+          timeMax: iso(at + LOOKAHEAD_MS),
+          singleEvents: true,
+          maxResults: 250,
+        }, accountArg);
+      } catch (e: any) {
+        console.warn(`[calendar-watch] ${userId} account ${label ?? ''}: fetch failed:`, e?.message ?? String(e));
+        return null; // failed fetch: nothing more for this user this bucket
+      }
+      const normalized = normalizeEvents(data);
+      if (!normalized) {
+        console.warn(`[calendar-watch] ${userId} account ${label ?? ''}: unreadable response`);
+        return null;
+      }
+      for (const ev of normalized) events.push({ ...ev, account: acc.alias ?? null });
+    }
+    return events;
+  })();
+  try {
+    const raced = await Promise.race([
+      work,
+      new Promise<typeof FETCH_TIMEOUT>((resolve) => {
+        timer = setTimeout(() => resolve(FETCH_TIMEOUT), fetchTimeoutMs);
+      }),
+    ]);
+    if (raced === FETCH_TIMEOUT) {
+      console.warn(`[calendar-watch] ${userId}: event fetch timed out`);
+      return null;
+    }
+    return raced;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function tickUser(userId: string, at: number): Promise<void> {
   const s = getBriefingSettings(userId);
   if (!s.prepEnabled && !s.conflictsEnabled) return;
@@ -185,31 +246,8 @@ async function tickUser(userId: string, at: number): Promise<void> {
   if (!claimSlot(userId, `poll:${Math.floor(at / BUCKET_MS)}`, at)) return; // already polled this 15-minute bucket
   db.prepare("DELETE FROM p1_slots WHERE user_id=? AND slot_key LIKE 'poll:%' AND created_at<?").run(userId, at - 2 * DAY);
   const accounts = (await activeAccounts(userId)).filter((a) => a.toolkit === 'googlecalendar');
-  const multi = accounts.length > 1;
-  const events: CalEvent[] = [];
-  for (const acc of accounts) {
-    const label = acc.alias ?? undefined;
-    const accountArg = multi ? label ?? acc.id : undefined; // an unlabelled account is still addressed, by its id
-    let data: any;
-    try {
-      data = await runAppTool(userId, 'GOOGLECALENDAR_EVENTS_LIST', {
-        calendarId: 'primary',
-        timeMin: iso(at),
-        timeMax: iso(at + LOOKAHEAD_MS),
-        singleEvents: true,
-        maxResults: 250,
-      }, accountArg);
-    } catch (e: any) {
-      console.warn(`[calendar-watch] ${userId} account ${label ?? ''}: fetch failed:`, e?.message ?? String(e));
-      return; // failed fetch: nothing more for this user this bucket
-    }
-    const normalized = normalizeEvents(data);
-    if (!normalized) {
-      console.warn(`[calendar-watch] ${userId} account ${label ?? ''}: unreadable response`);
-      return;
-    }
-    for (const ev of normalized) events.push({ ...ev, account: acc.alias ?? null });
-  }
+  const events = await fetchUserEvents(userId, at, accounts);
+  if (events === null) return; // failed or timed-out fetch: nothing more for this user this bucket
   if (await tryPrepWake(userId, primary.id, s, events, at)) return;
   await tryConflictWake(userId, primary.id, s, events, at);
 }
