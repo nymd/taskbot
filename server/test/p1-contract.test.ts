@@ -104,3 +104,10 @@ test('claimsSince counts only the prefix and time window', () => {
   assert.equal(claimsSince('u_p1_cnt', 'a', T0 + 100), 1);
   db.prepare('DELETE FROM users WHERE id=?').run('u_p1_cnt');
 });
+
+test('claimsSince counts code points, not UTF-16 units', () => {
+  insertUser('u_p1_utf');
+  claimSlot('u_p1_utf', '\u{1F4C5}:1', T0);
+  assert.equal(claimsSince('u_p1_utf', '\u{1F4C5}:', T0), 1);
+  db.prepare('DELETE FROM users WHERE id=?').run('u_p1_utf');
+});

@@ -14,6 +14,6 @@ export function releaseSlot(userId: string, key: string): void {
 
 /** Count slot claims whose key starts with prefix (literal) at or after since. */
 export function claimsSince(userId: string, prefix: string, since: number): number {
-  const r = db.prepare('SELECT count(*) AS n FROM p1_slots WHERE user_id=? AND substr(slot_key, 1, ?)=? AND created_at>=?').get(userId, prefix.length, prefix, since) as { n: number };
+  const r = db.prepare('SELECT count(*) AS n FROM p1_slots WHERE user_id=? AND substr(slot_key, 1, length(?))=? AND created_at>=?').get(userId, prefix, prefix, since) as { n: number };
   return r.n;
 }

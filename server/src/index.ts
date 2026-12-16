@@ -27,9 +27,10 @@ import { inboxApi, initInbox } from './inbox.js';
 import { pushApi } from './push.js';
 import { objectivesApi, initObjectives } from './objectives.js';
 import { scannerApi, initScanner } from './scanner.js';
-import { sharedMemoryApi, initSharedMemory } from './shared-memory.js';
+import { sharedMemoryApi } from './shared-memory.js';
 import { commitmentsApi, initCommitments } from './commitments.js';
 import { briefingsApi, initBriefings } from './briefings.js';
+import { initCalendarWatch } from './calendar-watch.js';
 import { initReliability } from './reliability.js';
 import { permissionsApi } from './permissions.js';
 import { autonomyApi } from './routes-autonomy.js';
@@ -87,9 +88,9 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   initInbox();
   initObjectives();
   initScanner();
-  initSharedMemory();
   initCommitments();
   initBriefings();
+  initCalendarWatch();
   initReliability();
   try {
     backfillMeetingIndex();

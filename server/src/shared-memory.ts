@@ -28,20 +28,6 @@ export function sharedForPrompt(userId: string): string[] {
   return [];
 }
 
-export function sharedMemoryTick(): void {
-  // Stub: no tick behavior yet.
-}
-
-export function initSharedMemory(): void {
-  setInterval(() => {
-    try {
-      sharedMemoryTick();
-    } catch (e: any) {
-      console.warn('[shared-memory] tick failed:', e?.message ?? String(e));
-    }
-  }, 60_000).unref();
-}
-
 export const sharedMemoryApi = new Hono<AuthVars>();
 sharedMemoryApi.use('*', requireUser);
 sharedMemoryApi.all('*', (c) => c.json({ error: 'not implemented' }, 501));
