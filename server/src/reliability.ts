@@ -98,12 +98,12 @@ export async function runLedgered<T>(botId: string, callId: string, fn: () => Pr
 }
 
 /**
- * Whether a call can change the outside world and must be ledgered: the built-in `shell`, or a
- * Composio call that is not a discovery meta-tool, unless every item yields a slug and every slug
- * passes `strictReadOnly` (an empty or slugless item list fails closed and IS ledgered).
+ * Whether a call can change the outside world and must be ledgered: the built-in `shell` or a coding
+ * delegation, or a Composio call that is not a discovery meta-tool, unless every item yields a slug
+ * and every slug passes `strictReadOnly` (an empty or slugless item list fails closed and IS ledgered).
  */
 export function isLedgeredCall(name: string, args: any): boolean {
-  if (name === 'shell') return true;
+  if (name === 'shell' || name === 'delegate_coding_task') return true;
   if (DISCOVERY_META_TOOLS.has(name)) return false;
   if (!name.startsWith('COMPOSIO_')) {
     // Not a built-in and not a meta-tool: it is a connected tool's slug, ledgered unless it strictly reads.
