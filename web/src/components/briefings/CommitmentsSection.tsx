@@ -40,6 +40,9 @@ export function CommitmentsSection() {
         <div className="cfg-row__sub">
           {c.counterparty}{c.dueAt !== null ? ` · due ${shortDate(c.dueAt)}` : ''}
         </div>
+        {c.status === 'proposed' && (
+          <div className="cfg-row__sub">{c.direction === 'by_user' ? 'You owe' : 'Owed to you'}</div>
+        )}
       </div>
       {actions}
     </div>
