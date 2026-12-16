@@ -144,9 +144,12 @@ test('a rule ask names the union of the base asks and the rule slugs', () => {
   addRule(u.userId, 'X_FETCH_THING', '*', '*', 'needs_approval');
   const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'X_FETCH_THING' }, { tool_slug: 'GMAIL_DELETE_MESSAGE' }] }, { origin: 'user', botId: u.botId });
   assert.equal(r.decision, 'ask');
-  assert.ok(r.keys.includes('X_FETCH_THING'), r.keys.join(','));
-  assert.ok(r.keys.includes('GMAIL_DELETE_MESSAGE'), r.keys.join(','));
   assert.ok(r.title.toLowerCase().includes('delete'), r.title);
+  assert.ok(r.title.toLowerCase().includes('fetch'), r.title);
+  assert.ok(!r.title.includes(': '), 'the joined title must not contain ": ": the card would render only part of it');
+  const rendered = r.title.split(': ')[1] ?? r.title;
+  assert.ok(rendered.toLowerCase().includes('delete'), rendered);
+  assert.ok(rendered.toLowerCase().includes('fetch'), rendered);
 });
 
 test('a block rule with account * blocks an item with an explicit account; a recipient rule matches parenthesized forms', () => {
@@ -192,7 +195,132 @@ test('a legacy blocked policy row beats an allow rule, including lowercase slug 
   assert.equal(idAccount.decision, 'block');
 });
 
-// ---------- empty table ----------
+// ---------- review round 1: card titles, keys, wider blocked rows, hidden bots ----------
+
+test('the approval card renders the full joined title in both batch orders (finding 1)', () => {
+  const u = freshUser('cardtitle');
+  addRule(u.userId, 'X_FETCH_THING', '*', '*', 'needs_approval');
+  for (const tools of [
+    [{ tool_slug: 'X_FETCH_THING' }, { tool_slug: 'GMAIL_DELETE_MESSAGE' }],
+    [{ tool_slug: 'GMAIL_DELETE_MESSAGE' }, { tool_slug: 'X_FETCH_THING' }],
+  ]) {
+    const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools }, { origin: 'user', botId: u.botId });
+    assert.equal(r.decision, 'ask');
+    // The exact expression loop.ts uses to render the non-self card title.
+    const rendered = r.title.split(': ')[1] ?? r.title;
+    assert.ok(rendered.toLowerCase().includes('delete'), rendered);
+    assert.ok(rendered.toLowerCase().includes('fetch'), rendered);
+  }
+});
+
+test('self rule ask: the union names every failing item, keys stay empty (finding 2)', () => {
+  const u = freshUser('selfunion');
+  addRule(u.userId, 'X_FETCH_THING', '*', '*', 'needs_approval');
+  const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'X_FETCH_THING' }, { tool_slug: 'GMAIL_DELETE_MESSAGE' }] }, { origin: 'self', botId: u.botId });
+  assert.equal(r.decision, 'ask');
+  assert.deepEqual(r.keys, [], 'the self base ask has no keys and the rule may not add any');
+  assert.ok(r.title.toLowerCase().includes('delete'), r.title);
+  assert.ok(r.title.toLowerCase().includes('fetch'), r.title);
+  const rendered = r.title.split(': ')[1] ?? r.title;
+  assert.ok(rendered.toLowerCase().includes('delete'), rendered);
+  assert.ok(rendered.toLowerCase().includes('fetch'), rendered);
+});
+
+test('a rule ask adds no keys, so "always allow" never writes over-broad rows (finding 3)', () => {
+  const u = freshUser('rulekeys');
+  // Every write item keeps its own base key (with its original casing); a rule never adds keys of its own,
+  // so "always allow" on the card can only ever write the rows today's policy logic would have produced.
+  addRule(u.userId, 'GMAIL_DELETE_MESSAGE', '*', '*', 'needs_approval');
+  const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'gmail_fetch_emails' }, { tool_slug: 'GMAIL_DELETE_MESSAGE' }] }, { origin: 'user', botId: u.botId });
+  assert.equal(r.decision, 'ask');
+  assert.deepEqual(r.keys, ['GMAIL_DELETE_MESSAGE'], 'only the base policy keys, in original casing, with no rule-added keys');
+  // A blocked row on any list-key item the rule ask might hide over it is still a block.
+  db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)').run(u.userId, 'GMAIL_DELETE_MESSAGE', 'blocked');
+  const blocked = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'gmail_fetch_emails' }, { tool_slug: 'GMAIL_DELETE_MESSAGE' }] }, { origin: 'user', botId: u.botId });
+  assert.equal(blocked.decision, 'block', 'a blocked row hidden by the rule ask is still a block');
+});
+
+test('ruleDecision scopes direct Composio slugs and never allows them (finding 4)', () => {
+  const u = freshUser('direct');
+  addRule(u.userId, 'GMAIL_SEND_EMAIL', '*', 'alice@x.test', 'blocked');
+  assert.equal(ruleDecision(u.userId, 'user', 'GMAIL_SEND_EMAIL', { recipient_email: 'alice@x.test' })?.decision, 'block');
+  db.prepare('DELETE FROM permission_rules WHERE user_id=?').run(u.userId);
+  addRule(u.userId, 'GMAIL_SEND_EMAIL', '*', 'alice@x.test', 'needs_approval');
+  const asked = policyFor(u.userId, 'GMAIL_SEND_EMAIL', { recipient_email: 'alice@x.test' }, { origin: 'user', botId: u.botId });
+  assert.equal(asked.decision, 'ask');
+  db.prepare('DELETE FROM permission_rules WHERE user_id=?').run(u.userId);
+  addRule(u.userId, 'GMAIL_SEND_EMAIL', '*', 'alice@x.test', 'always_allow');
+  const direct = policyFor(u.userId, 'GMAIL_SEND_EMAIL', { recipient_email: 'alice@x.test' }, { origin: 'user', botId: u.botId });
+  assert.notEqual(direct.decision, 'allow', 'a direct call is never well-formed for allow');
+});
+
+test('a recipient-scoped block survives unrelated emails and key mentions (finding 5)', () => {
+  const u = freshUser('substr');
+  addRule(u.userId, 'SLACK_SEND_MESSAGE_TO_USER', '*', '#general', 'blocked');
+  const chan = policyFor(u.userId, 'SLACK_SEND_MESSAGE_TO_USER', { channel: '#general', text: 'ping bob@y.test' }, { origin: 'user', botId: u.botId });
+  assert.equal(chan.decision, 'block');
+  db.prepare('DELETE FROM permission_rules WHERE user_id=?').run(u.userId);
+  addRule(u.userId, 'GRANT_ACCESS', '*', 'evil@x.test', 'blocked');
+  const grants = policyFor(u.userId, 'GRANT_ACCESS', { grants: { 'evil@x.test': 'writer' }, note: 'from bob@y.test' }, { origin: 'user', botId: u.botId });
+  assert.equal(grants.decision, 'block');
+});
+
+test('a non-string tool_slug still matches blocked rules via String() (finding 6)', () => {
+  const u = freshUser('nonstring');
+  addRule(u.userId, 'GMAIL_SEND_EMAIL', '*', '*', 'blocked');
+  const args = { tools: [{ tool_slug: ['GMAIL_SEND_EMAIL'] }] };
+  assert.equal(ruleDecision(u.userId, 'user', 'COMPOSIO_MULTI_EXECUTE_TOOL', args)?.decision, 'block');
+  assert.equal(policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', args, { origin: 'user', botId: u.botId }).decision, 'block');
+});
+
+test('an allow rule on a ca_ item with no blocked rows stays allow (finding 7)', () => {
+  const u = freshUser('caonly');
+  addRule(u.userId, 'GMAIL_SEND_EMAIL', '*', 'alice@x.test', 'always_allow');
+  const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', account: 'ca_123', arguments: { recipient_email: 'alice@x.test' } }] }, { origin: 'user', botId: u.botId });
+  assert.equal(r.decision, 'allow', 'an item addressed by id must not hard-block when no SLUG@account row is blocked');
+});
+
+test('self + hidden bot: a rule ask stays block (finding 8)', () => {
+  const u = freshUser('hiddenrule');
+  addRule(u.userId, 'GMAIL_SEND_EMAIL', '*', '*', 'needs_approval');
+  const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL' }] }, { origin: 'self', botId: u.hiddenBotId });
+  assert.equal(r.decision, 'block');
+});
+
+test('POST trims account and recipient, and rejects a lowercase COMPOSIO prefix (findings 9-11)', async () => {
+  const u = freshUser('trim');
+  const tok = `tok_${u.userId}`;
+  db.prepare('INSERT OR REPLACE INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(tok, u.userId, now(), now() + 86400_000);
+  const post = async (body: unknown) => {
+    const res = await permissionsApi.request('/', { method: 'POST', headers: { cookie: `grokbot_session=${tok}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const ok = await post({ slug: 'GMAIL_SEND_EMAIL', account: ' Work ', recipient: ' Alice@X.test ', mode: 'always_allow', unattended: false });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.rule.account, 'work');
+  assert.equal(ok.body.rule.recipient, 'alice@x.test');
+  const bad = await post({ slug: 'composio_x', account: '*', recipient: 'alice@x.test', mode: 'always_allow', unattended: true });
+  assert.equal(bad.status, 400, 'the COMPOSIO check ignores case');
+  const blank = await post({ slug: 'GMAIL_SEND_EMAIL', account: '   ', recipient: 'alice@x.test', mode: 'blocked', unattended: false });
+  assert.equal(blank.status, 400, 'a whitespace-only account is empty after trim');
+});
+
+test('recipientsForAllow rejects non-string subject/body, non-boolean is_html and CR/LF subjects (finding 9)', () => {
+  assert.equal(recipientsForAllow({ recipient_email: 'alice@x.test', subject: 5 }), null);
+  assert.equal(recipientsForAllow({ recipient_email: 'alice@x.test', body: { text: 'hi' } }), null);
+  assert.equal(recipientsForAllow({ recipient_email: 'alice@x.test', is_html: 'yes' }), null);
+  assert.equal(recipientsForAllow({ recipient_email: 'alice@x.test', subject: 'a\nb' }), null);
+  assert.equal(recipientsForAllow({ recipient_email: 'alice@x.test', subject: 'a\rb' }), null);
+  assert.deepEqual(recipientsForAllow({ recipient_email: 'alice@x.test', subject: 're: hi', body: 'b', is_html: true }), ['alice@x.test']);
+});
+
+test('parseAddress rejects whitespace inside <...> and any non-ASCII (finding 10)', () => {
+  assert.equal(parseAddress('Alice <ali ce@x.test>'), null);
+  assert.equal(parseAddress('Alice <alice@x. test>'), null);
+  assert.equal(parseAddress('alice@x.\u0442est'), null);
+  assert.equal(parseAddress('Alice <al\u0439ce@x.test>'), null);
+  assert.equal(parseAddress('Alice <alice@x.test>'), 'alice@x.test');
+});
 
 test('with no rules, policyFor matches the plain read/write behaviour', () => {
   const u = freshUser('empty');

@@ -19,11 +19,13 @@ export function parseAddress(s: string): string | null {
   if (typeof s !== 'string') return null;
   const t = s.trim();
   const ADDR = /^[^\s@<>",;]+@[^\s@<>",;]+$/;
-  if (ADDR.test(t)) return t.toLowerCase();
+  if (ADDR.test(t)) return /[^\x20-\x7E]/.test(t) ? null : t.toLowerCase();
   const m = /^([^<>@\"",;]*)\s*<([^<>@\"",;]+@[^<>@\"",;]+)>$/.exec(t);
   if (!m) return null;
   const display = m[1].trim();
   if (/[<>@\"",;]/.test(display)) return null;
+  if (!ADDR.test(m[2])) return null;
+  if (/[^\x20-\x7E]/.test(m[2])) return null;
   return m[2].toLowerCase();
 }
 
@@ -57,6 +59,9 @@ export function recipientsForAllow(args: unknown): string[] | null {
         }
       } else return null;
     } else if (EXTRA_KEYS.has(key)) {
+      if (key === 'subject' && (typeof v !== 'string' || /[\r\n]/.test(v))) return null;
+      if (key === 'body' && typeof v !== 'string') return null;
+      if (key === 'is_html' && typeof v !== 'boolean') return null;
       if (key === 'user_id' && v !== 'me') return null;
     } else return null;
   }
@@ -99,7 +104,7 @@ export function callItems(name: string, args: any): { slug: string; account?: st
           if (!t || typeof t !== 'object') continue;
           let slug = '';
           for (const sk of ITEM_SLUG_KEYS) {
-            if (typeof t[sk] === 'string' && t[sk].trim()) { slug = t[sk].trim(); break; }
+            if (t[sk] !== undefined && t[sk] !== null && String(t[sk]).trim()) { slug = String(t[sk]).trim(); break; }
           }
           const account = typeof t.account === 'string' && t.account.trim() ? t.account.trim() : undefined;
           out.push(slug ? (account ? { slug, account, arguments: t.arguments } : { slug, arguments: t.arguments }) : { slug: '', arguments: t.arguments });
@@ -149,12 +154,16 @@ function slugMatches(ruleSlug: string, itemSlug: string): boolean {
 /** A block/ask rule matches the item when slug, recipient scope and (narrowed) account all let it through. */
 function restricts(r: Rule, item: { slug: string; account?: string; arguments: any }): boolean {
   if (!slugMatches(r.slug, item.slug)) return false;
-  if (r.recipient !== '*' && recipientsMentioned(item).length && !recipientsMentioned(item).some((x) => x.includes(r.recipient))) return false;
-  if (r.account === '*') return true;
-  const a = item.account;
-  if (a === undefined) return true;
-  if (r.account.startsWith('ca_') || a.startsWith('ca_')) return true;
-  return a.trim().toLowerCase() === r.account.trim().toLowerCase();
+  // The account never narrows a block or ask (it can be spelled as alias, id or omitted), except when
+  // the rule names an account and the item names a different literal (non-id) account.
+  if (r.account !== '*') {
+    const a = item.account;
+    if (a !== undefined && !r.account.startsWith('ca_') && !a.trim().toLowerCase().startsWith('ca_') && a.trim().toLowerCase() !== r.account) return false;
+  }
+  // The rule's recipient as a substring of the lowercased JSON text of the whole item, keys included,
+  // so an unrelated email in the call cannot switch the rule off; recipient * matches anything.
+  if (r.recipient !== '*' && !JSON.stringify(item).toLowerCase().includes(r.recipient)) return false;
+  return true;
 }
 
 /** An allow rule matches only a fully understood, unambiguous single-tool batch item addressed exactly to the rule's recipient. */
@@ -175,11 +184,10 @@ function permits(r: Rule, item: { slug: string; account?: string; arguments: any
 export interface RuleDecision { decision: 'allow' | 'ask' | 'block'; slugs: string[] }
 
 /** The decision the user's standing rules give this call; null when they say nothing (or the tool is built-in/discovery). */
-export function ruleDecision(userId: string, origin: Origin, toolName: string, args: any): RuleDecision | null {
+export function ruleDecision(userId: string, origin: Origin, toolName: string, args: any, isBuiltin?: (name: string) => boolean): RuleDecision | null {
   const rows = db.prepare('SELECT slug, account, recipient, mode, unattended FROM permission_rules WHERE user_id=?').all(userId) as any[];
   if (!rows.length) return null;
-  if (!toolName.startsWith('COMPOSIO_')) return null; // built-ins and non-Composio tools are never rule-scoped
-  if (DISCOVERY.has(toolName)) return null;
+  if (isBuiltin ? isBuiltin(toolName) : DISCOVERY.has(toolName)) return null; // built-ins and discovery tools are never rule-scoped
   const rules: Rule[] = rows.map((r) => ({ slug: String(r.slug).toUpperCase(), account: String(r.account).toLowerCase(), recipient: String(r.recipient).toLowerCase(), mode: r.mode, unattended: !!r.unattended }));
   const items = callItems(toolName, args);
   if (!items.length) return null;
@@ -218,18 +226,20 @@ permissionsApi.post('/', async (c) => {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
   const { slug, account, recipient, mode, unattended } = b;
   if (typeof slug !== 'string' || !SLUG_RE.test(slug)) return c.json({ error: 'slug must be uppercase letters, digits and underscores, with a trailing * allowed only after an underscore' }, 400);
-  if (typeof account !== 'string' || !((account === '*' ? true : account.length > 0 && account.length <= 320))) return c.json({ error: 'account must be * or a non-empty string up to 320 characters' }, 400);
-  if (typeof recipient !== 'string' || !((recipient === '*' ? true : recipient.length > 0 && recipient.length <= 320))) return c.json({ error: 'recipient must be * or a non-empty string up to 320 characters' }, 400);
+  const acct = typeof account === 'string' ? account.trim() : account;
+  const rcpt = typeof recipient === 'string' ? recipient.trim() : recipient;
+  if (typeof acct !== 'string' || !((acct === '*' ? true : acct.length > 0 && acct.length <= 320))) return c.json({ error: 'account must be * or a non-empty string up to 320 characters' }, 400);
+  if (typeof rcpt !== 'string' || !((rcpt === '*' ? true : rcpt.length > 0 && rcpt.length <= 320))) return c.json({ error: 'recipient must be * or a non-empty string up to 320 characters' }, 400);
   if (typeof mode !== 'string' || !MODES.has(mode)) return c.json({ error: 'mode must be always_allow, needs_approval or blocked' }, 400);
   if (typeof unattended !== 'boolean') return c.json({ error: 'unattended must be a boolean' }, 400);
-  if (mode === 'always_allow' && (slug.includes('*') || slug.startsWith('COMPOSIO') || recipient === '*')) {
+  if (mode === 'always_allow' && (slug.includes('*') || slug.toUpperCase().startsWith('COMPOSIO') || rcpt === '*')) {
     return c.json({ error: 'an always_allow rule needs a full slug (no *), a non-COMPOSIO slug and a literal recipient' }, 400);
   }
   const stored: PermissionRule = {
     id: '',
     slug: slug.toUpperCase(),
-    account: account === '*' ? '*' : account.toLowerCase(),
-    recipient: recipient === '*' ? '*' : recipient.toLowerCase(),
+    account: acct === '*' ? '*' : acct.toLowerCase(),
+    recipient: rcpt === '*' ? '*' : rcpt.toLowerCase(),
     mode: mode as PermissionRule['mode'],
     unattended,
     createdAt: now(),

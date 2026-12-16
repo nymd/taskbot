@@ -765,34 +765,44 @@ export function selfDecision(botId: string, toolName: string, args: any): Decisi
 
 export function policyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
   const base = basePolicyFor(userId, toolName, args, opts);
+  const origin: Origin = opts?.origin ?? 'user';
   // (a) A hard block or a blocked policy row can never be lifted by a rule, on any origin, on any bot.
   if (base.decision === 'block') return base;
-  if (base.keys.some((k) => isBlockedKey(userId, k.split('@')[0], k.includes('@') ? k.split('@')[1] : undefined))) return base;
-  const origin: Origin = opts?.origin ?? 'user';
-  const rd = ruleDecision(userId, origin, toolName, args);
+  if (base.keys.some((k) => isBlockedKey(userId, k))) return base;
+  const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
   if (!rd) return base;
   if (rd.decision === 'block') return { decision: 'block', key: '', keys: [], title: toolName };
-  // Before a rule allow, re-check blocked rows with a wider match: the batch may hide a blocked item.
+  // The wider blocked-row check guards a rule allow AND a rule ask: a blocked row the base lookup missed
+  // (lowercase slug, a different account spelling) still means block, never an allow or an approval card.
+  if (widerBlock(userId, toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
   if (rd.decision === 'allow') {
     if (origin === 'self' && opts?.botId && !!(db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden) {
       return { decision: 'block', key: '', keys: [], title: toolName };
     }
-    if (widerBlock(userId, toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
     return { decision: 'allow', key: '', keys: [], title: toolName };
   }
-  // (d) The ask names the union of what the base decision already asks for and what the rules matched.
+  // (d) The rule ask names the union of what the base decision already asks for and what the rules matched.
+  // For self the base ask keeps its failing items only in its title, so they join the union here.
+  // The keys stay exactly the base policy's keys in their original casing: approving runs what the
+  // approvals table would run, so the rule may only widen the title, never the stored keys.
   const named = new Set<string>();
   for (const k of base.keys) named.add(k.toUpperCase());
+  if (origin === 'self') for (const c of allInnerSlugs(toolName, args)) named.add(c.slug.toUpperCase());
   for (const s of rd.slugs) named.add(s.toUpperCase());
-  const keys = [...named];
-  const key = keys[0] ?? toolName;
-  const accounts = new Set(keys.map((k) => (k.includes('@') ? k.split('@')[1] : '')).filter(Boolean));
-  const namedText = keys.map((k) => humanizeSlug(k.split('@')[0])).join(', ');
-  const title = accounts.size ? `${namedText} (${[...accounts].join(', ')} account${accounts.size > 1 ? 's' : ''})` : namedText;
-  return { decision: 'ask', key, keys, toolkit: key.split('@')[0].split('_')[0].toLowerCase(), title };
+  const names = [...named];
+  if (origin === 'self' && opts?.botId && !!(db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden) {
+    return { decision: 'block', key: '', keys: [], title: toolName };
+  }
+  const title = names.length > 1 ? names.map((s) => slugTitle(s)).join(', ') : base.title;
+  return { decision: 'ask', key: base.key, keys: base.keys, toolkit: base.toolkit, title };
 }
 
-/** A blocked row is looked up again over every item and account the call can reach, so a rule allow cannot sneak past it. */
+/** Title text for one item with the ": " removed: a joined multi-item title renders whole in the approval card. */
+function slugTitle(slug: string): string {
+  return humanizeSlug(slug.split('@')[0]).replace(': ', ' ');
+}
+
+/** A blocked row is looked up again over every item and account the call can reach, so a rule cannot sneak past it. */
 function widerBlock(userId: string, toolName: string, args: any): boolean {
   for (const it of callItems(toolName, args)) {
     if (!it.slug) continue;
@@ -801,23 +811,31 @@ function widerBlock(userId: string, toolName: string, args: any): boolean {
     if (p?.mode === 'blocked') return true;
     const a = it.account;
     if (a === undefined) {
-      const rows = db.prepare("SELECT mode FROM policies WHERE user_id=? AND tool LIKE ?").all(userId, `${slug}@%`) as any[];
+      const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
       if (rows.some((r) => r.mode === 'blocked')) return true;
       continue;
     }
-    if (a.trim().toLowerCase().startsWith('ca_')) return true; // an item addressed by id can be any account row
+    if (a.trim().toLowerCase().startsWith('ca_')) {
+      // An item addressed by connected-account id can be any account row: block only if one is actually blocked.
+      const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
+      if (rows.some((r) => r.mode === 'blocked')) return true;
+      continue;
+    }
     const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
-    if (rows.some((r) => r.mode === 'blocked' && r.tool.split('@')[1].toLowerCase() === a.trim().toLowerCase())) return true;
+    if (rows.some((r) => r.mode === 'blocked' && r.tool.split('@')[1]?.toLowerCase() === a.trim().toLowerCase())) return true;
   }
   return false;
 }
 
-function isBlockedKey(userId: string, slug: string, account?: string): boolean {
-  if (account) {
-    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, `${slug}@${account}`) as any;
+function isBlockedKey(userId: string, key: string): boolean {
+  const at = key.lastIndexOf('@');
+  if (at > 0) {
+    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
     if (p?.mode === 'blocked') return true;
+    const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key.slice(0, at)) as any;
+    return p2?.mode === 'blocked';
   }
-  const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, slug) as any;
+  const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
   return p2?.mode === 'blocked';
 }
 
