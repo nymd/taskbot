@@ -6,7 +6,7 @@ import { PRIMARY_BOT } from './bot-defaults.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { createSession, destroySession, requireUser, userFromCookieHeader, type AuthVars } from './lib/auth.js';
-import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
+import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, toTask, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
 import { isPaused } from './agent/origin.js';
@@ -468,7 +468,7 @@ api.post('/tasks/:id/done', (c) => {
 
 api.get('/tasks', (c) => {
   const rows = db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? ORDER BY t.updated_at DESC LIMIT 200').all(c.get('user').id) as any[];
-  return c.json({ tasks: rows.map((r) => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, area: r.area === 'work' || r.area === 'personal' ? r.area : null, updatedAt: r.updated_at })) });
+  return c.json({ tasks: rows.map(toTask) });
 });
 
 api.patch('/tasks/:id/area', async (c) => {

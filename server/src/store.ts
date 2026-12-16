@@ -274,5 +274,5 @@ export function toRoutine(r: any): Routine {
 
 export const listRoutines = (botId: string) => (db.prepare('SELECT * FROM routines WHERE bot_id=? ORDER BY created_at').all(botId) as any[]).map(toRoutine);
 
-export const toTask = (r: any): Task => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, area: r.area === 'work' || r.area === 'personal' ? r.area : null, updatedAt: r.updated_at });
+export const toTask = (r: any): Task => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, area: r.area === 'work' || r.area === 'personal' ? r.area : null, updatedAt: r.updated_at, summary: r.summary ?? '', description: r.description ?? '', dueAt: r.due_at ?? null, source: r.source === 'gmail' || r.source === 'gdrive' || r.source === 'meeting' ? r.source : null, important: !!r.important, threadBotId: r.thread_bot_id ?? null, createdAt: r.created_at ?? r.updated_at });
 export const listTasks = (botId: string) => (db.prepare('SELECT * FROM tasks WHERE bot_id=? ORDER BY updated_at DESC').all(botId) as any[]).map(toTask);

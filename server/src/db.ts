@@ -185,6 +185,12 @@ addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 // cards, so the decision must never depend on the card's origin.
 addColumn('approvals', 'origin', "TEXT NOT NULL DEFAULT 'user'");
 addColumn('tasks', 'area', 'TEXT');
+addColumn('tasks', 'summary', "TEXT NOT NULL DEFAULT ''");
+addColumn('tasks', 'description', "TEXT NOT NULL DEFAULT ''");
+addColumn('tasks', 'due_at', 'INTEGER');
+addColumn('tasks', 'source', 'TEXT');
+addColumn('tasks', 'important', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('tasks', 'thread_bot_id', 'TEXT');
 
 /**
  * Rename the primary Bot of users who signed up before it lost its old persona, but only while it still
