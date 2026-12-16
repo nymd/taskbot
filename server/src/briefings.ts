@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { db } from './db.js';
 import { enqueueSelf, isPaused } from './agent/origin.js';
-import { claimSlot, releaseSlot } from './p1-slots.js';
+import { claimSlot, claimsSince, releaseSlot } from './p1-slots.js';
 import './p1-schema.js';
 
 export interface BriefingSettings { morningEnabled: boolean; morningTime: string; eveningEnabled: boolean; eveningTime: string; weeklyEnabled: boolean; weeklyDay: number; weeklyTime: string; prepEnabled: boolean; prepLeadMin: number; conflictsEnabled: boolean; followupEnabled: boolean; timezone: string }
@@ -181,6 +181,7 @@ function tickUser(row: Row & { user_id: string }, at: number): void {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(row.user_id) as { id: string } | undefined;
   if (!primary) return; // no primary bot: leave no claim
   for (const kind of kinds) {
+    if (claimsSince(row.user_id, `wake:briefing:${kind}:`, at - 12 * 3600_000 + 1) > 0) continue;
     const key = `wake:briefing:${kind}:${parts.date}`;
     if (!claimSlot(row.user_id, key, at)) continue;
     try {
