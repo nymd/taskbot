@@ -218,19 +218,23 @@ export function runInBotQueue<T>(botId: string, job: () => Promise<T>): Promise<
 
 export const isBotBusy = (botId: string) => queues.has(botId);
 
-export function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number, reply = false, origin: Origin = 'user') {
+/** Queue a bot message. Returns false when the message was not queued (the sender should not expect a reply). */
+export function enqueueBotMessage(fromBotId: string, toBotId: string, text: string, depth: number, reply = false, origin: Origin = 'user'): boolean {
   const from = getBotRow(fromBotId);
   const to = getBotRow(toBotId);
   // The target may have been removed while this turn was running (e.g. a stopped subagent): drop the message.
-  if (!to) return;
+  if (!to) return false;
   // A self bot message is background work and counts against the user's daily cap. A target that is
-  // paused or has a pending approval may still run this message later (the pause lifts, the approval
-  // resolves and the queued resume finishes), so the cap is checked here regardless: a message that
-  // is later dropped has still spent a slot.
-  if (origin === 'self' && !admitSelfTurn(to.user_id, now())) return;
+  // paused or has a pending approval would drop the message at run time, so refuse it here before any
+  // cap slot is spent; the run-time drop check in runTurn stays (state can change while queued).
+  if (origin === 'self') {
+    if (isPaused(to.user_id) || db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(toBotId)) return false;
+    if (!admitSelfTurn(to.user_id, now())) return false;
+  }
   const fromName = String(from?.name ?? 'A Bot');
   appendRow(toBotId, 'message', { type: 'message', role: 'user', text, from: { kind: 'bot', id: fromBotId, name: fromName }, ...(origin === 'user' ? {} : { origin }) });
   enqueue(toBotId, { type: 'bot', fromBotId, fromName, text, depth, reply, origin });
+  return true;
 }
 
 /** The joined output_text of the last assistant message item in a model step's output ('' if none). */
@@ -363,9 +367,10 @@ async function runTurn(botId: string, trigger: Trigger) {
   const messagedBotIds = new Set<string>();
   // Resolved below, before the first tool runs; bot messages and auto-replies carry this turn's origin.
   let origin: Origin = 'user';
-  const autoEnqueueBotMessage = (fromBotId: string, toBotId: string, text: string, d: number, reply = false) => {
-    messagedBotIds.add(toBotId);
-    enqueueBotMessage(fromBotId, toBotId, text, d, reply, origin);
+  const autoEnqueueBotMessage = (fromBotId: string, toBotId: string, text: string, d: number, reply = false): boolean => {
+    const queued = enqueueBotMessage(fromBotId, toBotId, text, d, reply, origin);
+    if (queued) messagedBotIds.add(toBotId);
+    return queued;
   };
   const ctx: ToolCtx = { userId, botId, enqueueBotMessage: autoEnqueueBotMessage, depth, origin };
   setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null, startedAt: now() });
@@ -758,7 +763,7 @@ export async function expireStaleSelfApprovals(at: number): Promise<number> {
       // Re-read the approval's status: an Allow that arrived first wins and leaves the batch alone.
       const fresh = db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id) as any;
       if (!fresh || fresh.status !== 'pending') continue;
-      const ctx: ToolCtx = { userId: bot.user_id, botId: ap.bot_id, enqueueBotMessage: () => {}, depth: st.depth, origin: st.origin ?? 'self' };
+      const ctx: ToolCtx = { userId: bot.user_id, botId: ap.bot_id, enqueueBotMessage: () => false, depth: st.depth, origin: st.origin ?? 'self' };
       await finishPending(ctx, st, 'expired-unanswered', st.origin ?? 'self', STALE_SELF_APPROVAL_OUTPUT);
       scrubSelfHistory(ap.bot_id);
       // No turn ran, so the live state is what runTurn's finally leaves: nothing is waiting anymore.
