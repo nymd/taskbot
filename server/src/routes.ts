@@ -7,6 +7,7 @@ import { hub } from './lib/hub.js';
 import { createSession, destroySession, requireUser, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
 import { enqueue, interrupt, resolveApproval } from './agent/loop.js';
+import type { Origin } from './agent/origin.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
 import { orgo } from './orgo.js';
 import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, narrowAlwaysAllowForSecondAccount, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
@@ -198,7 +199,7 @@ api.post('/bots/:id/messages', async (c) => {
   // Group chats dispatch to their member Bots instead of running their own loop.
   if (b.kind === 'room') dispatchRoomMessage(b.id, text.trim(), enqueue);
   // Any pending question card is answered by a free-text message.
-  else enqueue(b.id, { type: 'user', text: text.trim() });
+  else enqueue(b.id, { type: 'user', text: text.trim() }); // routes.ts:201 user message
   if (hasPendingQuestionCard(b.id, b.generation)) resumeWaitingTasks(c.get('user').id, b.id);
   return c.json({ row });
 });
@@ -263,7 +264,10 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   if (!row || row.body.type !== 'card' || row.body.card !== 'question') return c.json({ error: 'not a question' }, 400);
   updateRow(b.id, row.seq, { ...row.body, status: 'answered', answer });
   appendRow(b.id, 'message', { type: 'message', role: 'user', text: answer });
-  enqueue(b.id, { type: 'user', text: `[Answer to "${row.body.question}"] ${answer}` });
+  // The answer continues whatever the question card's turn was: a self question keeps origin self.
+  const cardOrigin: Origin = (row.body as any).origin ?? 'user';
+  if (cardOrigin === 'user') enqueue(b.id, { type: 'user', text: `[Answer to "${row.body.question}"] ${answer}` });
+  else enqueue(b.id, { type: 'system', text: `[Answer to "${row.body.question}"] ${answer}`, origin: cardOrigin, continuation: true });
   resumeWaitingTasks(c.get('user').id, b.id);
   return c.json({ ok: true });
 });
@@ -275,7 +279,11 @@ api.post('/bots/:id/cards/:seq/dismiss', (c) => {
   if (!row || row.body.type !== 'card') return c.json({ error: 'not a card' }, 400);
   const body: any = { ...row.body, status: row.body.card === 'connect' ? 'skipped' : 'dismissed' };
   updateRow(b.id, row.seq, body);
-  if (row.body.card === 'connect') enqueue(b.id, { type: 'system', text: `The user skipped connecting ${row.body.toolkitName}. Continue without it.` });
+  if (row.body.card === 'connect') {
+    const skipOrigin: Origin = (row.body as any).origin ?? 'user';
+    if (skipOrigin === 'user') enqueue(b.id, { type: 'system', text: `The user skipped connecting ${row.body.toolkitName}. Continue without it.` });
+    else enqueue(b.id, { type: 'system', text: `The user skipped connecting ${row.body.toolkitName}. Continue without it.`, origin: skipOrigin, continuation: true });
+  }
   return c.json({ ok: true });
 });
 
@@ -490,11 +498,17 @@ api.get('/apps/callback', async (c) => {
       hub.emit(userId, { type: 'connections' });
       if (botId && ownBot(userId, botId)) {
         const info = await toolkitInfo(slug);
+        let cardOrigin: Origin = 'user';
         if (seq) {
           const row = getRow(botId, seq);
-          if (row?.body.type === 'card' && row.body.card === 'connect') updateRow(botId, seq, { ...row.body, status: 'connected' });
+          if (row?.body.type === 'card' && row.body.card === 'connect') {
+            cardOrigin = (row.body as any).origin ?? 'user';
+            updateRow(botId, seq, { ...row.body, status: 'connected' });
+          }
         }
-        enqueue(botId, { type: 'system', text: `The user connected ${info?.name ?? slug}${matchedAlias ? ` (account "${matchedAlias}")` : ''}. Continue with what you were doing.` });
+        const connectText = `The user connected ${info?.name ?? slug}${matchedAlias ? ` (account "${matchedAlias}")` : ''}. Continue with what you were doing.`;
+        if (cardOrigin === 'user') enqueue(botId, { type: 'system', text: connectText });
+        else enqueue(botId, { type: 'system', text: connectText, origin: cardOrigin, continuation: true });
       }
     }
   }

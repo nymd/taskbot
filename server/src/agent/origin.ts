@@ -1,3 +1,5 @@
+import { db, now } from '../db.js';
+
 export type Origin = 'user' | 'routine' | 'self';
 
 export type SelfEnqueueFn = (botId: string, text: string) => boolean;
@@ -12,8 +14,50 @@ export function enqueueSelf(botId: string, text: string): boolean {
   return selfEnqueue ? selfEnqueue(botId, text) : false;
 }
 
-export function isPaused(_userId: string): boolean {
-  return false;
+db.exec(`CREATE TABLE IF NOT EXISTS autonomy_settings (
+  user_id TEXT PRIMARY KEY,
+  paused INTEGER NOT NULL DEFAULT 0
+)`);
+
+export function isPaused(userId: string): boolean {
+  return !!(db.prepare('SELECT paused FROM autonomy_settings WHERE user_id=?').get(userId) as any)?.paused;
 }
 
-export function setPaused(_userId: string, _paused: boolean): void {}
+export function setPaused(userId: string, paused: boolean): void {
+  db.prepare('INSERT INTO autonomy_settings(user_id,paused) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET paused=excluded.paused')
+    .run(userId, paused ? 1 : 0);
+}
+
+/** The origin a trigger implies; `system`/`bot` carry their own, otherwise the running turn's origin is kept. */
+export function resolveOrigin(t: { type: string; origin?: Origin }, lastOrigin: Origin): Origin {
+  switch (t.type) {
+    case 'user': return 'user';
+    case 'routine': return 'routine';
+    case 'system':
+    case 'bot': return t.origin ?? lastOrigin;
+    case 'resume': return lastOrigin;
+    default: return lastOrigin;
+  }
+}
+
+db.exec(`CREATE TABLE IF NOT EXISTS autonomy_activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  bot_id TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  at INTEGER NOT NULL
+)`);
+
+let lastPruneAt = 0;
+
+/** One activity row per tool-call decision for non-user origins; rows older than 30 days are pruned at most hourly. */
+export function recordActivity(userId: string, botId: string, origin: Origin, tool: string, decision: string): void {
+  const t = now();
+  db.prepare('INSERT INTO autonomy_activity(user_id,bot_id,origin,tool,decision,at) VALUES (?,?,?,?,?,?)').run(userId, botId, origin, tool, decision, t);
+  if (t - lastPruneAt >= 3600_000) {
+    lastPruneAt = t;
+    db.prepare('DELETE FROM autonomy_activity WHERE at < ?').run(t - 30 * 24 * 3600_000);
+  }
+}

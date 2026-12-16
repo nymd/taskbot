@@ -383,7 +383,7 @@ export async function consolidateBot(botId: string, opts: { upTo?: number } = {}
       .run(botId, at, JSON.stringify(result));
   const lastAt = rows.length ? rows[rows.length - 1].created_at : upTo;
 
-  const msgs = rows.map((r) => JSON.parse(r.body)).filter((b) => b?.type === 'message' && b.text && !b.streaming);
+  const msgs = rows.map((r) => JSON.parse(r.body)).filter((b) => b?.type === 'message' && b.text && !b.streaming && b.origin !== 'self');
   if (!msgs.some((m) => m.role === 'user' && !m.from)) {
     mark({ added: 0, at: now(), note: 'no user messages' }, lastAt);
     return { added: [], skipped: 0, considered: msgs.length };

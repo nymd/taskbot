@@ -63,6 +63,8 @@ export interface MessageBody {
   /** Set when a message came from another bot, a routine or a voice call rather than the user typing. */
   from?: { kind: 'bot' | 'routine' | 'voice'; id: string; name: string };
   citations?: { url: string; title?: string }[];
+  /** Origin of the turn that wrote this message row; `self` marks grokbot's own work. */
+  origin?: 'user' | 'routine' | 'self';
 }
 
 export interface ToolCallBody {
@@ -99,6 +101,8 @@ export type CardBody =
       options: string[];
       status: 'pending' | 'answered' | 'dismissed';
       answer?: string;
+      /** Origin of the turn that created the card; an answer continues that origin. */
+      origin?: 'user' | 'routine' | 'self';
     }
   | {
       type: 'card';
@@ -109,6 +113,8 @@ export type CardBody =
       alias?: string;
       reason: string;
       status: 'pending' | 'connected' | 'skipped';
+      /** Origin of the turn that created the card; the connect continuation keeps that origin. */
+      origin?: 'user' | 'routine' | 'self';
     }
   | {
       type: 'card';

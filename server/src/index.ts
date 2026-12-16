@@ -14,7 +14,8 @@ import { initSubagents } from './agent/subagents.js';
 import { initRooms } from './agent/rooms.js';
 import { checkinsApi } from './routes-proactive.js';
 import { roomsApi } from './routes-rooms.js';
-import { enqueue } from './agent/loop.js';
+import { enqueue, enqueueSelfTurn } from './agent/loop.js';
+import { setSelfEnqueue } from './agent/origin.js';
 import { desSelfTest } from './lib/des.js';
 import { configApi } from './routes-config.js';
 import { desktopFilesApi } from './desktop/files.js';
@@ -69,6 +70,7 @@ attachVncRelay(server as unknown as Server);
 if (env.devLogin && !['127.0.0.1', 'localhost', '::1'].includes(env.host)) console.warn(`[grokbot] DEV_LOGIN=1 while listening on ${env.host}: anyone who can reach this port can sign in as any email. Set DEV_LOGIN=0 before exposing the server.`);
 // GROKBOT_NO_SCHEDULER=1 for extra dev/test servers sharing a database copy, so routines and triggers don't fire twice.
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
+  setSelfEnqueue(enqueueSelfTurn);
   initRoutines(enqueue);
   void initTriggers(enqueue);
 initProactive(enqueue);

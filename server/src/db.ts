@@ -167,6 +167,7 @@ addColumn('meetings', 'indexed_at', 'INTEGER');
 addColumn('meetings', 'doc_dirty', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'doc_rev', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'wait_reason', 'TEXT');
+addColumn('bots', 'turn_origin', "TEXT NOT NULL DEFAULT 'user'");
 addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 
 db.exec(`
