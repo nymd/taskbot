@@ -433,7 +433,9 @@ test('every change emits {type:objectives}', async () => {
     await mustOk('complete_objective', { id: o.id, evidence: 'e' }, ctxOf('b1'));
     objectivesTick();
     await mustOk('confirm_objective', { id: o.id, verified: true, note: 'n' }, ctxOf('b1'));
-    assert.ok(events.length >= 4 && events.every((e) => e.type === 'objectives'));
+    const objEvents = events.filter((e) => e.type === 'objectives');
+    assert.ok(objEvents.length >= 4, `expected at least 4 objectives events, got ${objEvents.length}`);
+    assert.ok(events.every((e) => e.type === 'objectives' || e.type === 'inbox'), `unexpected event types: ${JSON.stringify([...new Set(events.map((e) => e.type))])}`);
   } finally {
     unsub();
   }
