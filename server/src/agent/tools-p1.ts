@@ -7,6 +7,7 @@ import { createCommitment, listCommitments } from '../commitments.js';
 
 const MAX_PROPOSED = 100;
 const RECALL_MAX = 30;
+const RECALL_MAX_CHARS = 20000;
 const LIST_MAX = 50;
 
 const proposedSharedCount = (userId: string) =>
@@ -44,7 +45,7 @@ const rememberShared: ToolDef = {
         ctx.userId,
         {
           kind: a.kind,
-          subject: typeof a.subject === 'string' ? a.subject : undefined,
+          subject: a.subject,
           text: typeof a.text === 'string' ? a.text : '',
           replacesId: a.replaces_id !== undefined && a.replaces_id !== null && String(a.replaces_id).trim() !== '' ? String(a.replaces_id).trim() : null,
           sourceBotId: ctx.botId,
@@ -72,17 +73,29 @@ const recallShared: ToolDef = {
     const query = typeof a.query === 'string' ? a.query.trim().toLowerCase() : '';
     const rows = listShared(ctx.userId, 'active');
     const hits = (query ? rows.filter((m) => m.subject.toLowerCase().includes(query) || m.text.toLowerCase().includes(query)) : rows).slice(0, RECALL_MAX);
-    return { output: JSON.stringify(hits.map((h) => ({ id: h.id, kind: h.kind, subject: h.subject, text: h.text }))) };
+    const parts: string[] = [];
+    let used = 0;
+    for (const h of hits) {
+      const next = JSON.stringify({ id: h.id, kind: h.kind, subject: h.subject, text: h.text }).length + 1;
+      if (parts.length > 0 && used + next > RECALL_MAX_CHARS) break;
+      parts.push(JSON.stringify({ id: h.id, kind: h.kind, subject: h.subject, text: h.text }));
+      used += next;
+    }
+    return { output: `[${parts.join(',')}]` };
   },
 };
 
 const trackCommitment: ToolDef = {
   name: 'track_commitment',
-  description: "Propose a commitment to track: something you promised to do (direction to_user) or the user promised to you (by_user). The user reviews it under Objectives, Commitments and decides whether to track it. due_at is an ISO date like 2026-11-03 or 2026-11-03T14:00.",
+  description: "Propose a commitment to track. Use direction by_user when the user owes the counterparty (the user promised to do something); use direction to_user when the counterparty owes the user (someone promised the user something). The user reviews it under Objectives, Commitments and decides whether to track it. due_at is an ISO date like 2026-11-03 or 2026-11-03T14:00.",
   parameters: {
     type: 'object',
     properties: {
-      direction: { type: 'string', enum: ['by_user', 'to_user'] },
+      direction: {
+        type: 'string',
+        enum: ['by_user', 'to_user'],
+        description: 'by_user = the user owes the counterparty (the user promised to do something); to_user = the counterparty owes the user (someone promised the user something).',
+      },
       counterparty: { type: 'string' },
       summary: { type: 'string' },
       due_at: { type: 'string' },
@@ -109,7 +122,7 @@ const trackCommitment: ToolDef = {
         ctx.userId,
         {
           direction: a.direction,
-          counterparty: typeof a.counterparty === 'string' ? a.counterparty : undefined,
+          counterparty: a.counterparty,
           summary: typeof a.summary === 'string' ? a.summary : '',
           dueAt: dueAt ?? null,
           botId: ctx.botId,

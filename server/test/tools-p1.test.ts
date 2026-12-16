@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { toolMap, selfDecision, type ToolCtx } from '../src/agent/tools.js';
 import { P1_TOOLS } from '../src/agent/tools-p1.js';
+import { parseWhen } from '../src/agent/history-search.js';
+import { env } from '../src/env.js';
 import { saveShared, listShared, updateShared } from '../src/shared-memory.js';
 import { createCommitment, listCommitments, updateCommitment } from '../src/commitments.js';
 
@@ -22,6 +24,15 @@ test('tools-p1 exports exactly the four tools and they are registered', () => {
   for (const n of P1_TOOLS.map((t) => t.name)) assert.ok(toolMap.has(n), `${n} is in toolMap`);
 });
 
+test('track_commitment defines direction the right way round', () => {
+  const t = P1_TOOLS.find((t) => t.name === 'track_commitment')!;
+  assert.ok(t.description.includes('by_user when the user owes the counterparty (the user promised to do something)'), t.description);
+  assert.ok(t.description.includes('to_user when the counterparty owes the user (someone promised the user something)'), t.description);
+  const d = (t.parameters as any).properties.direction;
+  assert.ok(d.description.includes('by_user = the user owes the counterparty (the user promised to do something)'), d.description);
+  assert.ok(d.description.includes('to_user = the counterparty owes the user (someone promised the user something)'), d.description);
+});
+
 test('every write lands proposed for user, routine and self origins, even with status: active in the args', async () => {
   for (const origin of ['user', 'routine', 'self'] as const) {
     const r = await call('remember_shared', 'u_p1_a', { kind: 'fact', text: `sm ${origin}`, status: 'active' }, origin);
@@ -38,7 +49,7 @@ test('every write lands proposed for user, routine and self origins, even with s
 test('writes store nothing else: no id, no echo of the text in the result', async () => {
   const r = await call('remember_shared', 'u_p1_a', { kind: 'person', subject: 'Zoe', text: 'unique-subject-string-zz' });
   assert.ok(!String(r.output).includes('unique-subject-string-zz'));
-  assert.ok(!String(r.output).includes('sm-'));
+  assert.ok(!String(r.output).includes('sm_'));
 });
 
 test('recall_shared never returns proposed, outdated or another user rows; matches subject and text case-insensitively; at most 30', async () => {
@@ -139,6 +150,10 @@ test('track_commitment parses due_at and turns a throw into an error result', as
   assert.ok(String(ok.output).startsWith('Proposed.'));
   const none = await call('track_commitment', 'u_p1_a', { direction: 'by_user', summary: 'no due date', due_at: '' });
   assert.ok(String(none.output).startsWith('Proposed.'));
+  const dated = db.prepare("SELECT due_at FROM commitments WHERE user_id='u_p1_a' AND summary='with a due date'").get() as any;
+  const empty = db.prepare("SELECT due_at FROM commitments WHERE user_id='u_p1_a' AND summary='no due date'").get() as any;
+  assert.equal(dated.due_at, parseWhen('2026-11-03T14:00', env.desktopTimezone));
+  assert.equal(empty.due_at, null);
   const bad = await call('track_commitment', 'u_p1_a', { direction: 'by_user', summary: 'bad date', due_at: 'yesterday' });
   assert.equal(String(bad.output), 'Use a date like 2026-11-03 or 2026-11-03T14:00');
 });
@@ -150,6 +165,19 @@ test('store validation errors become error results, not throws', async () => {
   assert.ok(String(sm.output).includes('kind must be'), `got: ${sm.output}`);
   const c = await call('track_commitment', 'u_p1_a', { direction: 'sideways', summary: 'x' });
   assert.ok(String(c.output).includes('direction must be'), `got: ${c.output}`);
+  const smSubj = await call('remember_shared', 'u_p1_a', { kind: 'fact', subject: 42, text: 'non-string subject' });
+  assert.ok(String(smSubj.output).includes('subject must be a string'), `got: ${smSubj.output}`);
+  const cmtCp = await call('track_commitment', 'u_p1_a', { direction: 'by_user', counterparty: 7, summary: 'non-string counterparty' });
+  assert.ok(String(cmtCp.output).includes('counterparty must be a string'), `got: ${cmtCp.output}`);
+});
+
+test('recall_shared output stays under the char cap and parses as JSON', async () => {
+  db.prepare("DELETE FROM shared_memories WHERE user_id='u_p1_a'").run();
+  for (let i = 0; i < 30; i += 1) saveShared('u_p1_a', { kind: 'fact', text: 'q'.repeat(1000) }, 'active');
+  const r = await call('recall_shared', 'u_p1_a', {});
+  assert.ok(String(r.output).length <= 20000, `output length ${String(r.output).length}`);
+  const j = JSON.parse(String(r.output));
+  assert.ok(j.length > 0 && j.length <= 30);
 });
 
 test('selfDecision allows all four tool names', () => {
