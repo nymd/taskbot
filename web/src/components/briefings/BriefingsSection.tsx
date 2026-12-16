@@ -92,14 +92,14 @@ export function BriefingsSection() {
               <div className="cfg-row__title">Morning briefing</div>
             </div>
             <Switch on={form.morningEnabled} onChange={(v) => set('morningEnabled', v)} label="Morning briefing" />
-            <input className="text-input obj-scan__interval" type="time" value={form.morningTime} onChange={(e) => set('morningTime', e.target.value)} aria-label="Morning briefing time" />
+            <input className="text-input obj-scan__time" type="time" value={form.morningTime} onChange={(e) => set('morningTime', e.target.value)} aria-label="Morning briefing time" />
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
               <div className="cfg-row__title">End-of-day summary</div>
             </div>
             <Switch on={form.eveningEnabled} onChange={(v) => set('eveningEnabled', v)} label="End-of-day summary" />
-            <input className="text-input obj-scan__interval" type="time" value={form.eveningTime} onChange={(e) => set('eveningTime', e.target.value)} aria-label="End-of-day summary time" />
+            <input className="text-input obj-scan__time" type="time" value={form.eveningTime} onChange={(e) => set('eveningTime', e.target.value)} aria-label="End-of-day summary time" />
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
@@ -109,7 +109,7 @@ export function BriefingsSection() {
             <select className="text-input obj-scan__interval" value={form.weeklyDay} onChange={(e) => set('weeklyDay', Number(e.target.value))} aria-label="Weekly review weekday">
               {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
             </select>
-            <input className="text-input obj-scan__interval" type="time" value={form.weeklyTime} onChange={(e) => set('weeklyTime', e.target.value)} aria-label="Weekly review time" />
+            <input className="text-input obj-scan__time" type="time" value={form.weeklyTime} onChange={(e) => set('weeklyTime', e.target.value)} aria-label="Weekly review time" />
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
@@ -136,7 +136,7 @@ export function BriefingsSection() {
             <div className="cfg-row__text">
               <div className="cfg-row__title">Timezone</div>
             </div>
-            <input className="text-input" value={form.timezone} onChange={(e) => set('timezone', e.target.value)} aria-label="Timezone" />
+            <input className="text-input obj-scan__interval obj-scan__timezone" value={form.timezone} onChange={(e) => set('timezone', e.target.value)} aria-label="Timezone" />
             <button type="button" className="cfg-btn cfg-btn--secondary" onClick={useMyTimezone}>Use mine</button>
           </div>
         </div>

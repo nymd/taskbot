@@ -36,7 +36,7 @@ export function CommitmentsSection() {
   const renderRow = (c: Commitment, actions: ReactNode) => (
     <div className="cfg-row" key={c.id}>
       <div className="cfg-row__text">
-        <div className="cfg-row__title">{c.summary}</div>
+        <div className="obj-row__title">{c.summary}</div>
         <div className="cfg-row__sub">
           {c.counterparty}{c.dueAt !== null ? ` · due ${shortDate(c.dueAt)}` : ''}
         </div>
@@ -102,6 +102,7 @@ export function CommitmentsSection() {
         </>
       )}
       <div className="cfg-editor obj-add">
+        <div className="obj-add__title">Add a commitment</div>
         <div className="obj-add__grid">
           <Field label="Direction" htmlFor="brief-commit-direction">
             <select id="brief-commit-direction" className="text-input" value={direction} onChange={(e) => setDirection(e.target.value as CommitmentDirection)}>

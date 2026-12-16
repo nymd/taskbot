@@ -17,10 +17,10 @@ function DelegationRow({ d, act }: { d: Delegation; act: (fn: () => Promise<unkn
   const [showResult, setShowResult] = useState(false);
   return (
     <div className="obj-row">
-      <div className="obj-row__text">
+      <div className="obj-row__text obj-row__text--wrap">
         <div className="obj-row__meta">
           <span>{EXECUTOR_LABEL[d.executor]}</span>
-          {d.project && <><span aria-hidden>·</span><span>{d.project}</span></>}
+          {d.project && <><span aria-hidden>·</span><span className="obj-row__path">{d.project}</span></>}
         </div>
         <div className="obj-row__detail-text">{d.brief}</div>
       </div>
