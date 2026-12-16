@@ -1,6 +1,7 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { Hono } from 'hono';
 import { db, now } from './db.js';
+import { env } from './env.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 
 /**
@@ -19,7 +20,6 @@ CREATE TABLE IF NOT EXISTS push_subscriptions(
 CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions(user_id, created_at);
 `);
 
-const DEFAULT_SUBJECT = 'https://github.com/nickvasilescu/grokbot-clone';
 const WINDOW_MS = 60_000;
 const MAX_SUBSCRIPTIONS = 20;
 const MAX_ENDPOINT_LEN = 2048;
@@ -30,10 +30,15 @@ const b64url = (b: Buffer): string => b.toString('base64').replace(/\+/g, '-').r
 
 const b64urlDecode = (s: string): Buffer => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 
-/** The VAPID JWT subject: an https URL the push service can reach us at. */
-function subject(): string {
+/**
+ * The VAPID JWT subject: an https URL the push service can reach us at. PUSH_SUBJECT wins when set;
+ * otherwise the operator's own SERVER_URL when it is https; otherwise a local mailto.
+ */
+export function pushSubject(serverUrl: string = env.serverUrl): string {
   const s = (process.env.PUSH_SUBJECT ?? '').trim();
-  return s || DEFAULT_SUBJECT;
+  if (s) return s;
+  if (serverUrl.startsWith('https://')) return serverUrl;
+  return 'mailto:grokbot@localhost';
 }
 
 type VapidKeys = { privateKey: KeyObject; publicKeyB64: string };
@@ -65,7 +70,7 @@ function concat04(x: string, y: string): Buffer {
 function vapidJwt(endpoint: string, privateKey: KeyObject): string {
   const encode = (o: unknown): string => b64url(Buffer.from(JSON.stringify(o), 'utf8'));
   const header = encode({ typ: 'JWT', alg: 'ES256' });
-  const claims = encode({ aud: new URL(endpoint).origin, exp: Math.floor(now() / 1000) + 12 * 3600, sub: subject() });
+  const claims = encode({ aud: new URL(endpoint).origin, exp: Math.floor(now() / 1000) + 12 * 3600, sub: process.env.PUSH_SUBJECT?.trim() || pushSubject() });
   const data = `${header}.${claims}`;
   const sig = sign('sha256', Buffer.from(data, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' });
   return `${data}.${b64url(sig)}`;
