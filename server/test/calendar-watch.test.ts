@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { setBriefingSettings } from '../src/briefings.js';
-import { findConflicts, calendarTick, type CalEvent } from '../src/calendar-watch.js';
+import { findConflicts, calendarTick, setFetchTimeoutMsForTests, type CalEvent } from '../src/calendar-watch.js';
 import { setSelfEnqueue, setPaused } from '../src/agent/origin.js';
 import { claimSlot } from '../src/p1-slots.js';
 import { setAccountsApiForTests, type AccountsApi } from '../src/composio.js';
@@ -33,6 +33,7 @@ afterEach(() => {
   setSelfEnqueue(null);
   setAppToolRunnerForTests(null);
   setAccountsApiForTests(null);
+  setFetchTimeoutMsForTests(null);
   for (const t of ['rows', 'bots', 'users', 'briefing_settings', 'autonomy_settings', 'p1_slots']) {
     db.prepare(`DELETE FROM ${t}`).run();
   }
@@ -187,6 +188,30 @@ test('one of two accounts failing produces no wake', async () => {
   await calendarTick(AT);
   assert.deepEqual(wakes, []);
   assert.deepEqual(slotRows('u_half'), [`poll:${Math.floor(AT / BUCKET)}`]);
+});
+
+test('a user whose fetch hangs does not stop the other users', async () => {
+  setFetchTimeoutMsForTests(50);
+  addUser('u_hang', { conflictsEnabled: true });
+  const botFast = addUser('u_fast', { conflictsEnabled: true });
+  setAccountsApiForTests(fakeAccounts([calAccount('a1', 'main')]));
+  let resolveHang: (value: any) => void = () => {};
+  const hang = new Promise<any>((resolve) => { resolveHang = resolve; });
+  const items = {
+    items: [
+      rawEv('h1', 'h1', AT + HOUR, AT + 2 * HOUR),
+      rawEv('h2', 'h2', AT + HOUR + 30 * MIN, AT + 2 * HOUR),
+    ],
+  };
+  setAppToolRunnerForTests(async (userId, _slug, _args, _account) => (userId === 'u_hang' ? hang : items));
+  await calendarTick(AT);
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0].botId, botFast);
+  assert.deepEqual(slotRows('u_hang'), [`poll:${Math.floor(AT / BUCKET)}`]); // only the poll claim, no conflict:/prep: claim
+  resolveHang(items); // the late fetch must not wake or claim
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(wakes.length, 1);
+  assert.deepEqual(slotRows('u_hang'), [`poll:${Math.floor(AT / BUCKET)}`]);
 });
 
 test('no fetch when both settings are off or the user is paused', async () => {
