@@ -688,10 +688,20 @@ export const DELEGATE_CODING_TASK = 'delegate_coding_task';
  * True when a shell command names the `claude` or `codex` CLI as a whole word, case-insensitive: after a path
  * (`/usr/local/bin/claude`), behind `nohup`, `sudo`, `env X=1` or `npx`, inside `bash -c '...'`, and as the npm
  * package names `@anthropic-ai/claude-code` or `@openai/codex`. Words that merely contain the name
- * (`claude_notes.txt`, `codexdata`, `declaude`) do not match.
+ * (`claude_notes.txt`, `codexdata`, `declaude`) do not match, and neither does a bare `.claude` or
+ * `.codex` directory component (`cat ~/.claude/settings.json`) — though anything after such a
+ * directory is still checked (`~/.claude/local/claude -p x` matches). Splitting the name with quotes
+ * or backslashes (`cl'a'ude`, `c\laude`, `co""dex`) does not hide it. This remains a plain text
+ * check, not a sandbox: it cannot catch a CLI invoked in some other way.
  */
+const CODING_AGENT_CLI_RE = /(^|[^A-Za-z0-9_])(?:claude|codex)(?![A-Za-z0-9_])|(?:@anthropic-ai\/claude-code|@openai\/codex)(?![A-Za-z0-9_])/i;
+/** A `.claude` or `.codex` dot-directory path component: preceded by `/`, `~/`, whitespace or the start. */
+const DOT_AGENT_DIR_RE = /(^|\/|~\/|\s)\.(?:claude|codex)(?![A-Za-z0-9_])/gi;
+
 export function mentionsCodingAgentCli(command: string): boolean {
-  return /(^|[^A-Za-z0-9_])(?:claude|codex)(?![A-Za-z0-9_])|(?:@anthropic-ai\/claude-code|@openai\/codex)(?![A-Za-z0-9_])/i.test(String(command ?? ''));
+  const joined = String(command ?? '').replace(/\\\n/g, '').replace(/['"\\]/g, '');
+  const neutralised = joined.replace(DOT_AGENT_DIR_RE, (_m, prefix) => `${prefix}__neutralised__`);
+  return CODING_AGENT_CLI_RE.test(neutralised);
 }
 
 /** The approval title of a delegation: the executor when the args name exactly one we know, else a coding agent. */
