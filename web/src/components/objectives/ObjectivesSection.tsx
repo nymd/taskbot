@@ -70,7 +70,7 @@ function ObjectiveRow({ o, onChanged }: { o: Objective; onChanged: () => void })
           <span className="obj-row__title">{o.title}</span>
           <span className="obj-row__meta">
             {o.steps.length > 0 && <span>{done} / {o.steps.length} steps</span>}
-            {o.status === 'blocked' && o.blocker && <><span aria-hidden>·</span><span className="obj-row__blocker">Blocked: {o.blocker}</span></>}
+            {o.status === 'blocked' && o.blocker && <>{o.steps.length > 0 && <span aria-hidden>·</span>}<span className="obj-row__blocker">Blocked: {o.blocker}</span></>}
             {o.nextCheckAt != null && <>{(o.steps.length > 0 || (o.status === 'blocked' && o.blocker)) && <span aria-hidden>·</span>}<span>{nextRunLabel(o.nextCheckAt)}</span></>}
           </span>
         </span>

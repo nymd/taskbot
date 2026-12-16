@@ -73,9 +73,11 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const isApproval = item.source === 'approval';
   const approvalId = item.dedupeKey.startsWith('approval:') ? item.dedupeKey.slice('approval:'.length) : null;
   // An approval whose arguments exceed MAX_APPROVAL_DETAIL 404s on GET /api/approvals/:id, so its Review
-  // button could only fail: the server writes the "too large to show here" text into the item body. Such an
-  // item has no decision pair (Review is suppressed), so the row's Decline stays visible for it.
-  const unreviewable = isApproval && !!item.body?.includes('too large to show here');
+  // button could only fail: the server writes the "too large to show here" sentence into the item body.
+  // Only the exact sentence counts — a self item's body is the request's own arguments, so model-written
+  // text must not be able to hide the button. Such an item has no decision pair (Review is suppressed),
+  // so the row's Decline stays visible for it.
+  const unreviewable = isApproval && item.body === 'Waiting for your answer. This request is too large to show here: open the chat to answer it.';
   const [reviewing, setReviewing] = useState(false);
   const [approvalPairVisible, setApprovalPairVisible] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };

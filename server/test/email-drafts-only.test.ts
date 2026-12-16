@@ -183,6 +183,8 @@ test('a batch whose shape cannot be fully read is blocked as a runner, whatever 
   assert.equal(emailBlockKind(M, { tools: ['GMAIL_SEND_EMAIL'] }), 'runner');
   assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }, 'x'] }), 'runner');
   assert.equal(emailBlockKind(M, { tools: [{ tool_slug: '  ', arguments: {} }] }), 'runner', 'a blank slug reads as no slug');
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 5, arguments: {} }] }), 'runner', 'a numeric slug is not a slug');
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: { slug: 'GMAIL_FETCH_EMAILS' }, arguments: {} }] }), 'runner', 'an object slug is not a slug');
   assert.equal(emailBlockKind(M, { recipient_email: 'a@b.test', body: 'GMAIL_SEND_EMAIL please' }), 'runner');
 });
 
