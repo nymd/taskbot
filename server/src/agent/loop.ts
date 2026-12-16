@@ -370,8 +370,7 @@ async function runTurn(botId: string, trigger: Trigger) {
       const st = JSON.parse(pendingRow.state) as PendingState;
       // A routine turn starts while an unattended self approval is parked: close it the same way a new
       // message does, then run.
-      if (trigger.type === 'routine' && st.origin === 'self' && st.approvalId) expirePendingApproval(userId, botId, st.approvalId);
-      await finishPending(ctx, { ...st, origin: st.origin ?? 'user' }, 'denied-by-new-message');
+      await finishPending(ctx, { ...st, origin: st.origin ?? 'user' }, 'denied-by-new-message', resolveOrigin(trigger, st.origin ?? 'user'));
     }
     // The origin of this turn: resolved once and kept for the whole turn (resume continues the stored state).
     const lastOrigin: Origin = pendingRow ? ((JSON.parse(pendingRow.state) as PendingState).origin ?? 'user') : (bot.turn_origin as Origin);
@@ -634,9 +633,22 @@ function expirePendingApproval(userId: string, botId: string, approvalId: string
 }
 
 /** When a new message arrives while an approval is pending, close the batch with denials. */
-async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string) {
+async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string, closingOrigin: Origin) {
   const { botId } = ctx;
+  const wasPending = st.approvalId ? (db.prepare('SELECT status FROM approvals WHERE id=?').get(st.approvalId) as any)?.status === 'pending' : false;
   if (st.approvalId) expirePendingApproval(ctx.userId, botId, st.approvalId);
+  if (wasPending && st.origin === 'self' && closingOrigin === 'routine') {
+    const bot = getBotRow(botId);
+    fileItem(ctx.userId, {
+      botId,
+      kind: 'decision',
+      priority: 'normal',
+      source: 'approval-expired',
+      dedupeKey: `approval-expired:${st.approvalId}`,
+      title: `A request from ${bot?.name ?? 'the bot'} expired before you answered`,
+      body: 'A scheduled routine started before this was answered, so the request was closed and nothing was done.'
+    });
+  }
   for (const c of st.calls) {
     st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: 'Skipped: the user sent a new message before approving this. Do not retry unless they ask.' });
     const row = getRow(botId, c.rowSeq);
