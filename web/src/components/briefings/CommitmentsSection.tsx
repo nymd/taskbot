@@ -77,7 +77,7 @@ export function CommitmentsSection() {
                       {owe.map((c) => renderRow(c, (
                         <>
                           <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => setStatus(c.id, 'done')}>Done</button>
-                          <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Drop" title="Drop this" onConfirm={() => remove(c.id)}>Drop</ConfirmButton>
+                          <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Drop" title="Drop this" onConfirm={() => setStatus(c.id, 'dropped')}>Drop</ConfirmButton>
                         </>
                       )))}
                     </div>
@@ -90,7 +90,7 @@ export function CommitmentsSection() {
                       {owed.map((c) => renderRow(c, (
                         <>
                           <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => setStatus(c.id, 'done')}>Done</button>
-                          <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Drop" title="Drop this" onConfirm={() => remove(c.id)}>Drop</ConfirmButton>
+                          <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Drop" title="Drop this" onConfirm={() => setStatus(c.id, 'dropped')}>Drop</ConfirmButton>
                         </>
                       )))}
                     </div>
