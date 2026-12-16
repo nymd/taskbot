@@ -677,6 +677,15 @@ const SELF_ALLOWED_TOOLS = new Set([
 
 const SELF_BLOCKED_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'stop_subagent']);
 
+/** The built-in that starts a coding agent on the user's computer: it always waits for the user's approval. */
+export const DELEGATE_CODING_TASK = 'delegate_coding_task';
+
+/** The approval title of a delegation: the executor when the args name exactly one we know, else a coding agent. */
+function delegatePolicyTitle(args: any): string {
+  const ex = (args as any)?.executor;
+  return ex === 'claude-code' || ex === 'codex' ? `Run ${ex} on your computer` : 'Run a coding agent on your computer';
+}
+
 /** Action verbs (right after the toolkit) that mean the slug reads; a slug must start with one. */
 const READ_VERBS = new Set(['GET', 'LIST', 'SEARCH', 'FETCH', 'FIND', 'READ', 'RETRIEVE']);
 
@@ -817,6 +826,14 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
   const hidden = origin === 'self' && !!(opts?.botId && (db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden);
   // (a) A hard block or a blocked policy row can never be lifted by a rule, on any origin, on any bot.
   if (base.decision === 'block') return base;
+  // The coding-delegation gate: the call starts an agent that can change anything, so it always asks,
+  // decided before any policy row, permission rule or Always-allow can turn it into an allow. Only the
+  // hard block above, a blocked policy row for the name and a hidden bot in self origin stay a block.
+  if (toolName === DELEGATE_CODING_TASK) {
+    if (policyMode(userId, { slug: DELEGATE_CODING_TASK }) === 'blocked') return { decision: 'block', key: '', keys: [], title: toolName };
+    if (hidden) return { decision: 'block', key: '', keys: [], title: toolName };
+    return { decision: 'ask', key: DELEGATE_CODING_TASK, keys: [], title: delegatePolicyTitle(args) };
+  }
   const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
   // A blocked row hidden behind an ask is still a block: the rule may not make any item approvable.
   // The base decision already covers rows its own lookup found; only when a rule matched is the wider

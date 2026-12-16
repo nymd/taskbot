@@ -14,7 +14,7 @@ import { contextBudget, isContextOverflow, type ContextBudget } from './context-
 import { fitStepOutputs } from './context-fit.js';
 import { moveToolImages } from './tool-images.js';
 import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
-import { activityFor, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
+import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
 import { setApprovalDismissHandler } from '../inbox.js';
@@ -564,16 +564,22 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     let decision = pol.decision;
     if (ap && ap.call_id === c.call_id) {
       if (ap.status === 'pending') return true;
-      decision = ap.status === 'denied' ? 'block' : 'allow';
+      // A delegation runs only on an explicit `allowed`: anything else (expired, denied, always from
+      // before this gate) is a block, and a block added while the card was pending blocks even a
+      // re-evaluated allow.
+      if (c.name === DELEGATE_CODING_TASK) decision = ap.status === 'allowed' && pol.decision !== 'block' ? 'allow' : 'block';
+      else decision = ap.status === 'denied' ? 'block' : 'allow';
       st.approvalId = '';
     } else if (decision === 'ask') {
       record(c.name, 'ask');
       const approvalId = newId('apr');
       const tk = origin === 'self' || !pol.toolkit ? undefined : await toolkitInfo(pol.toolkit);
-      // A self ask shows the user the complete arguments. When they cannot be shown in full, the call is
-      // never approvable: it is denied with the model-facing "too large" output instead of waiting blind.
-      const detail = origin === 'self' ? describeSelfArgs(args) : describeArgs(args);
-      if (origin === 'self' && detail.length > MAX_APPROVAL_DETAIL) {
+      // A self ask and every delegation ask show the user the complete arguments. When they cannot be
+      // shown in full, the call is never approvable: it is denied with the model-facing "too large"
+      // output instead of waiting blind.
+      const fullDetail = origin === 'self' || c.name === DELEGATE_CODING_TASK;
+      const detail = fullDetail ? describeSelfArgs(args) : describeArgs(args);
+      if (fullDetail && detail.length > MAX_APPROVAL_DETAIL) {
         updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Too large to approve' });
         st.outputs.push(outputItem(c, { output: TOO_LARGE_OUTPUT, summary: 'Too large to approve' }));
         st.calls.shift();
@@ -813,8 +819,17 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   if (ap.status !== 'pending') return;
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') throw new Error('invalid decision');
   // "Always allow" writes a policy that also covers chat and routines, which a self ask never grants:
-  // for a self approval it is a one-off allow, whatever the client sent.
-  const effective = decision === 'always' && ap.origin === 'self' ? 'allow' : decision;
+  // for a self approval it is a one-off allow, whatever the client sent. A coding delegation is never a
+  // standing permission either: "Always allow" is a one-off allow for that call alone.
+  let delegateCall = false;
+  const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(ap.bot_id) as any;
+  if (pendingRow) {
+    try {
+      const st = JSON.parse(pendingRow.state) as { calls?: { call_id: string; name: string }[] };
+      delegateCall = !!st.calls?.some((c) => c.call_id === ap.call_id && c.name === DELEGATE_CODING_TASK);
+    } catch { /* unreadable pending state: not a delegate call */ }
+  }
+  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall) ? 'allow' : decision;
   const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
   if (effective === 'always') {
