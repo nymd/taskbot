@@ -9,7 +9,7 @@ import { runAppTool } from './meetings/google.js';
 import { validAlias } from './app-accounts.js';
 import type { AppAccount } from './types.js';
 
-export interface CalEvent { id: string; icalUid: string; account: string | null; start: number; end: number; allDay: boolean; declined: boolean; free: boolean }
+export interface CalEvent { id: string; icalUid: string; account: string | null; address?: string | null; start: number; end: number; allDay: boolean; declined: boolean; free: boolean }
 
 const DAY = 24 * 3600_000;
 const BUCKET_MS = 900000;
@@ -100,9 +100,12 @@ function normalizeEvents(data: any): CalEvent[] | null {
 
 // ---------- wake texts (no third-party text: titles, attendee names, locations, descriptions, icalUids) ----------
 
+const ACCOUNT_ID_RE = /^ca_[A-Za-z0-9_-]+$/;
+
 function accountPart(e: CalEvent): string {
-  return e.account !== null && validAlias(e.account)
-    ? ` Read the events from the calendar account "${e.account}" and pass it as account.`
+  const name = e.address ?? e.account;
+  return name !== null && name !== undefined && (validAlias(name) || ACCOUNT_ID_RE.test(name))
+    ? ` Read the events from the calendar account "${name}" and pass it as account.`
     : '';
 }
 
@@ -118,7 +121,8 @@ function conflictText(a: CalEvent, b: CalEvent, slotKey: string): string {
     `Event one starts ${iso(a.start)} and ends ${iso(a.end)}.${accountPart(a)} ` +
     `Event two starts ${iso(b.start)} and ends ${iso(b.end)}.${accountPart(b)} ` +
     SAFETY +
-    `Find free times and propose which event to move and to when in the finding recommendation. ` +
+    `Find free times with GOOGLECALENDAR_FIND_FREE_SLOTS or GOOGLECALENDAR_EVENTS_LIST; do not call GOOGLECALENDAR_FREE_BUSY_QUERY. ` +
+    `Propose which event to move and to when in the finding recommendation. ` +
     `File exactly one file_finding with kind "finding", a short title, priority "normal" and dedupe_key "calendar:${slotKey}", then call stay_silent.`
   );
 }
@@ -215,7 +219,7 @@ async function fetchUserEvents(userId: string, at: number, accounts: AppAccount[
         console.warn(`[calendar-watch] ${userId} account ${label ?? ''}: unreadable response`);
         return null;
       }
-      for (const ev of normalized) events.push({ ...ev, account: acc.alias ?? null });
+      for (const ev of normalized) events.push({ ...ev, account: acc.alias ?? null, address: accountArg ?? null });
     }
     return events;
   })();
