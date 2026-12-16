@@ -136,7 +136,7 @@ export function BriefingsSection() {
             <div className="cfg-row__text">
               <div className="cfg-row__title">Timezone</div>
             </div>
-            <input className="text-input" value={form.timezone} onChange={(e) => set('timezone', e.target.value)} aria-label="Timezone" />
+            <input className="text-input obj-scan__interval obj-scan__timezone" value={form.timezone} onChange={(e) => set('timezone', e.target.value)} aria-label="Timezone" />
             <button type="button" className="cfg-btn cfg-btn--secondary" onClick={useMyTimezone}>Use mine</button>
           </div>
         </div>
