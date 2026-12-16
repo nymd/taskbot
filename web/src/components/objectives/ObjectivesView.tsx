@@ -6,6 +6,7 @@ import './objectives.css';
 import { AutonomySection } from './AutonomySection';
 import { BriefingsSection } from '../briefings/BriefingsSection';
 import { CommitmentsSection } from '../briefings/CommitmentsSection';
+import { DelegationsSection } from '../delegations/DelegationsSection';
 import { ObjectivesSection, useObjectives } from './ObjectivesSection';
 import { PermissionsSection } from './PermissionsSection';
 import { ScannerSection } from './ScannerSection';
@@ -32,6 +33,7 @@ export function ObjectivesView() {
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner obj-view">
           <ObjectivesSection />
+          <DelegationsSection />
           <CommitmentsSection />
           <BriefingsSection />
           <AutonomySection />
