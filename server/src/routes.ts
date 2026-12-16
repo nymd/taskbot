@@ -277,10 +277,13 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   const row = getRow(b.id, Number(c.req.param('seq')));
   const { answer } = await c.req.json<{ answer: string }>();
   if (!row || row.body.type !== 'card' || row.body.card !== 'question') return c.json({ error: 'not a question' }, 400);
+  const cardOrigin: Origin = (row.body as any).origin ?? 'user';
+  if (cardOrigin === 'self' && isPaused(c.get('user').id)) {
+    return c.json({ error: "Grokbot's own work is paused. Unpause it under Objectives, then answer." }, 409);
+  }
   updateRow(b.id, row.seq, { ...row.body, status: 'answered', answer });
   appendRow(b.id, 'message', { type: 'message', role: 'user', text: answer });
   // The answer continues whatever the question card's turn was: a self question keeps origin self.
-  const cardOrigin: Origin = (row.body as any).origin ?? 'user';
   if (cardOrigin === 'user') enqueue(b.id, { type: 'user', text: `[Answer to "${row.body.question}"] ${answer}` });
   else enqueue(b.id, { type: 'system', text: `[Answer to "${row.body.question}"] ${answer}`, origin: cardOrigin, continuation: true });
   resumeWaitingTasks(c.get('user').id, b.id);
