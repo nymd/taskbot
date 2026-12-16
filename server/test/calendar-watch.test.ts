@@ -252,6 +252,8 @@ test('a conflict wakes once and not again in the next bucket', async () => {
   await calendarTick(AT);
   assert.equal(wakes.length, 1);
   assert.match(wakes[0].text, /dedupe_key "calendar:conflict:[0-9a-f]{16}"/);
+  assert.ok(wakes[0].text.includes('GOOGLECALENDAR_FIND_FREE_SLOTS'));
+  assert.ok(wakes[0].text.includes('do not call GOOGLECALENDAR_FREE_BUSY_QUERY'));
   await calendarTick(AT + 16 * MIN); // next bucket, same conflict
   assert.equal(wakes.length, 1);
 });
@@ -320,7 +322,20 @@ test('an unlabelled account is fetched by its id and a conflict still wakes', as
   });
   await calendarTick(AT);
   assert.equal(wakes.length, 1);
-  assert.ok(!wakes[0].text.includes('account "a1"'));
+  assert.ok(wakes[0].text.includes('account "a1"')); // the id used to address it is named
+});
+
+test('a conflict on an unlabelled account names its ca_ id in the wake text', async () => {
+  addUser('u_caid', { conflictsEnabled: true });
+  setAccountsApiForTests(fakeAccounts([calAccount('ca_abc', null), calAccount('a2', 'work')]));
+  const items = { items: [rawEv('k1', 'k1', AT + HOUR, AT + 2 * HOUR), rawEv('k2', 'k2', AT + HOUR + 30 * MIN, AT + 2 * HOUR + 30 * MIN)] };
+  stubRunner((slug, _args, account) => {
+    assert.equal(slug, 'GOOGLECALENDAR_EVENTS_LIST');
+    return account === 'ca_abc' ? items : { items: [] };
+  });
+  await calendarTick(AT);
+  assert.equal(wakes.length, 1);
+  assert.ok(wakes[0].text.includes('ca_abc'));
 });
 
 test('a cancelled event with a truncated attendees array fails the whole fetch', async () => {
