@@ -169,6 +169,9 @@ addColumn('meetings', 'doc_rev', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'wait_reason', 'TEXT');
 addColumn('bots', 'turn_origin', "TEXT NOT NULL DEFAULT 'user'");
 addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
+// The origin that asked for the approval, read back on resolution: a cleared conversation orphans its
+// cards, so the decision must never depend on the card's origin.
+addColumn('approvals', 'origin', "TEXT NOT NULL DEFAULT 'user'");
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS history_archive (
