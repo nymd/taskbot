@@ -290,13 +290,16 @@ function appendTurnHistory(botId: string, items: any[], isSelf: boolean): void {
 /**
  * History as the model of a turn with this origin sees it. A self turn sees its own history
  * unsanitised; every other origin sees the scrubbed form the store keeps: what self-initiated work
- * read is replaced by short placeholders. The private `__self` marker never reaches the model either way.
+ * read is replaced by short placeholders. The private `__self` and `__ran` markers never reach the
+ * model for any origin: a user-origin batch interrupted by a restart is stored back with `__ran` on
+ * its outputs, and the scrub of a self item cannot touch an unmarked one.
  */
 function prepareHistoryForModel(items: any[], origin: Origin): any[] {
-  if (origin === 'self') return items.map((it) => { const { __self, __answer, __ran, ...rest } = it; return rest; });
+  const stripPrivate = (it: any) => { const { __self, __answer, __ran, ...rest } = it; return rest; };
+  if (origin === 'self') return items.map(stripPrivate);
   return items.flatMap((it: any) => {
     const scrubbed = scrubSelfItem(it);
-    return scrubbed === null ? [] : [scrubbed];
+    return scrubbed === null ? [] : [stripPrivate(scrubbed)];
   });
 }
 

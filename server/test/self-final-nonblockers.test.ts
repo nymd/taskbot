@@ -115,3 +115,23 @@ test('an allowed and a denied self call are told apart to a later user turn', as
   assert.ok(outs[1].output.startsWith(SELF_OMITTED_OUTPUT) && outs[1].output.endsWith('(the call did not run)'), outs[1].output);
   assert.ok(seen[0].every((it: any) => !('__ran' in it) && !('__self' in it)), 'the stamps never reach the model');
 });
+
+test('an unmarked stored output carrying __ran never reaches the model with the stamp', async () => {
+  seed('b_nf3');
+  appendHistory('b_nf3', [
+    { role: 'user', content: 'what happened before the restart?' },
+    { type: 'function_call_output', call_id: 'c9', output: 'exit 0', __ran: true },
+  ]);
+  const seen: any[][] = [];
+  setModelCallForTests(async (_ctx: any, _tools: any, _system: any, _signal: any, _nudge: any, prepared: any) => {
+    seen.push(prepared?.input ?? []);
+    return { output: [done] };
+  });
+  await enqueue('b_nf3', { type: 'user', text: 'and now?' });
+  await settled('b_nf3');
+
+  assert.ok(seen.length >= 1, 'the model was called');
+  const outs = seen[0].filter((it: any) => it.type === 'function_call_output');
+  assert.ok(outs.length >= 1, 'the stored output reached the request');
+  assert.ok(outs.every((it: any) => !('__ran' in it)), JSON.stringify(outs));
+});
