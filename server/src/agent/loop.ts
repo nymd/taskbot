@@ -3,7 +3,7 @@ import { env } from '../env.js';
 import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
-import { appendHistory, appendRow, emitBot, getBotRow, getRow, loadHistory, setLive, updateRow } from '../store.js';
+import { appendHistory, appendRow, emitBot, getBotRow, getRow, loadHistory, scrubSelfHistory, scrubSelfItem, SELF_OMITTED_OUTPUT, setLive, updateRow } from '../store.js';
 import type { MessageBody, ToolCallBody } from '../types.js';
 import { composioTools, toolkitInfo } from '../composio.js';
 import { fileItem, resolveByKey } from '../inbox.js';
@@ -28,7 +28,7 @@ export type Trigger =
   | { type: 'user'; text: string }
   | { type: 'routine'; routineId: string; name: string; prompt: string }
   | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number; reply?: boolean; origin?: Origin }
-  | { type: 'system'; text: string; origin?: Origin; continuation?: boolean }
+  | { type: 'system'; text: string; origin?: Origin; continuation?: boolean; answer?: string }
   | { type: 'resume' };
 
 interface PendingState {
@@ -274,9 +274,8 @@ export function pruneImages(items: any[]): any[] {
 
 // ---------- what self-initiated work leaves visible ----------
 
-/** What content a self turn read looks like to the next turn that is not self. */
-export const SELF_OMITTED_OUTPUT = "[omitted: read during grokbot's own background work]";
-const SELF_TRIGGER_PLACEHOLDER = '[grokbot background work started]';
+/** What content a self turn read looks like to later readers; the store owns the placeholder text. */
+export { SELF_OMITTED_OUTPUT };
 
 /** Stamp the items a self-origin turn appended so a later non-self turn can hide what the bot read. */
 function markSelf(items: any[]): any[] {
@@ -290,20 +289,14 @@ function appendTurnHistory(botId: string, items: any[], isSelf: boolean): void {
 
 /**
  * History as the model of a turn with this origin sees it. A self turn sees its own history
- * unsanitised; every other origin sees what self-initiated work read replaced by short placeholders.
- * The private `__self` marker never reaches the model in either case.
+ * unsanitised; every other origin sees the scrubbed form the store keeps: what self-initiated work
+ * read is replaced by short placeholders. The private `__self` marker never reaches the model either way.
  */
 function prepareHistoryForModel(items: any[], origin: Origin): any[] {
-  const strip = (it: any) => { const { __self, ...rest } = it; return rest; };
-  if (origin === 'self') return items.map(strip);
+  if (origin === 'self') return items.map((it) => { const { __self, __answer, ...rest } = it; return rest; });
   return items.flatMap((it: any) => {
-    if (!it || !it.__self) return [it];
-    const rest = strip(it);
-    if (it.type === 'function_call_output') return [{ ...rest, output: SELF_OMITTED_OUTPUT }];
-    if (it.type === 'function_call') return [{ ...rest, arguments: '{}' }];
-    if (it.role === 'user') return [{ role: 'user', content: SELF_TRIGGER_PLACEHOLDER }];
-    if (it.type === 'reasoning') return [];
-    return [rest];
+    const scrubbed = scrubSelfItem(it);
+    return scrubbed === null ? [] : [scrubbed];
   });
 }
 
@@ -378,6 +371,9 @@ async function runTurn(botId: string, trigger: Trigger) {
     origin = resolved;
     ctx.origin = resolved;
     db.prepare('UPDATE bots SET turn_origin=? WHERE id=?').run(origin, botId);
+    // A turn that is not self runs on the scrubbed form of everything earlier self work left behind:
+    // scrub it now, before the first model call and any compaction, so the raw content is gone for good.
+    if (origin !== 'self') scrubSelfHistory(botId);
     if (trigger.type === 'resume') {
       if (!pendingRow) return;
       const st = JSON.parse(pendingRow.state) as PendingState;
@@ -398,6 +394,11 @@ async function runTurn(botId: string, trigger: Trigger) {
       if (paused) return;
     } else {
       const item = triggerItem(trigger);
+      // A continuation carries the user's own answer. Its trigger is stamped like the rest of the turn,
+      // but the answer is kept as `__answer` and replayed to later turns without the question it answers.
+      if (item && origin === 'self' && trigger.type === 'system' && trigger.continuation && typeof trigger.answer === 'string') {
+        item.__answer = trigger.answer;
+      }
       if (item) appendTurnHistory(botId, [item], origin === 'self');
       // A user-caused continuation (an answer, a connect, a solved captcha) while paused is kept for
       // the record but changes nothing until the user unpauses.
@@ -471,7 +472,13 @@ async function runTurn(botId: string, trigger: Trigger) {
   } finally {
     aborts.delete(botId);
     const stillPending = db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId);
-    if (!stillPending) setLive(botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(botId), startedAt: null });
+    if (!stillPending) {
+      // A self turn that ended (or was dropped) leaves its raw reads behind only in this process's
+      // memory: from here on every reader sees the scrubbed form. A turn that paused on an approval
+      // keeps its raw content until the batch closes.
+      if (origin === 'self') scrubSelfHistory(botId);
+      setLive(botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(botId), startedAt: null });
+    }
     emitBot(botId);
   }
 }

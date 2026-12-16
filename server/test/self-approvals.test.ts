@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { clearConversation, listRows } from '../src/store.js';
-import { enqueue, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { enqueue, isBotBusy, resolveApproval, SELF_OMITTED_OUTPUT, setComposioToolsForTests, setModelCallForTests, TOO_LARGE_OUTPUT } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { listItems } from '../src/inbox.js';
@@ -154,7 +154,13 @@ test('a self ask escapes bidi and zero-width characters instead of showing them'
 
 test('a self ask over 20000 chars creates no approval and the call is denied as too large', async () => {
   seed('b_sa4');
-  script([call(PROBE, { command: 'x'.repeat(20_001) }, 'c1')], [done]);
+  const seen: { origin: string; input: any[] }[] = [];
+  let i = 0;
+  const steps = [[call(PROBE, { command: 'x'.repeat(20_001) }, 'c1')], [done]];
+  setModelCallForTests(async (ctx, _tools, _system, _signal, _nudge, prepared) => {
+    seen.push({ origin: ctx.origin, input: prepared?.input ?? [] });
+    return { output: steps[Math.min(i++, steps.length - 1)] };
+  });
   await enqueue('b_sa4', { type: 'system', text: 'go', origin: 'self' });
   await settled('b_sa4');
   assert.equal(approvalsOf('b_sa4').length, 0, 'no approvals row is created');
@@ -162,8 +168,16 @@ test('a self ask over 20000 chars creates no approval and the call is denied as 
   const row = listRows('b_sa4').filter((r) => r.kind === 'tool-call').map((r) => r.body as any).at(-1)!;
   assert.equal(row.status, 'denied');
   assert.equal(row.summary, 'Too large to approve');
+  // The self turn's own next model call sees the too-large note it was given, not the declined text.
+  assert.equal(seen.length, 2, 'the turn continues with one more model call');
+  assert.equal(seen[1].origin, 'self');
+  assert.ok(seen[1].input.some((it) => it.type === 'function_call_output' && it.call_id === 'c1' && it.output === TOO_LARGE_OUTPUT), 'the self turn sees the too-large note');
+  assert.ok(!seen[1].input.some((it) => String(it.output ?? '').includes('The user declined this action')), 'not the user-declined text');
+  // The self turn ended: the stored history holds the scrubbed form of the denied batch.
   const out = toolOutputs('b_sa4');
-  assert.ok(out.includes('This action is too large to show the user for approval. Split it into smaller steps.'), out.slice(0, 300));
+  assert.ok(out.includes(SELF_OMITTED_OUTPUT), out.slice(0, 300));
+  assert.ok(!out.includes('x'.repeat(20_001)), 'the raw command is gone from the stored history');
+  assert.ok(!out.includes('"__self"'), 'the marker never survives into the stored history');
   assert.ok(!out.includes('The user declined this action'), 'not the user-declined text');
   assert.deepEqual(ran, [], 'the call did not run');
   assert.deepEqual(inboxOf('u_b_sa4'), [], 'nothing is filed for a call that was never approvable');

@@ -213,7 +213,7 @@ api.post('/bots/:id/messages', async (c) => {
   if (isRoom) dispatchRoomMessage(b.id, text.trim(), enqueue);
   else if (card) {
     updateRow(b.id, card.seq, { ...card, status: 'answered', answer: text.trim() });
-    enqueue(b.id, { type: 'system', text: text.trim(), origin: (card as any).origin as Origin, continuation: true });
+    enqueue(b.id, { type: 'system', text: text.trim(), answer: text.trim(), origin: (card as any).origin as Origin, continuation: true });
   } else enqueue(b.id, { type: 'user', text: text.trim() });
   if (pendingQuestionCard) resumeWaitingTasks(userId, b.id);
   return c.json({ row });
@@ -285,7 +285,7 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   appendRow(b.id, 'message', { type: 'message', role: 'user', text: answer });
   // The answer continues whatever the question card's turn was: a self question keeps origin self.
   if (cardOrigin === 'user') enqueue(b.id, { type: 'user', text: `[Answer to "${row.body.question}"] ${answer}` });
-  else enqueue(b.id, { type: 'system', text: `[Answer to "${row.body.question}"] ${answer}`, origin: cardOrigin, continuation: true });
+  else enqueue(b.id, { type: 'system', text: `[Answer to "${row.body.question}"] ${answer}`, answer, origin: cardOrigin, continuation: true });
   resumeWaitingTasks(c.get('user').id, b.id);
   return c.json({ ok: true });
 });
