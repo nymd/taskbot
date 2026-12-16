@@ -284,7 +284,7 @@ for (const origin of ['user', 'routine'] as const) {
     const head = 'start \u202e mid\n';
     const brief = head + 'x'.repeat(3000 - head.length - 'the tail matters'.length) + 'the tail matters';
     assert.equal(brief.length, 3_000);
-    // The brief is the 7th key: the user/routine describeArgs drops everything past the sixth key.
+    // The brief is the 7th key: the old user/routine describeArgs dropped everything past the sixth key.
     const args = { executor: 'codex', project: 'p', a: '1', b: '2', c: '3', d: '4', brief };
     const ap = await askUntil(bot, origin, delegateCall(args, 'c1'));
     const card = approvalCards(bot).find((c) => c.approvalId === ap.id)!;

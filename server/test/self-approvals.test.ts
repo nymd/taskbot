@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { clearConversation, listRows } from '../src/store.js';
-import { enqueue, isBotBusy, resolveApproval, SELF_OMITTED_OUTPUT, setComposioToolsForTests, setModelCallForTests, TOO_LARGE_OUTPUT } from '../src/agent/loop.js';
+import { describeSelfArgs, enqueue, isBotBusy, resolveApproval, SELF_OMITTED_OUTPUT, setComposioToolsForTests, setModelCallForTests, TOO_LARGE_OUTPUT } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { listItems } from '../src/inbox.js';
@@ -227,8 +227,8 @@ test('a user ask files one normal inbox item and keeps the chat detail', async (
   assert.equal(open[0].priority, 'normal');
   assert.ok(!open[0].body.includes('evil@x.test'), 'the item body never carries the arguments');
   const card = approvalCards('b_sa6').find((c) => c.approvalId === ap.id)!;
-  // The old describeArgs output: scalar keys only, objects dropped.
-  assert.equal(card.detail, 'to: a@b.test\nsubject: hi');
+  // The card carries the complete arguments as escaped JSON, nested values included.
+  assert.equal(card.detail, describeSelfArgs({ to: 'a@b.test', subject: 'hi', bcc: ['evil@x.test'] }));
 });
 
 // ---------- "Always allow" is not a permanent permission from a self ask ----------

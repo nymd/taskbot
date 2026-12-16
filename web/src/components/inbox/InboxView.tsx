@@ -69,6 +69,9 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   // single explicit Decline is offered.
   const isApproval = item.source === 'approval';
   const approvalId = item.dedupeKey.startsWith('approval:') ? item.dedupeKey.slice('approval:'.length) : null;
+  // An approval whose arguments exceed MAX_APPROVAL_DETAIL 404s on GET /api/approvals/:id, so its Review
+  // button could only fail: the server writes the "too large to show here" text into the item body.
+  const unreviewable = isApproval && !!item.body?.includes('too large to show here');
   const [reviewing, setReviewing] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   return (
@@ -95,7 +98,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
             </div>
           )}
           <div className="inbox-row__actions">
-            {approvalId && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
+            {approvalId && !reviewing && !unreviewable && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
             {!isApproval && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
             <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>{isApproval ? 'Decline' : 'Dismiss'}</button>
             {snoozeOpen ? (

@@ -617,12 +617,14 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       record(c.name, 'ask');
       const approvalId = newId('apr');
       const tk = origin === 'self' || !pol.toolkit ? undefined : await toolkitInfo(pol.toolkit);
-      // A self ask and every delegation ask show the user the complete arguments. When they cannot be
-      // shown in full, the call is never approvable: it is denied with the model-facing "too large"
-      // output instead of waiting blind.
-      const fullDetail = origin === 'self' || c.name === DELEGATE_CODING_TASK;
-      const detail = fullDetail ? describeSelfArgs(args) : describeArgs(args);
-      if (fullDetail && detail.length > MAX_APPROVAL_DETAIL) {
+      // Every approval card shows the complete arguments: every key, every value, no per-value cut. A self
+      // ask and every delegation ask are never approvable when they cannot be shown in full: they are
+      // denied with the model-facing "too large" output instead of waiting blind. A user or routine ask
+      // that is too large stays approvable: the card shows the first MAX_APPROVAL_DETAIL characters and
+      // is marked truncated so the UI warns before Allow.
+      const detail = describeSelfArgs(args);
+      const fits = detail.length <= MAX_APPROVAL_DETAIL;
+      if (!fits && (origin === 'self' || c.name === DELEGATE_CODING_TASK)) {
         updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Too large to approve' });
         st.outputs.push(outputItem(c, { output: TOO_LARGE_OUTPUT, summary: 'Too large to approve' }));
         st.calls.shift();
@@ -631,7 +633,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       const title = origin === 'self' ? `Allow ${getBotRow(botId).name} to ${pol.title}?` : `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`;
       const card = appendRow(botId, 'card', {
         type: 'card', card: 'approval', approvalId, title,
-        detail, tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(origin === 'user' ? {} : { origin }),
+        detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
       });
       // The origin lives on the approvals row, not on the card: a cleared conversation takes the card with it.
       db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' ? '' : pol.keys.join(','), 'pending', now(), origin);
@@ -644,7 +646,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       // arguments; user and routine get fixed text that never leaks them.
       const itemBody = origin === 'self'
         ? detail.slice(0, 500)
-        : describeSelfArgs(args).length > MAX_APPROVAL_DETAIL
+        : !fits
           ? 'Waiting for your answer. This request is too large to show here: open the chat to answer it.'
           : 'Waiting for your answer. Open Review to see the full request.';
       fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title: `${getBotRow(botId).name} is waiting for your approval`, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
@@ -853,13 +855,6 @@ async function callModel(ctx: ToolCtx, tools: any[], system: string, signal: Abo
 
 function safeParse(s: string) {
   try { return JSON.parse(s); } catch { return undefined; }
-}
-
-function describeArgs(args: any): string {
-  if (!args || typeof args !== 'object') return '';
-  const inner = Array.isArray(args.tools) ? args.tools.map((t: any) => t.arguments ?? t.args ?? t) : [args];
-  const flat = inner.map((a: any) => Object.entries(a ?? {}).filter(([, v]) => typeof v !== 'object' || v === null).slice(0, 6).map(([k, v]) => `${k}: ${String(v).slice(0, 160)}`).join('\n'));
-  return flat.join('\n\n').slice(0, 1200);
 }
 
 /** Resolve an approval card from the UI. */
