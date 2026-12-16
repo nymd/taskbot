@@ -29,7 +29,8 @@ export function useSharedMemory() {
     cleanup.current = reload();
     return () => cleanup.current?.();
   }, [v, reload]);
-  return { memories, error, reload: useCallback(() => { cleanup.current?.(); cleanup.current = reload(); }, [reload]) };
+  const bumpMemory = useCallback(() => { useConfigUI.getState().bump('memory'); }, []);
+  return { memories, error, reload: bumpMemory };
 }
 
 function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: SharedMemory | null; onChanged: () => void }) {
