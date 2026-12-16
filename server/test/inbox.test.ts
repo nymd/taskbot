@@ -38,6 +38,8 @@ test.beforeEach(() => {
   db.prepare('DELETE FROM inbox_items').run();
   db.prepare('DELETE FROM inbox_settings').run();
   db.prepare('DELETE FROM inbox_sources').run();
+  // u_ib saves the default 09:00-18:00 window; u_ib2 stays without a settings row (always open).
+  db.prepare('INSERT INTO inbox_settings(user_id,work_start,work_end,timezone) VALUES (?,?,?,?)').run('u_ib', '09:00', '18:00', 'UTC');
   t = START;
   pushed.length = 0;
   forgetEvents();

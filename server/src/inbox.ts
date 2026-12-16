@@ -89,6 +89,16 @@ type ClockFn = () => number;
 let clockFn: ClockFn | null = null;
 let notifyFn: ((userId: string) => Promise<void>) | null = null;
 
+/**
+ * Denies a pending self approval when its inbox item is dismissed or done (registered from agent/loop.ts
+ * so this module does not import it). Returning nothing is enough; throwing here must not break the PATCH.
+ */
+type ApprovalDismissFn = (userId: string, approvalId: string) => void;
+let approvalDismissFn: ApprovalDismissFn | null = null;
+export function setApprovalDismissHandler(fn: ApprovalDismissFn | null): void {
+  approvalDismissFn = fn;
+}
+
 /** Freeze time for this module (tests); null restores the wall clock. */
 export function setInboxClockForTests(fn: (() => number) | null): void {
   clockFn = fn;
@@ -147,6 +157,8 @@ function localHourMinute(at: number, tz: string): string {
 
 /** True when `at` falls inside [workStart, workEnd) in the user's timezone; a window that wraps midnight. */
 function inWorkingHours(userId: string, at: number): boolean {
+  // A user who never set working hours has no restriction: urgent pushes are delivered right away.
+  if (!db.prepare('SELECT 1 FROM inbox_settings WHERE user_id=?').get(userId)) return true;
   const s = settingsRow(userId);
   let tz = s.timezone;
   try {
@@ -263,6 +275,17 @@ export function resolveByKey(userId: string, dedupeKey: string): void {
   if (r.changes > 0) hub.emit(userId, { type: 'inbox' });
 }
 
+/** Mark every open/snoozed item whose dedupe key starts with `prefix` done; LIKE-wildcards in the prefix are escaped. */
+export function resolveByPrefix(userId: string, prefix: string): void {
+  const p = typeof prefix === 'string' ? prefix.trim() : '';
+  if (!p) return;
+  // Escape the prefix so `%` and `_` in it match themselves, and the trailing `%` is the only wildcard.
+  const escaped = p.replace(/[%_\\]/g, (ch) => `\\${ch}`);
+  const t = clock();
+  const r = db.prepare("UPDATE inbox_items SET status='done', updated_at=? WHERE user_id=? AND status IN ('open','snoozed') AND dedupe_key LIKE ? ESCAPE '\\'").run(t, userId, `${escaped}%`);
+  if (r.changes > 0) hub.emit(userId, { type: 'inbox' });
+}
+
 /** Reopen snoozes that are due, then push every user with urgent items waiting whose window is open now. */
 export function inboxTick(): void {
   const t = clock();
@@ -322,6 +345,17 @@ inboxApi.patch('/:id', async (c) => {
   db.prepare('UPDATE inbox_items SET status=?, snoozed_until=?, updated_at=? WHERE id=?').run(status, snoozedUntil, t, row.id);
   if (status === 'dismissed') bumpDismissals(userId, row.source);
   if (status === 'done') resetDismissals(userId, row.source);
+  // Dismissing or finishing a self approval's item means "no": deny the still-pending approval so the
+  // bot is unblocked instead of waiting on something the user already answered. Snoozing changes nothing.
+  if ((status === 'dismissed' || status === 'done') && approvalDismissFn && row.source === 'approval' && typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith('approval:')) {
+    const approvalId = row.dedupe_key.slice('approval:'.length);
+    if (approvalId) {
+      const ap = db.prepare('SELECT a.id, a.status, b.user_id FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE a.id=?').get(approvalId) as any;
+      if (ap && ap.status === 'pending' && ap.user_id === userId) {
+        try { approvalDismissFn(userId, approvalId); } catch (e) { console.warn('[inbox] approval dismiss handler failed', (e as Error).message); }
+      }
+    }
+  }
   hub.emit(userId, { type: 'inbox' });
   return c.json({ item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(row.id)) });
 });
