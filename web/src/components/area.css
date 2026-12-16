@@ -26,7 +26,7 @@
 .area-tag.is-work { background: var(--area-work-bg); color: var(--area-work-text); }
 .area-tag.is-personal { background: var(--area-personal-bg); color: var(--area-personal-text); }
 .area-tag--sm { line-height: 16px; padding: 0 6px; }
-.area-tag--btn { border: 0; font-family: inherit; cursor: pointer; min-height: 24px; }
+.area-tag--btn { border: 0; padding: 0 10px; font-family: inherit; cursor: pointer; min-height: 24px; }
 .area-tag--btn:hover { box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; }
 .area-tag--btn.is-none { color: var(--color-text-tertiary); }
 .area-tag--btn.is-busy { opacity: 0.6; cursor: progress; }
@@ -72,8 +72,8 @@
   .task-row { flex-wrap: wrap; gap: 8px; }
   .task-row__open { flex: 1 1 100%; }
   .task-row .area-tag, .task-row .task-chip, .task-row__dismiss { min-height: 32px; }
+  .task-row .area-tag--sm { padding: 0 10px; }
   .inbox-row__open { align-items: center; }
-  .inbox-row .area-tag { min-height: 32px; }
-  .inbox-row__body { padding-left: 12px; }
+  .inbox-row .area-tag { min-height: 32px; padding: 0 10px; }
   .area-menu { min-width: 120px; }
 }

@@ -38,21 +38,19 @@ async function patchArea(target: AreaTarget, area: Area): Promise<void> {
 }
 
 /** Saves the area and refetches the list the row came from. */
-export async function setArea(target: AreaTarget, area: Area): Promise<void> {
+export async function saveArea(target: AreaTarget, area: Area): Promise<void> {
   await patchArea(target, area);
   useConfigUI.getState().bump(target.kind === 'task' ? 'tasks' : 'inbox');
 }
 
 /** Pressing the pill offers Work / Personal / None, saves it, and shows the old value again on failure. */
-export function AreaTag({ target, value, row, size = 'md', label }: {
+export function AreaTag({ target, value, row, size = 'md' }: {
   target: AreaTarget;
   /** Current area; absent means null. */
   value: Area;
-  /** The task or inbox item behind the pill. Editing is only offered once the API returns `area`. */
+  /** The task or inbox item behind the pill; editing is only offered once the API returns `area` for it. */
   row?: RowWithArea;
   size?: 'sm' | 'md';
-  /** Wording for the null state; defaults to a plain pill. */
-  label?: string;
 }) {
   const editable = row === undefined || areaSupported(row);
   const [current, setCurrent] = useState<Area>(value);
@@ -76,7 +74,7 @@ export function AreaTag({ target, value, row, size = 'md', label }: {
     if (next === current) return;
     const previous = current;
     setCurrent(next); setError(false); setBusy(true);
-    try { await setArea(target, next); } catch { setCurrent(previous); setError(true); } finally { setBusy(false); }
+    try { await saveArea(target, next); } catch { setCurrent(previous); setError(true); } finally { setBusy(false); }
   };
 
   // Read-only pill: nothing at all for null, as on a read-only surface.
@@ -94,7 +92,7 @@ export function AreaTag({ target, value, row, size = 'md', label }: {
         aria-label={current === null ? 'Set area' : `Area: ${AREA_LABEL[current]}`}
         title={current === null ? 'Set area' : `Area: ${AREA_LABEL[current]}`}
       >
-        {current === null ? (label ?? 'Area') : AREA_LABEL[current]}
+        {current === null ? 'Area' : AREA_LABEL[current]}
       </button>
       {open && (
         <div className="area-menu" role="menu" aria-label="Area" id={menuId}>
