@@ -3,7 +3,7 @@ import { requireUser, type AuthVars } from './lib/auth.js';
 import { db, now } from './db.js';
 import { ensureComputer, existingComputerId } from './computer.js';
 import { orgo, OrgoError } from './orgo.js';
-import { fileItem } from './inbox.js';
+import { fileItem, resolveByKey } from './inbox.js';
 import './p2-schema.js';
 
 /**
@@ -260,6 +260,7 @@ for (const [path, status] of [['/accept', 'accepted'], ['/reject', 'rejected']] 
     if (!row) return c.json({ error: 'not found' }, 404);
     if (row.status !== 'review') return c.json({ error: 'conflict' }, 409);
     reviewUpdate.run(status, now(), row.id, userId);
+    resolveByKey(userId, `delegation:${row.id}`);
     return c.json({ item: delegationItem(getRow(userId, row.id)!) });
   });
 }
@@ -279,5 +280,6 @@ delegationsApi.post('/:id/cancel', async (c) => {
   }
   if (!killed) return c.json({ error: 'kill failed' }, 502);
   db.prepare(`UPDATE delegations SET status='failed', result='cancelled', updated_at=? WHERE id=? AND status='running'`).run(now(), row.id);
+  resolveByKey(userId, `delegation:${row.id}`);
   return c.json({ item: delegationItem(getRow(userId, row.id)!) });
 });
