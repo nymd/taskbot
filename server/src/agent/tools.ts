@@ -673,6 +673,7 @@ const SELF_ALLOWED_TOOLS = new Set([
   'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user',
   'file_finding', 'list_objectives', 'update_objective', 'complete_objective', 'confirm_objective',
   'remember_shared', 'recall_shared', 'track_commitment', 'list_commitments',
+  'save_deliverable', 'read_deliverable', 'list_deliverables',
 ]);
 
 const SELF_BLOCKED_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'stop_subagent']);
