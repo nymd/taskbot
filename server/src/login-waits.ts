@@ -18,8 +18,14 @@ export const LOGIN_WAIT_GATED_TOOLS = new Set([
   'search_web', 'read_webpage', 'read_pages',
 ]);
 
-/** The refusal a gated tool gets while a login wait is open (also what an interrupted gated call's output becomes). */
+/** The refusal a gated tool gets from the pre-check while a login wait is open: it never ran. */
 export const LOGIN_WAIT_REFUSAL = 'Not run: the user is signing in on the computer. Wait until they are done.';
+
+/**
+ * What an already-running gated call reports when the user starts signing in while it runs. The impl
+ * ran and may have taken effect, so the model is told to check before repeating anything like it.
+ */
+export const LOGIN_WAIT_WITHHELD = 'This call ran, but the user started signing in on the computer while it was running, so its output is withheld. It may have taken effect: check before doing anything like it again.';
 
 export const LOGIN_DONE_TEXT = '[Login] The user finished signing in. Continue.';
 export const LOGIN_CANCEL_TEXT = '[Login] The user cancelled the sign-in. Do not try to sign in another way.';
