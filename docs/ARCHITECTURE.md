@@ -45,6 +45,22 @@ The loop checks policy before executing each tool call:
   - **Don't allow** sends the model a refusal telling it not to retry.
 - A new user message closes any pending approval as expired.
 
+## Self-initiated work
+
+Every turn carries an **origin** (`server/src/agent/origin.ts`): `user`, `routine` or `self`. The loop (`server/src/agent/loop.ts`) resolves it once per turn from the trigger (`user`, `routine`, or the origin carried by a `system`/`bot` trigger) and keeps it for the whole turn, stamping `turn_origin` on the bot. History is prepared per origin: a self turn sees its own history unsanitisated, while a non-self turn sees what self-initiated work read replaced with short placeholders. Self-origin `system` triggers that are not continuations are droppable when nothing else is pending.
+
+What a self turn may run without asking is the `selfDecision` gate (`server/src/agent/tools.ts`):
+- **Allow:** read, research and drafting built-ins — memory/history/meeting search and reads, web search and page reads, `list_routines`, `list_subagents`, `list_event_triggers`, `stay_silent`, task create/update, `send_to_bot`, `ask_user`, `file_finding` and the objective tools.
+- **Block:** subagent control (`spawn_subagent`, `message_subagent`, `stop_subagent`) and any slug the user blocked.
+- **Ask:** everything else. A Composio call runs unasked only when every inner slug is strictly read-only (`strictReadOnly`), so an item with a write token in it always asks. On a hidden bot an ask becomes a block. `always_allow` policies never lift an ask on a self turn.
+
+- **Pause switch** (`server/src/routes-autonomy.ts`): `/api/autonomy` reports and sets a per-user pause. Pausing interrupts the running self-origin turns; queued self work is skipped. Each decision for non-user origins is recorded in `autonomy_activity`, pruned after 30 days, and served as an activity feed.
+- **Needs you inbox and web push** (`server/src/inbox.ts`, `push.ts`): bots file findings and problems into a per-user inbox with dedupe, priority ordering, snooze and per-source dismissal. An urgent item is pushed now inside the user's working hours, otherwise a minute tick delivers it once the window opens. Push is payload-less (VAPID-signed POST, no RFC 8291 encryption): the browser is told only that something landed and fetches the inbox itself.
+- **Objectives** (`server/src/objectives.ts`): multi-day goals owned by a bot, with steps, blockers and dependencies. Due objectives enqueue self turns to make progress (capped at 24 wakes per user per 24 h, 20 active objectives per user); completion is verified in a separate turn before it counts.
+- **Proactive scanner** (`server/src/scanner.ts`): off by default. When enabled it runs every 30 minutes (configurable, 15–1440) and, if the user has not written in 20 minutes and has active app accounts, enqueues a self scan of the primary Bot.
+- **Standing permission rules** (`server/src/permissions.ts`): rules the user sets through `/api/permissions`, scoped by tool, account and recipient, with modes `always_allow`, `needs_approval` and `blocked`, evaluated before the per-tool policy. A hard block or blocked rule can never be lifted.
+- **Action ledger and restart recovery** (`server/src/reliability.ts`): every approved external action is ledgered by `bot_id` + `call_id`, so a crash never repeats one. On startup, `pending_turns` whose approval is gone are closed without executing anything (the ledger says what ran), running tool-call rows become `error` with an "Interrupted by a restart" note or an outcome-unknown message, and bots whose turn was not user-origin file an inbox item. A bot running over 30 minutes files a stall item that closes when it finishes.
+
 ## Bots working together
 
 - **`send_to_bot`:** delivers a message to another Bot's queue. The reply comes back the same way.
@@ -61,6 +77,8 @@ SQLite (`data/grokbot.db`, WAL) holds:
 - history archive (compacted history, full-text indexed)
 - computers and screen leases
 - Composio session ids, compactions, check-in settings
+- inbox items and settings, objectives, permission rules, push subscriptions and keys
+- autonomy settings and activity, scanner settings, action ledger, reliability incidents
 
 Secrets live only in `.env` on the server.
 
@@ -69,5 +87,5 @@ Secrets live only in `.env` on the server.
 | Service | Used for | Notes |
 |---|---|---|
 | xAI | `grok-4.7` (Responses API), realtime voice, TTS, STT | `prompt_cache_key` per Bot and generation, `safety_identifier` from a hashed user id |
-| Orgo | VMs, screens, actions (screenshot, click, type, key, scroll, drag, bash), VNC, files | Rate limit is about 600 control calls/min per computer. An in-VM executor is the planned next step |
+| Orgo | VMs, screens, actions (screenshot, click, type, key, scroll, drag, bash), VNC, files | Rate limit is about 600 control calls/min per computer. An in-VM executor is a possible next step |
 | Composio | Sign-in, connectors, marketplace, triggers | Uses Composio-managed OAuth apps by default. Register your own OAuth clients for production branding |
