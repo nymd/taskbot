@@ -6,6 +6,7 @@ import { InboxIsland } from './inbox/InboxView';
 import { ObjectivesIsland } from './objectives/ObjectivesView';
 import { MemoryIsland } from './memory/MemoryView';
 import { DocumentsIsland } from './documents/DocumentsView';
+import { ChannelsSection } from './channels/ChannelsSection';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
@@ -101,6 +102,7 @@ export function Sidebar() {
         <MemoryIsland />
         <DocumentsIsland />
         <MeetingsIsland />
+        <ChannelsSection />
         {primary && (
           <div className="pinned">
             <button type="button" className={`pinned__tile${selectedBotId === primary.id ? ' is-selected' : ''}`} onClick={() => selectBot(primary.id)} title={displayName(primary)}>
