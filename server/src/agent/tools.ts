@@ -698,10 +698,15 @@ const CODING_AGENT_CLI_RE = /(^|[^A-Za-z0-9_])(?:claude|codex)(?![A-Za-z0-9_])|(
 /** A `.claude` or `.codex` dot-directory path component: preceded by `/`, `~/`, whitespace or the start. */
 const DOT_AGENT_DIR_RE = /(^|\/|~\/|\s)\.(?:claude|codex)(?![A-Za-z0-9_])/gi;
 
+function neutraliseDotAgentDirs(s: string): string {
+  return s.replace(DOT_AGENT_DIR_RE, (_m, prefix) => `${prefix}__neutralised__`);
+}
+
 export function mentionsCodingAgentCli(command: string): boolean {
-  const joined = String(command ?? '').replace(/\\\n/g, '').replace(/['"\\]/g, '');
-  const neutralised = joined.replace(DOT_AGENT_DIR_RE, (_m, prefix) => `${prefix}__neutralised__`);
-  return CODING_AGENT_CLI_RE.test(neutralised);
+  const raw = String(command ?? '');
+  if (CODING_AGENT_CLI_RE.test(neutraliseDotAgentDirs(raw))) return true;
+  const joined = neutraliseDotAgentDirs(raw.replace(/\\\n/g, '').replace(/['"\\]/g, ''));
+  return CODING_AGENT_CLI_RE.test(joined);
 }
 
 /** The approval title of a delegation: the executor when the args name exactly one we know, else a coding agent. */

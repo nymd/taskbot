@@ -19,6 +19,8 @@ const trueCases = [
   'bash -c "claude -p hi"',
   '~/.claude/local/claude -p x',
   'ls ~/.claude; claude',
+  "eval $'\\n'claude -p x",
+  'echo hi"claude"',
 ];
 for (const c of trueCases) test(`mentionsCodingAgentCli is true for ${JSON.stringify(c)}`, () => {
   assert.equal(mentionsCodingAgentCli(c), true);
