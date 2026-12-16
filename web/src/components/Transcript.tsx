@@ -118,6 +118,69 @@ function SystemRow({ row }: { row: Row }) {
 
 interface Props { bot: Bot; rows: Row[]; live: LiveState | undefined; loaded: boolean }
 
+/** Renders the grouped items of a rows list. No scroller of its own.
+ *  With `collapseBeforeLastAssistant`, tool-call and activity rows before the last assistant
+ *  message fold behind one "N earlier steps" line (used by the task detail thread). */
+export function TranscriptBody({ items, running, live, rows, collapseBeforeLastAssistant }: {
+  items: Item[];
+  running: boolean;
+  live?: LiveState;
+  rows: Row[];
+  collapseBeforeLastAssistant?: boolean;
+}) {
+  const collapse = useMemo(() => {
+    if (!collapseBeforeLastAssistant) return -1;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === 'group' && it.rows.some((r) => r.body.type === 'message' && (r.body as MessageBody).role === 'assistant' && !r.body.streaming)) return i;
+    }
+    return -1;
+  }, [items, collapseBeforeLastAssistant]);
+
+  const fold = collapse >= 0 ? items.slice(0, collapse) : [];
+  const foldCount = fold.filter((it) => it.kind === 'steps' || it.kind === 'row').reduce((n, it) => n + (it.kind === 'steps' ? it.rows.length : 1), 0);
+  const [foldOpen, setFoldOpen] = useState(false);
+
+  const renderItem = (it: Item) => {
+    switch (it.kind) {
+      case 'divider':
+        return <div key={it.key} className="divider">{dividerLabel(it.ts)}</div>;
+      case 'steps':
+        return <Steps key={it.key} rows={it.rows} hideRunning={running} />;
+      case 'row':
+        return <SystemRow key={it.key} row={it.row} />;
+      case 'group':
+        return (
+          <div key={it.key} className={`group is-${it.side}${it.from && it.side === 'left' ? ' is-from' : ''}`}>
+            {it.from && <SenderLabel from={it.from} />}
+            {it.rows.map((r) => (
+              <Fragment key={r.seq}><Bubble row={r} side={it.side} /></Fragment>
+            ))}
+          </div>
+        );
+    }
+  };
+
+  const streamingNow = (() => {
+    const last = rows[rows.length - 1];
+    return last?.body.type === 'message' && last.body.role === 'assistant' && !!last.body.streaming;
+  })();
+  const waiting = !running && (!!live?.awaiting || live?.activity?.kind === 'waiting_for_you');
+  const showActivity = !!live && ((running && !streamingNow) || waiting);
+
+  return (
+    <>
+      {fold.length > 0 && (
+        foldOpen
+          ? fold.map(renderItem)
+          : <button type="button" className="earlier-steps" onClick={() => setFoldOpen(true)}>{foldCount} earlier {foldCount === 1 ? 'step' : 'steps'}</button>
+      )}
+      {items.slice(collapse >= 0 ? collapse : 0).map(renderItem)}
+      {showActivity && <ActivityLine live={live} rows={rows} />}
+    </>
+  );
+}
+
 export function Transcript({ bot, rows, live, loaded }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -125,10 +188,6 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
   const items = useMemo(() => buildItems(rows), [rows]);
 
   const running = !!live?.isRunning;
-  const waiting = !running && (!!live?.awaiting || live?.activity?.kind === 'waiting_for_you');
-  const last = rows[rows.length - 1];
-  const streamingNow = last?.body.type === 'message' && last.body.role === 'assistant' && !!last.body.streaming;
-  const showActivity = (running && !streamingNow) || waiting;
 
   // Keep pinned to the bottom while new content arrives, unless the user scrolled up.
   useLayoutEffect(() => {
@@ -159,26 +218,7 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
     <div className="transcript" ref={scrollRef} onScroll={onScroll}>
       <div className="transcript__col">
         {loaded && rows.length === 0 && <EmptyChat bot={bot} />}
-        {items.map((it) => {
-          switch (it.kind) {
-            case 'divider':
-              return <div key={it.key} className="divider">{dividerLabel(it.ts)}</div>;
-            case 'steps':
-              return <Steps key={it.key} rows={it.rows} hideRunning={running} />;
-            case 'row':
-              return <SystemRow key={it.key} row={it.row} />;
-            case 'group':
-              return (
-                <div key={it.key} className={`group is-${it.side}${it.from && it.side === 'left' ? ' is-from' : ''}`}>
-                  {it.from && <SenderLabel from={it.from} />}
-                  {it.rows.map((r) => (
-                    <Fragment key={r.seq}><Bubble row={r} side={it.side} /></Fragment>
-                  ))}
-                </div>
-              );
-          }
-        })}
-        {showActivity && live && <ActivityLine bot={bot} live={live} rows={rows} />}
+        <TranscriptBody items={items} running={running} live={live} rows={rows} />
       </div>
     </div>
       {showJump && (

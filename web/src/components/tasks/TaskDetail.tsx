@@ -1,6 +1,61 @@
-import type { WorkspaceTask } from './tasksApi';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Row } from '@shared/types';
+import { ApiError, api } from '../../lib/api';
+import { relativeShort } from '../../lib/time';
+import { useVersion } from '../../configStore';
+import { sortedRows, useStore } from '../../store';
+import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
+import { Menu } from '../Menu';
+import { Icon } from '../Icon';
+import { TranscriptBody } from '../Transcript';
+import { tasksApi, type WorkspaceTask, type TaskDraft } from './tasksApi';
+import { DraftCard } from './DraftCard';
 
-/** Placeholder detail pane; a later task fills in the real task body and draft-email card. */
+/** Turns rows into grouped items for TranscriptBody. Copied from Transcript.tsx buildItems. */
+type Item =
+  | { kind: 'divider'; key: string; ts: number }
+  | { kind: 'group'; key: string; side: 'left' | 'right'; from?: any; rows: Row[] }
+  | { kind: 'steps'; key: string; rows: Row[] }
+  | { kind: 'row'; key: string; row: Row };
+
+function buildItems(rows: Row[]): Item[] {
+  const items: Item[] = [];
+  let prevTs = 0;
+  for (const row of rows) {
+    if (!prevTs || row.createdAt - prevTs > 60 * 60 * 1000) {
+      items.push({ kind: 'divider', key: `d${row.seq}`, ts: row.createdAt });
+    }
+    prevTs = row.createdAt;
+    const last = items[items.length - 1];
+    const b = row.body;
+    if (b.type === 'tool-call') {
+      if (last?.kind === 'steps') last.rows.push(row);
+      else items.push({ kind: 'steps', key: `s${row.seq}`, rows: [row] });
+      continue;
+    }
+    if (b.type === 'message') {
+      if (!b.text && !b.streaming) continue;
+      const side = b.role === 'user' && (!b.from || b.from.kind === 'voice') ? 'right' : 'left';
+      const sender = b.from ? `${b.from.kind}:${b.from.id}` : b.role;
+      const lastRow = last?.kind === 'group' ? last.rows[last.rows.length - 1] : null;
+      const lastBody = lastRow?.body as any;
+      const lastSender = lastBody ? (lastBody.from ? `${lastBody.from.kind}:${lastBody.from.id}` : lastBody.role) : null;
+      if (last?.kind === 'group' && lastSender === sender && row.createdAt - lastRow!.createdAt < 5 * 60 * 1000) {
+        last.rows.push(row);
+      } else {
+        items.push({ kind: 'group', key: `g${row.seq}`, side, from: b.from, rows: [row] });
+      }
+      continue;
+    }
+    items.push({ kind: 'row', key: `r${row.seq}`, row });
+  }
+  return items;
+}
+
+function errorMessage(e: unknown, fallback: string): string {
+  return e instanceof ApiError && e.message ? e.message : fallback;
+}
+
 export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   task: WorkspaceTask;
   index: number;
@@ -9,22 +64,182 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   onNext: () => void;
   onBack?: () => void;
 }) {
+  const v = useVersion('tasks');
+  const sseConnected = useStore((s) => s.sseConnected);
+  const loadRows = useStore((s) => s.loadRows);
+  const [reply, setReply] = useState('');
+  const [replyErr, setReplyErr] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [drafts, setDrafts] = useState<TaskDraft[] | null>(null);
+  const [draftsErr, setDraftsErr] = useState<string | null>(null);
+  const [draftsRev, setDraftsRev] = useState(0);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  // Reload rows on mount, when the task changes, and when SSE reconnects.
+  useEffect(() => {
+    if (task.threadBotId) loadRows(task.threadBotId).catch(() => {});
+  }, [task.id, task.threadBotId, sseConnected, loadRows]);
+
+  // Fetch drafts when the version bumps.
+  useEffect(() => {
+    let alive = true;
+    setDraftsErr(null);
+    tasksApi.drafts(task.id)
+      .then((r) => { if (alive) { setDrafts(r.drafts); setDraftsRev((n) => n + 1); } })
+      .catch((e) => { if (alive) { setDrafts(null); setDraftsErr(errorMessage(e, 'Could not load drafts.')); } });
+    return () => { alive = false; };
+  }, [task.id, v, draftsRev]);
+
+  const transcript = useStore((s) => (task.threadBotId ? s.transcripts[task.threadBotId] : undefined));
+  const live = useStore((s) => (task.threadBotId ? s.live[task.threadBotId] : undefined));
+  const rows = useMemo(() => sortedRows(transcript), [transcript]);
+  const items = useMemo(() => buildItems(rows), [rows]);
+
+  const running = !!live?.isRunning || task.state === 'working';
+
+  const send = async () => {
+    const t = reply.trim();
+    if (!t || sending) return;
+    setSending(true);
+    setReplyErr(null);
+    try {
+      await tasksApi.reply(task.id, t);
+      setReply('');
+    } catch (e) {
+      setReplyErr(errorMessage(e, 'Reply failed to send.'));
+    } finally {
+      setSending(false);
+      composerRef.current?.focus();
+    }
+  };
+
+  const dismiss = () => {
+    if (!confirm('Dismiss this task?')) return;
+    api.deleteTask(task.id).then(() => {
+      // On success the parent list will refetch via the tasks version.
+    }).catch((e) => {
+      setReplyErr(errorMessage(e, 'Could not dismiss the task.'));
+    });
+  };
+
+  const complete = () => {
+    api.completeTask(task.id).then(() => {
+      // On success the parent list will refetch via the tasks version.
+    }).catch((e) => {
+      setReplyErr(errorMessage(e, 'Could not mark the task resolved.'));
+    });
+  };
+
+  const start = async () => {
+    try {
+      await tasksApi.start(task.id);
+    } catch (e) {
+      setReplyErr(errorMessage(e, 'Could not start the task.'));
+    }
+  };
+
+  const area = areaOf(task as RowWithArea);
+  const desc = task.description || task.note || '';
+
+  const statusLine = useMemo(() => {
+    if (task.state === 'ready') return { text: 'Ready for review', cls: 'is-ready' };
+    if (task.state === 'needs_input') return { text: 'Waiting on you', cls: 'is-needs' };
+    if (task.state === 'working') return { text: 'Working', cls: 'is-working' };
+    if (task.state === 'todo') return { text: 'Not started', cls: '' };
+    if (task.state === 'done') return { text: 'Resolved', cls: '' };
+    return { text: task.state, cls: '' };
+  }, [task.state]);
+
+  const meta = useMemo(() => {
+    const parts = [statusLine.text];
+    if (task.dueAt) parts.push(`Due ${new Date(task.dueAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`);
+    parts.push(`Updated ${relativeShort(task.updatedAt)} ago`);
+    return parts;
+  }, [task.dueAt, task.updatedAt, statusLine]);
+
   return (
-    <section className="task-detail">
+    <div className="task-detail" key={task.id}>
       <header className="task-detail__head">
         {onBack && (
           <button type="button" className="task-detail__back link-btn" onClick={onBack} aria-label="Back to the list">
-            Back
+            <Icon name="arrow_down" size={18} opacity={0.8} style={{ transform: 'rotate(90deg)' }} />
           </button>
         )}
-        <h1 className="task-detail__title">{task.title}</h1>
+        <div className="task-detail__head-spacer" />
         <div className="task-detail__nav">
-          {count > 0 && <span className="task-detail__pos">{index >= 0 ? index + 1 : 1} / {count}</span>}
+          {count > 0 && <span className="task-detail__pos">{index >= 0 ? index + 1 : 1} of {count}</span>}
           <button type="button" className="task-detail__navbtn" onClick={onPrev} disabled={index <= 0} aria-label="Previous task">‹</button>
           <button type="button" className="task-detail__navbtn" onClick={onNext} disabled={index < 0 || index >= count - 1} aria-label="Next task">›</button>
         </div>
+        <button type="button" className="task-detail__check icon-btn icon-btn--plain" onClick={complete} aria-label="Mark resolved" title="Mark resolved">
+          <Icon name="check" size={18} opacity={0.66} />
+        </button>
+        <span className="task-detail__menu-anchor">
+          <button type="button" className="task-detail__menu-btn icon-btn icon-btn--plain" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
+            <Icon name="more" size={18} opacity={0.66} />
+          </button>
+          {menu && <Menu onClose={() => setMenu(false)} items={[{ label: 'Dismiss task', danger: true, onSelect: dismiss }]} />}
+        </span>
       </header>
-      {task.note && <p className="task-detail__note">{task.note}</p>}
-    </section>
+
+      <div className="task-detail__body">
+        <h1 className="task-detail__title">{task.title}</h1>
+        {desc && <p className="task-detail__desc">{desc}</p>}
+        <div className="task-detail__meta">
+          <span className={`task-detail__status${statusLine.cls ? ` ${statusLine.cls}` : ''}`}>{statusLine.text}</span>
+          <span className="task-detail__meta-sep">·</span>
+          <span>{meta[meta.length - 2]}</span>
+          <span className="task-detail__meta-sep">·</span>
+          <span>{meta[meta.length - 1]}</span>
+          <AreaTag row={task as RowWithArea} target={{ kind: 'task', id: task.id }} value={area} size="sm" />
+        </div>
+
+        {task.state === 'todo' && !task.threadBotId && (
+          <button type="button" className="btn btn--primary task-detail__start" onClick={start}>
+            Start
+          </button>
+        )}
+
+        {task.threadBotId && (
+          <div className="task-detail__thread">
+            <TranscriptBody items={items} running={running} live={live} rows={rows} collapseBeforeLastAssistant />
+          </div>
+        )}
+
+        {draftsErr && <div className="task-detail__error" role="alert">{draftsErr}</div>}
+        {drafts && drafts.filter((d) => d.status !== 'discarded').map((d) => (
+          <DraftCard key={d.id} draft={d} onChanged={() => setDraftsRev((n) => n + 1)} />
+        ))}
+      </div>
+
+      <div className="task-detail__composer">
+        {replyErr && <div className="task-detail__composer-err" role="alert">{replyErr}</div>}
+        <div className="task-detail__composer-box">
+          <textarea
+            ref={composerRef}
+            className="task-detail__composer-input"
+            placeholder="Reply to task"
+            aria-label="Reply to task"
+            value={reply}
+            onChange={(e) => setReply(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+            }}
+            disabled={sending}
+          />
+          <button
+            type="button"
+            className="task-detail__composer-send"
+            onClick={send}
+            disabled={!reply.trim() || sending}
+            aria-label="Send reply"
+            title="Send (Enter)"
+          >
+            <Icon name="arrow_up" size={16} />
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

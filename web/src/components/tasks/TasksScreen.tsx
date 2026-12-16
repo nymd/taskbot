@@ -77,7 +77,7 @@ export function TasksScreen() {
     return (
       <main className="chat tasks-screen">
         <div className="tasks-screen__detail">
-          <TaskDetail task={selected} index={index} count={flat.length} onPrev={() => move(-1)} onNext={() => move(1)} onBack={() => setSelectedId(null)} />
+          <TaskDetail key={selected.id} task={selected} index={index} count={flat.length} onPrev={() => move(-1)} onNext={() => move(1)} onBack={() => setSelectedId(null)} />
         </div>
       </main>
     );
@@ -88,7 +88,7 @@ export function TasksScreen() {
       <div className="tasks-screen__list">{list}</div>
       <div className="tasks-screen__detail">
         {selected ? (
-          <TaskDetail task={selected} index={index} count={flat.length} onPrev={() => move(-1)} onNext={() => move(1)} />
+          <TaskDetail key={selected.id} task={selected} index={index} count={flat.length} onPrev={() => move(-1)} onNext={() => move(1)} />
         ) : (
           <div className="tasks-screen__empty">Select a task</div>
         )}
