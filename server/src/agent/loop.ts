@@ -478,7 +478,17 @@ async function runTurn(botId: string, trigger: Trigger) {
     }
     if (trigger.type !== 'resume') {
       const reply = autoReplyFor(trigger, messagedBotIds, lastText, depth);
-      if (reply) autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
+      if (reply) {
+        const queued = autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
+        // A reply that could not be queued (the target has a pending approval, is paused, or the cap is
+        // spent) leaves a notice on the target so the report is not lost without trace.
+        // No turn is started and no cap slot is spent.
+        if (!queued) {
+          const fromName = String(getBotRow(botId)?.name ?? 'A Bot');
+          const snippet = reply.text.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+          appendRow(reply.toBotId, 'notice', { type: 'notice', text: `${fromName} finished while you were being asked for approval: ${snippet}`, tone: 'info' });
+        }
+      }
     }
   } catch (e: any) {
     const msg = ctrl.signal.aborted ? 'Stopped.' : `Something went wrong: ${e?.message ?? e}`;

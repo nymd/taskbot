@@ -1059,7 +1059,11 @@ export async function runComposioTool(ctx: ToolCtx, name: string, args: any): Pr
   // Second line of defence: the gate blocks a send, but nothing else may execute one either.
   const eb = emailBlock(name, args);
   if (eb) return { output: eb.output, summary: eb.summary };
-  const r = await executeComposio(ctx.userId, name, normalizeComposioArgs(name, args));
+  const norm = normalizeComposioArgs(name, args);
+  // With Composio's workbench tools blocked, a large result offloaded to the workbench cannot be read:
+  // force the full response back inline, overriding a caller-supplied `true` (as meetings/google.ts does).
+  const wire = name === 'COMPOSIO_MULTI_EXECUTE_TOOL' ? { ...norm, sync_response_to_workbench: false } : norm;
+  const r = await executeComposio(ctx.userId, name, wire);
   const ok = r.resultType ? r.resultType === 'completed' : !r.error;
   const payload = ok ? r.data : composioFailure(r);
   let out = JSON.stringify(payload ?? null);
