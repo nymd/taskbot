@@ -8,6 +8,7 @@ import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
 import { api } from '../lib/api';
+import { dropPushSubscription } from '../lib/pushLogout';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
 
@@ -63,7 +64,7 @@ export function Sidebar() {
   const selectBot = useCallback((id: string) => { useConfigUI.getState().setView('chat'); storeSelectBot(id); }, [storeSelectBot]);
   const setModal = useStore((s) => s.setModal);
   const [accountMenu, setAccountMenu] = useState(false);
-  const logout = async () => { await api.logout().catch(() => {}); location.reload(); };
+  const logout = async () => { await dropPushSubscription(); await api.logout().catch(() => {}); location.reload(); };
 
   const primary = bots.find((b) => b.isPrimary);
   const others = bots.filter((b) => !b.isPrimary).sort((a, b) => b.lastActivityAt - a.lastActivityAt);

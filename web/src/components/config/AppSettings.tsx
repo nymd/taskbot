@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Toolkit } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { configApi, type ComputerDetails } from '../../lib/configApi';
+import { dropPushSubscription } from '../../lib/pushLogout';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, type AppSection, type Theme } from '../../configStore';
 import { useStore } from '../../store';
@@ -282,7 +283,7 @@ function AccountSection() {
               <div className="cfg-row__title">{user?.name}</div>
               <div className="cfg-row__sub">{user?.email}</div>
             </div>
-            <button type="button" className="cfg-btn cfg-btn--secondary" disabled={busy} onClick={async () => { setBusy(true); await configApi.logout().catch(() => {}); location.reload(); }}>
+            <button type="button" className="cfg-btn cfg-btn--secondary" disabled={busy} onClick={async () => { setBusy(true); await dropPushSubscription(); await configApi.logout().catch(() => {}); location.reload(); }}>
               {busy ? 'Signing out…' : 'Sign out'}
             </button>
           </div>
