@@ -73,31 +73,33 @@ const openItems = (userId: string) =>
 
 const MARKER = 'mk-secret-arg-77';
 
-/** Run one turn of `origin` that asks for one probe call, and return the pending approval. */
-async function askUntil(botId: string, origin: 'user' | 'routine', args: any) {
+/** Run one turn of `origin` that asks for one call, and return the pending approval. */
+async function askUntil(botId: string, origin: 'user' | 'routine' | 'self', c: any) {
   const before = new Set((db.prepare('SELECT id FROM approvals WHERE bot_id=?').all(botId) as any[]).map((r) => r.id));
   const fresh = () => (db.prepare('SELECT * FROM approvals WHERE bot_id=?').all(botId) as any[]).find((r) => !before.has(r.id));
-  script([call('GMAIL_SEND_EMAIL', args, 'c1')], [done]);
-  const savedFetch = offlineCatalog();
-  try {
-    return await askUntilRaw(botId, origin, args);
-  } finally {
-    globalThis.fetch = savedFetch;
-  }
-}
-
-async function askUntilRaw(botId: string, origin: 'user' | 'routine', args: any) {
-  const before = new Set((db.prepare('SELECT id FROM approvals WHERE bot_id=?').all(botId) as any[]).map((r) => r.id));
-  const fresh = () => (db.prepare('SELECT * FROM approvals WHERE bot_id=?').all(botId) as any[]).find((r) => !before.has(r.id));
-  script([call('GMAIL_SEND_EMAIL', args, 'c1')], [done]);
+  script([c], [done]);
   await botQueue(botId);
   const turn = enqueue(
     botId,
-    origin === 'user' ? { type: 'user', text: 'do it' } : { type: 'routine', routineId: `r_${botId}`, name: 'Daily', prompt: 'do it' },
+    origin === 'user'
+      ? { type: 'user', text: 'do it' }
+      : origin === 'routine'
+        ? { type: 'routine', routineId: `r_${botId}`, name: 'Daily', prompt: 'do it' }
+        : { type: 'system', text: 'go', origin: 'self' },
   );
   await waitFor(() => !!fresh());
   await turn.catch(() => undefined);
   return fresh()!;
+}
+
+/** The same over an offline Composio catalog, since the tool is only a known slug. */
+async function askUntilComposio(botId: string, origin: 'user' | 'routine' | 'self', c: any) {
+  const savedFetch = offlineCatalog();
+  try {
+    return await askUntil(botId, origin, c);
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
 }
 
 afterEach(async () => {
@@ -114,7 +116,7 @@ afterEach(async () => {
 
 test('a user-origin approval files one open normal item that never carries the arguments', async () => {
   seed('b_ao1');
-  const ap = await askUntil('b_ao1', 'user', { command: `echo ${MARKER}` });
+  const ap = await askUntilComposio('b_ao1', 'user', call('GMAIL_SEND_EMAIL', { command: `echo ${MARKER}` }, 'c1'));
   assert.equal(ap.origin, 'user');
   const items = openItems('u_b_ao1');
   assert.equal(items.length, 1, 'exactly one open item');
@@ -127,7 +129,7 @@ test('a user-origin approval files one open normal item that never carries the a
 
 test('a routine-origin approval files an urgent item with the fixed body', async () => {
   seed('b_ao2');
-  const ap = await askUntil('b_ao2', 'routine', { command: `echo ${MARKER}` });
+  const ap = await askUntilComposio('b_ao2', 'routine', call('GMAIL_SEND_EMAIL', { command: `echo ${MARKER}` }, 'c1'));
   assert.equal(ap.origin, 'routine');
   const items = openItems('u_b_ao2');
   assert.equal(items.length, 1);
@@ -138,21 +140,21 @@ test('a routine-origin approval files an urgent item with the fixed body', async
 
 test('allow, deny and a superseding user message each close the item', async () => {
   seed('b_ao3');
-  const allowed = await askUntil('b_ao3', 'user', { command: 'true' });
+  const allowed = await askUntilComposio('b_ao3', 'user', call('GMAIL_SEND_EMAIL', { command: 'true' }, 'c1'));
   assert.equal(openItems('u_b_ao3').length, 1);
   resolveApproval('u_b_ao3', allowed.id, 'allow');
   await settled('b_ao3');
   assert.equal(approvalOf(allowed.id).status, 'allowed');
   assert.equal(openItems('u_b_ao3').length, 0, 'an allowed approval closes its item');
 
-  const denied = await askUntil('b_ao3', 'user', { command: 'true' });
+  const denied = await askUntilComposio('b_ao3', 'user', call('GMAIL_SEND_EMAIL', { command: 'true' }, 'c1'));
   assert.equal(openItems('u_b_ao3').length, 1);
   resolveApproval('u_b_ao3', denied.id, 'deny');
   await settled('b_ao3');
   assert.equal(approvalOf(denied.id).status, 'denied');
   assert.equal(openItems('u_b_ao3').length, 0, 'a denied approval closes its item');
 
-  const superseded = await askUntil('b_ao3', 'user', { command: 'true' });
+  const superseded = await askUntilComposio('b_ao3', 'user', call('GMAIL_SEND_EMAIL', { command: 'true' }, 'c1'));
   assert.equal(openItems('u_b_ao3').length, 1);
   script([done]);
   await enqueue('b_ao3', { type: 'user', text: 'something else' });
@@ -164,7 +166,7 @@ test('allow, deny and a superseding user message each close the item', async () 
 test('dismissing a user-origin approval item denies its approval', async () => {
   const cookie = login('u_b_ao4');
   seed('b_ao4');
-  const ap = await askUntil('b_ao4', 'user', { command: 'true' });
+  const ap = await askUntilComposio('b_ao4', 'user', call('GMAIL_SEND_EMAIL', { command: 'true' }, 'c1'));
   const item = openItems('u_b_ao4')[0];
   const res = await inboxApi.request(`/${item.id}`, {
     method: 'PATCH',
@@ -179,7 +181,7 @@ test('dismissing a user-origin approval item denies its approval', async () => {
 
 test('args over 20000 characters file the too-large fixed body', async () => {
   seed('b_ao5');
-  const ap = await askUntil('b_ao5', 'user', { command: 'x'.repeat(20_001) });
+  const ap = await askUntilComposio('b_ao5', 'user', call('GMAIL_SEND_EMAIL', { command: 'x'.repeat(20_001) }, 'c1'));
   const items = openItems('u_b_ao5');
   assert.equal(items.length, 1);
   assert.equal(items[0].body, 'Waiting for your answer. This request is too large to show here: open the chat to answer it.');
@@ -188,8 +190,40 @@ test('args over 20000 characters file the too-large fixed body', async () => {
 test('deleting a subagent with a pending user-origin approval leaves no open item', async () => {
   seed('b_ao6');
   const sub = createSubagent('b_ao6', 'a goal');
-  const ap = await askUntil(sub.id, 'user', { command: 'true' });
+  const ap = await askUntilComposio(sub.id, 'user', call('GMAIL_SEND_EMAIL', { command: 'true' }, 'c1'));
   assert.equal(openItems('u_b_ao6').length, 1, 'the subagent approval filed an item');
   assert.equal(deleteSubagent('b_ao6', sub.id), true);
   assert.equal(openItems('u_b_ao6').length, 0, 'deleting the bot closes its approval items');
+});
+
+test('a routine approval with a marker in the account argument keeps it out of the item title and body', async () => {
+  seed('b_ao7');
+  const ap = await askUntilComposio('b_ao7', 'routine', call('GMAIL_SEND_EMAIL', { account: `Jane Doe ${MARKER}` }, 'c1'));
+  const items = openItems('u_b_ao7');
+  assert.equal(items.length, 1);
+  assert.equal(ap.origin, 'routine');
+  assert.equal(items[0].title, 'B is waiting for your approval');
+  assert.ok(!items[0].title.includes(MARKER), 'the title leaks the arguments');
+  assert.ok(!items[0].body.includes(MARKER), 'the body leaks the arguments');
+});
+
+test('a routine multi-execute approval with a marker in the tool_slug keeps it out of the item title and body', async () => {
+  seed('b_ao8');
+  const ap = await askUntilComposio('b_ao8', 'routine', call('COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: `GMAIL_SEND_${MARKER.toUpperCase()}` }] }, 'c1'));
+  const items = openItems('u_b_ao8');
+  assert.equal(items.length, 1);
+  assert.equal(ap.origin, 'routine');
+  assert.equal(items[0].title, 'B is waiting for your approval');
+  assert.ok(!items[0].title.includes(MARKER.toUpperCase()), 'the title leaks the slug');
+  assert.ok(!items[0].body.includes(MARKER.toUpperCase()), 'the body leaks the slug');
+});
+
+test('a self approval keeps its arguments on the card but not in the item title', async () => {
+  seed('b_ao9');
+  const ap = await askUntilComposio('b_ao9', 'self', call('GMAIL_SEND_EMAIL', { account: `Jane Doe ${MARKER}` }, 'c1'));
+  const items = openItems('u_b_ao9');
+  assert.equal(items.length, 1);
+  assert.equal(ap.origin, 'self');
+  assert.equal(items[0].title, 'B is waiting for your approval');
+  assert.ok(!items[0].title.includes(MARKER), 'the title leaks the arguments');
 });

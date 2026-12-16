@@ -605,7 +605,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         : describeSelfArgs(args).length > MAX_APPROVAL_DETAIL
           ? 'Waiting for your answer. This request is too large to show here: open the chat to answer it.'
           : 'Waiting for your answer. Open Review to see the full request.';
-      fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
+      fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title: `${getBotRow(botId).name} is waiting for your approval`, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
       return true;
     }
 
