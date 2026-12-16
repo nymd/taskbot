@@ -89,14 +89,14 @@ export function taskBotFor(botId: string): string {
 
 /** Create (or re-attach) the hidden thread Bot for a task. Returns the thread's Bot id. */
 export function ensureTaskThread(taskId: string): string {
-  const t = db.prepare('SELECT id, bot_id, title FROM tasks WHERE id=?').get(taskId) as any;
+  const t = db.prepare('SELECT id, bot_id, title, thread_bot_id FROM tasks WHERE id=?').get(taskId) as any;
   if (!t) throw new Error('task not found');
   if (t.thread_bot_id && db.prepare('SELECT 1 FROM bots WHERE id=?').get(t.thread_bot_id)) return t.thread_bot_id as string;
   const owner = db.prepare('SELECT * FROM bots WHERE id=?').get(t.bot_id) as any;
   const id = newId('bot');
   db.prepare(
     `INSERT INTO bots(id,user_id,name,label,description,instructions,avatar_shape,avatar_color,mode,is_primary,effort,parent_bot_id,hidden,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,0,?,NULL,1,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,0,?,NULL,1,?,?)`,
   ).run(id, owner.user_id, `Task ${t.id}`, 'Task', t.title, owner.instructions, owner.avatar_shape, owner.avatar_color, owner.mode, owner.effort, now(), now());
   db.prepare('UPDATE tasks SET thread_bot_id=? WHERE id=?').run(id, t.id);
   return id;
