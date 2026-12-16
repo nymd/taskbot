@@ -160,6 +160,8 @@ api.delete('/bots/:id', (c) => {
   if (!b) return c.json({ error: 'not found' }, 404);
   for (const r of listRoutines(b.id)) unscheduleRoutine(r.id);
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(b.id);
+  const closed = db.prepare("UPDATE inbox_items SET status='done', updated_at=? WHERE user_id=? AND bot_id=? AND status IN ('open','snoozed')").run(now(), c.get('user').id, b.id);
+  if (closed.changes > 0) hub.emit(c.get('user').id, { type: 'inbox' });
   db.prepare('DELETE FROM bots WHERE id=?').run(b.id);
   hub.emit(c.get('user').id, { type: 'roster' });
   return c.json({ ok: true });
