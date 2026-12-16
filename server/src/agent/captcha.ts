@@ -241,6 +241,12 @@ export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> 
     settleLive(botId);
     return false;
   }
+  // The user is signing in on the computer: drop the watcher so the browser is never probed mid sign-in.
+  if (openLoginWait(userId)) {
+    clearCaptchaWait(botId);
+    settleLive(botId);
+    return false;
+  }
   if (userWroteSince(botId, entry.handoffSeq)) {
     clearCaptchaWait(botId);
     settleLive(botId);
@@ -310,8 +316,10 @@ export async function checkAfterAction(ctx: ToolCtx, result: ToolResult, retake:
       return appendText(await retake(), ` (A ${found.kind} appeared and cleared by itself.)`);
     }
   }
-  const asked = await handOff(ctx, `a ${found.kind}`, found);
+  // Retake before the handoff: nothing is awaited between handOff's login-wait check and the return,
+  // so a wait that opens during the retake is seen and leaves no row and no watcher.
   const fresh = await retake();
+  const asked = await handOff(ctx, `a ${found.kind}`, found);
   return {
     ...replaceText(
       fresh,

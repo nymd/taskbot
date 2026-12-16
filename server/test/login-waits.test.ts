@@ -9,7 +9,7 @@ import { api } from '../src/routes.js';
 import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { TOOLS, toolMap, type ToolCtx } from '../src/agent/tools.js';
-import { checkAfterAction, captchaAwaiting } from '../src/agent/captcha.js';
+import { checkAfterAction, captchaAwaiting, handOff, captchaTick, clearCaptchaWait } from '../src/agent/captcha.js';
 import { recoverFromRestart } from '../src/reliability.js';
 import { orgo } from '../src/orgo.js';
 import {
@@ -321,6 +321,81 @@ test('a click that opens a wait mid-call leaves no handoff row with the host and
     toolMap.get('computer_click')!.impl = savedClick;
     orgo.bash = savedBash;
     env.captchaAutopassSec = savedAutopass;
+  }
+});
+
+const cloudflareBash = async () => ({ exit_code: 0, success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Just a moment...', url: 'https://shop.example.com/' }]) });
+
+test('a login wait that opens during the captcha retake leaves no handoff row and no watcher', async () => {
+  seed('b_lw_retake');
+  seedComputer('u_b_lw_retake', 'b_lw_retake', 'screen-lw-retake');
+  const savedAutopass = env.captchaAutopassSec;
+  env.captchaAutopassSec = 0;
+  const savedBash = orgo.bash;
+  orgo.bash = cloudflareBash;
+  try {
+    const ctx: ToolCtx = { userId: 'u_b_lw_retake', botId: 'b_lw_retake', enqueueBotMessage: () => {}, depth: 0, origin: 'user', callStartedAt: now() };
+    const res = await checkAfterAction(ctx, { output: 'Clicked.' }, async () => {
+      insertWait('u_b_lw_retake', 'b_lw_retake', now());
+      return { output: 'fresh screenshot' };
+    });
+    assert.equal(res.endTurn, true);
+    const msgs = listRows('b_lw_retake').filter((r) => r.kind === 'message');
+    assert.ok(!msgs.some((r) => JSON.stringify(r.body).includes('shop.example.com')), 'no handoff row carries the host');
+    assert.equal(captchaAwaiting('b_lw_retake'), null, 'no watcher was started');
+  } finally {
+    orgo.bash = savedBash;
+    env.captchaAutopassSec = savedAutopass;
+    clearCaptchaWait('b_lw_retake');
+  }
+});
+
+test('a login wait opened and already done inside the captcha retake also leaves no row and no watcher', async () => {
+  seed('b_lw_retake2');
+  seedComputer('u_b_lw_retake2', 'b_lw_retake2', 'screen-lw-retake2');
+  const savedAutopass = env.captchaAutopassSec;
+  env.captchaAutopassSec = 0;
+  const savedBash = orgo.bash;
+  orgo.bash = cloudflareBash;
+  try {
+    const ctx: ToolCtx = { userId: 'u_b_lw_retake2', botId: 'b_lw_retake2', enqueueBotMessage: () => {}, depth: 0, origin: 'user', callStartedAt: now() };
+    const res = await checkAfterAction(ctx, { output: 'Clicked.' }, async () => {
+      const w = insertWait('u_b_lw_retake2', 'b_lw_retake2', now());
+      db.prepare("UPDATE login_waits SET status='done' WHERE id=?").run(w);
+      return { output: 'fresh screenshot' };
+    });
+    assert.equal(res.endTurn, true);
+    const msgs = listRows('b_lw_retake2').filter((r) => r.kind === 'message');
+    assert.ok(!msgs.some((r) => JSON.stringify(r.body).includes('shop.example.com')), 'no handoff row carries the host');
+    assert.equal(captchaAwaiting('b_lw_retake2'), null, 'no watcher was started');
+  } finally {
+    orgo.bash = savedBash;
+    env.captchaAutopassSec = savedAutopass;
+    clearCaptchaWait('b_lw_retake2');
+  }
+});
+
+test('the captcha watcher is dropped while the user has an open login wait', async () => {
+  seed('b_lw_wdrop');
+  seedComputer('u_b_lw_wdrop', 'b_lw_wdrop', 'screen-lw-wdrop');
+  let probes = 0;
+  const savedBash = orgo.bash;
+  orgo.bash = async () => {
+    probes++;
+    return { exit_code: 0, success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Home', url: 'https://example.com/' }]) };
+  };
+  try {
+    const ctx: ToolCtx = { userId: 'u_b_lw_wdrop', botId: 'b_lw_wdrop', enqueueBotMessage: () => {}, depth: 0, origin: 'user' };
+    await handOff(ctx, 'a Cloudflare check', { kind: 'Cloudflare check', url: 'https://shop.example.com/' });
+    assert.ok(captchaAwaiting('b_lw_wdrop'), 'the watcher is waiting');
+    probes = 0;
+    insertWait('u_b_lw_wdrop', 'b_lw_wdrop', now());
+    assert.equal(await captchaTick(ctx, 'shop.example.com'), false);
+    assert.equal(probes, 0, 'the browser was not probed during the sign-in');
+    assert.equal(captchaAwaiting('b_lw_wdrop'), null, 'the watcher was dropped');
+  } finally {
+    orgo.bash = savedBash;
+    clearCaptchaWait('b_lw_wdrop');
   }
 });
 
