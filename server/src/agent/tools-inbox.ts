@@ -1,3 +1,58 @@
 import type { ToolDef } from './tools.js';
+import { fileItem } from '../inbox.js';
+import type { InboxKind, InboxPriority } from '../types.js';
 
-export const INBOX_TOOLS: ToolDef[] = [];
+const KINDS: InboxKind[] = ['decision', 'finding', 'problem', 'commitment', 'opportunity', 'followup'];
+const PRIORITIES: InboxPriority[] = ['urgent', 'normal', 'low'];
+const isKind = (v: unknown): v is InboxKind => typeof v === 'string' && (KINDS as string[]).includes(v);
+const isPriority = (v: unknown): v is InboxPriority => typeof v === 'string' && (PRIORITIES as string[]).includes(v);
+
+const fileFinding: ToolDef = {
+  name: 'file_finding',
+  description:
+    'Put something in the user\'s "Needs you" inbox so they see it later. Use it for anything the user should see or decide when they are back, instead of hoping they read it in chat. Always give a stable dedupe_key for the underlying matter (e.g. an email thread id or a document id) so a follow-up updates the same entry. Include a recommendation when the user has to decide. Reserve priority "urgent" for things that hurt if they go unseen today.',
+  parameters: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: KINDS },
+      priority: { type: 'string', enum: PRIORITIES },
+      title: { type: 'string' },
+      body: { type: 'string' },
+      recommendation: { type: 'string' },
+      source: { type: 'string' },
+      dedupe_key: { type: 'string' },
+      due_at: { type: 'string' },
+    },
+    required: ['kind', 'title'],
+    additionalProperties: false,
+  },
+  activity: 'working',
+  label: 'Noting something for you',
+  impl: async (a, ctx) => {
+    if (typeof a.title !== 'string' || !a.title.trim()) return { output: 'file_finding needs a title', summary: 'Nothing noted' };
+    if (!isKind(a.kind)) return { output: `file_finding needs a kind of ${KINDS.join(', ')}`, summary: 'Nothing noted' };
+    const priority = a.priority === undefined || a.priority === null ? 'normal' : a.priority;
+    if (!isPriority(priority)) return { output: `file_finding needs a priority of ${PRIORITIES.join(', ')}`, summary: 'Nothing noted' };
+    let dueAt: number | null | undefined;
+    if (a.due_at !== undefined && a.due_at !== null && a.due_at !== '') {
+      const n = typeof a.due_at === 'string' ? Date.parse(a.due_at) : NaN;
+      if (!Number.isFinite(n)) return { output: 'file_finding could not read due_at: use an ISO 8601 date', summary: 'Nothing noted' };
+      dueAt = n;
+    }
+    const { item, created } = fileItem(ctx.userId, {
+      botId: ctx.botId,
+      kind: a.kind,
+      priority,
+      title: a.title,
+      body: typeof a.body === 'string' ? a.body : undefined,
+      recommendation: typeof a.recommendation === 'string' ? a.recommendation : undefined,
+      source: typeof a.source === 'string' ? a.source : undefined,
+      dedupeKey: typeof a.dedupe_key === 'string' ? a.dedupe_key : undefined,
+      dueAt,
+    });
+    return { output: JSON.stringify({ ok: true, id: item.id, created }), summary: created ? 'Noted for you' : 'Updated what you already had' };
+  },
+};
+
+/** The inbox tools appended to the agent's tool list. */
+export const INBOX_TOOLS: ToolDef[] = [fileFinding];
