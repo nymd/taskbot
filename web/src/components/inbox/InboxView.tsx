@@ -1,11 +1,246 @@
-import { useConfigUI } from '../../configStore';
+import { useCallback, useEffect, useState } from 'react';
+import type { InboxItem, InboxPriority, InboxSettings } from '@shared/types';
+import { relativeShort, clock } from '../../lib/time';
+import { useConfigUI, useVersion } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
 import { Glyph } from '../config/glyphs';
+import { Switch, shortDate } from '../config/ui';
+import { inboxApi } from './inboxApi';
 import '../config/ui';
+import './inbox.css';
+
+const KIND_LABEL: Record<InboxItem['kind'], string> = {
+  decision: 'Decision',
+  finding: 'Finding',
+  problem: 'Problem',
+  commitment: 'Commitment',
+  opportunity: 'Opportunity',
+  followup: 'Follow-up',
+};
+
+const GROUPS: { priority: InboxPriority; label: string }[] = [
+  { priority: 'urgent', label: 'Urgent' },
+  { priority: 'normal', label: 'Normal' },
+  { priority: 'low', label: 'Low' },
+];
+
+function useInbox(): { items: InboxItem[] | null; error: string | null; retry: () => void } {
+  const v = useVersion('inbox');
+  const [items, setItems] = useState<InboxItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+  useEffect(() => {
+    let alive = true;
+    inboxApi.list()
+      .then((r) => { if (alive) { setItems(r.items); setError(null); } })
+      .catch((e: unknown) => { if (alive) { setItems(null); setError(e instanceof Error ? e.message : 'Could not load your inbox.'); } });
+    return () => { alive = false; };
+  }, [v, attempt]);
+  return { items, error, retry };
+}
+
+async function patchItem(item: InboxItem, status: InboxItem['status'], snoozedUntil?: number) {
+  await inboxApi.update(item.id, snoozedUntil !== undefined ? { status, snoozedUntil } : { status });
+  useConfigUI.getState().bump('inbox');
+}
+
+function snoozeTargets(now: Date): { label: string; at: number }[] {
+  const hour = new Date(now.getTime() + 3_600_000);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(9, 0, 0, 0);
+  const week = new Date(now.getTime() + 7 * 86_400_000);
+  return [{ label: '1 hour', at: hour.getTime() }, { label: 'Tomorrow 9:00', at: tomorrow.getTime() }, { label: '1 week', at: week.getTime() }];
+}
+
+function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
+  const [open, setOpen] = useState(false);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const bot = item.botId ? bots.has(item.botId) ? item.botId : null : null;
+  const run = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); } catch { /* keep row; event refetch will follow */ } finally { setBusy(false); } };
+  return (
+    <div className="inbox-row">
+      <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className={`inbox-row__chev${open ? ' is-open' : ''}`} aria-hidden><Glyph name="arrow_left" size={14} /></span>
+        <span className="inbox-row__text">
+          <span className="inbox-row__title">{item.title}</span>
+          <span className="inbox-row__meta">
+            <span className={`inbox-chip is-${item.priority}`}>{KIND_LABEL[item.kind]}</span>
+            <span>{relativeShort(item.createdAt) === 'now' ? 'just now' : `${relativeShort(item.createdAt)} ago`}</span>
+            {item.dueAt !== null && <><span aria-hidden>·</span><span className="inbox-row__due">Due {shortDate(item.dueAt)}{new Date(item.dueAt).toDateString() === new Date().toDateString() ? ` ${clock(item.dueAt)}` : ''}</span></>}
+          </span>
+        </span>
+      </button>
+      {open && (
+        <div className="inbox-row__body">
+          {item.body && <div className="inbox-row__text-block">{item.body}</div>}
+          {item.recommendation && (
+            <div className="inbox-row__rec">
+              <div className="inbox-row__rec-label">Recommendation</div>
+              {item.recommendation}
+            </div>
+          )}
+          <div className="inbox-row__actions">
+            <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>
+            <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Dismiss</button>
+            {snoozeOpen ? (
+              snoozeTargets(new Date()).map((t) => (
+                <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
+              ))
+            ) : (
+              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => setSnoozeOpen(true)}>Snooze</button>
+            )}
+            {item.botId && (
+              <button
+                type="button"
+                className="cfg-btn cfg-btn--secondary inbox-row__action"
+                disabled={!bot}
+                title={bot ? undefined : 'This Bot is no longer available'}
+                onClick={() => { if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); } }}
+              >
+                Open chat
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const browserZone = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+
+function SettingsStrip() {
+  const [settings, setSettings] = useState<InboxSettings | null>(null);
+  const [draft, setDraft] = useState<InboxSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    inboxApi.settings().then((s) => { if (alive) { setSettings(s); setDraft(s); } }).catch(() => { if (alive) { setSettings(null); } });
+    return () => { alive = false; };
+  }, []);
+  const save = async () => {
+    if (!draft) return;
+    setBusy(true); setError(null); setSaved(false);
+    try { await inboxApi.saveSettings(draft); setSettings(draft); setSaved(true); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not save settings.'); }
+    finally { setBusy(false); }
+  };
+  if (!settings || !draft) return null;
+  const zoneDiffers = browserZone && browserZone !== settings.timezone;
+  return (
+    <div className="inbox-strip">
+      <div className="inbox-strip__inner">
+        <div className="inbox-strip__row">
+          <div className="inbox-strip__field">
+            <label className="inbox-strip__label" htmlFor="inbox-work-start">Working hours</label>
+            <input id="inbox-work-start" type="time" className="text-input" value={draft.workStart} onChange={(e) => setDraft({ ...draft, workStart: e.target.value })} />
+          </div>
+          <div className="inbox-strip__field">
+            <label className="inbox-strip__label" htmlFor="inbox-work-end">to</label>
+            <input id="inbox-work-end" type="time" className="text-input" value={draft.workEnd} onChange={(e) => setDraft({ ...draft, workEnd: e.target.value })} />
+          </div>
+          <div className="inbox-strip__field">
+            <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
+            <input id="inbox-timezone" type="text" className="text-input" value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
+          </div>
+          {zoneDiffers && (
+            <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft, timezone: browserZone })}>Use {browserZone}</button>
+          )}
+          <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy} onClick={save}>Save</button>
+        </div>
+        {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
+        {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
+      </div>
+    </div>
+  );
+}
+
+function b64urlToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const pad = b64.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = pad + '='.repeat((4 - (pad.length % 4)) % 4);
+  const bin = atob(padded);
+  const bytes = new Uint8Array(new ArrayBuffer(bin.length));
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function pushSupported(): boolean {
+  return typeof window !== 'undefined' && window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window;
+}
+
+function PushToggle() {
+  const [supported] = useState(pushSupported);
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!supported) { setOn(false); return; }
+    navigator.serviceWorker.getRegistration()
+      .then((reg) => (reg ? reg.pushManager.getSubscription() : null))
+      .then((sub) => { if (alive) setOn(!!sub); })
+      .catch(() => { if (alive) setOn(false); });
+    return () => { alive = false; };
+  }, [supported]);
+  const turnOff = async (sub: PushSubscription | null) => {
+    if (sub) { await inboxApi.pushUnsubscribe(sub.endpoint).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+    setOn(false);
+  };
+  const toggle = async (next: boolean) => {
+    setBusy(true); setError(null);
+    try {
+      if (!next) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = reg ? await reg.pushManager.getSubscription() : null;
+        await turnOff(sub);
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') { setOn(false); setError(permission === 'denied' ? 'Notifications are blocked for this site.' : 'Notification permission was not granted.'); return; }
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      const { publicKey } = await inboxApi.pushKey();
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(publicKey) });
+      try {
+        await inboxApi.pushSubscribe(sub.endpoint);
+        setOn(true);
+      } catch (e) {
+        await sub.unsubscribe().catch(() => {});
+        setOn(false);
+        setError(e instanceof Error ? e.message : 'Could not register this device for push.');
+      }
+    } catch (e) {
+      setOn(false);
+      setError(e instanceof Error ? e.message : 'Could not turn on notifications.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!supported) return <div className="inbox-strip__note">Push needs HTTPS (or localhost).</div>;
+  return (
+    <div>
+      <div className="inbox-strip__push">
+        <Switch on={!!on} disabled={busy || on === null} onChange={toggle} label="Notify me on this device" />
+        <span>Notify me on this device</span>
+      </div>
+      {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
+    </div>
+  );
+}
 
 /** Full inbox view in the main column (sidebar → Needs you). */
 export function InboxView() {
   const formFactor = useFormFactor();
+  const bots = useStore((s) => s.bots);
+  const { items, error, retry } = useInbox();
+  const botIds = new Set(bots.map((b) => b.id));
+  const shown = items?.filter((i) => i.status === 'open') ?? [];
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">
@@ -22,6 +257,37 @@ export function InboxView() {
         )}
         <div className="tasks-view__title">Needs you</div>
       </header>
+      <div className="tasks-view__scroll">
+        <div className="tasks-view__inner">
+          {error && (
+            <div className="inbox-error" role="alert">
+              <span>{error}</span>
+              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={retry}>Retry</button>
+            </div>
+          )}
+          {items === null && !error && <div className="cfg-empty">Loading…</div>}
+          {items !== null && shown.length === 0 && !error && (
+            <div className="tasks-empty">
+              <Glyph name="tasks" size={28} opacity={0.35} />
+              <div className="tasks-empty__title">Nothing needs you right now.</div>
+            </div>
+          )}
+          {shown.length > 0 && GROUPS.map((g) => {
+            const group = shown.filter((i) => i.priority === g.priority);
+            if (group.length === 0) return null;
+            return (
+              <section key={g.priority} className="inbox-section">
+                <div className={`inbox-section__label${g.priority === 'urgent' ? ' is-urgent' : ''}`}>{g.label}</div>
+                {group.map((item) => <ItemRow key={item.id} item={item} bots={botIds} />)}
+              </section>
+            );
+          })}
+        </div>
+      </div>
+      <SettingsStrip />
+      <div className="inbox-strip" style={{ borderTop: 0, paddingTop: 0 }}>
+        <div className="inbox-strip__inner"><PushToggle /></div>
+      </div>
     </main>
   );
 }
@@ -29,10 +295,13 @@ export function InboxView() {
 /** Sidebar entry for the inbox view. */
 export function InboxIsland() {
   const view = useConfigUI((s) => s.view);
+  const { items } = useInbox();
+  const waiting = items?.filter((i) => i.priority === 'urgent' || i.priority === 'normal').length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'inbox' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'inbox' ? 'chat' : 'inbox')} title="Needs you" aria-pressed={view === 'inbox'}>
       <span className="sidebar-island__icon"><Glyph name="tasks" size={18} /></span>
       <span className="sidebar-island__label">Needs you</span>
+      {waiting > 0 && <span className="sidebar-island__count" aria-label={`${waiting} for you`}>{waiting}</span>}
     </button>
   );
 }
