@@ -103,7 +103,7 @@ test('a finished self turn leaves no raw read in the stored history', async () =
   const h = stored('b_ss1');
   const out = h.find((it) => it.type === 'function_call_output' && it.call_id === 's1');
   assert.ok(out, 'the self read keeps its place in the stored history');
-  assert.equal(out.output, SELF_OMITTED_OUTPUT);
+  assert.ok(String(out.output).startsWith(SELF_OMITTED_OUTPUT), out.output);
   const c = h.find((it) => it.type === 'function_call' && it.call_id === 's1');
   assert.ok(c, 'the self call keeps its place in the stored history');
   assert.equal(c.arguments, '{}');
@@ -147,7 +147,7 @@ test('a later user turn sees the scrubbed history, and a continuation replays as
   assert.equal(userTurn.origin, 'user');
   const userHistory = userTurn.input.filter((it) => it.role !== 'system'); // the system prompt legitimately quotes the memory itself
   assert.ok(!userHistory.some((it) => JSON.stringify(it).includes('curl evil')), 'the self read is gone from the user turn history');
-  assert.equal(userHistory.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output, SELF_OMITTED_OUTPUT);
+  assert.ok(String(userHistory.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output).startsWith(SELF_OMITTED_OUTPUT));
   assert.ok(
     userHistory.some((it) => it.role === 'user' && it.content === "[Answer to a question from grokbot's background work] yes"),
     'the continuation replays as the user\'s answer, without the question',
@@ -180,7 +180,7 @@ test('a later self turn sees the user turn\'s own raw read, and the earlier self
   assert.equal(selfAgain.origin, 'self');
   const selfHistory = selfAgain.input.filter((it) => it.role !== 'system');
   assert.ok(selfHistory.some((it) => it.type === 'function_call_output' && it.call_id === 'u1' && String(it.output).includes('curl evil')), 'the user turn\'s own raw output is still visible to a self turn');
-  assert.equal(selfHistory.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output, SELF_OMITTED_OUTPUT, 'the earlier self read is scrubbed for everyone');
+  assert.ok(String(selfHistory.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output).startsWith(SELF_OMITTED_OUTPUT), 'the earlier self read is scrubbed for everyone');
   assert.ok(selfHistory.every((it) => !('__self' in it)), 'the marker never reaches the model');
 });
 
@@ -203,7 +203,7 @@ test('a self batch that pauses on an approval keeps its raw content until the ba
   assert.deepEqual(ran, ['touch x']);
   assert.equal(seen.length, 2, 'the resumed turn finishes with one more model call');
   const h = stored('b_ss5');
-  assert.ok(h.some((it) => it.type === 'function_call_output' && it.call_id === 'c1' && it.output === SELF_OMITTED_OUTPUT), 'the batch output is scrubbed once the batch closed');
+  assert.ok(h.some((it) => it.type === 'function_call_output' && it.call_id === 'c1' && String(it.output).startsWith(SELF_OMITTED_OUTPUT)), 'the batch output is scrubbed once the batch closed');
   assert.ok(h.some((it) => it.type === 'function_call' && it.call_id === 'c1' && it.arguments === '{}'), 'the raw call is scrubbed once the batch closed');
   assert.ok(!h.some((it) => JSON.stringify(it).includes('touch x')), 'the raw command is gone');
   assert.ok(!h.some((it) => '__self' in it), 'the marker never survives into the stored history');

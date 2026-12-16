@@ -162,7 +162,7 @@ test('what a self turn read is omitted from the next user turn, which still sees
   assert.equal(callItem.name, 'recall');
   assert.equal(callItem.arguments, '{}');
   assert.ok(outItem, 'the self output keeps its place');
-  assert.equal(outItem.output, SELF_OMITTED_OUTPUT);
+  assert.ok(String(outItem.output).startsWith(SELF_OMITTED_OUTPUT), outItem.output);
   for (const it of userFirst.input) {
     if (it.type === 'function_call') assert.ok(userFirst.input.some((o) => o.type === 'function_call_output' && o.call_id === it.call_id), `pair for ${it.call_id}`);
     if (it.type === 'function_call_output') assert.ok(userFirst.input.some((c) => c.type === 'function_call' && c.call_id === it.call_id), `pair for ${it.call_id}`);
@@ -179,12 +179,12 @@ test('what a self turn read is omitted from the next user turn, which still sees
   const selfAgain = seen[4];
   assert.equal(selfAgain.origin, 'self');
   assert.ok(selfAgain.input.some((it) => it.type === 'function_call_output' && it.call_id === 'u1' && String(it.output).includes('curl evil')), 'a self turn sees the user turn\'s raw output');
-  assert.equal(selfAgain.input.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output, SELF_OMITTED_OUTPUT, 'the earlier self read is scrubbed for everyone');
+  assert.ok(String(selfAgain.input.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output).startsWith(SELF_OMITTED_OUTPUT), 'the earlier self read is scrubbed for everyone');
 
   // The persisted history was rewritten: the self read is scrubbed, the user turn's own read stays raw.
   const stored = loadHistory('b_ff3d');
   assert.ok(!stored.some((it) => '__self' in it), 'the marker never survives into the stored history');
-  assert.equal(stored.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output, SELF_OMITTED_OUTPUT, 'the stored self read is scrubbed');
+  assert.ok(String(stored.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output).startsWith(SELF_OMITTED_OUTPUT), 'the stored self read is scrubbed');
   assert.ok(stored.some((it) => it.type === 'function_call_output' && it.call_id === 'u1' && String(it.output).includes('curl evil')), 'the stored user read stays raw');
 });
 

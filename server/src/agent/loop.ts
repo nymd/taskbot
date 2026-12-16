@@ -284,7 +284,7 @@ function markSelf(items: any[]): any[] {
 
 /** Append history items for a turn, stamping them `__self` when the turn was self-initiated. */
 function appendTurnHistory(botId: string, items: any[], isSelf: boolean): void {
-  appendHistory(botId, isSelf ? markSelf(items) : items);
+  appendHistory(botId, isSelf ? markSelf(items) : items.map(({ __ran, ...rest }: any) => rest));
 }
 
 /**
@@ -293,7 +293,7 @@ function appendTurnHistory(botId: string, items: any[], isSelf: boolean): void {
  * read is replaced by short placeholders. The private `__self` marker never reaches the model either way.
  */
 function prepareHistoryForModel(items: any[], origin: Origin): any[] {
-  if (origin === 'self') return items.map((it) => { const { __self, __answer, ...rest } = it; return rest; });
+  if (origin === 'self') return items.map((it) => { const { __self, __answer, __ran, ...rest } = it; return rest; });
   return items.flatMap((it: any) => {
     const scrubbed = scrubSelfItem(it);
     return scrubbed === null ? [] : [scrubbed];
@@ -384,7 +384,7 @@ async function runTurn(botId: string, trigger: Trigger) {
         for (const c of st.calls) {
           const row = getRow(botId, c.rowSeq);
           if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Not run' });
-          st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT });
+          st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT, __ran: false });
         }
         appendTurnHistory(botId, st.outputs.map(({ __endTurn, ...o }: any) => o), st.origin === 'self');
         db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
@@ -501,8 +501,8 @@ async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls']
   }
 }
 
-function outputItem(c: { call_id: string }, res: ToolResult): any {
-  const out: any = { type: 'function_call_output', call_id: c.call_id, output: res.output };
+function outputItem(c: { call_id: string }, res: ToolResult, ran = false): any {
+  const out: any = { type: 'function_call_output', call_id: c.call_id, output: res.output, __ran: ran };
   return res.endTurn ? { ...out, __endTurn: true } : out;
 }
 
@@ -520,7 +520,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     if (origin === 'self' && isPaused(userId)) {
       const rest = st.calls.splice(0, st.calls.length);
       for (const c of rest) {
-        st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT });
+        st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT, __ran: false });
         const row = getRow(botId, c.rowSeq);
         if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Not run' });
       }
@@ -550,7 +550,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         return b.name === 'shell' ? shellGate(run) : run();
       }));
       if (origin !== 'user') for (const b of batch) record(b.name, 'allow');
-      for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i]));
+      for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i], true));
       st.calls.splice(0, head);
       continue;
     }
@@ -594,6 +594,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     }
 
     let res: ToolResult;
+    let ran = false;
     if (decision === 'block') {
       record(c.name, 'block');
       res = origin === 'self'
@@ -606,8 +607,9 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       const detail = c.name === 'send_to_bot' ? String(args.bot_name ?? '') : !toolMap.has(c.name) && pol.toolkit ? (await toolkitInfo(pol.toolkit))?.name ?? pol.toolkit : undefined;
       setLive(botId, { isRunning: true, activity: { kind: c.name === 'send_to_bot' ? 'messaging_named' : act.kind, detail, since: now() }, awaiting: null });
       res = await execCall(ctx, st, c, body, args);
+      ran = true;
     }
-    st.outputs.push(outputItem(c, res));
+    st.outputs.push(outputItem(c, res, ran));
     st.calls.shift();
   }
   // Batch complete: persist outputs (strip internal markers), fitted to the step output budget.
@@ -657,7 +659,7 @@ async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string, cl
     });
   }
   for (const c of st.calls) {
-    st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: skipOutput });
+    st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: skipOutput, __ran: false });
     const row = getRow(botId, c.rowSeq);
     if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Skipped' });
   }
@@ -697,6 +699,7 @@ export async function expireStaleSelfApprovals(at: number): Promise<number> {
       if (!fresh || fresh.status !== 'pending') continue;
       const ctx: ToolCtx = { userId: bot.user_id, botId: ap.bot_id, enqueueBotMessage: () => {}, depth: st.depth, origin: st.origin ?? 'self' };
       await finishPending(ctx, st, 'expired-unanswered', st.origin ?? 'self', STALE_SELF_APPROVAL_OUTPUT);
+      scrubSelfHistory(ap.bot_id);
       // No turn ran, so the live state is what runTurn's finally leaves: nothing is waiting anymore.
       setLive(ap.bot_id, { isRunning: false, activity: null, awaiting: captchaAwaiting(ap.bot_id), startedAt: null });
       emitBot(ap.bot_id);
