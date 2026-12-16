@@ -1,6 +1,7 @@
 /* ---------- two-pane tasks workspace (list + detail); all colors via tokens ---------- */
 
-.tasks-screen { flex-direction: row; min-width: 0; background: var(--color-bg-pane); }
+/* `.chat.tasks-screen` beats `.chat { flex-direction: column }` from chat.css, which loads later. */
+.chat.tasks-screen { flex-direction: row; min-width: 0; background: var(--color-bg-pane); }
 .tasks-screen__list { width: 400px; flex-shrink: 0; min-width: 0; display: flex; flex-direction: column; border-right: 0.5px solid var(--color-border-tertiary); }
 .tasks-screen__detail { flex: 1 1 0; min-width: 0; overflow-y: auto; background: var(--color-bg-chrome); }
 .tasks-screen__empty { margin: auto; padding: 24px; font-size: 14px; line-height: 20px; color: var(--color-text-tertiary); text-align: center; }
@@ -18,13 +19,23 @@
 .ws-area-bar { flex-shrink: 0; padding-bottom: 8px; }
 .ws-search { flex-shrink: 0; margin-bottom: 8px; }
 
-.ws-add { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-bottom: 6px; }
-.ws-add__input { flex: 1 1 0; min-width: 0; }
-.ws-add__submit {
-  display: inline-flex; align-items: center; justify-content: center; width: 35px; height: 35px; flex-shrink: 0;
-  border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-on-primary);
+.ws-add {
+  display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-bottom: 6px;
+  height: 38px; padding: 0 3px 0 10px; border-radius: var(--radius-md);
+  border: 0.5px solid var(--color-border-secondary); background: var(--color-bg-pane);
 }
-.ws-add__submit:hover:not(:disabled) { background: var(--color-bg-primary-hover); }
+.ws-add:focus-within { border-color: var(--color-border-focus); box-shadow: 0 0 0 3px #1E86FC22; }
+.ws-add__plus { flex-shrink: 0; font-size: 16px; line-height: 1; color: var(--color-text-tertiary); }
+.ws-add__input {
+  flex: 1 1 0; min-width: 0; height: auto; padding: 0; border: 0; background: transparent; outline: none;
+  font-family: inherit; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-primary);
+}
+.ws-add__input::placeholder { color: var(--color-text-quaternary); }
+.ws-add__submit {
+  display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0;
+  border-radius: var(--radius-full); color: var(--color-primary);
+}
+.ws-add__submit:hover:not(:disabled) { background: var(--color-bg-hover); }
 .ws-add__submit:disabled { opacity: 0.4; cursor: default; }
 
 .ws-error { flex-shrink: 0; margin: 0 0 8px; font-size: 12px; line-height: 16px; color: var(--color-danger-text); overflow-wrap: anywhere; }
@@ -38,7 +49,7 @@
   border-radius: 8px; text-align: left; color: var(--color-icon-secondary);
 }
 .ws-section__head:hover { background: var(--color-bg-hover); }
-.ws-section__label { font-size: 12px; font-weight: 500; line-height: 16px; letter-spacing: 0.3px; text-transform: uppercase; color: var(--color-text-secondary); }
+.ws-section__label { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--color-text-secondary); }
 .ws-section__count { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 .ws-section__rows { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
 
@@ -58,11 +69,13 @@
 .ws-status__ring.is-working { border-color: var(--color-success); border-top-color: transparent; animation: cfg-spin 1.4s linear infinite; }
 .ws-status__ring.is-needs { border-color: var(--color-bot-yellow); }
 .ws-row__text { display: flex; flex-direction: column; gap: 1px; flex: 1 1 0; min-width: 0; }
-.ws-row__title { font-size: 13px; line-height: 18px; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-row__titlerow { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ws-row__title { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 18px; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ws-row__sub { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ws-row__sub.is-ready { color: var(--color-success-text); }
-.ws-row__sub.is-needs { color: var(--color-bot-yellow); }
-.ws-row__sub.is-working { color: var(--color-text-secondary); }
+.ws-row__sub-sum { color: var(--color-text-tertiary); }
+.ws-row__sub .is-ready { color: var(--color-success-text); }
+.ws-row__sub .is-needs { color: var(--color-bot-yellow); }
+.ws-row__sub .is-working { color: var(--color-text-secondary); }
 .ws-row__age { flex-shrink: 0; font-size: 11px; line-height: 16px; color: var(--color-text-quaternary); }
 .ws-row__start {
   flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: var(--radius-full);
@@ -71,6 +84,8 @@
 }
 .ws-row__start:hover { background: var(--color-bg-secondary-hover); }
 .ws-row .area-tag-wrap { flex-shrink: 0; margin-right: 4px; }
+/* the tag sits at the row's right edge: open its menu leftward so it is never clipped */
+.ws-row .area-menu { left: auto; right: 0; }
 
 .ws-more { align-self: flex-start; margin: 4px 0 4px 12px; padding: 4px 6px; border-radius: 6px; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
 .ws-more:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }

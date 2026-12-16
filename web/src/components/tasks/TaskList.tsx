@@ -76,14 +76,15 @@ function StatusIcon({ t }: { t: WorkspaceTask }) {
   return <span className="ws-status__ring" />;
 }
 
-/** The muted second line; the status part carries its own color. */
-function subLine(t: WorkspaceTask): { text: string; cls: string } | null {
+/** The second line: the status part carries its own color, the summary stays muted. */
+function subLine(t: WorkspaceTask): { status: string; statusCls: string; summary: string } | null {
   const summary = t.summary ?? '';
-  if (t.state === 'ready') return { text: summary ? `Ready for review · ${summary}` : 'Ready for review', cls: 'is-ready' };
-  if (t.state === 'needs_input') return { text: summary ? `Waiting on you · ${summary}` : 'Waiting on you', cls: 'is-needs' };
-  if (t.state === 'working') return { text: summary ? `Working · ${summary}` : 'Working', cls: 'is-working' };
+  if (t.state === 'ready') return { status: 'Ready for review', statusCls: 'is-ready', summary };
+  if (t.state === 'needs_input') return { status: 'Waiting on you', statusCls: 'is-needs', summary };
+  if (t.state === 'working') return { status: 'Working', statusCls: 'is-working', summary };
   const text = summary || t.note || '';
-  return text ? { text, cls: '' } : null;
+  if (text) return { status: text, statusCls: '', summary: '' };
+  return t.state === 'done' ? { status: 'Resolved', statusCls: '', summary: '' } : null;
 }
 
 function errorMessage(e: unknown, fallback: string): string {
@@ -103,10 +104,17 @@ function TaskRow({ t, selected, onSelect, onStart }: {
       <button type="button" className="ws-row__main" onClick={() => onSelect(t.id)} aria-current={selected || undefined}>
         <span className={`ws-status is-${t.state}`} aria-hidden><StatusIcon t={t} /></span>
         <span className="ws-row__text">
-          <span className="ws-row__title">{t.title}</span>
-          {sub && <span className={`ws-row__sub${sub.cls ? ` ${sub.cls}` : ''}`}>{sub.text}</span>}
+          <span className="ws-row__titlerow">
+            <span className="ws-row__title">{t.title}</span>
+            {t.state !== 'todo' && <span className="ws-row__age">{relativeShort(t.updatedAt)}</span>}
+          </span>
+          {sub && (
+            <span className="ws-row__sub">
+              <span className={sub.statusCls || undefined}>{sub.status}</span>
+              {sub.summary && <span className="ws-row__sub-sum"> · {sub.summary}</span>}
+            </span>
+          )}
         </span>
-        {t.state !== 'todo' && <span className="ws-row__age">{relativeShort(t.updatedAt)}</span>}
       </button>
       {t.state === 'todo' && (
         <button type="button" className="ws-row__start" onClick={() => onStart(t)} title="Start this task">Start</button>
@@ -184,8 +192,8 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
       const { task } = await tasksApi.create(title);
       setAdding('');
       onAdded(task);
-    } catch (err) {
-      setAddErr(errorMessage(err, 'Could not add the task.'));
+    } catch {
+      setAddErr("Couldn't add the task.");
     }
   };
 
@@ -195,12 +203,13 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
       const { task } = await tasksApi.start(t.id);
       onPatched(task);
       onSelect(t.id);
-    } catch (err) {
-      setStartErr({ id: t.id, message: errorMessage(err, 'Could not start the task.') });
+    } catch {
+      setStartErr({ id: t.id, message: "Couldn't start the task." });
     }
   };
 
-  const isCollapsed = (s: TaskSection): boolean => collapsed[s.key] ?? (s.key === 'resolved' && s.items.length > 4 && !searching);
+  // An active search overrides a user-collapsed section and expands everything.
+  const isCollapsed = (s: TaskSection): boolean => searching ? false : collapsed[s.key] ?? (s.key === 'resolved' && s.items.length > 4);
   const empty = tasks !== null && sections.every((s) => s.items.length === 0);
 
   return (
@@ -253,9 +262,10 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
         />
       )}
       <form className="ws-add" onSubmit={submitAdd}>
+        <span className="ws-add__plus" aria-hidden>+</span>
         <input
           type="text"
-          className="text-input ws-add__input"
+          className="ws-add__input"
           placeholder="Add a task"
           aria-label="Add a task"
           value={adding}
@@ -298,9 +308,9 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
                   onClick={() => setCollapsed((c) => ({ ...c, [s.key]: open }))}
                   aria-expanded={open}
                 >
-                  <Icon name={open ? 'chev_down' : 'chev_right'} size={14} />
                   <span className="ws-section__label">{s.label}</span>
-                  <span className="ws-section__count">{s.items.length}</span>
+                  <span className="ws-section__count">· {s.items.length}</span>
+                  <Icon name={open ? 'chev_down' : 'chev_right'} size={14} />
                 </button>
                 {open && (
                   <div className="ws-section__rows">
