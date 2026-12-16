@@ -3,6 +3,7 @@ import path from 'node:path';
 import { db, now } from '../db.js';
 import '../db-config.js';
 import { env } from '../env.js';
+import { areaForAccount } from '../area.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { similar } from '../agent/memory.js';
@@ -540,14 +541,15 @@ function doSave(id: string): void {
     return;
   }
   const botId = bot.id as string;
+  const area = areaForAccount(m.calendar_account as string | null);
 
   const mine = notes.actionItems.filter((a) => a.mine);
   const body: RowBody = { type: 'event', event: 'meeting', text: `Meeting notes ready: ${title}. ${mine.length} to-dos for you.`, ref: id };
   const tx = db.transaction((): Row => {
     for (const item of mine) {
       const note = `From "${title}" (${date})${item.due ? `, due ${item.due}` : ''}: "${item.evidence}"`;
-      db.prepare('INSERT INTO tasks(id,bot_id,title,state,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
-        .run(newId('task'), botId, item.task.slice(0, 200), 'todo', note, now(), now());
+      db.prepare('INSERT INTO tasks(id,bot_id,title,state,note,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(newId('task'), botId, item.task.slice(0, 200), 'todo', note, area, now(), now());
     }
     const existing = (db.prepare('SELECT text FROM memories WHERE bot_id=? ORDER BY created_at DESC LIMIT 500').all(botId) as any[]).map((r) => r.text as string);
     const added: string[] = [];

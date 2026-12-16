@@ -5,6 +5,7 @@ import { newId } from './lib/ids.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { notifyUser } from './push.js';
 import type { InboxItem, InboxKind, InboxPriority, InboxSettings, InboxStatus } from './types.js';
+import { parseArea, type Area } from './area.js';
 
 /**
  * The "Needs you" inbox: bots file findings and decisions here for one user, with dedupe, priority
@@ -42,6 +43,12 @@ CREATE TABLE IF NOT EXISTS inbox_sources (
   dismissals INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, source));
 `);
+
+// Idempotent column migration for inbox_items, which this module creates after db.ts has loaded.
+{
+  const cols = db.prepare('PRAGMA table_info(inbox_items)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'area')) db.exec('ALTER TABLE inbox_items ADD COLUMN area TEXT');
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TITLE_MAX = 200;
@@ -83,6 +90,7 @@ export interface NewInboxItem {
   source?: string;
   dedupeKey?: string;
   dueAt?: number | null;
+  area?: Area;
 }
 
 type ClockFn = () => number;
@@ -130,6 +138,7 @@ function rowItem(r: any): InboxItem {
     dueAt: r.due_at ?? null,
     status: r.status,
     snoozedUntil: r.snoozed_until ?? null,
+    area: r.area === 'work' || r.area === 'personal' ? r.area : null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -202,8 +211,8 @@ const newestWithKey = (userId: string, dedupeKey: string): any | null =>
   db.prepare('SELECT * FROM inbox_items WHERE user_id=? AND dedupe_key=? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(userId, dedupeKey) as any;
 
 const insertItem = db.prepare(
-  `INSERT INTO inbox_items(id,user_id,bot_id,kind,priority,title,body,recommendation,source,dedupe_key,due_at,status,snoozed_until,push_pending,created_at,updated_at)
-   VALUES (?,?,?,?,?,?,?,?,?,?,?,'open',NULL,0,?,?)`,
+  `INSERT INTO inbox_items(id,user_id,bot_id,kind,priority,title,body,recommendation,source,dedupe_key,due_at,status,snoozed_until,area,push_pending,created_at,updated_at)
+   VALUES (?,?,?,?,?,?,?,?,?,?,?,'open',NULL,?,0,?,?)`,
 );
 
 /** File something for the user's inbox; updates the newest open/snoozed item with the same dedupe key. */
@@ -217,18 +226,19 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
   const priority = input.priority === 'urgent' || input.priority === 'low' ? input.priority : 'normal';
   const body = text(input.body);
   const recommendation = text(input.recommendation);
+  const area = parseArea(input.area) ?? null;
 
   const prev = dedupeKey ? newestWithKey(userId, dedupeKey) : null;
 
   if (prev && (prev.status === 'open' || prev.status === 'snoozed')) {
     const urgent = priority === 'urgent' && prev.priority !== 'urgent';
-    db.prepare('UPDATE inbox_items SET title=?, body=CASE WHEN ? IS NULL THEN body ELSE ? END, recommendation=CASE WHEN ? IS NULL THEN recommendation ELSE ? END, priority=CASE WHEN ? IS NULL THEN priority ELSE ? END, due_at=CASE WHEN ? IS NULL THEN due_at ELSE ? END, updated_at=? WHERE id=?')
+    db.prepare('UPDATE inbox_items SET title=?, body=CASE WHEN ? IS NULL THEN body ELSE ? END, recommendation=CASE WHEN ? IS NULL THEN recommendation ELSE ? END, priority=CASE WHEN ? IS NULL THEN priority ELSE ? END, due_at=CASE WHEN ? IS NULL THEN due_at ELSE ? END, area=COALESCE(area, ?), updated_at=? WHERE id=?')
       .run(title,
         typeof input.body === 'string' ? body : null, body,
         typeof input.recommendation === 'string' ? recommendation : null, recommendation,
         input.priority === 'urgent' || input.priority === 'low' ? priority : null, priority,
         typeof input.dueAt === 'number' && Number.isFinite(input.dueAt) ? dueAt : null, dueAt,
-        t, prev.id);
+        area, t, prev.id);
     if (urgent) {
       if (prev.status === 'snoozed') {
         db.prepare('UPDATE inbox_items SET push_pending=1 WHERE id=?').run(prev.id); // a snoozed item waits for its window after it reopens
@@ -254,7 +264,7 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
   const quiet = !escalated && source !== '' && source !== 'commitment' && dismissalsOf(userId, source) >= DISMISS_BEFORE_QUIET && kind !== 'decision';
   const finalPriority = quiet ? 'low' : priority;
   const id = newId('inb');
-  insertItem.run(id, userId, input.botId ?? null, kind, finalPriority, title, body, recommendation, source, dedupeKey, dueAt, t, t);
+  insertItem.run(id, userId, input.botId ?? null, kind, finalPriority, title, body, recommendation, source, dedupeKey, dueAt, area, t, t);
   if (finalPriority === 'urgent') setPushPending(userId, id, t, !inWorkingHours(userId, t));
   hub.emit(userId, { type: 'inbox' });
   return { item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(id)), created: true };
@@ -367,4 +377,16 @@ inboxApi.patch('/:id', async (c) => {
   }
   hub.emit(userId, { type: 'inbox' });
   return c.json({ item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(row.id)) });
+});
+
+inboxApi.patch('/:id/area', async (c) => {
+  const userId = c.get('user').id;
+  const row = db.prepare('SELECT id FROM inbox_items WHERE id=? AND user_id=?').get(c.req.param('id'), userId) as any;
+  if (!row) return c.json({ error: 'not found' }, 404);
+  const body = (await c.req.json().catch(() => null)) as { area?: unknown } | null;
+  const area = parseArea(body?.area);
+  if (area === undefined) return c.json({ error: 'area must be "work", "personal" or null' }, 400);
+  db.prepare('UPDATE inbox_items SET area=? WHERE id=?').run(area ?? 'none', row.id);
+  hub.emit(userId, { type: 'inbox' });
+  return c.json({ ok: true });
 });

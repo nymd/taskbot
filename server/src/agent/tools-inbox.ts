@@ -22,6 +22,7 @@ const fileFinding: ToolDef = {
       source: { type: 'string' },
       dedupe_key: { type: 'string' },
       due_at: { type: 'string' },
+      area: { type: 'string', enum: ['work', 'personal'] },
     },
     required: ['kind', 'title'],
     additionalProperties: false,
@@ -53,6 +54,7 @@ const fileFinding: ToolDef = {
       source: typeof a.source === 'string' ? a.source : undefined,
       dedupeKey: typeof a.dedupe_key === 'string' ? a.dedupe_key : undefined,
       dueAt,
+      area: a.area === 'work' || a.area === 'personal' ? a.area : undefined,
     });
     return { output: JSON.stringify({ ok: true, id: item.id, created }), summary: created ? 'Noted for you' : 'Updated what you already had' };
   },
