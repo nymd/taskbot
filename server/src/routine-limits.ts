@@ -82,9 +82,21 @@ export const isInFlight = (routineId: string) => inFlight.has(routineId);
 
 export type StartGate = { ok: true } | { ok: false; reason: string };
 
+/**
+ * True when the bot's pending turn is a self approval: grokbot's own work parks such a row unattended,
+ * so it must not hold up a routine. User and routine approvals keep blocking as before. A row whose
+ * stored state cannot be read keeps blocking, as before.
+ */
+function pendingSelfApproval(botId: string): boolean {
+  const rows = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').all(botId) as any[];
+  return rows.length > 0 && rows.every((r) => {
+    try { return (JSON.parse(r.state) as { origin?: string }).origin === 'self'; } catch { return false; }
+  });
+}
+
 export function canStartRun(botId: string, routineId: string, userId: string, manual: boolean): StartGate {
   if (isInFlight(routineId)) return { ok: false, reason: 'already running' };
-  if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) return { ok: false, reason: 'waiting for an approval' };
+  if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId) && !pendingSelfApproval(botId)) return { ok: false, reason: 'waiting for an approval' };
   if (!manual && env.routineMaxRunsPerDay > 0 && runsInLastDay(userId) >= env.routineMaxRunsPerDay) {
     return { ok: false, reason: `daily limit of ${env.routineMaxRunsPerDay} runs reached` };
   }

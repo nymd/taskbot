@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
+import { createHash } from 'node:crypto';
 import { db, now } from './db.js';
 import { hub } from './lib/hub.js';
 import { newId } from './lib/ids.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
-import { fileItem, resolveByKey } from './inbox.js';
+import { fileItem, resolveByKey, resolveByPrefix } from './inbox.js';
 import { enqueueSelf } from './agent/origin.js';
 import type { Objective, ObjectiveStatus, ObjectiveStep } from './types.js';
 import type { ToolCtx, ToolDef } from './agent/tools.js';
@@ -210,6 +211,7 @@ export function updateObjectiveById(
   if (typeof a.detail === 'string') sets.detail = a.detail.slice(0, DETAIL_MAX_CHARS);
 
   const leavingBlocked = row.status === 'blocked' && nextStatus !== null && nextStatus !== 'blocked';
+  const enteringBlocked = nextStatus === 'blocked' && row.status !== 'blocked';
   if (nextStatus !== null) sets.status = nextStatus;
 
   if (nextStatus === 'blocked') {
@@ -218,14 +220,16 @@ export function updateObjectiveById(
     if (typeof a.check_in_min !== 'undefined') return { error: 'check_in_min cannot be combined with status: blocked.' };
     sets.blocker = blocker;
     sets.next_check_at = null;
+    // The key carries a hash of the blocker, so a dismissal of an earlier incident does not hide this one.
+    const blockerHash = createHash('sha256').update(blocker).digest('hex').slice(0, 12);
     fileItem(userId, {
-      kind: 'problem', source: 'objective', dedupeKey: `objective:${id}`,
+      kind: 'problem', source: 'objective', dedupeKey: `objective:${id}:${blockerHash}`,
       title: `Blocked: ${row.title}`, body: blocker, botId: row.bot_id,
     });
   } else if (leavingBlocked) {
     sets.blocker = '';
     sets.next_check_at = checkInMin !== null ? clock() + checkInMin * MIN : clock();
-    resolveByKey(userId, `objective:${id}`);
+    resolveByPrefix(userId, `objective:${id}:`);
   } else if (checkInMin !== null) {
     sets.next_check_at = clock() + checkInMin * MIN;
   }
@@ -286,7 +290,7 @@ export function confirmObjective(
       next_check_at: recurring ? clock() + (row.cadence_min as number) * MIN : null,
     });
     fileItem(userId, { kind: 'finding', source: 'objective', dedupeKey: `objective-done:${id}`, title: `Done: ${row.title}`, body: row.evidence, botId: row.bot_id });
-    resolveByKey(userId, `objective:${id}`);
+    resolveByPrefix(userId, `objective:${id}:`);
     // Wake dependents whose last unfinished dependency just finished.
     for (const dep of dependentsOf(userId, id)) {
       const deps = parseJsonArray<string>(dep.depends_on);
@@ -495,6 +499,7 @@ objectivesApi.patch('/:id', async (c) => {
   } else {
     return c.json({ error: 'status must be active, paused or canceled' }, 400);
   }
+  resolveByPrefix(user, `objective:${id}:`);
   resolveByKey(user, `objective:${id}`);
   if (status === 'canceled') {
     for (const dep of dependentsOf(user, id)) {
@@ -513,6 +518,7 @@ objectivesApi.delete('/:id', (c) => {
   const row = getObjectiveRow(id);
   if (!row || row.user_id !== user) return c.json({ error: 'not found' }, 404);
   db.prepare('DELETE FROM objectives WHERE id=?').run(id);
+  resolveByPrefix(user, `objective:${id}:`);
   resolveByKey(user, `objective:${id}`);
   for (const dep of dependentsOf(user, id)) {
     const deps = parseJsonArray<string>(dep.depends_on);

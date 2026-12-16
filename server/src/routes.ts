@@ -196,11 +196,17 @@ api.post('/bots/:id/messages', async (c) => {
   const { text } = await c.req.json<{ text: string }>();
   if (!text?.trim()) return c.json({ error: 'empty' }, 400);
   const row = appendRow(b.id, 'message', { type: 'message', role: 'user', text: text.trim() });
+  // A pending question card from self-initiated work continues that turn, not the conversation:
+  // a typed reply to it escalates like the card-answer route does.
+  const card = newestPendingQuestionCard(b.id, b.generation);
+  const cardOrigin: Origin | null = card ? ((card as any).origin ?? 'user') : null;
   // Group chats dispatch to their member Bots instead of running their own loop.
   if (b.kind === 'room') dispatchRoomMessage(b.id, text.trim(), enqueue);
-  // Any pending question card is answered by a free-text message.
-  else enqueue(b.id, { type: 'user', text: text.trim() }); // routes.ts:201 user message
-  if (hasPendingQuestionCard(b.id, b.generation)) resumeWaitingTasks(c.get('user').id, b.id);
+  else if (cardOrigin === 'self' || cardOrigin === 'routine') {
+    updateRow(b.id, card!.seq, { ...card, status: 'answered', answer: text.trim() });
+    enqueue(b.id, { type: 'system', text: text.trim(), origin: cardOrigin, continuation: true });
+  } else enqueue(b.id, { type: 'user', text: text.trim() });
+  if (card) resumeWaitingTasks(c.get('user').id, b.id);
   return c.json({ row });
 });
 
@@ -334,12 +340,16 @@ api.get('/bots/:id/tasks', (c) => {
   return b ? c.json({ tasks: listTasks(b.id) }) : c.json({ error: 'not found' }, 404);
 });
 
-/** True when the bot's current generation has a question card still waiting on the user. */
-function hasPendingQuestionCard(botId: string, generation: number): boolean {
-  const rows = db.prepare("SELECT body FROM rows WHERE bot_id=? AND generation=? AND kind='card'").all(botId, generation) as any[];
-  return rows.some((r) => {
-    try { const b = JSON.parse(r.body); return b.type === 'card' && b.card === 'question' && b.status === 'pending'; } catch { return false; }
-  });
+/** The newest question card in the bot's current generation still waiting on the user, or null. */
+function newestPendingQuestionCard(botId: string, generation: number): any | null {
+  const rows = db.prepare("SELECT seq, body FROM rows WHERE bot_id=? AND generation=? AND kind='card' ORDER BY seq").all(botId, generation) as any[];
+  for (const r of [...rows].reverse()) {
+    try {
+      const b = JSON.parse(r.body);
+      if (b.type === 'card' && b.card === 'question' && b.status === 'pending') return { seq: r.seq, ...b };
+    } catch { /* skip an unreadable row */ }
+  }
+  return null;
 }
 
 /** The user answered something: move this bot's stalled "waiting on you" tasks back to working. */

@@ -3,7 +3,7 @@ import { env } from '../env.js';
 import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
-import { appendHistory, appendRow, emitBot, expirePendingApprovals, getBotRow, getRow, loadHistory, setLive, updateRow } from '../store.js';
+import { appendHistory, appendRow, emitBot, getBotRow, getRow, loadHistory, setLive, updateRow } from '../store.js';
 import type { MessageBody, ToolCallBody } from '../types.js';
 import { composioTools, toolkitInfo } from '../composio.js';
 import { fileItem, resolveByKey } from '../inbox.js';
@@ -17,6 +17,7 @@ import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
+import { setApprovalDismissHandler } from '../inbox.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 
 const llm = llmClient(360_000);
@@ -90,6 +91,8 @@ export function enqueueSelfTurn(botId: string, text: string): boolean {
 
 // `enqueueSelf` (origin.ts) routes self-initiated work through the checks above.
 setSelfEnqueue(enqueueSelfTurn);
+// Dismissing a self approval's inbox item denies the approval: the bot is unblocked, nothing runs.
+setApprovalDismissHandler((userId, approvalId) => resolveApproval(userId, approvalId, 'deny'));
 
 /** Shell calls can have side effects, so at most this many run at once inside one parallel batch. */
 export const SHELL_PARALLEL_LIMIT = 3;
@@ -314,6 +317,9 @@ async function runTurn(botId: string, trigger: Trigger) {
     const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any;
     if (pendingRow && trigger.type !== 'resume') {
       const st = JSON.parse(pendingRow.state) as PendingState;
+      // A routine turn starts while an unattended self approval is parked: close it the same way a new
+      // message does, then run.
+      if (trigger.type === 'routine' && st.origin === 'self' && st.approvalId) expirePendingApproval(userId, botId, st.approvalId);
       await finishPending(ctx, { ...st, origin: st.origin ?? 'user' }, 'denied-by-new-message');
     }
     // The origin of this turn: resolved once and kept for the whole turn (resume continues the stored state).
@@ -565,19 +571,21 @@ function selfParallelHead(calls: { name: string }[], gate: (name: string, args: 
   return n;
 }
 
+/** Expire the approval of a pending batch, exactly as a new non-self message does. */
+function expirePendingApproval(userId: string, botId: string, approvalId: string): void {
+  const ap = db.prepare('SELECT * FROM approvals WHERE id=?').get(approvalId) as any;
+  if (!ap || ap.status !== 'pending') return;
+  db.prepare("UPDATE approvals SET status='expired', resolved_at=? WHERE id=?").run(now(), ap.id);
+  const card = getRow(botId, ap.row_seq);
+  // The row_seq belongs to the current generation: only rewrite the card this approval still owns.
+  if (card && card.body.type === 'card' && card.body.card === 'approval' && card.body.approvalId === ap.id) updateRow(botId, ap.row_seq, { ...card.body, status: 'expired' });
+  resolveByKey(userId, approvalKey(ap.id));
+}
+
 /** When a new message arrives while an approval is pending, close the batch with denials. */
 async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string) {
   const { botId } = ctx;
-  if (st.approvalId) {
-    const ap = db.prepare('SELECT * FROM approvals WHERE id=?').get(st.approvalId) as any;
-    if (ap?.status === 'pending') {
-      db.prepare("UPDATE approvals SET status='expired', resolved_at=? WHERE id=?").run(now(), ap.id);
-      const card = getRow(botId, ap.row_seq);
-      // The row_seq belongs to the current generation: only rewrite the card this approval still owns.
-      if (card && card.body.type === 'card' && card.body.card === 'approval' && card.body.approvalId === ap.id) updateRow(botId, ap.row_seq, { ...card.body, status: 'expired' });
-      resolveByKey(ctx.userId, approvalKey(ap.id));
-    }
-  }
+  if (st.approvalId) expirePendingApproval(ctx.userId, botId, st.approvalId);
   for (const c of st.calls) {
     st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: 'Skipped: the user sent a new message before approving this. Do not retry unless they ask.' });
     const row = getRow(botId, c.rowSeq);
