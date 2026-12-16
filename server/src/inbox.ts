@@ -240,7 +240,9 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
     return { item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(prev.id)), created: false };
   }
 
-  if (prev && prev.status === 'dismissed' && t - prev.updated_at < RECENT_DISMISS_MS) {
+  // A reliability or connection notice tracks its own incidents, so dismissing one does not hide the
+  // next; every other source stays quiet about the same matter for a week.
+  if (prev && prev.status === 'dismissed' && t - prev.updated_at < RECENT_DISMISS_MS && source !== 'reliability' && source !== 'connection') {
     return { item: rowItem(prev), created: false }; // dismissed recently: stay quiet about the same matter
   }
 
