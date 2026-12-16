@@ -22,8 +22,8 @@ test('listItems stub returns empty', () => {
 
 test('fileItem returns an item, isPaused stub is false', () => {
   const r = fileItem('u', { kind: 'finding', title: 't' });
-  assert.ok(r.item.id);
   assert.equal(isPaused('u'), false);
+  assert.equal(r.created, true);
 });
 
 test('inboxApi requires a session', async () => {
