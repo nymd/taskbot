@@ -14,7 +14,7 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     nonisolated(unsafe) static var routes: [Route] = []
     nonisolated(unsafe) static var requests: [URLRequest] = []
-    nonisolated(unsafe) static var bodies: [Data?] = []
+    nonisolated(unsafe) static var bodies: [Data] = []
     nonisolated(unsafe) static var transportError: Error?
 
     static func reset() {
@@ -40,13 +40,13 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let protocolSelf = self
-        let capturedBody: Data?
+        let capturedBody: Data
         if let body = request.httpBody {
             capturedBody = body
         } else if let stream = request.httpBodyStream {
             capturedBody = Self.drain(stream)
         } else {
-            capturedBody = nil
+            capturedBody = Data()
         }
         Self.requests.append(request)
         Self.bodies.append(capturedBody)
