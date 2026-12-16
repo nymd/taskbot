@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { env } from './env.js';
+import { PRIMARY_BOT, PRIMARY_BOT_OLD } from './bot-defaults.js';
 
 fs.mkdirSync(path.dirname(env.dbPath), { recursive: true });
 export const db = new Database(env.dbPath);
@@ -182,6 +183,21 @@ addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 // The origin that asked for the approval, read back on resolution: a cleared conversation orphans its
 // cards, so the decision must never depend on the card's origin.
 addColumn('approvals', 'origin', "TEXT NOT NULL DEFAULT 'user'");
+
+/**
+ * Rename the primary Bot of users who signed up before it lost its old persona, but only while it still
+ * holds every one of the old defaults: a Bot the owner has renamed, relabelled or redescribed is theirs.
+ * Returns the number of Bots renamed, so the second startup run is a no-op.
+ */
+export function renameOldPrimaryBots(): number {
+  return db
+    .prepare(
+      `UPDATE bots SET name=?, label=?, description=?
+        WHERE is_primary=1 AND name=? AND label=? AND description=?`
+    )
+    .run(PRIMARY_BOT.name, PRIMARY_BOT.label, PRIMARY_BOT.description, PRIMARY_BOT_OLD.name, PRIMARY_BOT_OLD.label, PRIMARY_BOT_OLD.description).changes;
+}
+renameOldPrimaryBots();
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS history_archive (

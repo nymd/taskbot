@@ -154,7 +154,7 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           <Segmented label="Thinking effort" value={draft.effort} options={EFFORTS} onChange={(v) => put('effort', v)} />
         </Field>
         <Field label="Used as">
-          <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Personal assistant' }, { value: 'teammate', label: 'Teammate' }]} onChange={(v) => put('mode', v)} />
+          <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Private' }, { value: 'teammate', label: 'Shared' }]} onChange={(v) => put('mode', v)} />
         </Field>
       </section>
 
