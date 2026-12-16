@@ -136,7 +136,7 @@ public actor GrokbotClient {
     // MARK: - request building
 
     /// Builds the URLRequest for a route without sending it. The bearer token is attached.
-    public nonisolated func makeRequest(path: String, method: String, body: (some Encodable)? = nil) throws -> URLRequest {
+    public nonisolated func makeRequest(path: String, method: String, body: (any Encodable & Sendable)? = nil) throws -> URLRequest {
         let url = url(for: path)
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -154,7 +154,7 @@ public actor GrokbotClient {
     }
 
     /// `baseURL` + `/api` + `path`, with the path segment percent-escaped.
-    private func url(for path: String) -> URL {
+    private nonisolated func url(for path: String) -> URL {
         var urlString = baseURL.absoluteString
         if urlString.hasSuffix("/") { urlString.removeLast() }
         urlString += "/api"
@@ -165,7 +165,7 @@ public actor GrokbotClient {
 
     // MARK: - sending
 
-    private func send<Response: Decodable & Sendable>(path: String, method: String, body: (some Encodable)? = nil) async throws -> Response {
+    private func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil) async throws -> Response {
         let request = try makeRequest(path: path, method: method, body: body)
         let data: Data
         let response: URLResponse

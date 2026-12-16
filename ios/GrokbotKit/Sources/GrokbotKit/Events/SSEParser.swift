@@ -128,7 +128,7 @@ public struct SSEParser: Sendable {
             return false // comment: keepalive
         }
         let field: String
-        let value: String
+        var value: String
         if let colon = line.firstIndex(of: ":") {
             field = String(line[line.startIndex..<colon])
             guard !field.isEmpty else { return false } // ":value" has no field name
