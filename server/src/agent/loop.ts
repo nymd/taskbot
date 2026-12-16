@@ -17,6 +17,7 @@ import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
+import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 
 const llm = llmClient(360_000);
 
@@ -423,7 +424,12 @@ async function runTurn(botId: string, trigger: Trigger) {
 async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls'][number], body: ToolCallBody, args: any): Promise<ToolResult> {
   try {
     const impl = toolMap.get(c.name);
-    const res = impl ? await impl.impl(args, { ...ctx, depth: st.depth }) : await runComposioTool(ctx, c.name, args);
+    const invoke = async (): Promise<ToolResult> =>
+      impl ? await impl.impl(args, { ...ctx, depth: st.depth }) : await runComposioTool(ctx, c.name, args);
+    // An external change (a Composio write or shell) is ledgered so a crash can never repeat it.
+    const res = isLedgeredCall(c.name, args)
+      ? await runLedgered(ctx.botId, ledgerKeyFor(ctx.botId, c), invoke)
+      : await invoke();
     updateRow(ctx.botId, c.rowSeq, { ...body, status: 'done', summary: res.summary });
     return res;
   } catch (e: any) {
