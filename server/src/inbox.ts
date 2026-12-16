@@ -241,12 +241,16 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
   }
 
   // A reliability or connection notice tracks its own incidents, so dismissing one does not hide the
-  // next; every other source stays quiet about the same matter for a week.
-  if (prev && prev.status === 'dismissed' && t - prev.updated_at < RECENT_DISMISS_MS && source !== 'reliability' && source !== 'connection') {
+  // next; every other source stays quiet about the same matter for a week. A matter that turned urgent
+  // since the dismissal is an escalation, not a repeat: it gets past the quiet period.
+  const dismissedRecently = !!prev && prev.status === 'dismissed' && t - prev.updated_at < RECENT_DISMISS_MS && source !== 'reliability' && source !== 'connection';
+  const escalated = dismissedRecently && priority === 'urgent' && prev.priority !== 'urgent';
+  if (dismissedRecently && !escalated) {
     return { item: rowItem(prev), created: false }; // dismissed recently: stay quiet about the same matter
   }
 
-  const quiet = source !== '' && dismissalsOf(userId, source) >= DISMISS_BEFORE_QUIET && kind !== 'decision';
+  // A silenced source stays silenced; an escalation keeps the urgency the caller asked for.
+  const quiet = !escalated && source !== '' && dismissalsOf(userId, source) >= DISMISS_BEFORE_QUIET && kind !== 'decision';
   const finalPriority = quiet ? 'low' : priority;
   const id = newId('inb');
   insertItem.run(id, userId, input.botId ?? null, kind, finalPriority, title, body, recommendation, source, dedupeKey, dueAt, t, t);
