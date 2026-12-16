@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { InboxItem, InboxPriority, InboxSettings } from '@shared/types';
 import { relativeShort, clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
+import { AreaTag, areaOf } from '../AreaTag';
+import { AREA_FILTER_LABEL, AreaFilterBar, matchesAreaFilter, useAreaFilter } from '../areaFilter';
 import { Glyph } from '../config/glyphs';
 import { Switch, shortDate } from '../config/ui';
 import { inboxApi } from './inboxApi';
@@ -72,12 +74,13 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const [reviewing, setReviewing] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   return (
-    <div className="inbox-row">
+    <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}`}>
       <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className={`inbox-row__chev${open ? ' is-open' : ''}`} aria-hidden><Glyph name="arrow_left" size={14} /></span>
         <span className="inbox-row__text">
           <span className="inbox-row__title">{item.title}</span>
           <span className="inbox-row__meta">
+            <AreaTag row={item} target={{ kind: 'inbox', id: item.id }} value={areaOf(item)} size="sm" />
             <span className={`inbox-chip is-${item.priority}`}>{KIND_LABEL[item.kind]}</span>
             <span>{relativeShort(item.createdAt) === 'now' ? 'just now' : `${relativeShort(item.createdAt)} ago`}</span>
             {item.dueAt !== null && <><span aria-hidden>·</span><span className="inbox-row__due">Due {shortDate(item.dueAt)}{new Date(item.dueAt).toDateString() === new Date().toDateString() ? ` ${clock(item.dueAt)}` : ''}</span></>}
@@ -253,8 +256,11 @@ export function InboxView() {
   const formFactor = useFormFactor();
   const bots = useStore((s) => s.bots);
   const { items, error, retry } = useInbox();
+  const [area, setAreaFilter] = useAreaFilter('inbox');
   const botIds = new Set(bots.map((b) => b.id));
-  const shown = items?.filter((i) => i.status === 'open') ?? [];
+  const open = useMemo(() => (items ?? []).filter((i) => i.status === 'open'), [items]);
+  const shown = useMemo(() => open.filter((i) => matchesAreaFilter(areaOf(i), area)), [open, area]);
+  const hidden = open.length - shown.length;
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">
@@ -271,6 +277,9 @@ export function InboxView() {
         )}
         <div className="tasks-view__title">Needs you</div>
       </header>
+      <div className="tasks-view__area-bar">
+        <AreaFilterBar value={area} onChange={setAreaFilter} label="Filter your inbox by area" />
+      </div>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner">
           {error && (
@@ -283,7 +292,14 @@ export function InboxView() {
           {items !== null && shown.length === 0 && !error && (
             <div className="tasks-empty">
               <Glyph name="tasks" size={28} opacity={0.35} />
-              <div className="tasks-empty__title">Nothing needs you right now.</div>
+              {area !== 'all' && hidden > 0 ? (
+                <>
+                  <div className="tasks-empty__title">No {AREA_FILTER_LABEL[area].toLowerCase()} items</div>
+                  <div className="tasks-empty__sub">The {AREA_FILTER_LABEL[area]} filter is hiding {hidden === 1 ? 'an item' : `${hidden} items`} that need you.</div>
+                </>
+              ) : (
+                <div className="tasks-empty__title">Nothing needs you right now.</div>
+              )}
             </div>
           )}
           {shown.length > 0 && GROUPS.map((g) => {
