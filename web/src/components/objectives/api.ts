@@ -35,6 +35,11 @@ export const autonomyApi = {
   activity: () => req<{ activity: AutonomyActivity[] }>('GET', '/autonomy/activity?limit=100', undefined, 'activity'),
 };
 
+export const budgetApi = {
+  get: () => req<{ perDay: number; usedToday: number }>('GET', '/autonomy-budget', undefined, 'perDay'),
+  set: (perDay: number) => req<{ perDay: number; usedToday: number }>('PUT', '/autonomy-budget', { perDay }, 'perDay'),
+};
+
 export const scannerApi = {
   get: () => req<ScannerSettings>('GET', '/scanner', undefined, 'enabled'),
   set: (settings: ScannerSettings) => req<ScannerSettings>('PUT', '/scanner', settings, 'enabled'),
