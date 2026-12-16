@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS action_ledger (
   PRIMARY KEY(bot_id, call_id));
 `);
 
+db.exec(`
+CREATE TABLE IF NOT EXISTS reliability_incidents (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  stamp TEXT NOT NULL,
+  PRIMARY KEY(user_id, key));
+`);
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PRUNE_AFTER_MS = 7 * DAY_MS;
 const PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -224,17 +232,25 @@ export function stallTick(): void {
   const t = clock();
   for (const r of db.prepare('SELECT id, user_id, name FROM bots').all() as any[]) {
     const live = getLive(r.id);
+    const key = `stall:${r.id}`;
     if (live.isRunning && live.startedAt !== null && t - live.startedAt > STALL_AFTER_MS) {
-      fileItem(r.user_id, {
-        botId: r.id,
-        kind: 'problem',
-        source: 'reliability',
-        dedupeKey: `stall:${r.id}`,
-        title: `${r.name} has been running for over 30 minutes`,
-        recommendation: 'Open the conversation and stop it if it is stuck.',
-      });
+      // The incident stamp is the run's startedAt: a done notice is only re-filed when a new run starts.
+      const stamp = String(live.startedAt);
+      const prev = db.prepare('SELECT stamp FROM reliability_incidents WHERE user_id=? AND key=?').get(r.user_id, key) as any;
+      if (prev?.stamp !== stamp) {
+        fileItem(r.user_id, {
+          botId: r.id,
+          kind: 'problem',
+          source: 'reliability',
+          dedupeKey: key,
+          title: `${r.name} has been running for over 30 minutes`,
+          recommendation: 'Open the conversation and stop it if it is stuck.',
+        });
+        db.prepare('INSERT INTO reliability_incidents(user_id,key,stamp) VALUES (?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET stamp=excluded.stamp').run(r.user_id, key, stamp);
+      }
     } else if (!live.isRunning) {
-      resolveByKey(r.user_id, `stall:${r.id}`);
+      resolveByKey(r.user_id, key);
+      db.prepare('DELETE FROM reliability_incidents WHERE user_id=? AND key=?').run(r.user_id, key);
     }
   }
 }
@@ -253,22 +269,32 @@ export async function healthTick(): Promise<void> {
       const accounts = await listAccounts(userId);
       const byId = new Map(accounts.map((a) => [a.id, a]));
       for (const a of accounts) {
+        const key = `account:${a.id}`;
         if (a.status === 'EXPIRED') {
-          fileItem(userId, {
-            kind: 'problem',
-            source: 'connection',
-            dedupeKey: `account:${a.id}`,
-            title: `${a.toolkit} needs reconnecting`,
-            recommendation: 'Reconnect it in Settings > Connected apps.',
-          });
+          // The incident stamp is the constant `expired`: a done notice is only re-filed once the
+          // account becomes active (or goes away) again and expires anew.
+          if (!db.prepare('SELECT 1 FROM reliability_incidents WHERE user_id=? AND key=?').get(userId, key)) {
+            fileItem(userId, {
+              kind: 'problem',
+              source: 'connection',
+              dedupeKey: key,
+              title: `${a.toolkit} needs reconnecting`,
+              recommendation: 'Reconnect it in Settings > Connected apps.',
+            });
+            db.prepare('INSERT INTO reliability_incidents(user_id,key,stamp) VALUES (?,?,?)').run(userId, key, 'expired');
+          }
         } else if (a.status === 'ACTIVE') {
-          resolveByKey(userId, `account:${a.id}`);
+          resolveByKey(userId, key);
+          db.prepare('DELETE FROM reliability_incidents WHERE user_id=? AND key=?').run(userId, key);
         }
       }
       const open = (db.prepare("SELECT dedupe_key FROM inbox_items WHERE user_id=? AND dedupe_key LIKE 'account:%' AND status IN ('open','snoozed')").all(userId) as any[]);
       for (const item of open) {
         const id = item.dedupe_key.slice('account:'.length);
-        if (!byId.has(id)) resolveByKey(userId, item.dedupe_key);
+        if (!byId.has(id)) {
+          resolveByKey(userId, item.dedupe_key);
+          db.prepare('DELETE FROM reliability_incidents WHERE user_id=? AND key=?').run(userId, item.dedupe_key);
+        }
       }
     } catch (e) {
       console.warn('[reliability] health check failed for a user:', (e as Error).message);
