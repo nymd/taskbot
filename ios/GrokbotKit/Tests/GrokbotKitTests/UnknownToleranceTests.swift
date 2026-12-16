@@ -4,6 +4,7 @@ import Testing
 @testable import GrokbotKit
 
 /// Tolerance cases: a new server enum value, row type or card kind must never fail decoding.
+@Suite(.timeLimit(.minutes(1)))
 struct UnknownToleranceTests {
     @Test func rowUnknownTypeDecodes() throws {
         let json = """

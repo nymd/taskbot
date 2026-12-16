@@ -3,14 +3,10 @@ import Testing
 
 @testable import GrokbotKit
 
-/// Request building and error mapping through a URLProtocol stub.
-struct GrokbotClientTests {
-    private func withStub(_ body: @Sendable () async throws -> Void) async throws {
-        StubURLProtocol.reset()
-        try await body()
-        StubURLProtocol.reset()
-    }
-
+/// Request building and error mapping through a URLProtocol stub. These tests share the stub's
+/// static state with the event-stream tests, so they are members of the same `.serialized`
+/// `StubbedTests` suite (declared in EventStreamTests.swift).
+extension StubbedTests {
     @Test func requestPathMethodAndBearerHeader() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"bots":[],"live":[]}"#)

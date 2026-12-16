@@ -3,25 +3,27 @@ import Testing
 
 @testable import GrokbotKit
 
-/// The event stream turns data-only SSE frames into typed events, sends the bearer header and
-/// surfaces permanent failures.
-struct EventStreamTests {
-    private func withStub(_ body: @Sendable () async throws -> Void) async throws {
+/// Parent suite for every test that goes through `StubURLProtocol`: the stub keeps its recorded
+/// state in statics and Swift Testing runs tests in parallel, so all stub-using tests are members
+/// of this one `.serialized` suite and no two of them run at the same time. The time limit turns
+/// a hang into a failure instead of stalling the whole run.
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct StubbedTests {
+    func withStub(_ body: @Sendable () async throws -> Void) async throws {
         StubURLProtocol.reset()
         try await body()
         StubURLProtocol.reset()
     }
+}
 
+/// The event stream turns data-only SSE frames into typed events, sends the bearer header and
+/// surfaces permanent failures.
+extension StubbedTests {
     @Test func yieldsTypedEventsFromFrames() async throws {
         try await withStub {
-            let frames = """
-            data: {"type":"hello","serverTime":1}
-
-            data: {"type":"ping"}
-
-            data: {"type":"roster"}
-
-            """
+            // Built explicitly: a multi-line string literal strips the newline before its closing
+            // quotes, which would leave the last frame without its terminating blank line.
+            let frames = "data: {\"type\":\"hello\",\"serverTime\":1}\n\ndata: {\"type\":\"ping\"}\n\ndata: {\"type\":\"roster\"}\n\n"
             StubURLProtocol.enqueue(json: frames, headers: ["Content-Type": "text/event-stream"])
             let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
             var events: [ServerEvent] = []

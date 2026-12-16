@@ -4,6 +4,7 @@ import Testing
 @testable import GrokbotKit
 
 /// One fixture of each model, shaped from the server code, plus the unknown-value tolerance cases.
+@Suite(.timeLimit(.minutes(1)))
 struct ModelDecodingTests {
     private let botJSON = """
     {"id":"bot_1","name":"Grok","label":"Main","description":"My bot","instructions":"Be helpful",

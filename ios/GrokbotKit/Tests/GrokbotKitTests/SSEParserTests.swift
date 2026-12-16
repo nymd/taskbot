@@ -3,6 +3,7 @@ import Testing
 
 @testable import GrokbotKit
 
+@Suite(.timeLimit(.minutes(1)))
 struct SSEParserTests {
     @Test func singleDataFrame() throws {
         var parser = SSEParser()
