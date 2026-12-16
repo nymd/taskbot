@@ -13,7 +13,6 @@ export interface CalEvent { id: string; icalUid: string; account: string | null;
 const DAY = 24 * 3600_000;
 const BUCKET_MS = 900000;
 const LOOKAHEAD_MS = 48 * 3600_000;
-const ID_RE = /^[a-v0-9]{5,128}(_[0-9]{8}(T[0-9]{6}Z)?)?$/;
 
 const sha16 = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -54,7 +53,6 @@ function normalizeEvents(data: any): CalEvent[] | null {
   const out: CalEvent[] = [];
   for (const raw of data.items) {
     if (!isPlainObject(raw)) return null;
-    if (raw.status === 'cancelled') continue;
     const rawAttendees = raw.attendees;
     if (rawAttendees !== undefined && !Array.isArray(rawAttendees)) return null;
     const attendees: Record<string, any>[] = [];
@@ -64,6 +62,7 @@ function normalizeEvents(data: any): CalEvent[] | null {
         attendees.push(a);
       }
     }
+    if (raw.status === 'cancelled') continue;
     const startRaw = isPlainObject(raw.start) ? (raw.start as any) : {};
     const endRaw = isPlainObject(raw.end) ? (raw.end as any) : {};
     const allDay = typeof startRaw.date === 'string';
@@ -90,10 +89,6 @@ function normalizeEvents(data: any): CalEvent[] | null {
 
 // ---------- wake texts (no third-party text: titles, attendee names, locations, descriptions, icalUids) ----------
 
-function idPart(e: CalEvent): string {
-  return ID_RE.test(e.id) ? ` The event id is ${e.id}.` : '';
-}
-
 function accountPart(e: CalEvent): string {
   return e.account !== null && validAlias(e.account)
     ? ` Read the events from the calendar account "${e.account}" and pass it as account.`
@@ -108,8 +103,9 @@ const SAFETY =
 function conflictText(a: CalEvent, b: CalEvent, slotKey: string): string {
   return (
     `[calendar: conflict] Two calendar events overlap. ` +
-    `Event one: starts ${iso(a.start)}, ends ${iso(a.end)}.${idPart(a)}${accountPart(a)} ` +
-    `Event two: starts ${iso(b.start)}, ends ${iso(b.end)}.${idPart(b)}${accountPart(b)} ` +
+    `Find each event in the user's calendar by its start time. ` +
+    `Event one starts ${iso(a.start)} and ends ${iso(a.end)}.${accountPart(a)} ` +
+    `Event two starts ${iso(b.start)} and ends ${iso(b.end)}.${accountPart(b)} ` +
     SAFETY +
     `Find free times and propose which event to move and to when in the finding recommendation. ` +
     `File exactly one file_finding with kind "finding", a short title, priority "normal" and dedupe_key "calendar:${slotKey}", then call stay_silent.`
@@ -119,7 +115,8 @@ function conflictText(a: CalEvent, b: CalEvent, slotKey: string): string {
 function prepText(e: CalEvent, prepKey: string): string {
   return (
     `[calendar: prep] A calendar event starts within the preparation window. ` +
-    `The event: starts ${iso(e.start)}, ends ${iso(e.end)}.${idPart(e)}${accountPart(e)} ` +
+    `The event starts ${iso(e.start)} and ends ${iso(e.end)}. Find it in the user's calendar by its start time.` +
+    `${accountPart(e)} ` +
     SAFETY +
     `Prepare an agenda, the relevant history and documents, and open points with the attendees. ` +
     `File exactly one file_finding with kind "finding", a short title, priority "normal" and dedupe_key "calendar:prep:${sha16(prepKey)}", then call stay_silent.`
@@ -186,12 +183,13 @@ async function tickUser(userId: string, at: number): Promise<void> {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as { id: string } | undefined;
   if (!primary) return; // no primary bot: leave no claim
   if (!claimSlot(userId, `poll:${Math.floor(at / BUCKET_MS)}`, at)) return; // already polled this 15-minute bucket
+  db.prepare("DELETE FROM p1_slots WHERE user_id=? AND slot_key LIKE 'poll:%' AND created_at<?").run(userId, at - 2 * DAY);
   const accounts = (await activeAccounts(userId)).filter((a) => a.toolkit === 'googlecalendar');
   const multi = accounts.length > 1;
   const events: CalEvent[] = [];
   for (const acc of accounts) {
     const label = acc.alias ?? undefined;
-    const accountArg = multi ? label : undefined;
+    const accountArg = multi ? label ?? acc.id : undefined; // an unlabelled account is still addressed, by its id
     let data: any;
     try {
       data = await runAppTool(userId, 'GOOGLECALENDAR_EVENTS_LIST', {
@@ -212,7 +210,6 @@ async function tickUser(userId: string, at: number): Promise<void> {
     }
     for (const ev of normalized) events.push({ ...ev, account: acc.alias ?? null });
   }
-  db.prepare("DELETE FROM p1_slots WHERE user_id=? AND slot_key LIKE 'poll:%' AND created_at<?").run(userId, at - 2 * DAY);
   if (await tryPrepWake(userId, primary.id, s, events, at)) return;
   await tryConflictWake(userId, primary.id, s, events, at);
 }
