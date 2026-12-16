@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+@testable import GrokbotKit
+
 /// A URLProtocol stub that records every request it sees and answers with a canned response.
 /// Register it on a dedicated `URLSessionConfiguration` before building the client.
 final class StubURLProtocol: URLProtocol, @unchecked Sendable {
