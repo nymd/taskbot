@@ -118,6 +118,7 @@ export function BriefingsSection() {
             </div>
             <Switch on={form.prepEnabled} onChange={(v) => set('prepEnabled', v)} label="Meeting prep" />
             <input className="text-input obj-scan__interval" type="number" min={5} max={240} step={1} value={form.prepLeadMin} onChange={(e) => set('prepLeadMin', e.target.value)} aria-label="Meeting prep minutes before" />
+            {!minutesValid && <div className="cfg-error cfg-error--small">Enter a number of minutes from 5 to 240.</div>}
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
