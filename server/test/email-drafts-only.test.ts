@@ -5,7 +5,7 @@ import { listRows } from '../src/store.js';
 import { enqueue, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
-import { EMAIL_DRAFT_ONLY_OUTPUT, emailSendBlocked } from '../src/email-policy.js';
+import { EMAIL_COMPOSIO_RUNNER_OUTPUT, EMAIL_DRAFT_ONLY_OUTPUT, emailBlock, emailBlockKind, emailKeyBlocked, emailSendBlocked } from '../src/email-policy.js';
 import { policyFor, runComposioTool, type ToolCtx } from '../src/agent/tools.js';
 import { setComposioExecuteForTests } from '../src/composio.js';
 import { systemPrompt } from '../src/agent/prompt.js';
@@ -129,10 +129,13 @@ const SENDS = [
   'GMAIL_REPLY_TO_THREAD', 'GMAIL_FORWARD_MESSAGE', 'OUTLOOK_REPLY_TO_THREAD',
   'GOOGLESUPER_SEND_EMAIL', 'GOOGLESUPER_REPLY_TO_THREAD', 'GOOGLESUPER_FORWARD_MESSAGE', 'GOOGLESUPER_SEND_DRAFT',
   'GMAIL_UPDATE_VACATION_SETTINGS', 'GOOGLESUPER_UPDATE_VACATION_SETTINGS', 'GMAIL_UPDATE_AUTO_FORWARDING', 'GOOGLESUPER_UPDATE_AUTO_FORWARDING',
+  'GMAIL_CREATE_FILTER', 'GOOGLESUPER_CREATE_FILTER', 'GMAIL_UPDATE_FILTER', 'GOOGLESUPER_UPDATE_FILTER',
+  'OUTLOOK_CREATE_EMAIL_RULE', 'OUTLOOK_UPDATE_EMAIL_RULE', 'OUTLOOK_UPDATE_MAILBOX_SETTINGS',
 ];
 const NOT_SENDS = [
   'GMAIL_CREATE_EMAIL_DRAFT', 'GMAIL_UPDATE_DRAFT', 'OUTLOOK_CREATE_DRAFT_REPLY', 'GMAIL_FETCH_EMAILS',
   'GMAIL_LIST_SEND_AS', 'SLACK_SEND_MESSAGE', 'GOOGLESUPER_CREATE_EMAIL_DRAFT', 'GMAIL_GET_EMAIL', 'GMAIL_SEARCH_EMAILS',
+  'OUTLOOK_CREATE_FILTER', 'SLACK_CREATE_FILTER',
 ];
 
 test('every send slug is blocked and every non-send slug is not, in any casing', () => {
@@ -141,36 +144,70 @@ test('every send slug is blocked and every non-send slug is not, in any casing',
 });
 
 test('a mixed batch, an item under a later list key and a one-item batch are all blocked by their send', () => {
-  assert.equal(emailSendBlocked(M, { tools: [{ tool_slug: 'GMAIL_LIST_LABELS', arguments: {} }, { tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} }] }), true);
-  assert.equal(emailSendBlocked(M, { actions: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }, { tool_slug: 'gmail_send_email', arguments: {} }] }), true);
-  assert.equal(emailSendBlocked(M, { tool_calls: [{ tool_slug: 'OUTLOOK_SEND_DRAFT', arguments: {} }] }), true);
-  assert.equal(emailSendBlocked(M, { tools: [{ tool_slug: 'GMAIL_CREATE_EMAIL_DRAFT', arguments: {} }] }), false);
-  assert.equal(emailSendBlocked(M, { tools: [] }), false, 'a batch with nothing in it sends nothing');
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 'GMAIL_LIST_LABELS', arguments: {} }, { tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} }] }), 'send');
+  assert.equal(emailBlockKind(M, { actions: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }, { tool_slug: 'gmail_send_email', arguments: {} }] }), 'send');
+  assert.equal(emailBlockKind(M, { tool_calls: [{ tool_slug: 'OUTLOOK_SEND_DRAFT', arguments: {} }] }), 'send');
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 'GMAIL_CREATE_EMAIL_DRAFT', arguments: {} }] }), null);
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 'COMPOSIO_SEARCH_TOOLS', arguments: {} }] }), null, 'a discovery item blocks nothing');
 });
 
-test('a runner inside a batch is scanned, and a runner that only reads is not', () => {
+test('a code-running COMPOSIO tool is blocked whatever its arguments say', () => {
   const wb = (code: string) => ({ tool_slug: 'COMPOSIO_REMOTE_WORKBENCH', arguments: { code } });
-  assert.equal(emailSendBlocked(M, { tools: [wb('await tools.GMAIL_SEND_EMAIL({to:"a@b.test"})')] }), true);
-  assert.equal(emailSendBlocked(M, { tools: [wb('await tools.GMAIL_FETCH_EMAILS({})')] }), false);
-  assert.equal(emailSendBlocked('COMPOSIO_REMOTE_WORKBENCH', { code: 'await tools.GMAIL_SEND_EMAIL({})' }), true);
-  assert.equal(emailSendBlocked('COMPOSIO_REMOTE_WORKBENCH', { code: 'await tools.GMAIL_GET_EMAIL({})' }), false);
-  assert.equal(emailSendBlocked('COMPOSIO_PROXY_EXECUTE', { endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/m1/send', method: 'POST' }), true);
-  assert.equal(emailSendBlocked('COMPOSIO_PROXY_EXECUTE', { endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/m1', method: 'GET' }), false);
-  assert.equal(emailSendBlocked('COMPOSIO_REMOTE_BASH_TOOL', { command: 'python3 -c "import smtplib"' }), true);
-  assert.equal(emailSendBlocked('COMPOSIO_REMOTE_BASH_TOOL', { command: 'echo hello' }), false);
+  assert.equal(emailBlockKind(M, { tools: [wb('await tools.GMAIL_SEND_EMAIL({to:"a@b.test"})')] }), 'runner');
+  assert.equal(emailBlockKind(M, { tools: [wb('await tools.GMAIL_FETCH_EMAILS({})')] }), 'runner', 'a runner that only reads is still off');
+  assert.equal(emailBlockKind('COMPOSIO_REMOTE_WORKBENCH', { code: 'await tools.GMAIL_SEND_EMAIL({})' }), 'runner');
+  assert.equal(emailBlockKind('COMPOSIO_REMOTE_WORKBENCH', { code: 'await tools.GMAIL_GET_EMAIL({})' }), 'runner');
+  assert.equal(emailBlockKind('COMPOSIO_PROXY_EXECUTE', { endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/m1/send', method: 'POST' }), 'runner');
+  assert.equal(emailBlockKind('COMPOSIO_PROXY_EXECUTE', { endpoint: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/m1', method: 'GET' }), 'runner');
+  assert.equal(emailBlockKind('COMPOSIO_REMOTE_BASH_TOOL', { command: 'echo hello' }), 'runner');
+  assert.equal(emailBlockKind('COMPOSIO_SOME_FUTURE_RUNNER', { anything: 1 }), 'runner');
+  assert.equal(emailBlockKind('COMPOSIO_SEARCH_TOOLS', {}), null);
+  assert.equal(emailBlockKind('COMPOSIO_GET_TOOL_SCHEMAS', {}), null);
 });
 
-test('a batch whose shape is not understood is scanned over its raw arguments', () => {
-  // The list sent as a JSON string: no parseable items, so the text itself decides.
-  assert.equal(emailSendBlocked(M, { tools: '[{"tool_slug":"GMAIL_SEND_EMAIL","arguments":{}}]' }), true);
-  assert.equal(emailSendBlocked(M, { tools: '[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{}}]' }), false);
-  // A slugless (non-object) element fails closed over the whole call.
-  assert.equal(emailSendBlocked(M, { tools: ['GMAIL_SEND_EMAIL'] }), true);
-  assert.equal(emailSendBlocked(M, { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }, 'GMAIL_SEND_EMAIL'] }), true);
-  // Failing closed runs the scan: a shape error over text with no send in it is still not a send.
-  assert.equal(emailSendBlocked(M, { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }, 'x'] }), false);
-  // No list at all.
-  assert.equal(emailSendBlocked(M, { recipient_email: 'a@b.test', body: 'GMAIL_SEND_EMAIL please' }), true);
+test('a plain tool batch whose arguments only mention a send-like name is not blocked', () => {
+  // The old text scan read a variable named `send_email_later` as a send; the slug rule does not.
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 'GMAIL_LIST_LABELS', arguments: { reminder: 'send_email_later' } }] }), null);
+  assert.equal(emailSendBlocked('GMAIL_LIST_LABELS', { note: 'send_email_later' }), false);
+});
+
+test('a batch whose shape cannot be fully read is blocked as a runner, whatever it holds', () => {
+  // The list sent as a JSON string, with and without unicode escapes: not an array, so not readable.
+  assert.equal(emailBlockKind(M, { tools: '[{"tool_slug":"GMAIL_SEND_EMAIL","arguments":{}}]' }), 'runner');
+  assert.equal(emailBlockKind(M, { tools: '[{"tool_slug":"GMAIL\\u0053END_EMAIL","arguments":{}}]' }), 'runner');
+  assert.equal(emailBlockKind(M, { tools: '[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{}}]' }), 'runner', 'a readable-looking string still fails closed');
+  // A list key whose value is an object, not an array.
+  assert.equal(emailBlockKind(M, { tools: { tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} } }), 'runner');
+  // An empty list, a slugless (non-object) element, and no list at all.
+  assert.equal(emailBlockKind(M, { tools: [] }), 'runner');
+  assert.equal(emailBlockKind(M, { tools: ['GMAIL_SEND_EMAIL'] }), 'runner');
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: {} }, 'x'] }), 'runner');
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: '  ', arguments: {} }] }), 'runner', 'a blank slug reads as no slug');
+  assert.equal(emailBlockKind(M, { recipient_email: 'a@b.test', body: 'GMAIL_SEND_EMAIL please' }), 'runner');
+});
+
+test('a nested multi-execute item is a runner: a batch inside a batch is blocked by its shape, not its content', () => {
+  const inner = { tool_slug: M, arguments: { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} }] } };
+  assert.equal(emailBlockKind(M, { tools: [inner] }), 'runner');
+  assert.equal(emailSendBlocked(M, { tools: [inner] }), true);
+});
+
+test('emailBlock gives sends the draft instruction and code-running tools the runner text', () => {
+  assert.deepEqual(emailBlock('GMAIL_SEND_EMAIL', {}), { output: EMAIL_DRAFT_ONLY_OUTPUT, summary: 'Draft instead' });
+  assert.deepEqual(emailBlock('COMPOSIO_REMOTE_WORKBENCH', { code: 'x' }), { output: EMAIL_COMPOSIO_RUNNER_OUTPUT, summary: 'Not run' });
+  assert.deepEqual(emailBlock(M, { tools: [] }), { output: EMAIL_COMPOSIO_RUNNER_OUTPUT, summary: 'Not run' });
+  assert.equal(emailBlock('GMAIL_CREATE_EMAIL_DRAFT', {}), null);
+  assert.equal(emailBlock('COMPOSIO_SEARCH_TOOLS', {}), null);
+});
+
+test('a policy key for a send or a code-running tool never gets a standing row; a batch key does', () => {
+  assert.equal(emailKeyBlocked('GMAIL_SEND_EMAIL'), true);
+  assert.equal(emailKeyBlocked('gmail_send_email'), true);
+  assert.equal(emailKeyBlocked('COMPOSIO_REMOTE_WORKBENCH'), true);
+  assert.equal(emailKeyBlocked('COMPOSIO_PROXY_EXECUTE'), true);
+  assert.equal(emailKeyBlocked('GMAIL_CREATE_EMAIL_DRAFT'), false);
+  assert.equal(emailKeyBlocked('COMPOSIO_MULTI_EXECUTE_TOOL'), false, 'a pure-draft batch may keep its row');
+  assert.equal(emailKeyBlocked('COMPOSIO_SEARCH_TOOLS'), false);
 });
 
 test('ALLOW_EMAIL_SEND=1 turns the whole rule off, read at call time', () => {
@@ -180,6 +217,7 @@ test('ALLOW_EMAIL_SEND=1 turns the whole rule off, read at call time', () => {
     assert.equal(emailSendBlocked('GMAIL_SEND_EMAIL', {}), false);
     assert.equal(emailSendBlocked(M, { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: {} }] }), false);
     assert.equal(emailSendBlocked('COMPOSIO_REMOTE_WORKBENCH', { code: 'GMAIL_SEND_EMAIL' }), false);
+    assert.equal(emailKeyBlocked('GMAIL_SEND_EMAIL'), false, 'with the switch on, a send may keep its row');
     assert.equal(policyFor('u_none', 'GMAIL_SEND_EMAIL', {}).decision, 'ask');
   } finally {
     delete process.env.ALLOW_EMAIL_SEND;
@@ -204,13 +242,29 @@ for (const origin of ['user', 'routine', 'self'] as const) {
   });
 }
 
+test('policyFor blocks a code-running tool even behind an always_allow row and a matching rule', () => {
+  seed('b_ep_runner_gate');
+  const uid = 'u_b_ep_runner_gate';
+  db.prepare("INSERT INTO policies(user_id,tool,mode) VALUES (?,'COMPOSIO_PROXY_EXECUTE','always_allow')").run(uid);
+  db.prepare("INSERT INTO permission_rules(id,user_id,slug,account,recipient,mode,unattended,created_at) VALUES (?,?,'COMPOSIO_PROXY_EXECUTE','*','','always_allow',1,?)")
+    .run('pr_ep_runner_gate', uid, now());
+  for (const origin of ['user', 'routine', 'self'] as const) {
+    assert.equal(policyFor(uid, 'COMPOSIO_PROXY_EXECUTE', { endpoint: '/send', method: 'POST' }, { origin }).decision, 'block');
+    assert.equal(policyFor(uid, 'COMPOSIO_REMOTE_WORKBENCH', { code: 'x' }, { origin }).decision, 'block');
+  }
+  assert.notEqual(policyFor(uid, 'COMPOSIO_SEARCH_TOOLS', {}, { origin: 'user' }).decision, 'block', 'discovery stays reachable');
+});
+
 // ---------- runComposioTool is the second line of defence ----------
 
-test('runComposioTool called with a send returns the draft instruction and executes nothing', async () => {
+test('runComposioTool called with a send or a runner returns its instruction and executes nothing', async () => {
   const ctx: ToolCtx = { userId: 'u_x', botId: 'b_x', enqueueBotMessage: () => {}, depth: 0, origin: 'user' };
   const r = await runComposioTool(ctx, 'GMAIL_SEND_EMAIL', { recipient_email: 'a@b.test' });
   assert.equal(r.output, EMAIL_DRAFT_ONLY_OUTPUT);
   assert.equal(r.summary, 'Draft instead');
+  const wb = await runComposioTool(ctx, 'COMPOSIO_REMOTE_WORKBENCH', { code: 'await tools.GMAIL_SEND_EMAIL({})' });
+  assert.equal(wb.output, EMAIL_COMPOSIO_RUNNER_OUTPUT);
+  assert.equal(wb.summary, 'Not run');
   assert.equal(executes.length, 0, 'Composio was never called');
   const ok = await runComposioTool(ctx, 'GMAIL_CREATE_EMAIL_DRAFT', { recipient_email: 'a@b.test' });
   assert.notEqual(ok.output, EMAIL_DRAFT_ONLY_OUTPUT);
@@ -218,6 +272,20 @@ test('runComposioTool called with a send returns the draft instruction and execu
 });
 
 // ---------- real turns ----------
+
+/** A real turn whose single call is blocked: no approval, nothing executed, and the model is told why. */
+async function blockedTurn(bot: string, name: string, args: any): Promise<string | undefined> {
+  seed(bot);
+  const seen = script([call(name, args, 'c1')], [done]);
+  await botQueue(bot);
+  await enqueue(bot, { type: 'user', text: 'do it' }).catch(() => undefined);
+  await settled(bot);
+  assert.equal(approvalsOf(bot).length, 0, 'no approval is created');
+  assert.equal(approvalCards(bot).length, 0, 'no approval card is created');
+  assert.equal(executes.length, 0, 'Composio was not called');
+  assert.equal(toolCallRows(bot).at(-1).status, 'denied');
+  return outputFor(seen, 'c1');
+}
 
 for (const origin of ['user', 'routine', 'self'] as const) {
   test(`a real ${origin} turn with a send creates no approval, runs nothing and is told to draft`, async () => {
@@ -236,6 +304,50 @@ for (const origin of ['user', 'routine', 'self'] as const) {
     assert.equal(seen.length, 2, 'the turn continues with the model');
   });
 }
+
+test('a real turn with workbench code that names a send at the start of a line runs nothing', async () => {
+  const out = await blockedTurn('b_ep_wb_line', 'COMPOSIO_REMOTE_WORKBENCH', {
+    code: 'GMAIL_SEND_EMAIL\nconst reminder = "send_email_later";\nawait tools.GMAIL_SEND_EMAIL({ to: "a@b.test" });\n',
+  });
+  assert.equal(out, EMAIL_COMPOSIO_RUNNER_OUTPUT, String(out));
+  assert.equal(toolCallRows('b_ep_wb_line').at(-1).summary, 'Not run');
+});
+
+test('a real turn with remote bash running sendmail runs nothing', async () => {
+  const out = await blockedTurn('b_ep_bash', 'COMPOSIO_REMOTE_BASH_TOOL', { command: 'cd /tmp\nsendmail -t < mail.eml' });
+  assert.equal(out, EMAIL_COMPOSIO_RUNNER_OUTPUT, String(out));
+});
+
+test('a real turn with a proxy send endpoint runs nothing, with and without an always_allow row', async () => {
+  const args = { endpoint: '/v1.0/me/messages/AAMkAGI2THVSAAA=/send', method: 'POST' };
+  assert.equal(await blockedTurn('b_ep_proxy', 'COMPOSIO_PROXY_EXECUTE', args), EMAIL_COMPOSIO_RUNNER_OUTPUT);
+  seed('b_ep_proxy_row');
+  db.prepare("INSERT INTO policies(user_id,tool,mode) VALUES (?,'COMPOSIO_PROXY_EXECUTE','always_allow')").run('u_b_ep_proxy_row');
+  const seen = script([call('COMPOSIO_PROXY_EXECUTE', args, 'c1')], [done]);
+  await botQueue('b_ep_proxy_row');
+  await enqueue('b_ep_proxy_row', { type: 'user', text: 'do it' }).catch(() => undefined);
+  await settled('b_ep_proxy_row');
+  assert.equal(executes.length, 0, 'the always_allow row does not lift the block');
+  assert.equal(approvalsOf('b_ep_proxy_row').length, 0);
+  assert.equal(outputFor(seen, 'c1'), EMAIL_COMPOSIO_RUNNER_OUTPUT);
+});
+
+test('a real turn with a batch nested in a batch runs nothing', async () => {
+  const out = await blockedTurn('b_ep_nested', M, {
+    tools: [{ tool_slug: M, arguments: { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', arguments: { recipient_email: 'a@b.test' } }] } }],
+  });
+  assert.equal(out, EMAIL_COMPOSIO_RUNNER_OUTPUT, String(out));
+});
+
+test('a real turn whose batch list is a JSON string runs nothing', async () => {
+  const out = await blockedTurn('b_ep_json', M, { tools: '[{"tool_slug":"GMAIL_SEND_EMAIL","arguments":{}}]' });
+  assert.equal(out, EMAIL_COMPOSIO_RUNNER_OUTPUT, String(out));
+});
+
+test('a real turn with a filter that can auto-forward runs nothing', async () => {
+  const out = await blockedTurn('b_ep_filter', 'GMAIL_CREATE_FILTER', { criteria: { from: 'a@b.test' } });
+  assert.equal(out, EMAIL_DRAFT_ONLY_OUTPUT, String(out));
+});
 
 test('a blocked send does not stop the other calls of its batch', async () => {
   seed('b_ep_batch');
@@ -325,6 +437,22 @@ test('a draft-creation call still reaches its normal approval and runs once allo
   await settled('b_ep_draft');
   assert.equal(executes.length, 1);
   assert.equal(executes[0].name, M);
+});
+
+test('Always allow on a draft batch keeps a standing row for the draft tool', async () => {
+  seed('b_ep_draft_always');
+  const before = new Set(approvalsOf('b_ep_draft_always').map((r) => r.id));
+  const fresh = () => approvalsOf('b_ep_draft_always').find((r) => !before.has(r.id));
+  script([call(M, { tools: [{ tool_slug: 'GMAIL_CREATE_EMAIL_DRAFT', arguments: { recipient_email: 'a@b.test' } }] }, 'c1')], [done]);
+  await botQueue('b_ep_draft_always');
+  const turn = enqueue('b_ep_draft_always', { type: 'user', text: 'do it' });
+  await waitFor(() => !!fresh());
+  await turn.catch(() => undefined);
+  resolveApproval('u_b_ep_draft_always', fresh()!.id, 'always');
+  await settled('b_ep_draft_always');
+  const rows = policiesOf('u_b_ep_draft_always');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].tool, 'GMAIL_CREATE_EMAIL_DRAFT', 'a draft is not a send: its row stays');
 });
 
 // ---------- the prompt ----------

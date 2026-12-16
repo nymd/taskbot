@@ -21,7 +21,7 @@ import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
-import { EMAIL_DRAFT_ONLY_OUTPUT, emailSendBlocked } from '../email-policy.js';
+import { emailBlock, emailKeyBlocked, emailSendBlocked } from '../email-policy.js';
 
 const llm = llmClient(360_000);
 
@@ -583,12 +583,13 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
 
     // The email rule runs before anything else on every path, including a call whose approval was already
     // answered: an approval created earlier (or approved later) still cannot send, and no card is made.
-    if (emailSendBlocked(c.name, args)) {
+    const eb = emailBlock(c.name, args);
+    if (eb) {
       if (origin !== 'user') record(c.name, 'block');
       const apRow = st.approvalId ? (db.prepare('SELECT call_id FROM approvals WHERE id=?').get(st.approvalId) as any) : null;
       if (apRow?.call_id === c.call_id) st.approvalId = '';
-      updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Draft instead' });
-      st.outputs.push(outputItem(c, { output: EMAIL_DRAFT_ONLY_OUTPUT, summary: 'Draft instead' }, false));
+      updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: eb.summary });
+      st.outputs.push(outputItem(c, { output: eb.output, summary: eb.summary }, false));
       st.calls.shift();
       continue;
     }
@@ -906,8 +907,9 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   if (effective === 'always') {
     const ins = db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')");
     for (const k of String(ap.tool).split(',').map((s) => s.trim()).filter(Boolean)) {
-      // A send never gets a standing row while the email rule is on: it is blocked whatever the row says.
-      if (emailSendBlocked(k.split('@')[0], {})) continue;
+      // A send or a code-running tool never gets a standing row while the email rule is on: it is
+      // blocked whatever the row says. A batch key keeps its row: a pure-draft batch is not blocked.
+      if (emailKeyBlocked(k.split('@')[0])) continue;
       ins.run(userId, k);
     }
   }

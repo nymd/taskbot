@@ -1,13 +1,20 @@
-import { callItems } from './permissions.js';
-import { ITEM_LIST_KEYS } from './app-accounts.js';
+import { ITEM_SLUG_KEYS } from './permissions.js';
+import { DISCOVERY_META_TOOLS, ITEM_LIST_KEYS } from './app-accounts.js';
 
 /**
  * The owner's rule: a Bot never sends email for them. A send is blocked at the tool gate on every
  * origin, whatever a policy row, a permission rule or an "Always allow" says, and the model is told to
  * write a draft instead. `ALLOW_EMAIL_SEND=1` turns the whole rule off.
+ *
+ * A send is judged by its slug only. Composio's code-running and raw-API tools (workbench, remote
+ * bash, proxy, ...) cannot be read for a send, so while the rule is on they are blocked outright,
+ * whatever their arguments say.
  */
 export const EMAIL_DRAFT_ONLY_OUTPUT =
   "Not sent: this user's rule is that you never send email for them. Create a draft instead (for Gmail GMAIL_CREATE_EMAIL_DRAFT, with the thread id for a reply), then tell the user it is in their Drafts to review and send. Do not try to send it another way.";
+
+export const EMAIL_COMPOSIO_RUNNER_OUTPUT =
+  'Not run: this tool can run code or raw API calls, which is off while email is drafts-only. Use COMPOSIO_MULTI_EXECUTE_TOOL with a specific app tool, or your own shell for data work. Never send email.';
 
 /** Toolkits whose mail tools this rule covers when their name carries a send. */
 const SEND_TOOLKITS = ['GMAIL', 'OUTLOOK', 'GOOGLESUPER', 'MAILGUN', 'SENDGRID', 'RESEND'];
@@ -19,14 +26,15 @@ const EXACT_SENDS = new Set([
   'GOOGLESUPER_UPDATE_VACATION_SETTINGS',
   'GMAIL_UPDATE_AUTO_FORWARDING',
   'GOOGLESUPER_UPDATE_AUTO_FORWARDING',
+  'GMAIL_CREATE_FILTER',
+  'GOOGLESUPER_CREATE_FILTER',
+  'GMAIL_UPDATE_FILTER',
+  'GOOGLESUPER_UPDATE_FILTER',
+  'OUTLOOK_CREATE_EMAIL_RULE',
+  'OUTLOOK_UPDATE_EMAIL_RULE',
+  'OUTLOOK_UPDATE_MAILBOX_SETTINGS',
 ]);
 const READ_VERBS = new Set(['GET', 'LIST', 'SEARCH', 'FETCH', 'FIND']);
-const DISCOVERY_TOOLS = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS', 'COMPOSIO_WAIT_FOR_CONNECTIONS']);
-
-/** A Composio meta-tool that runs code or raw API calls, so its arguments can send mail themselves. */
-function isMetaRunner(name: string): boolean {
-  return name.startsWith('COMPOSIO_') && name !== 'COMPOSIO_MULTI_EXECUTE_TOOL' && !DISCOVERY_TOOLS.has(name);
-}
 
 /** Is this tool slug a send? Whole `_`-separated tokens only; `SEND_AS` is a setting, not a send. */
 export function sendSlug(slug: string): boolean {
@@ -43,51 +51,81 @@ export function sendSlug(slug: string): boolean {
   return false;
 }
 
-/** The text of an argument scan: slug-shaped words that are sends, plus the raw API shapes that send mail. */
-function scanText(s: unknown): boolean {
-  if (typeof s !== 'string' || !s) return false;
-  if (/\bsmtplib\b/i.test(s) || /\bsendmail\b/i.test(s) || /drafts\/send/i.test(s)) return true;
-  if (/messages\/[A-Za-z0-9_{}:.$-]+\/(send|reply|replyall|forward)\b/i.test(s) || /messages\/send\b/i.test(s)) return true;
-  for (const m of s.matchAll(/[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+/g)) if (sendSlug(m[0])) return true;
-  return false;
+/** Why the email rule blocks a call: a direct send, or a tool that runs code or raw API calls. */
+export type EmailBlockKind = 'send' | 'runner';
+
+function slugOf(item: any): string {
+  for (const k of ITEM_SLUG_KEYS) {
+    const v = item?.[k];
+    if (v !== undefined && v !== null && String(v).trim()) return String(v).trim();
+  }
+  return '';
 }
 
-/** A multi-execute call whose list keys are all arrays of objects: the shape the item parse understands. */
-function parseableShape(args: any): boolean {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
+/**
+ * A multi-execute call is only judged by its items when its shape can be fully read: a list key that
+ * holds an array of objects, each with a non-empty string slug. Anything else — a JSON-string list, an
+ * empty list, a slugless element, no list at all — is blocked as a runner: there is no safe way to run it.
+ */
+function multiKind(args: any): EmailBlockKind | null {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return 'runner';
   const present = ITEM_LIST_KEYS.filter((k) => (args as any)[k] !== undefined);
-  if (!present.length) return false;
+  if (!present.length) return 'runner';
+  const slugs: string[] = [];
   for (const k of ITEM_LIST_KEYS) {
     const list = (args as any)[k];
     if (list === undefined) continue;
-    if (!Array.isArray(list)) return false;
-    for (const el of list) if (!el || typeof el !== 'object' || Array.isArray(el)) return false;
+    if (!Array.isArray(list) || list.length === 0) return 'runner';
+    for (const el of list) {
+      if (!el || typeof el !== 'object' || Array.isArray(el)) return 'runner';
+      const slug = slugOf(el);
+      if (!slug) return 'runner';
+      slugs.push(slug.toUpperCase());
+    }
   }
-  return true;
+  let runner = false;
+  for (const slug of slugs) {
+    if (sendSlug(slug)) return 'send';
+    // A runner inside the batch (REMOTE_WORKBENCH, PROXY_EXECUTE, a nested multi-execute, ...) is off outright.
+    if (slug.startsWith('COMPOSIO_') && !DISCOVERY_META_TOOLS.has(slug)) runner = true;
+  }
+  return runner ? 'runner' : null;
 }
 
-function multiSend(args: any): boolean {
-  if (!parseableShape(args)) return scanText(JSON.stringify(args ?? null));
-  const items = callItems('COMPOSIO_MULTI_EXECUTE_TOOL', args);
-  if (!items.length) return scanText(JSON.stringify(args ?? null));
-  for (const it of items) {
-    const slug = String(it.slug ?? '').trim().toUpperCase();
-    // A slugless item cannot be judged: fall back to the argument scan over the whole call.
-    if (!slug) return scanText(JSON.stringify(args ?? null));
-    if (sendSlug(slug)) return true;
-    // A runner inside the batch (REMOTE_WORKBENCH, PROXY_EXECUTE, ...) can send from inside its arguments.
-    if (isMetaRunner(slug) && scanText(JSON.stringify(it.item ?? it.arguments ?? null))) return true;
-  }
-  return false;
+/** Why the email rule blocks this call, or null when it does not block it. Read at call time. */
+export function emailBlockKind(toolName: string, args: any): EmailBlockKind | null {
+  if (process.env.ALLOW_EMAIL_SEND === '1') return null;
+  const name = String(toolName ?? '').trim().toUpperCase();
+  if (!name) return null;
+  if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') return multiKind(args);
+  if (sendSlug(name)) return 'send';
+  if (name.startsWith('COMPOSIO_')) return DISCOVERY_META_TOOLS.has(name) ? null : 'runner';
+  return null;
+}
+
+/** What the model is told, and the tool row summary, when the email rule blocks a call. */
+export function emailBlock(toolName: string, args: any): { output: string; summary: string } | null {
+  const kind = emailBlockKind(toolName, args);
+  if (!kind) return null;
+  return kind === 'send'
+    ? { output: EMAIL_DRAFT_ONLY_OUTPUT, summary: 'Draft instead' }
+    : { output: EMAIL_COMPOSIO_RUNNER_OUTPUT, summary: 'Not run' };
 }
 
 /** Does this call send email for the user? One send blocks the whole batch. */
 export function emailSendBlocked(toolName: string, args: any): boolean {
+  return emailBlockKind(toolName, args) !== null;
+}
+
+/**
+ * A policy key that never gets a standing "Always allow" row while the rule is on: a send by the slug
+ * rule, or a code-running COMPOSIO_* tool. A batch key keeps its row: a pure-draft batch is not blocked.
+ */
+export function emailKeyBlocked(slug: string): boolean {
   if (process.env.ALLOW_EMAIL_SEND === '1') return false;
-  const name = String(toolName ?? '').trim().toUpperCase();
-  if (!name) return false;
-  if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') return multiSend(args);
-  if (sendSlug(name)) return true;
-  if (isMetaRunner(name)) return scanText(JSON.stringify(args ?? null));
+  const s = String(slug ?? '').trim().toUpperCase();
+  if (!s) return false;
+  if (sendSlug(s)) return true;
+  if (s.startsWith('COMPOSIO_') && s !== 'COMPOSIO_MULTI_EXECUTE_TOOL' && !DISCOVERY_META_TOOLS.has(s)) return true;
   return false;
 }

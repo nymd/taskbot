@@ -23,7 +23,7 @@ import { DELEGATION_TOOLS } from './tools-delegations.js';
 import { LOGIN_TOOLS } from './tools-login.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
-import { EMAIL_DRAFT_ONLY_OUTPUT, emailSendBlocked } from '../email-policy.js';
+import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
@@ -988,7 +988,8 @@ export function composioFailure(r: { data?: unknown; error?: unknown; logId?: st
 
 export async function runComposioTool(ctx: ToolCtx, name: string, args: any): Promise<ToolResult> {
   // Second line of defence: the gate blocks a send, but nothing else may execute one either.
-  if (emailSendBlocked(name, args)) return { output: EMAIL_DRAFT_ONLY_OUTPUT, summary: 'Draft instead' };
+  const eb = emailBlock(name, args);
+  if (eb) return { output: eb.output, summary: eb.summary };
   const r = await executeComposio(ctx.userId, name, normalizeComposioArgs(name, args));
   const ok = r.resultType ? r.resultType === 'completed' : !r.error;
   const payload = ok ? r.data : composioFailure(r);
