@@ -139,7 +139,7 @@ test('a needs_approval rule in a batch asks and the title names the item', () =>
   assert.ok(r.keys.includes('GMAIL_SEND_EMAIL'), r.keys.join(','));
 });
 
-test('a rule ask names the union of the base asks and the rule slugs', () => {
+test('a rule ask names every item of the call', () => {
   const u = freshUser('union');
   addRule(u.userId, 'X_FETCH_THING', '*', '*', 'needs_approval');
   const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'X_FETCH_THING' }, { tool_slug: 'GMAIL_DELETE_MESSAGE' }] }, { origin: 'user', botId: u.botId });
@@ -238,6 +238,54 @@ test('a rule ask adds no keys, so "always allow" never writes over-broad rows (f
   db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)').run(u.userId, 'GMAIL_DELETE_MESSAGE', 'blocked');
   const blocked = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'gmail_fetch_emails' }, { tool_slug: 'GMAIL_DELETE_MESSAGE' }] }, { origin: 'user', botId: u.botId });
   assert.equal(blocked.decision, 'block', 'a blocked row hidden by the rule ask is still a block');
+});
+
+// ---------- review round 2 ----------
+
+test('rule ask: the base needs_approval item does not hide other batch items (finding 1)', () => {
+  const u = freshUser('cardboth');
+  addRule(u.userId, 'X_FETCH_THING', '*', '*', 'needs_approval');
+  const both = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'X_FETCH_OTHER' }, { tool_slug: 'X_FETCH_THING' }] }, { origin: 'user', botId: u.botId });
+  assert.equal(both.decision, 'ask');
+  assert.ok(!both.title.includes(': '), both.title);
+  const rendered = both.title.split(': ')[1] ?? both.title;
+  assert.ok(rendered.toLowerCase().includes('fetch other'), rendered);
+  assert.ok(rendered.toLowerCase().includes('fetch thing'), rendered);
+  db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)').run(u.userId, 'GMAIL_DELETE_MESSAGE', 'always_allow');
+  const withAllow = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_DELETE_MESSAGE' }, { tool_slug: 'X_FETCH_THING' }] }, { origin: 'user', botId: u.botId });
+  assert.equal(withAllow.decision, 'ask');
+  assert.ok(!withAllow.title.includes(': '), withAllow.title);
+  const rendered2 = withAllow.title.split(': ')[1] ?? withAllow.title;
+  assert.ok(rendered2.toLowerCase().includes('delete message'), rendered2);
+  assert.ok(rendered2.toLowerCase().includes('fetch thing'), rendered2);
+  const solo = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'X_FETCH_THING' }] }, { origin: 'self', botId: u.botId });
+  assert.equal(solo.decision, 'ask');
+  const rendered3 = solo.title.split(': ')[1] ?? solo.title;
+  assert.ok(rendered3.toLowerCase().includes('fetch thing'), rendered3);
+  assert.ok(!rendered3.toLowerCase().includes('composio'), rendered3);
+});
+
+test('a blocked key behind the base ask is still a block, and ruleDecision still runs (finding 2)', () => {
+  const u = freshUser('hiddenblocked');
+  addRule(u.userId, 'B_SEND_THING', '*', '*', 'blocked');
+  db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)').run(u.userId, 'A_SEND', 'blocked');
+  db.prepare('INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,?)').run(u.userId, 'A_SEND@work', 'needs_approval');
+  const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'A_SEND', account: 'work' }, { tool_slug: 'B_SEND_THING' }] }, { origin: 'user', botId: u.botId });
+  assert.equal(r.decision, 'block');
+});
+
+test('discovery tools are never rule-scoped on the real path (finding 3)', () => {
+  const u = freshUser('disc');
+  addRule(u.userId, 'COMPOSIO_*', '*', '*', 'blocked');
+  assert.equal(policyFor(u.userId, 'COMPOSIO_SEARCH_TOOLS', { search: 'gmail' }, { origin: 'user', botId: u.botId }).decision, 'allow');
+});
+
+test('block recipient matching uses the original item, not a rebuilt subset (finding 4)', () => {
+  const u = freshUser('origitem');
+  addRule(u.userId, 'DRIVE_*', '*', 'evil@x.test', 'blocked');
+  const args = { tools: [{ tool_slug: 'DRIVE_SHARE', args: { to: 'evil@x.test' } }] };
+  assert.equal(ruleDecision(u.userId, 'user', 'COMPOSIO_MULTI_EXECUTE_TOOL', args)?.decision, 'block');
+  assert.equal(policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', args, { origin: 'user', botId: u.botId }).decision, 'block');
 });
 
 test('ruleDecision scopes direct Composio slugs and never allows them (finding 4)', () => {

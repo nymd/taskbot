@@ -90,12 +90,13 @@ export interface Rule { slug: string; account: string; recipient: string; mode: 
 const DISCOVERY = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS']);
 const ITEM_SLUG_KEYS = ['tool_slug', 'slug', 'name', 'tool'];
 
-/** Rule items of a call, gathered from EVERY array under the three list keys; slugless items keep an empty slug. */
-export function callItems(name: string, args: any): { slug: string; account?: string; arguments: any }[] {
+/** Rule items of a call, gathered from EVERY array under the three list keys; slugless items keep an empty slug.
+ *  `item` is the untouched original object of a batch element, so matching never drops keys the rebuild omits. */
+export function callItems(name: string, args: any): { slug: string; account?: string; arguments: any; item: any }[] {
   if (name === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
     let norm: any = args;
     try { norm = normalizeComposioArgs(name, args); } catch { norm = args; }
-    const out: { slug: string; account?: string; arguments: any }[] = [];
+    const out: { slug: string; account?: string; arguments: any; item: any }[] = [];
     if (norm && typeof norm === 'object') {
       for (const k of ITEM_LIST_KEYS) {
         const list = norm[k];
@@ -107,14 +108,14 @@ export function callItems(name: string, args: any): { slug: string; account?: st
             if (t[sk] !== undefined && t[sk] !== null && String(t[sk]).trim()) { slug = String(t[sk]).trim(); break; }
           }
           const account = typeof t.account === 'string' && t.account.trim() ? t.account.trim() : undefined;
-          out.push(slug ? (account ? { slug, account, arguments: t.arguments } : { slug, arguments: t.arguments }) : { slug: '', arguments: t.arguments });
+          out.push({ slug, ...(account ? { account } : {}), arguments: t.arguments, item: t });
         }
       }
     }
     return out;
   }
   const account = typeof (args as any)?.account === 'string' && (args as any).account.trim() ? (args as any).account.trim() : undefined;
-  return [{ slug: String(name).toUpperCase(), ...(account ? { account } : {}), arguments: args }];
+  return [{ slug: String(name).toUpperCase(), ...(account ? { account } : {}), arguments: args, item: args }];
 }
 
 /** The exact shape an allow requires: one non-empty list, every element tool_slug-only with object arguments. */
@@ -152,7 +153,7 @@ function slugMatches(ruleSlug: string, itemSlug: string): boolean {
 }
 
 /** A block/ask rule matches the item when slug, recipient scope and (narrowed) account all let it through. */
-function restricts(r: Rule, item: { slug: string; account?: string; arguments: any }): boolean {
+function restricts(r: Rule, item: { slug: string; account?: string; item: any }): boolean {
   if (!slugMatches(r.slug, item.slug)) return false;
   // The account never narrows a block or ask (it can be spelled as alias, id or omitted), except when
   // the rule names an account and the item names a different literal (non-id) account.
@@ -160,9 +161,9 @@ function restricts(r: Rule, item: { slug: string; account?: string; arguments: a
     const a = item.account;
     if (a !== undefined && !r.account.startsWith('ca_') && !a.trim().toLowerCase().startsWith('ca_') && a.trim().toLowerCase() !== r.account) return false;
   }
-  // The rule's recipient as a substring of the lowercased JSON text of the whole item, keys included,
+  // The rule's recipient as a substring of the lowercased JSON text of the ORIGINAL item, keys included,
   // so an unrelated email in the call cannot switch the rule off; recipient * matches anything.
-  if (r.recipient !== '*' && !JSON.stringify(item).toLowerCase().includes(r.recipient)) return false;
+  if (r.recipient !== '*' && !JSON.stringify(item.item ?? item).toLowerCase().includes(r.recipient)) return false;
   return true;
 }
 
@@ -187,7 +188,9 @@ export interface RuleDecision { decision: 'allow' | 'ask' | 'block'; slugs: stri
 export function ruleDecision(userId: string, origin: Origin, toolName: string, args: any, isBuiltin?: (name: string) => boolean): RuleDecision | null {
   const rows = db.prepare('SELECT slug, account, recipient, mode, unattended FROM permission_rules WHERE user_id=?').all(userId) as any[];
   if (!rows.length) return null;
-  if (isBuiltin ? isBuiltin(toolName) : DISCOVERY.has(toolName)) return null; // built-ins and discovery tools are never rule-scoped
+  // Built-ins and discovery tools are never rule-scoped, checked here on the real path (not just when
+  // the caller supplies a callback).
+  if (DISCOVERY.has(toolName) || (isBuiltin ? isBuiltin(toolName) : false)) return null;
   const rules: Rule[] = rows.map((r) => ({ slug: String(r.slug).toUpperCase(), account: String(r.account).toLowerCase(), recipient: String(r.recipient).toLowerCase(), mode: r.mode, unattended: !!r.unattended }));
   const items = callItems(toolName, args);
   if (!items.length) return null;
