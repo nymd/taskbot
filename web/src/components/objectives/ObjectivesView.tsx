@@ -4,6 +4,8 @@ import { Glyph } from '../config/glyphs';
 import '../config/ui';
 import './objectives.css';
 import { AutonomySection } from './AutonomySection';
+import { BriefingsSection } from '../briefings/BriefingsSection';
+import { CommitmentsSection } from '../briefings/CommitmentsSection';
 import { ObjectivesSection, useObjectives } from './ObjectivesSection';
 import { PermissionsSection } from './PermissionsSection';
 import { ScannerSection } from './ScannerSection';
@@ -30,6 +32,8 @@ export function ObjectivesView() {
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner obj-view">
           <ObjectivesSection />
+          <CommitmentsSection />
+          <BriefingsSection />
           <AutonomySection />
           <ScannerSection />
           <PermissionsSection />
