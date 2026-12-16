@@ -10,7 +10,33 @@ const APPROVAL_OUTCOME: Record<Exclude<ApprovalRecord['status'], 'pending'>, str
   expired: 'Expired',
 };
 
-export function ApprovalInline({ approvalId, onDecided }: { approvalId: string; onDecided: () => void }) {
+/** If the raw detail JSON has a top-level string body/message/text field, return it for a readable view. */
+function readableMessage(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  for (const key of ['body', 'message', 'text']) {
+    const value = (parsed as Record<string, unknown>)[key];
+    if (typeof value === 'string') return value;
+  }
+  return null;
+}
+
+export function ApprovalInline({
+  approvalId,
+  onDecided,
+  onPairStateChange,
+}: {
+  approvalId: string;
+  onDecided: () => void;
+  onPairStateChange?: (pairVisible: boolean) => void;
+}) {
   const [approval, setApproval] = useState<ApprovalRecord | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,6 +56,9 @@ export function ApprovalInline({ approvalId, onDecided }: { approvalId: string; 
     return () => { alive = false; };
   }, [approvalId, attempt]);
 
+  const pairVisible = approval !== null && approval.status === 'pending';
+  useEffect(() => { onPairStateChange?.(pairVisible); }, [pairVisible, onPairStateChange]);
+
   const decide = async (decision: 'allow' | 'deny') => {
     setBusy(true);
     setError(null);
@@ -43,6 +72,8 @@ export function ApprovalInline({ approvalId, onDecided }: { approvalId: string; 
     }
   };
 
+  const messageText = approval !== null ? readableMessage(approval.detail) : null;
+
   return (
     <div className="inbox-approval">
       {loadError && (
@@ -54,9 +85,14 @@ export function ApprovalInline({ approvalId, onDecided }: { approvalId: string; 
       {!loadError && approval === null && <div className="inbox-approval__loading">Loading…</div>}
       {!loadError && approval !== null && (
         <>
-          <div className="inbox-approval__title">{approval.title}</div>
-          <div className="inbox-approval__tool">{approval.tool.replace(/_/g, ' ')}</div>
+          <div className="inbox-approval__tool">{approval.tool.replace(/_/g, ' ').toLowerCase()}</div>
           <pre className="inbox-approval__detail">{approval.detail}</pre>
+          {messageText !== null && (
+            <div className="inbox-approval__message">
+              <div className="inbox-approval__message-label">Message text</div>
+              <div className="inbox-approval__message-body">{messageText}</div>
+            </div>
+          )}
           {approval.status === 'pending' ? (
             <>
               <div className="inbox-approval__actions">

@@ -225,8 +225,27 @@
 
 @media (max-width: 760px) {
   .cfg-grid { grid-template-columns: 1fr; }
-  .cfg-nav { width: 132px; }
-  .app-settings__nav { width: 180px; }
+
+  /* Bot settings: the tab column becomes a tab row above the section, full width. */
+  .bot-settings { width: auto; height: min(680px, calc(100dvh - 32px)); }
+  .bot-settings__body { flex-direction: column; overflow: hidden; }
+  .cfg-nav { flex-direction: row; width: auto; gap: 4px; padding: 8px; overflow-x: auto; border-right: 0; border-bottom: 0.5px solid var(--color-border-tertiary); scrollbar-width: none; }
+  .cfg-nav::-webkit-scrollbar { display: none; }
+  .cfg-nav__item { width: auto; flex: 1 0 auto; justify-content: center; gap: 6px; min-height: 44px; padding: 0 14px; }
+
+  /* App settings: nav on top as a scrolling tab row, content below it full width. */
+  .app-settings { flex-direction: column; }
+  .app-settings__nav { flex-direction: row; align-items: center; width: auto; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 8px 8px; flex-wrap: wrap; border-right: 0; border-bottom: 0.5px solid var(--color-border-tertiary); }
+  .app-settings__nav::-webkit-scrollbar { display: none; }
+  .app-settings__back { align-self: center; flex-shrink: 0; margin-bottom: 0; }
+  .app-settings__heading { display: none; }
+  .app-settings .cfg-nav__item { width: auto; flex: 1 0 auto; justify-content: center; min-height: 44px; padding: 0 14px; white-space: nowrap; }
+  .app-settings__main { overflow-y: auto; }
+  .app-settings__page { padding: 56px 16px calc(32px + env(safe-area-inset-bottom)); gap: 24px; }
+  .app-settings__close { top: 10px; right: 10px; }
+  .theme-tiles { flex-direction: column; align-items: stretch; gap: 8px; }
+  .theme-tile { flex-direction: row; align-items: center; gap: 12px; padding: 8px; }
+  .theme-tile__art { width: 108px; height: 68px; flex-shrink: 0; }
 }
 
 /* knob contrasts with the "on" track (matters for black bots in dark mode) */

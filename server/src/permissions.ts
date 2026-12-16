@@ -88,7 +88,7 @@ export function recipientsMentioned(args: unknown): string[] {
 export interface Rule { slug: string; account: string; recipient: string; mode: 'always_allow' | 'needs_approval' | 'blocked'; unattended: boolean }
 
 const DISCOVERY = new Set(['COMPOSIO_SEARCH_TOOLS', 'COMPOSIO_GET_TOOL_SCHEMAS']);
-const ITEM_SLUG_KEYS = ['tool_slug', 'slug', 'name', 'tool'];
+export const ITEM_SLUG_KEYS = ['tool_slug', 'slug', 'name', 'tool'];
 
 /** Rule items of a call, gathered from EVERY array under the three list keys; slugless items keep an empty slug.
  *  `item` is the untouched original object of a batch element, so matching never drops keys the rebuild omits. */

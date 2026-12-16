@@ -362,7 +362,7 @@ ws.onopen = () => ws.send(JSON.stringify({ type: 'session.update', session: {
 | Question | Answer |
 |---|---|
 | Current paradigm | **Sessions** (`composio.create(userId, config)`, alias `composio.sessions.create`). They were formerly the "Tool Router". Direct `tools.get/execute` is legacy. |
-| Packages | `@composio/core` (0.28.0 as of 2026-11-03, ESM-only, Node ≥ 22.22.3) and `@composio/openai` (`OpenAIResponsesProvider`). There is no xAI-specific provider. |
+| Packages | `@composio/core` (0.35.0 as of 2026-12-16, ESM-only, Node ≥ 22.22.3) and `@composio/openai` (0.14.1, `OpenAIResponsesProvider`). There is no xAI-specific provider. |
 | Connect an app | `session.authorize('gmail', { callbackUrl })` or `composio.connectedAccounts.link(userId, authConfigId, { callbackUrl })` returns `redirectUrl` (hosted Connect Link). `initiate()` is retired for Composio-managed OAuth. |
 | Marketplace | `composio.toolkits.get({ search, category, sortBy, limit, cursor })` (REST `GET /api/v3.1/toolkits`) returns name, slug, `meta.logo`, `meta.description`, `meta.categories`, `auth_schemes`, `composio_managed_auth_schemes`, tool and trigger counts. |
 | App sign-in (IdP)? | **No.** Composio has no end-user login or identity product. Use a real auth layer for Grokbot sign-in and pass our user ID to Composio. See B.3. |
@@ -644,11 +644,11 @@ export async function POST(request: Request) {
 
 | Package | Notes |
 |---|---|
-| `@composio/core` | 0.28.0 (2026-11-03). ESM-only, **Node ≥ 22.22.3**. Sessions arrived in 0.13.0. Approvals need > 0.24.0. Empty-allowlist fix in ≥ 0.19.1. |
-| `@composio/openai` | `OpenAIProvider` (Chat Completions, the SDK default), `OpenAIResponsesProvider`. Needs ≥ 0.12.0 for `handleToolCalls(session, …)`. The docs we read don't state the current version, so check with `npm view @composio/openai version`. |
+| `@composio/core` | 0.35.0 (what we install; 2026-12-16). ESM-only, **Node ≥ 22.22.3**. Sessions arrived in 0.13.0. Approvals need > 0.24.0. Empty-allowlist fix in ≥ 0.19.1. |
+| `@composio/openai` | `OpenAIProvider` (Chat Completions, the SDK default), `OpenAIResponsesProvider`. Needs ≥ 0.12.0 for `handleToolCalls(session, …)`. We pin `^0.14.1`, whose peer range is `@composio/core ^0.35.0`. |
 | `@composio/openai-agents` | For the `@openai/agents` SDK |
 | `@composio/vercel` | For the Vercel AI SDK (`ai`). Could pair with `@ai-sdk/xai` **[I]**. |
-| `@composio/anthropic` (0.11.7), `@composio/slim` (0.28.0), `@composio/client` | other providers, slim core, raw REST client |
+| `@composio/anthropic` (0.12.1), `@composio/slim` (0.35.0), `@composio/client` (2.7.0) | other providers, slim core, raw REST client |
 | CLI | `composio` (0.5.x). Commands include `composio login`, `composio dev triggers listen`, `composio triggers info`, `composio generate`. |
 
 **Env vars** [D]: `COMPOSIO_API_KEY` (project key, read automatically), `COMPOSIO_WEBHOOK_SECRET` (our convention, used by the docs and CLI), and optionally `COMPOSIO_USER_API_KEY` / `COMPOSIO_ORG_API_KEY` for org-level or consumer-project use. `COMPOSIO_CUSTOM_HEADERS` is no longer supported; use `defaultHeaders`. REST base is `https://backend.composio.dev/api/v3.1`, with header `x-api-key`.

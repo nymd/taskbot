@@ -4,6 +4,7 @@ import { useFormFactor, useStore } from '../../store';
 import { Glyph } from '../config/glyphs';
 import '../config/ui';
 import { ConfirmButton, Field } from '../config/ui';
+import { Icon } from '../Icon';
 import './memory.css';
 import { MEMORY_KINDS, MEMORY_STATUS_LABEL, memoryApi } from './api';
 import type { SharedMemory, SharedMemoryDraft, SharedMemoryKind } from './api';
@@ -82,7 +83,7 @@ function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: 
       {err && <div className="cfg-error cfg-error--small mem-row__err">{err}</div>}
       {editing && m.status === 'active' && (
         <div className="mem-edit">
-          <div className="mem-edit__grid">
+          <div className="mem-add__grid">
             <Field label="Kind" htmlFor={`mem-kind-${m.id}`}>
               <select id={`mem-kind-${m.id}`} className="text-input" value={kind} onChange={(e) => setKind(e.target.value as SharedMemoryKind)}>
                 {MEMORY_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
@@ -117,6 +118,7 @@ function MemoryGroup({ title, items, byId, onChanged }: { title: string; items: 
 }
 
 function AddForm({ onAdded }: { onAdded: () => void }) {
+  const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<SharedMemoryKind>('fact');
   const [subject, setSubject] = useState('');
   const [text, setText] = useState('');
@@ -128,8 +130,16 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
       .then(() => { setSubject(''); setText(''); onAdded(); })
       .catch((e: Error) => setErr(e.message));
   };
+  if (!open) {
+    return (
+      <button type="button" className="cfg-btn cfg-btn--secondary mem-add__toggle" onClick={() => setOpen(true)} aria-expanded={false} aria-controls="mem-add-form">
+        <Icon name="plus" size={14} /> Add a memory
+      </button>
+    );
+  }
   return (
-    <div className="cfg-editor">
+    <div className="cfg-editor" id="mem-add-form">
+      <div className="mem-add__title">Add a memory</div>
       <div className="mem-add__grid">
         <Field label="Kind" htmlFor="mem-add-kind">
           <select id="mem-add-kind" className="text-input" value={kind} onChange={(e) => setKind(e.target.value as SharedMemoryKind)}>
@@ -178,7 +188,6 @@ export function MemoryView() {
       </header>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner mem-view">
-          <AddForm onAdded={reload} />
           {memories === null && !error ? (
             <div className="cfg-empty cfg-empty--flat">Loading…</div>
           ) : error ? (
@@ -196,6 +205,7 @@ export function MemoryView() {
               <MemoryGroup title="Outdated" items={outdated} byId={byId} onChanged={reload} />
             </>
           )}
+          <AddForm onAdded={reload} />
         </div>
       </div>
     </main>

@@ -7,8 +7,7 @@
 /* Leave room in the header for the absolutely-positioned area tag on the right. */
 .inbox-row__open { padding-right: 108px; }
 .inbox-row__open:hover { background: var(--color-bg-hover); border-radius: 10px; }
-.inbox-row__chev { display: flex; align-self: center; color: var(--color-text-tertiary); flex-shrink: 0; transition: transform 0.15s ease; }
-.inbox-row__chev.is-open { transform: rotate(90deg); }
+.inbox-row__chev { display: flex; align-self: center; color: var(--color-text-tertiary); flex-shrink: 0; }
 .inbox-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .inbox-row__title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-primary); overflow-wrap: anywhere; }
 .inbox-row__meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
@@ -36,16 +35,27 @@
 .inbox-approval__outcome.is-allowed, .inbox-approval__outcome.is-always { color: var(--color-success-text); }
 .inbox-approval__outcome.is-denied, .inbox-approval__outcome.is-expired { color: var(--color-text-tertiary); }
 .inbox-approval__loading { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.inbox-approval__message { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; box-shadow: var(--color-border-secondary) 0 0 0 1px inset; background: var(--color-bg-elevated); }
+.inbox-approval__message-label { font-size: 11px; font-weight: 600; letter-spacing: 0.3px; text-transform: uppercase; color: var(--color-text-tertiary); }
+.inbox-approval__message-body { font-size: 12px; line-height: 18px; color: var(--color-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
 .inbox-approval__loaderror { display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--color-danger-text); flex-wrap: wrap; }
 
 .inbox-error { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--color-danger-bg); color: var(--color-danger-text); font-size: 13px; line-height: 19px; margin-bottom: 12px; }
 
-.inbox-strip { border-top: 0.5px solid var(--color-border-tertiary); padding: 14px 20px 20px; flex-shrink: 0; }
-.inbox-strip__inner { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.inbox-settings { margin-top: 24px; padding: 14px 16px; border-radius: 10px; box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); }
+.inbox-settings__heading { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--color-text-primary); }
+.inbox-settings__hint { margin: 0 0 10px; font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }
+.inbox-settings__toggle { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; line-height: 18px; cursor: pointer; color: var(--color-text-secondary); }
+.inbox-settings__toggle:hover { color: var(--color-text-primary); }
+.inbox-settings__body { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+
 .inbox-strip__row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.inbox-strip__hours { display: flex; flex-direction: column; gap: 4px; }
+.inbox-strip__hours-controls { display: flex; align-items: center; gap: 8px; }
+.inbox-strip__to { font-size: 13px; line-height: 18px; color: var(--color-text-tertiary); }
 .inbox-strip__field { display: flex; flex-direction: column; gap: 4px; }
 .inbox-strip__label { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
-.inbox-strip__field .text-input { height: 30px; padding: 0 8px; font-size: 13px; }
+.inbox-strip__field .text-input, .inbox-strip__hours-controls .text-input { height: 30px; padding: 0 8px; font-size: 13px; }
 .inbox-strip__msg { font-size: 12px; line-height: 16px; color: var(--color-danger-text); }
 .inbox-strip__msg.is-ok { color: var(--color-success-text); }
 .inbox-strip__push { display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 19px; color: var(--color-text-secondary); }

@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { env } from './env.js';
+import { areaForAccount, type Area } from './area.js';
 import { PRIMARY_BOT, PRIMARY_BOT_OLD } from './bot-defaults.js';
 
 fs.mkdirSync(path.dirname(env.dbPath), { recursive: true });
@@ -183,6 +184,7 @@ addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 // The origin that asked for the approval, read back on resolution: a cleared conversation orphans its
 // cards, so the decision must never depend on the card's origin.
 addColumn('approvals', 'origin', "TEXT NOT NULL DEFAULT 'user'");
+addColumn('tasks', 'area', 'TEXT');
 
 /**
  * Rename the primary Bot of users who signed up before it lost its old persona, but only while it still
@@ -272,5 +274,35 @@ export function rebuildRowsFtsIfStale(): boolean {
   return true;
 }
 rebuildRowsFtsIfStale();
+
+// Backfill task areas from meeting notes: a task whose note starts with `From "<title>" (<YYYY-MM-DD>)`
+// gets the area of the meeting with that exact title and date. Only fills NULL; never overwrites.
+// When several of the user's meetings match the same note with different areas, the task stays NULL.
+export function backfillTaskAreas(): void {
+  const rows = db.prepare("SELECT id, bot_id, note FROM tasks WHERE area IS NULL AND note LIKE 'From \"%'").all() as { id: string; bot_id: string; note: string }[];
+  if (rows.length === 0) return;
+  const bot = db.prepare('SELECT user_id FROM bots WHERE id=?');
+  const meetingsFor = db.prepare('SELECT title, started_at, calendar_account FROM meetings WHERE user_id=?');
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: env.desktopTimezone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const set = db.prepare('UPDATE tasks SET area=? WHERE id=?');
+  for (const r of rows) {
+    const b = bot.get(r.bot_id) as { user_id: string } | undefined;
+    if (!b) continue;
+    const ms = meetingsFor.all(b.user_id) as { title: string; started_at: number; calendar_account: string | null }[];
+    const areas = new Set<Area>();
+    for (const mt of ms) {
+      if (!r.note.startsWith(`From "${mt.title}" (${fmt.format(new Date(mt.started_at))})`)) continue;
+      areas.add(areaForAccount(mt.calendar_account));
+    }
+    if (areas.size !== 1) continue;
+    const area = areas.values().next().value as Area | undefined;
+    if (area) set.run(area, r.id);
+  }
+}
+try {
+  backfillTaskAreas();
+} catch (err) {
+  console.warn('[grokbot] task area backfill failed:', err instanceof Error ? err.message : err);
+}
 
 export const now = () => Date.now();

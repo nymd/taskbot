@@ -23,6 +23,7 @@ import { DELEGATION_TOOLS } from './tools-delegations.js';
 import { LOGIN_TOOLS } from './tools-login.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
+import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
@@ -485,12 +486,23 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'create_task',
     description: 'Track a piece of work the user asked for as a task (use one per request when asked for several things at once).',
-    parameters: obj({ title: { type: 'string' } }, ['title']),
+    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] } }, ['title']),
     activity: 'working',
     label: 'Making a task',
     impl: async (a, ctx) => {
+      const state = a.state === 'todo' ? 'todo' : 'working';
+      const area = a.area === 'work' || a.area === 'personal' ? a.area : null;
+      if (state === 'todo') {
+        // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
+        const want = String(a.title).trim().toLowerCase();
+        const candidates = db
+          .prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC")
+          .all(ctx.botId) as { id: string; title: string }[];
+        const existing = candidates.find((t) => t.title.trim().toLowerCase() === want);
+        if (existing) return { output: JSON.stringify({ task_id: existing.id }) };
+      }
       const id = newId('task');
-      db.prepare("INSERT INTO tasks(id,bot_id,title,state,created_at,updated_at) VALUES (?,?,?,'working',?,?)").run(id, ctx.botId, a.title, now(), now());
+      db.prepare("INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run(id, ctx.botId, a.title, state, area, now(), now());
       hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
       return { output: JSON.stringify({ task_id: id }) };
     },
@@ -853,6 +865,8 @@ export function selfDecision(botId: string, toolName: string, args: any): Decisi
 }
 
 export function policyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
+  // The email rule comes first: no policy row, permission rule or Always-allow can lift it, on any origin.
+  if (emailSendBlocked(toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
   const base = basePolicyFor(userId, toolName, args, opts);
   const origin: Origin = opts?.origin ?? 'user';
   const hidden = origin === 'self' && !!(opts?.botId && (db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden);
@@ -1002,6 +1016,9 @@ export function composioFailure(r: { data?: unknown; error?: unknown; logId?: st
 }
 
 export async function runComposioTool(ctx: ToolCtx, name: string, args: any): Promise<ToolResult> {
+  // Second line of defence: the gate blocks a send, but nothing else may execute one either.
+  const eb = emailBlock(name, args);
+  if (eb) return { output: eb.output, summary: eb.summary };
   const r = await executeComposio(ctx.userId, name, normalizeComposioArgs(name, args));
   const ok = r.resultType ? r.resultType === 'completed' : !r.error;
   const payload = ok ? r.data : composioFailure(r);
