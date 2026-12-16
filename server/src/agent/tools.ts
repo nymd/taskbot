@@ -950,13 +950,17 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
     if (policyMode(userId, { slug: 'shell' }) === 'blocked') return { decision: 'block', key: '', keys: [], title: toolName };
     return { decision: 'ask', key: 'shell', keys: [], title: 'Run a command on your computer' };
   }
+  const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
+  // Every block is decided before the restricted gate can ask: a blocked policy row, a blocked permission
+  // rule or a blocked row the wider lookup finds stays a block on a task thread too.
+  if (rd && (base.keys.some((k) => isBlockedKey(userId, k)) || rd.decision === 'block')) return { decision: 'block', key: '', keys: [], title: toolName };
+  if (rd && widerBlock(userId, toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
   // The restricted gate for task threads (and any bot under one): every call a thread must not run
   // unwatched asks, decided before any policy row, permission rule or Always-allow can lift it.
   if (isRestrictedBot(opts?.botId)) {
     const gated = restrictedGate(userId, opts?.botId ?? '', toolName, args, origin, base);
     if (gated) return gated;
   }
-  const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
   // A blocked row hidden behind an ask is still a block: the rule may not make any item approvable.
   // The base decision already covers rows its own lookup found; only when a rule matched is the wider
   // per-key re-check worth running, and it must return exactly what the base lookup returned.

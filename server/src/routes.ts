@@ -24,7 +24,7 @@ import { deleteConversation, listConversations, openConversation } from './conve
 import { kickConversationTitles } from './conversation-titles.js';
 import type { AppAccount, AvatarColor, AvatarShape, Toolkit } from './types.js';
 import { parseArea } from './area.js';
-import { createTask, deleteTaskThread, replyTask, startTask, taskTurnResumed } from './task-threads.js';
+import { createTask, deleteTaskThread, deleteThreadsOfBot, replyTask, startTask, taskTurnResumed } from './task-threads.js';
 
 export const api = new Hono<AuthVars>();
 
@@ -169,6 +169,7 @@ api.delete('/bots/:id', (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
   for (const r of listRoutines(b.id)) unscheduleRoutine(r.id);
+  deleteThreadsOfBot(b.id);
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(b.id);
   const closed = db.prepare("UPDATE inbox_items SET status='done', updated_at=? WHERE user_id=? AND bot_id=? AND status IN ('open','snoozed')").run(now(), c.get('user').id, b.id);
   if (closed.changes > 0) hub.emit(c.get('user').id, { type: 'inbox' });
@@ -465,8 +466,8 @@ function resumeWaitingTasks(userId: string, botId: string) {
 api.delete('/tasks/:id', (c) => {
   const t = db.prepare('SELECT t.id, t.bot_id, t.thread_bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
   if (!t) return c.json({ error: 'not found' }, 404);
-  db.prepare('DELETE FROM tasks WHERE id=?').run(t.id);
   if (t.thread_bot_id) deleteTaskThread(t.thread_bot_id);
+  db.prepare('DELETE FROM tasks WHERE id=?').run(t.id);
   hub.emit(c.get('user').id, { type: 'tasks', botId: t.bot_id });
   return c.json({ ok: true });
 });
