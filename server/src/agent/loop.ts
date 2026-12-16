@@ -28,7 +28,7 @@ export type Trigger =
   | { type: 'user'; text: string }
   | { type: 'routine'; routineId: string; name: string; prompt: string }
   | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number; reply?: boolean; origin?: Origin }
-  | { type: 'system'; text: string; origin?: Origin; continuation?: boolean }
+  | { type: 'system'; text: string; origin?: Origin; continuation?: boolean; answer?: string }
   | { type: 'resume' };
 
 interface PendingState {
@@ -397,14 +397,8 @@ async function runTurn(botId: string, trigger: Trigger) {
       const item = triggerItem(trigger);
       // A continuation carries the user's own answer. Its trigger is stamped like the rest of the turn,
       // but the answer is kept as `__answer` and replayed to later turns without the question it answers.
-      if (item && origin === 'self' && trigger.type === 'system' && trigger.continuation) {
-        const m = /\[Answer to "[\s\S]*"\] ([\s\S]*)$/.exec(String(item.content ?? ''));
-        if (m) {
-          // Greedy prefix: the answer is everything after the LAST `"] `.
-          const text = m[1];
-          const i = text.lastIndexOf('"] ');
-          item.__answer = (i >= 0 ? text.slice(i + 3) : text).trim();
-        }
+      if (item && origin === 'self' && trigger.type === 'system' && trigger.continuation && typeof trigger.answer === 'string') {
+        item.__answer = trigger.answer;
       }
       if (item) appendTurnHistory(botId, [item], origin === 'self');
       // A user-caused continuation (an answer, a connect, a solved captcha) while paused is kept for
