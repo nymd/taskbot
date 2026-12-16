@@ -167,7 +167,14 @@ function closeBatch(botId: string, st: PendingState): void {
     const row = getRow(botId, c.rowSeq);
     if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status, summary: status === 'done' ? 'done' : 'Interrupted by a restart' });
   }
-  const stripped = outputs.map(({ __endTurn, ...o }: any) => o);
+  // `__endTurn` is runtime-only. `__ran` is a private in-flight marker: a self batch keeps it so the
+  // restart scrub below can say whether the call ran, but a user or routine batch must not store it.
+  const stripped = outputs.map((it: any) => {
+    const { __endTurn, ...o } = it;
+    if (st.origin === 'self') return o;
+    const { __ran, ...plain } = o;
+    return plain;
+  });
   // A self batch's outputs are stamped so the restart scrub below can replace them with the scrubbed
   // form. The "nothing was read" notes carry no content, so they are left as they are.
   appendHistory(
