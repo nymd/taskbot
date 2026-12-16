@@ -3,6 +3,7 @@ import { env } from '../env.js';
 import { orgo } from '../orgo.js';
 import { computerState } from '../computer.js';
 import { appendRow, getBotRow, getLive, setLive } from '../store.js';
+import { loginWaitSince, openLoginWait } from '../login-waits.js';
 import { enqueue, isTurnAborted } from './loop.js';
 import type { Origin } from './origin.js';
 import type { ToolCtx, ToolResult } from './tools.js';
@@ -174,6 +175,10 @@ function settleLive(botId: string) {
 
 /** Post the handoff message, mark the bot as waiting on the user, and (for page checks) start the watcher. */
 export async function handOff(ctx: ToolCtx, what: string, page?: Captcha): Promise<string> {
+  // A login wait that is open, or opened since this call started, owns the screen: no handoff row
+  // (it would carry what the browser showed just before the sign-in) and no watcher.
+  const covered = typeof ctx.callStartedAt === 'number' ? loginWaitSince(ctx.userId, ctx.callStartedAt) : openLoginWait(ctx.userId);
+  if (covered) return '';
   const { botId } = ctx;
   const host = page ? pageHost(page.url) : '';
   const text =
@@ -232,6 +237,12 @@ export async function captchaTick(ctx: ToolCtx, host: string): Promise<boolean> 
   if (!entry) return false;
   // Never wake a computer or touch a deleted bot: stop quietly.
   if (!getBotRow(botId) || computerState(userId).status !== 'running') {
+    clearCaptchaWait(botId);
+    settleLive(botId);
+    return false;
+  }
+  // The user is signing in on the computer: drop the watcher so the browser is never probed mid sign-in.
+  if (openLoginWait(userId)) {
     clearCaptchaWait(botId);
     settleLive(botId);
     return false;
@@ -305,8 +316,10 @@ export async function checkAfterAction(ctx: ToolCtx, result: ToolResult, retake:
       return appendText(await retake(), ` (A ${found.kind} appeared and cleared by itself.)`);
     }
   }
-  const asked = await handOff(ctx, `a ${found.kind}`, found);
+  // Retake before the handoff: nothing is awaited between handOff's login-wait check and the return,
+  // so a wait that opens during the retake is seen and leaves no row and no watcher.
   const fresh = await retake();
+  const asked = await handOff(ctx, `a ${found.kind}`, found);
   return {
     ...replaceText(
       fresh,

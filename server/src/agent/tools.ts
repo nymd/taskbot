@@ -45,6 +45,8 @@ export interface ToolCtx {
   enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => void;
   depth: number;
   origin: Origin;
+  /** When the current tool call started (set by the agent loop), so a login wait opened mid-call is noticed. */
+  callStartedAt?: number;
 }
 
 export interface ToolResult {
@@ -573,7 +575,8 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const { interrupt } = await import('./loop.js');
       interrupt(String(a.subagent_id));
-      return { output: deleteSubagent(ctx.botId, String(a.subagent_id)) ? 'Stopped and removed.' : 'No such subagent.' };
+      const removed = deleteSubagent(ctx.botId, String(a.subagent_id));
+      return { output: removed.ok ? 'Stopped and removed.' : removed.error ?? 'No such subagent.' };
     },
   },
   {
@@ -670,7 +673,7 @@ export type Decision = 'allow' | 'ask' | 'block';
 /** Built-ins a self-initiated turn may run without asking: read, research and drafting only. */
 const SELF_ALLOWED_TOOLS = new Set([
   'recall', 'search_history', 'read_history', 'search_meetings', 'read_meeting', 'search_web', 'read_webpage', 'read_pages',
-  'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user',
+  'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user', 'request_login',
   'file_finding', 'list_objectives', 'update_objective', 'complete_objective', 'confirm_objective',
   'remember_shared', 'recall_shared', 'track_commitment', 'list_commitments',
   'save_deliverable', 'read_deliverable', 'list_deliverables',

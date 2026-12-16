@@ -20,6 +20,7 @@ import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } 
 import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
+import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, loginWaitSince, openLoginWait } from '../login-waits.js';
 
 const llm = llmClient(360_000);
 
@@ -498,14 +499,39 @@ async function runTurn(botId: string, trigger: Trigger) {
 
 /** Run one allowed call: impl, row update, result. A throwing impl becomes an error ToolResult. */
 async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls'][number], body: ToolCallBody, args: any): Promise<ToolResult> {
+  const gated = LOGIN_WAIT_GATED_TOOLS.has(c.name);
+  const startedAt = now();
+  const refusal = (): ToolResult => ({ output: LOGIN_WAIT_REFUSAL, summary: 'Not run' });
+  const refused = (): ToolResult => {
+    updateRow(ctx.botId, c.rowSeq, { ...body, status: 'denied', summary: LOGIN_WAIT_REFUSAL });
+    return refusal();
+  };
   try {
+    // While the user is signing in on the computer, every gated tool of this user is refused, unrun.
+    if (gated && openLoginWait(ctx.userId)) return refused();
     const impl = toolMap.get(c.name);
-    const invoke = async (): Promise<ToolResult> =>
-      impl ? await impl.impl(args, { ...ctx, depth: st.depth }) : await runComposioTool(ctx, c.name, args);
+    // The overlap check runs inside the function `runLedgered` invokes, so the ledger only ever stores
+    // the refusal: a gated call that overlapped a login wait cannot replay its real output after a restart.
+    const invoke = async (): Promise<ToolResult> => {
+      const run = async (): Promise<ToolResult> =>
+        impl ? await impl.impl(args, { ...ctx, depth: st.depth, callStartedAt: startedAt }) : await runComposioTool(ctx, c.name, args);
+      if (!gated) return run();
+      // The user may have started signing in while this gated call ran: its output (and any images) is
+      // replaced, even when the impl threw.
+      let res: ToolResult;
+      try {
+        res = await run();
+      } catch (e) {
+        if (loginWaitSince(ctx.userId, startedAt)) return refusal();
+        throw e;
+      }
+      return loginWaitSince(ctx.userId, startedAt) ? refusal() : res;
+    };
     // An external change (a Composio write or shell) is ledgered so a crash can never repeat it.
     const res = isLedgeredCall(c.name, args)
       ? await runLedgered(ctx.botId, ledgerKeyFor(ctx.botId, c), invoke)
       : await invoke();
+    if (gated && loginWaitSince(ctx.userId, startedAt)) return refused();
     updateRow(ctx.botId, c.rowSeq, { ...body, status: 'done', summary: res.summary });
     return res;
   } catch (e: any) {
