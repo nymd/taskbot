@@ -18,6 +18,7 @@ import { readPagesTool, readPagesEnabled } from './readpages.js';
 import { INBOX_TOOLS } from './tools-inbox.js';
 import { OBJECTIVE_TOOLS } from './tools-objectives.js';
 import { checkAfterAction, handOff } from './captcha.js';
+import { ruleDecision, callItems } from '../permissions.js';
 import { env } from '../env.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
@@ -731,6 +732,34 @@ function allInnerSlugs(name: string, args: any): { slug: string; account?: strin
   return calls;
 }
 
+/** Every slug of a call for a rule ask title: batch elements over all list keys (in order, first of the four slug
+ *  keys, slugless items skipped), or the single direct slug. Approving runs every item, so the card names all of them. */
+function ruleAskNames(toolName: string, args: any): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const push = (slug: string) => {
+    const k = slug.toUpperCase();
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    names.push(k);
+  };
+  if (toolName === 'COMPOSIO_MULTI_EXECUTE_TOOL') {
+    let norm: any = args;
+    try { norm = normalizeComposioArgs(toolName, args); } catch { norm = args; }
+    if (norm && typeof norm === 'object') {
+      for (const k of ITEM_LIST_KEYS) {
+        const list = norm[k];
+        if (!Array.isArray(list)) continue;
+        for (const t of list) {
+          const slug = itemSlug(t);
+          if (slug) push(slug);
+        }
+      }
+    }
+  } else if (toolName) push(toolName);
+  return names;
+}
+
 /** Same lookup policyFor uses: `slug@account` first, then the bare slug. */
 function policyMode(userId: string, c: { slug: string; account?: string }): string | undefined {
   if (c.account) {
@@ -763,6 +792,69 @@ export function selfDecision(botId: string, toolName: string, args: any): Decisi
 }
 
 export function policyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
+  const base = basePolicyFor(userId, toolName, args, opts);
+  const origin: Origin = opts?.origin ?? 'user';
+  const hidden = origin === 'self' && !!(opts?.botId && (db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden);
+  // (a) A hard block or a blocked policy row can never be lifted by a rule, on any origin, on any bot.
+  if (base.decision === 'block') return base;
+  const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
+  // A blocked row hidden behind an ask is still a block: the rule may not make any item approvable.
+  if (base.keys.some((k) => isBlockedKey(userId, k)) || rd?.decision === 'block') return { decision: 'block', key: '', keys: [], title: toolName };
+  if (!rd) return base;
+  // The wider blocked-row check guards a rule allow AND a rule ask: a blocked row the base lookup missed
+  // (lowercase slug, a different account spelling) still means block, never an allow or an approval card.
+  if (widerBlock(userId, toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
+  if (rd.decision === 'allow') {
+    if (hidden) return { decision: 'block', key: '', keys: [], title: toolName };
+    return { decision: 'allow', key: '', keys: [], title: toolName };
+  }
+  // (d) The rule ask names EVERY item of the call: approving runs every item, so the card names every item.
+  // The keys stay exactly the base policy's keys in their original casing: approving runs what the
+  // approvals table would run, so the rule may only widen the title, never the stored keys.
+  const names = ruleAskNames(toolName, args);
+  if (hidden) return { decision: 'block', key: '', keys: [], title: toolName };
+  const title = names.map((s) => humanizeSlug(s.split('@')[0])).join(', ').replace(/:/g, ' ') || base.title;
+  return { decision: 'ask', key: base.key, keys: base.keys, toolkit: base.toolkit, title };
+}
+
+/** A blocked row is looked up again over every item and account the call can reach, so a rule cannot sneak past it. */
+function widerBlock(userId: string, toolName: string, args: any): boolean {
+  for (const it of callItems(toolName, args)) {
+    if (!it.slug) continue;
+    const slug = it.slug.toUpperCase();
+    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, slug) as any;
+    if (p?.mode === 'blocked') return true;
+    const a = it.account;
+    if (a === undefined) {
+      const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
+      if (rows.some((r) => r.mode === 'blocked')) return true;
+      continue;
+    }
+    if (a.trim().toLowerCase().startsWith('ca_')) {
+      // An item addressed by connected-account id can be any account row: block only if one is actually blocked.
+      const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
+      if (rows.some((r) => r.mode === 'blocked')) return true;
+      continue;
+    }
+    const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
+    if (rows.some((r) => r.mode === 'blocked' && r.tool.split('@')[1]?.toLowerCase() === a.trim().toLowerCase())) return true;
+  }
+  return false;
+}
+
+function isBlockedKey(userId: string, key: string): boolean {
+  const at = key.lastIndexOf('@');
+  if (at > 0) {
+    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
+    if (p?.mode === 'blocked') return true;
+    const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key.slice(0, at)) as any;
+    return p2?.mode === 'blocked';
+  }
+  const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
+  return p2?.mode === 'blocked';
+}
+
+function basePolicyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
   if (opts?.origin === 'self') {
     const hidden = !!(db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden;
     const self = selfDecision(opts.botId, toolName, args);
