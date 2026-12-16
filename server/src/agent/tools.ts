@@ -23,6 +23,7 @@ import { DELEGATION_TOOLS } from './tools-delegations.js';
 import { LOGIN_TOOLS } from './tools-login.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
+import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
@@ -853,6 +854,8 @@ export function selfDecision(botId: string, toolName: string, args: any): Decisi
 }
 
 export function policyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
+  // The email rule comes first: no policy row, permission rule or Always-allow can lift it, on any origin.
+  if (emailSendBlocked(toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
   const base = basePolicyFor(userId, toolName, args, opts);
   const origin: Origin = opts?.origin ?? 'user';
   const hidden = origin === 'self' && !!(opts?.botId && (db.prepare('SELECT hidden FROM bots WHERE id=?').get(opts.botId) as any)?.hidden);
@@ -1002,6 +1005,9 @@ export function composioFailure(r: { data?: unknown; error?: unknown; logId?: st
 }
 
 export async function runComposioTool(ctx: ToolCtx, name: string, args: any): Promise<ToolResult> {
+  // Second line of defence: the gate blocks a send, but nothing else may execute one either.
+  const eb = emailBlock(name, args);
+  if (eb) return { output: eb.output, summary: eb.summary };
   const r = await executeComposio(ctx.userId, name, normalizeComposioArgs(name, args));
   const ok = r.resultType ? r.resultType === 'completed' : !r.error;
   const payload = ok ? r.data : composioFailure(r);

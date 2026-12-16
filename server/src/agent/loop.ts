@@ -21,6 +21,7 @@ import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
+import { emailBlock, emailKeyBlocked, emailSendBlocked } from '../email-policy.js';
 
 const llm = llmClient(360_000);
 
@@ -585,6 +586,19 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     const row = getRow(botId, c.rowSeq);
     const body = (row?.body ?? {}) as ToolCallBody;
 
+    // The email rule runs before anything else on every path, including a call whose approval was already
+    // answered: an approval created earlier (or approved later) still cannot send, and no card is made.
+    const eb = emailBlock(c.name, args);
+    if (eb) {
+      if (origin !== 'user') record(c.name, 'block');
+      const apRow = st.approvalId ? (db.prepare('SELECT call_id FROM approvals WHERE id=?').get(st.approvalId) as any) : null;
+      if (apRow?.call_id === c.call_id) st.approvalId = '';
+      updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: eb.summary });
+      st.outputs.push(outputItem(c, { output: eb.output, summary: eb.summary }, false));
+      st.calls.shift();
+      continue;
+    }
+
     // A run of parallel-safe calls at the head of the batch runs concurrently; shell calls are
     // throttled to SHELL_PARALLEL_LIMIT because they can have side effects. Only calls whose gate
     // decision on their own arguments is `allow` run there: the first call the gate does not allow
@@ -873,20 +887,31 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   // standing permission either: "Always allow" is a one-off allow for that call alone. Only the call the
   // card is for decides: a delegate later in the same batch must not change what Always does to another card.
   let delegateCall = false;
+  let emailSend = false;
   const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(ap.bot_id) as any;
   if (pendingRow) {
     try {
-      const st = JSON.parse(pendingRow.state) as { calls?: { call_id: string; name: string }[] };
+      const st = JSON.parse(pendingRow.state) as { calls?: { call_id: string; name: string; arguments?: string }[] };
       const head = st.calls?.[0];
-      delegateCall = !!head && head.call_id === ap.call_id && head.name === DELEGATE_CODING_TASK;
+      if (head && head.call_id === ap.call_id) {
+        delegateCall = head.name === DELEGATE_CODING_TASK;
+        let headArgs: any = {};
+        try { headArgs = head.arguments ? JSON.parse(head.arguments) : {}; } catch { headArgs = {}; }
+        emailSend = emailSendBlocked(head.name, headArgs);
+      }
     } catch { /* unreadable pending state: not a delegate call */ }
   }
-  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall) ? 'allow' : decision;
+  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend) ? 'allow' : decision;
   const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
   if (effective === 'always') {
     const ins = db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')");
-    for (const k of String(ap.tool).split(',').map((s) => s.trim()).filter(Boolean)) ins.run(userId, k);
+    for (const k of String(ap.tool).split(',').map((s) => s.trim()).filter(Boolean)) {
+      // A send or a code-running tool never gets a standing row while the email rule is on: it is
+      // blocked whatever the row says. A batch key keeps its row: a pure-draft batch is not blocked.
+      if (emailKeyBlocked(k.split('@')[0])) continue;
+      ins.run(userId, k);
+    }
   }
   const card = getRow(ap.bot_id, ap.row_seq);
   // The row_seq belongs to the current generation: only rewrite the card this approval still owns.

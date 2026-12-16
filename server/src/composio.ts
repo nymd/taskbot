@@ -168,10 +168,18 @@ export async function composioTools(userId: string): Promise<any[]> {
 }
 
 export async function executeComposio(userId: string, name: string, args: Record<string, unknown>) {
+  if (executeForTests) return executeForTests(userId, name, args);
   if (!composioEnabled()) throw new Error('Apps are off: set COMPOSIO_API_KEY');
   const session = await sessionFor(userId);
   const r = await session.execute(name, args);
   return r as { data?: unknown; error?: unknown; resultType?: string; logId?: string };
+}
+
+/** The Composio execute call of a turn is replaced by this function in tests (no network). */
+export type ExecuteForTests = (userId: string, name: string, args: Record<string, unknown>) => Promise<{ data?: unknown; error?: unknown; resultType?: string; logId?: string }>;
+let executeForTests: ExecuteForTests | null = null;
+export function setComposioExecuteForTests(fn: ExecuteForTests | null): void {
+  executeForTests = fn;
 }
 
 /** Which inner tool slugs a Composio meta-tool call would run (for approval checks). */
