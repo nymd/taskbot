@@ -1,5 +1,5 @@
 import { db, now } from './db.js';
-import { enqueueSelf } from './agent/origin.js';
+import { enqueueSelf, isPaused } from './agent/origin.js';
 
 /**
  * Proactive check-ins for the primary bot (Grok Bot: "checks in proactively").
@@ -16,9 +16,13 @@ export function initProactive(enqueue: (botId: string, t: any) => void) {
     times TEXT NOT NULL DEFAULT '["09:00","16:30"]',
     timezone TEXT NOT NULL DEFAULT 'UTC',
     last_fired TEXT,
+    retry_slot TEXT,
     silent_streak INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   )`);
+  // retry_slot remembers a refused slot ("YYYY-MM-DD HH:MM") so tick() can keep retrying it.
+  const cols = db.prepare('PRAGMA table_info(proactivity)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'retry_slot')) db.exec('ALTER TABLE proactivity ADD COLUMN retry_slot TEXT');
   enqueueFn = enqueue;
   setInterval(tick, 60_000).unref();
   console.log(`[proactive] ${(db.prepare('SELECT COUNT(*) n FROM proactivity WHERE enabled=1').get() as any).n} user(s) with check-ins`);
@@ -29,6 +33,13 @@ let selfEnqueueForTests: ((botId: string, text: string) => boolean) | null = nul
 export function setSelfEnqueueForTests(fn: ((botId: string, text: string) => boolean) | null): void {
   selfEnqueueForTests = fn;
 }
+
+/** Test seam: replaces every clock read `tick` and `fireCheckin` make; pass null to restore `now()`. */
+let clockForTests: (() => number) | null = null;
+export function setProactiveClockForTests(fn: (() => number) | null): void {
+  clockForTests = fn;
+}
+const clock = () => (clockForTests ? clockForTests() : now());
 
 export function getCheckins(userId: string) {
   const r = db.prepare('SELECT * FROM proactivity WHERE user_id=?').get(userId) as any;
@@ -51,28 +62,85 @@ export function noteCheckinOutcome(userId: string, sentMessage: boolean) {
   db.prepare('UPDATE proactivity SET silent_streak = CASE WHEN ? THEN 0 ELSE silent_streak + 1 END WHERE user_id=?').run(sentMessage ? 1 : 0, userId);
 }
 
-function localParts(tz: string) {
+const MATCH_WINDOW_MS = 5 * 60_000;
+/** A refused slot stays eligible for retry for this long after the slot time; then it is recorded as fired and given up on. */
+const RETRY_WINDOW_MS = 30 * 60_000;
+
+function localParts(tz: string, at: number) {
   const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const p = Object.fromEntries(f.formatToParts(new Date()).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(f.formatToParts(new Date(at)).map((x) => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}` };
 }
 
-function tick() {
+/** Epoch ms of local `date` `hm` in `tz`, via one offset-correction pass over the zone at the naive guess. */
+function localEpochMs(date: string, hm: string, tz: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  const [hh, mm] = hm.split(':').map(Number);
+  const guess = Date.UTC(y, m - 1, d, hh, mm);
+  const f = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+  const p: Record<string, number> = {};
+  for (const x of f.formatToParts(new Date(guess))) if (x.type !== 'literal') p[x.type] = Number(x.value);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour === 24 ? 0 : p.hour, p.minute, p.second);
+  return guess - (asUtc - guess);
+}
+
+export function tick() {
   if (!enqueueFn) return;
+  const t = clock();
   const rows = db.prepare('SELECT * FROM proactivity WHERE enabled=1').all() as any[];
   for (const r of rows) {
     try {
-      const { date, hm } = localParts(r.timezone);
-      const times: string[] = JSON.parse(r.times);
-      const slot = times.find((t) => minutesBetween(t, hm) >= 0 && minutesBetween(t, hm) < 5);
-      if (!slot) continue;
-      const key = `${date} ${slot}`;
-      if (r.last_fired === key) continue;
-      db.prepare('UPDATE proactivity SET last_fired=? WHERE user_id=?').run(key, r.user_id);
-      fireCheckin(r.user_id, r.silent_streak);
+      tickUser(r, t);
     } catch (e) {
       console.warn('[proactive] tick failed for', r.user_id, (e as Error).message);
     }
+  }
+}
+
+function tickUser(r: any, t: number) {
+  const { date, hm } = localParts(r.timezone, t);
+  const times: string[] = JSON.parse(r.times);
+  const tried = new Set<string>();
+
+  // A slot refused on an earlier tick stays eligible until 30 minutes after the slot time;
+  // then it is recorded as fired and given up on.
+  const retry: string | null = r.retry_slot ?? null;
+  if (retry) {
+    if (retry === r.last_fired || !retry.startsWith(`${date} `)) {
+      // Already fired, or a stale retry from an earlier date: drop it.
+      db.prepare('UPDATE proactivity SET retry_slot=NULL WHERE user_id=?').run(r.user_id);
+    } else {
+      tried.add(retry);
+      const [rd, rh] = retry.split(' ');
+      if (t >= localEpochMs(rd, rh, r.timezone) + RETRY_WINDOW_MS || isPaused(r.user_id)) {
+        db.prepare('UPDATE proactivity SET last_fired=?, retry_slot=NULL WHERE user_id=?').run(retry, r.user_id);
+      } else {
+        const result = fireCheckin(r.user_id, r.silent_streak);
+        if (result !== 'refused') {
+          db.prepare('UPDATE proactivity SET last_fired=?, retry_slot=NULL WHERE user_id=?').run(retry, r.user_id);
+        }
+      }
+    }
+  }
+
+  const slot = times.find((x) => {
+    const m = minutesBetween(x, hm);
+    return m >= 0 && m * 60_000 < MATCH_WINDOW_MS;
+  });
+  if (!slot) return;
+  const key = `${date} ${slot}`;
+  if (tried.has(key) || r.last_fired === key) return;
+  if (isPaused(r.user_id)) {
+    db.prepare('UPDATE proactivity SET last_fired=? WHERE user_id=?').run(key, r.user_id);
+    return;
+  }
+  if (fireCheckin(r.user_id, r.silent_streak) === 'refused') {
+    db.prepare('UPDATE proactivity SET retry_slot=? WHERE user_id=?').run(key, r.user_id);
+  } else {
+    db.prepare('UPDATE proactivity SET last_fired=? WHERE user_id=?').run(key, r.user_id);
   }
 }
 
@@ -82,15 +150,18 @@ const minutesBetween = (from: string, to: string) => {
   return th * 60 + tm - (fh * 60 + fm);
 };
 
-export function fireCheckin(userId: string, silentStreak = 0, force = false) {
+/** What a check-in attempt did: a turn was enqueued, the enqueue was refused (bot busy, approval pending, user paused), or nothing needed to be. */
+export type CheckinResult = 'sent' | 'refused' | 'skipped';
+
+export function fireCheckin(userId: string, silentStreak = 0, force = false): CheckinResult {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
-  if (!primary) return;
+  if (!primary) return 'skipped';
   // Don't interrupt an active conversation.
   const lastUser = db.prepare("SELECT MAX(created_at) t FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND kind='message' AND json_extract(body,'$.role')='user'").get(userId) as any;
-  if (!force && lastUser?.t && now() - lastUser.t < 20 * 60_000) return;
+  if (!force && lastUser?.t && clock() - lastUser.t < 20 * 60_000) return 'skipped';
 
   const needsInput = db.prepare("SELECT b.name, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state='needs_input' LIMIT 10").all(userId) as any[];
-  const since = now() - 12 * 3600_000;
+  const since = clock() - 12 * 3600_000;
   const routineRuns = db.prepare("SELECT b.name bot, r.name FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ?").all(userId, since) as any[];
   const pendingApprovals = db.prepare("SELECT b.name bot, a.tool FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending'").all(userId) as any[];
   const otherBots = db.prepare("SELECT name, label FROM bots WHERE user_id=? AND is_primary=0").all(userId) as any[];
@@ -106,6 +177,6 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false) {
     `[check-in] Scheduled proactive check-in. Look at what's going on (use connected apps like calendar or email if useful, read your memories, check on other Bots if needed). ` +
     `If there is something genuinely useful to tell the user (a decision they owe, something that changed, today's schedule, a finished result), send ONE short message. ` +
     `If not, call stay_silent and send nothing.${silentStreak >= 3 ? ' You have stayed silent several times in a row; that is fine.' : ''}\n${context}`;
-  if (selfEnqueueForTests) { selfEnqueueForTests(primary.id, text); return; }
-  enqueueSelf(primary.id, text);
+  const accepted = selfEnqueueForTests ? selfEnqueueForTests(primary.id, text) : enqueueSelf(primary.id, text);
+  return accepted ? 'sent' : 'refused';
 }
