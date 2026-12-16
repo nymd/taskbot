@@ -20,7 +20,7 @@ import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } 
 import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
-import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, loginWaitSince, openLoginWait } from '../login-waits.js';
+import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
 
 const llm = llmClient(360_000);
 
@@ -497,46 +497,52 @@ async function runTurn(botId: string, trigger: Trigger) {
   }
 }
 
+/** One allowed call's result together with whether its impl ran: a call refused before it started reports `ran: false`. */
+interface CallOutcome {
+  res: ToolResult;
+  ran: boolean;
+}
+
 /** Run one allowed call: impl, row update, result. A throwing impl becomes an error ToolResult. */
-async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls'][number], body: ToolCallBody, args: any): Promise<ToolResult> {
+async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls'][number], body: ToolCallBody, args: any): Promise<CallOutcome> {
   const gated = LOGIN_WAIT_GATED_TOOLS.has(c.name);
   const startedAt = now();
-  const refusal = (): ToolResult => ({ output: LOGIN_WAIT_REFUSAL, summary: 'Not run' });
-  const refused = (): ToolResult => {
-    updateRow(ctx.botId, c.rowSeq, { ...body, status: 'denied', summary: LOGIN_WAIT_REFUSAL });
-    return refusal();
-  };
+  const withheld = (): ToolResult => ({ output: LOGIN_WAIT_WITHHELD, summary: 'Output withheld' });
   try {
     // While the user is signing in on the computer, every gated tool of this user is refused, unrun.
-    if (gated && openLoginWait(ctx.userId)) return refused();
+    if (gated && openLoginWait(ctx.userId)) {
+      updateRow(ctx.botId, c.rowSeq, { ...body, status: 'denied', summary: LOGIN_WAIT_REFUSAL });
+      return { res: { output: LOGIN_WAIT_REFUSAL, summary: 'Not run' }, ran: false };
+    }
     const impl = toolMap.get(c.name);
     // The overlap check runs inside the function `runLedgered` invokes, so the ledger only ever stores
-    // the refusal: a gated call that overlapped a login wait cannot replay its real output after a restart.
+    // the withheld text: a gated call that overlapped a login wait cannot replay its real output after a restart.
     const invoke = async (): Promise<ToolResult> => {
       const run = async (): Promise<ToolResult> =>
         impl ? await impl.impl(args, { ...ctx, depth: st.depth, callStartedAt: startedAt }) : await runComposioTool(ctx, c.name, args);
       if (!gated) return run();
-      // The user may have started signing in while this gated call ran: its output (and any images) is
-      // replaced, even when the impl threw.
+      // The user may have started signing in while this gated call ran: the impl ran and may have taken
+      // effect, so its output (and any images) is replaced by text that says so, even when the impl threw.
       let res: ToolResult;
       try {
         res = await run();
       } catch (e) {
-        if (loginWaitSince(ctx.userId, startedAt)) return refusal();
+        if (loginWaitSince(ctx.userId, startedAt)) return withheld();
         throw e;
       }
-      return loginWaitSince(ctx.userId, startedAt) ? refusal() : res;
+      return loginWaitSince(ctx.userId, startedAt) ? withheld() : res;
     };
     // An external change (a Composio write or shell) is ledgered so a crash can never repeat it.
     const res = isLedgeredCall(c.name, args)
       ? await runLedgered(ctx.botId, ledgerKeyFor(ctx.botId, c), invoke)
       : await invoke();
-    if (gated && loginWaitSince(ctx.userId, startedAt)) return refused();
-    updateRow(ctx.botId, c.rowSeq, { ...body, status: 'done', summary: res.summary });
-    return res;
+    // The impl ran either way, so a call that overlapped the sign-in is recorded as ran.
+    const overlapped = gated && loginWaitSince(ctx.userId, startedAt);
+    updateRow(ctx.botId, c.rowSeq, { ...body, status: 'done', summary: overlapped ? 'Output withheld' : res.summary });
+    return { res: overlapped ? withheld() : res, ran: true };
   } catch (e: any) {
     updateRow(ctx.botId, c.rowSeq, { ...body, status: 'error', summary: String(e?.message ?? e).slice(0, 200) });
-    return { output: `Tool error: ${e?.message ?? e}` };
+    return { res: { output: `Tool error: ${e?.message ?? e}` }, ran: true };
   }
 }
 
@@ -589,7 +595,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         return b.name === 'shell' ? shellGate(run) : run();
       }));
       if (origin !== 'user') for (const b of batch) record(b.name, 'allow');
-      for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i], true));
+      for (let i = 0; i < batch.length; i++) st.outputs.push(outputItem(batch[i], results[i].res, results[i].ran));
       st.calls.splice(0, head);
       continue;
     }
@@ -657,8 +663,9 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       const act = activityFor(c.name);
       const detail = c.name === 'send_to_bot' ? String(args.bot_name ?? '') : !toolMap.has(c.name) && pol.toolkit ? (await toolkitInfo(pol.toolkit))?.name ?? pol.toolkit : undefined;
       setLive(botId, { isRunning: true, activity: { kind: c.name === 'send_to_bot' ? 'messaging_named' : act.kind, detail, since: now() }, awaiting: null });
-      res = await execCall(ctx, st, c, body, args);
-      ran = true;
+      const out = await execCall(ctx, st, c, body, args);
+      res = out.res;
+      ran = out.ran;
     }
     st.outputs.push(outputItem(c, res, ran));
     st.calls.shift();

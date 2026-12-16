@@ -15,6 +15,7 @@ import { orgo } from '../src/orgo.js';
 import {
   LOGIN_WAIT_GATED_TOOLS,
   LOGIN_WAIT_REFUSAL,
+  LOGIN_WAIT_WITHHELD,
   LOGIN_DONE_TEXT,
   LOGIN_CANCEL_TEXT,
   openLoginWait,
@@ -239,7 +240,7 @@ test("another user's bot is unaffected by an open wait", async () => {
   }
 });
 
-test('a gated tool that opens a login wait while it runs returns only the refusal', async () => {
+test('a gated tool that opens a login wait while it runs reports the output as withheld', async () => {
   seed('b_lw_inflight');
   const saved = toolMap.get('shell')!.impl;
   toolMap.get('shell')!.impl = async () => {
@@ -250,17 +251,18 @@ test('a gated tool that opens a login wait while it runs returns only the refusa
     script([[call('shell', { command: 'echo x' }, 'c1')], [msg('x')]]);
     await enqueue('b_lw_inflight', { type: 'user', text: 'go' });
     const rows = toolCallRows('b_lw_inflight');
-    assert.equal(rows[0].summary, LOGIN_WAIT_REFUSAL);
-    assert.ok(rows[0].status === 'denied' || rows[0].status === 'done', rows[0].status);
+    assert.equal(rows[0].summary, 'Output withheld');
+    assert.equal(rows[0].status, 'done');
     const hist = JSON.stringify(historyOf('b_lw_inflight'));
-    assert.ok(hist.includes(LOGIN_WAIT_REFUSAL), 'the refusal is in the history');
+    assert.ok(hist.includes(LOGIN_WAIT_WITHHELD), 'the withheld text is in the history');
+    assert.ok(!hist.includes(LOGIN_WAIT_REFUSAL), 'the call is not reported as not run');
     assert.ok(!hist.includes('REAL OUTPUT MARKER'), 'the real output never reaches the model or the row');
-    // The ledger only ever stored the refusal: a restart cannot copy the real output back into history.
+    // The ledger only ever stored the withheld text: a restart cannot copy the real output back into history.
     const gen = (db.prepare('SELECT generation FROM bots WHERE id=?').get('b_lw_inflight') as any).generation;
     const callRow = listRows('b_lw_inflight').find((r) => r.kind === 'tool-call')!;
     const ledger = db.prepare('SELECT state, result FROM action_ledger WHERE bot_id=? AND call_id=?').get('b_lw_inflight', `${gen}:${callRow.seq}:c1`) as any;
     assert.equal(ledger.state, 'done');
-    assert.ok(String(ledger.result).includes(LOGIN_WAIT_REFUSAL), 'the ledger stores the refusal');
+    assert.ok(String(ledger.result).includes(LOGIN_WAIT_WITHHELD), 'the ledger stores the withheld text');
     assert.ok(!String(ledger.result).includes('REAL OUTPUT MARKER'), 'the ledger never stores the real output');
     db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(
       'b_lw_inflight',
@@ -268,14 +270,14 @@ test('a gated tool that opens a login wait while it runs returns only the refusa
     );
     recoverFromRestart();
     const after = JSON.stringify(historyOf('b_lw_inflight'));
-    assert.ok(!after.includes('REAL OUTPUT MARKER'), 'a restart replays only the refusal');
-    assert.ok(after.includes(LOGIN_WAIT_REFUSAL));
+    assert.ok(!after.includes('REAL OUTPUT MARKER'), 'a restart replays only the withheld text');
+    assert.ok(after.includes(LOGIN_WAIT_WITHHELD));
   } finally {
     toolMap.get('shell')!.impl = saved;
   }
 });
 
-test('a gated tool whose wait was already closed during the call is still refused', async () => {
+test('a gated tool whose wait was already closed during the call still reports the output as withheld', async () => {
   seed('b_lw_inflight2');
   const saved = toolMap.get('shell')!.impl;
   toolMap.get('shell')!.impl = async () => {
@@ -287,10 +289,10 @@ test('a gated tool whose wait was already closed during the call is still refuse
     script([[call('shell', { command: 'echo x' }, 'c1')], [msg('x')]]);
     await enqueue('b_lw_inflight2', { type: 'user', text: 'go' });
     const rows = toolCallRows('b_lw_inflight2');
-    assert.equal(rows[0].summary, LOGIN_WAIT_REFUSAL);
+    assert.equal(rows[0].summary, 'Output withheld');
     const hist = JSON.stringify(historyOf('b_lw_inflight2'));
     assert.ok(!hist.includes('REAL OUTPUT MARKER 2'));
-    assert.ok(hist.includes(LOGIN_WAIT_REFUSAL));
+    assert.ok(hist.includes(LOGIN_WAIT_WITHHELD));
   } finally {
     toolMap.get('shell')!.impl = saved;
   }
@@ -315,7 +317,7 @@ test('a click that opens a wait mid-call leaves no handoff row with the host and
     assert.ok(!msgs.some((r) => JSON.stringify(r.body).includes('shop.example.com')), 'no handoff row carries the host');
     assert.equal(captchaAwaiting('b_lw_handoff'), null, 'no watcher was started');
     const outputs = historyOf('b_lw_handoff').flatMap((items: any[]) => items).filter((it: any) => it.type === 'function_call_output');
-    assert.ok(outputs.some((o: any) => o.output === LOGIN_WAIT_REFUSAL), 'the call output is the refusal');
+    assert.ok(outputs.some((o: any) => o.output === LOGIN_WAIT_WITHHELD), 'the call output is the withheld text');
     assert.ok(!JSON.stringify(outputs).includes('fresh screenshot'), 'the retaken screenshot never reaches the model');
   } finally {
     toolMap.get('computer_click')!.impl = savedClick;
