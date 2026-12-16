@@ -16,7 +16,7 @@ export type BrowserOutcome<T> =
   | { ok: true; value: T }
   | { ok: false; reason: 'unavailable' | 'no_chrome' | 'captcha' | 'timeout' | 'unsafe_url' | 'error'; detail?: string };
 
-type BrowserCtx = { userId?: string; botId?: string };
+type BrowserCtx = { userId?: string; botId?: string; origin?: string };
 
 type BrowserReason = 'unavailable' | 'no_chrome' | 'captcha' | 'timeout' | 'unsafe_url' | 'error';
 
@@ -38,6 +38,10 @@ const BROWSER_TIMEOUT = Symbol('browser_timeout');
 
 async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: CdpFetchRequest['mode']; query?: string; url?: string; max_results?: number; max_chars?: number; time_range?: CdpFetchRequest['time_range'] }): Promise<BrowserOutcome<never>> {
   if (typeof ctx?.userId !== 'string' || ctx.userId === '' || typeof ctx?.botId !== 'string' || ctx.botId === '') {
+    return { ok: false, reason: 'unavailable' };
+  }
+  // The bot's Chrome is logged in as the user; self-initiated work runs without approval.
+  if (ctx.origin === 'self') {
     return { ok: false, reason: 'unavailable' };
   }
   if (typeof orgo.cdpFetch !== 'function') {
