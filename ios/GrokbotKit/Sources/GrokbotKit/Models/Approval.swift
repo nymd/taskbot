@@ -4,7 +4,8 @@ import Foundation
 public enum TurnOrigin: String, Codable, Sendable, Hashable {
     case user
     case routine
-    case self
+    /// `self` is a reserved word in Swift, so the case keeps a different name and the raw value.
+    case selfOrigin = "self"
     case unknown
 }
 

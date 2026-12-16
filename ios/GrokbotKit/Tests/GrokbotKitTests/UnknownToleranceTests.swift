@@ -60,7 +60,7 @@ struct UnknownToleranceTests {
         """
         let body = try decodeFixture(json, as: ToolCallBody.self)
         #expect(body.status == .unknown)
-        #expect(body.origin == .self)
+        #expect(body.origin == .selfOrigin)
         guard case .object(let args) = body.args else {
             Issue.record("Expected object args")
             return
