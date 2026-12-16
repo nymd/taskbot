@@ -57,7 +57,7 @@ To get notifications, open **Needs you** and turn on **Notify me on this device*
 ## Documents and delegated work
 
 - **Documents.** Open **Documents** in the sidebar to see the documents your Bots write — reports, notes, plans — with every version under **Version**. A version a Bot writes on its own is marked **Proposed** with a **Waiting for you** badge until you **Accept** it; Bots only read back what you accepted.
-- **Delegated work.** Your Bots can hand a coding task to Claude Code or Codex running on your own computer (**Objectives → Delegated work**). It always asks for your approval first, then runs detached; when it finishes, a Needs you item asks you to accept or reject the result. The `claude` or `codex` CLI must be installed and signed in on the computer grokbot controls.
+- **Delegated work.** Your Bots can hand a coding task to Claude Code or Codex running on your own computer (**Objectives → Delegated work**). It always asks for your approval first, then runs detached; when it finishes, a Needs you item asks you to accept or reject the result. The `claude` or `codex` CLI must be installed and signed in on the computer grokbot controls. A shell command that names `claude` or `codex` also asks for your approval first — a check on the command text, not a sandbox.
 - **Background turns per day.** Under **Objectives → Autonomy**, cap how many turns grokbot runs on its own in a rolling 24-hour window (default 100, 0–10000; 0 stops background turns entirely). Turns you trigger yourself are not counted.
 
 ## Quick start

@@ -684,6 +684,16 @@ const SELF_BLOCKED_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'stop_
 /** The built-in that starts a coding agent on the user's computer: it always waits for the user's approval. */
 export const DELEGATE_CODING_TASK = 'delegate_coding_task';
 
+/**
+ * True when a shell command names the `claude` or `codex` CLI as a whole word, case-insensitive: after a path
+ * (`/usr/local/bin/claude`), behind `nohup`, `sudo`, `env X=1` or `npx`, inside `bash -c '...'`, and as the npm
+ * package names `@anthropic-ai/claude-code` or `@openai/codex`. Words that merely contain the name
+ * (`claude_notes.txt`, `codexdata`, `declaude`) do not match.
+ */
+export function mentionsCodingAgentCli(command: string): boolean {
+  return /(^|[^A-Za-z0-9_])(?:claude|codex)(?![A-Za-z0-9_])|(?:@anthropic-ai\/claude-code|@openai\/codex)(?![A-Za-z0-9_])/i.test(String(command ?? ''));
+}
+
 /** The approval title of a delegation: the executor when the args name exactly one we know, else a coding agent. */
 function delegatePolicyTitle(args: any): string {
   const ex = (args as any)?.executor;
@@ -837,6 +847,13 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
     if (policyMode(userId, { slug: DELEGATE_CODING_TASK }) === 'blocked') return { decision: 'block', key: '', keys: [], title: toolName };
     if (hidden) return { decision: 'block', key: '', keys: [], title: toolName };
     return { decision: 'ask', key: DELEGATE_CODING_TASK, keys: [], title: delegatePolicyTitle(args) };
+  }
+  // A shell command naming `claude` or `codex` also asks first, before any policy row, permission rule or
+  // Always-allow can turn it into an allow; a hard block stays a block. This is a check on the command
+  // TEXT to stop a routine from casually launching a signed-in CLI nobody is watching; it is not a sandbox.
+  if (toolName === 'shell' && (origin === 'user' || origin === 'routine') && mentionsCodingAgentCli(args?.command)) {
+    if (policyMode(userId, { slug: 'shell' }) === 'blocked') return { decision: 'block', key: '', keys: [], title: toolName };
+    return { decision: 'ask', key: 'shell', keys: [], title: 'Run a command on your computer' };
   }
   const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
   // A blocked row hidden behind an ask is still a block: the rule may not make any item approvable.
