@@ -219,7 +219,7 @@ export function MemoryIsland() {
   const waiting = memories?.filter((m) => m.status === 'proposed').length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'memory' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'memory' ? 'chat' : 'memory')} title="Memory" aria-pressed={view === 'memory'}>
-      <span className="sidebar-island__icon"><Icon name="star" size={18} /></span>
+      <span className="sidebar-island__icon"><Glyph name="spark" size={18} /></span>
       <span className="sidebar-island__label">Memory</span>
       {waiting > 0 && <span className="sidebar-island__count" aria-label={`${waiting} waiting`}>{waiting}</span>}
     </button>

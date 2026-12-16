@@ -235,7 +235,7 @@
 
   /* App settings: nav on top as a scrolling tab row, content below it full width. */
   .app-settings { flex-direction: column; }
-  .app-settings__nav { flex-direction: row; align-items: center; width: auto; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 8px 8px; overflow-x: auto; border-right: 0; border-bottom: 0.5px solid var(--color-border-tertiary); scrollbar-width: none; }
+  .app-settings__nav { flex-direction: row; align-items: center; width: auto; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 8px 8px; flex-wrap: wrap; border-right: 0; border-bottom: 0.5px solid var(--color-border-tertiary); }
   .app-settings__nav::-webkit-scrollbar { display: none; }
   .app-settings__back { align-self: center; flex-shrink: 0; margin-bottom: 0; }
   .app-settings__heading { display: none; }
