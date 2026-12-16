@@ -19,7 +19,7 @@ export function useSharedMemory() {
   const reload = useCallback(() => {
     let alive = true;
     memoryApi.list()
-      .then((r) => { if (alive) { setMemories(r.memories); setError(null); } })
+      .then((r) => { if (alive) { setMemories(r.items); setError(null); } })
       .catch((e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; };
   }, []);
@@ -56,7 +56,6 @@ function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: 
         <span className="cfg-chip">{KIND_LABEL[m.kind]}</span>
         {m.subject && <span className="mem-row__subject">{m.subject}</span>}
         <span className="cfg-chip cfg-chip--muted">{MEMORY_STATUS_LABEL[m.status]}</span>
-        {m.proposedBy && <span className="mem-row__by">Suggested by {m.proposedBy}</span>}
       </div>
       <div className="mem-row__text">{m.text}</div>
       {replacedBy && (

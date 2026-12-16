@@ -11,10 +11,8 @@ export interface SharedMemory {
   subject: string;
   text: string;
   status: SharedMemoryStatus;
-  /** Bots may only propose; the user turns a proposal into an active entry. */
-  proposedBy: string;
   replacesId: string | null;
-  /** Set once something newer supersedes this entry. */
+  /** True when an active entry has not been touched for 180 days. */
   stale: boolean;
   createdAt: number;
   updatedAt: number;
@@ -53,8 +51,8 @@ async function req<T>(method: string, path: string, body: unknown, key: keyof T)
 }
 
 export const memoryApi = {
-  list: () => req<{ memories: SharedMemory[] }>('GET', '/shared-memory', undefined, 'memories'),
-  add: (draft: SharedMemoryDraft) => req<{ memory: SharedMemory }>('POST', '/shared-memory', draft, 'memory'),
-  update: (id: string, patch: SharedMemoryPatch) => req<{ memory: SharedMemory }>('PATCH', `/shared-memory/${encodeURIComponent(id)}`, patch, 'memory'),
+  list: () => req<{ items: SharedMemory[] }>('GET', '/shared-memory', undefined, 'items'),
+  add: (draft: SharedMemoryDraft) => req<{ item: SharedMemory }>('POST', '/shared-memory', draft, 'item'),
+  update: (id: string, patch: SharedMemoryPatch) => req<{ item: SharedMemory }>('PATCH', `/shared-memory/${encodeURIComponent(id)}`, patch, 'item'),
   remove: (id: string) => req<{ ok: true }>('DELETE', `/shared-memory/${encodeURIComponent(id)}`, undefined, 'ok'),
 };
