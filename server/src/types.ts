@@ -93,6 +93,8 @@ export type CardBody =
       logo?: string;
       args: unknown;
       status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired';
+      /** Origin of the turn that created the card; rendering only, never the basis of a decision. */
+      origin?: 'user' | 'routine' | 'self';
     }
   | {
       type: 'card';

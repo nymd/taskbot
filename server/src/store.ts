@@ -1,5 +1,6 @@
 import { db, now } from './db.js';
 import { hub } from './lib/hub.js';
+import { resolveByKey } from './inbox.js';
 import type { Bot, LiveState, Row, RowBody, RowKind, Routine, Task } from './types.js';
 import { Cron } from 'croner';
 
@@ -121,8 +122,23 @@ export function listRows(botId: string, opts: { beforeSeq?: number; limit?: numb
   return rows.reverse().map(toRow);
 }
 
+/** Close every pending approval of a bot whose cards are about to disappear: status `expired`, inbox item done. */
+export function expirePendingApprovals(botId: string): void {
+  const b = getBotRow(botId);
+  if (!b) return;
+  const t = now();
+  const rows = db.prepare("SELECT id FROM approvals WHERE bot_id=? AND status='pending'").all(botId) as { id: string }[];
+  for (const { id } of rows) {
+    db.prepare("UPDATE approvals SET status='expired', resolved_at=? WHERE id=?").run(t, id);
+    resolveByKey(b.user_id, `approval:${id}`);
+  }
+}
+
 export function clearConversation(botId: string) {
   const b = getBotRow(botId);
+  // A cleared conversation keeps no cards, so a pending approval can never be answered again: expire it and
+  // close its inbox item, before the generation moves under it.
+  expirePendingApprovals(botId);
   const rowsGen = (db.prepare('SELECT MAX(generation) g FROM rows WHERE bot_id=?').get(botId) as any).g ?? 0;
   const llmGen = (db.prepare('SELECT MAX(generation) g FROM llm_items WHERE bot_id=?').get(botId) as any).g ?? 0;
   const generation = Math.max(b.generation, rowsGen, llmGen) + 1;

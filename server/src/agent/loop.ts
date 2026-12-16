@@ -3,9 +3,10 @@ import { env } from '../env.js';
 import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
-import { appendHistory, appendRow, emitBot, getBotRow, getRow, loadHistory, setLive, updateRow } from '../store.js';
+import { appendHistory, appendRow, emitBot, expirePendingApprovals, getBotRow, getRow, loadHistory, setLive, updateRow } from '../store.js';
 import type { MessageBody, ToolCallBody } from '../types.js';
 import { composioTools, toolkitInfo } from '../composio.js';
+import { fileItem, resolveByKey } from '../inbox.js';
 import { systemPrompt } from './prompt.js';
 import { repairHistory } from './history.js';
 import { maybeCompact, noteUsage } from './memory.js';
@@ -121,6 +122,23 @@ export function composioRetryAllowed(e: any, toolCount: number, ownToolCount: nu
 }
 
 export const CONTEXT_FULL_NOTICE = 'Context full: compacting older steps and continuing.';
+
+/** The dedupe key of an approval's inbox item. */
+export const approvalKey = (approvalId: string) => `approval:${approvalId}`;
+
+/** What the model is told when a self call is too large to show the user in an approval. */
+export const TOO_LARGE_OUTPUT = 'This action is too large to show the user for approval. Split it into smaller steps.';
+
+/** Largest self-approval detail shown to the user; a bigger action is denied instead of approved blind. */
+export const MAX_APPROVAL_DETAIL = 20_000;
+
+/**
+ * The complete arguments of a self call: every key, every value, no per-value cut. Bidi overrides and
+ * zero-width characters are escaped, so a command cannot hide its real text behind a look-alike.
+ */
+export function describeSelfArgs(args: any): string {
+  return JSON.stringify(args, null, 2).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`);
+}
 
 export type OverflowHooks = {
   budget: () => Promise<ContextBudget>;                              // refreshed budget
@@ -480,16 +498,29 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       record(c.name, 'ask');
       const approvalId = newId('apr');
       const tk = origin === 'self' || !pol.toolkit ? undefined : await toolkitInfo(pol.toolkit);
+      // A self ask shows the user the complete arguments. When they cannot be shown in full, the call is
+      // never approvable: it is denied with the model-facing "too large" output instead of waiting blind.
+      const detail = origin === 'self' ? describeSelfArgs(args) : describeArgs(args);
+      if (origin === 'self' && detail.length > MAX_APPROVAL_DETAIL) {
+        updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Too large to approve' });
+        st.outputs.push(outputItem(c, { output: TOO_LARGE_OUTPUT, summary: 'Too large to approve' }));
+        st.calls.shift();
+        continue;
+      }
+      const title = origin === 'self' ? `Allow ${getBotRow(botId).name} to ${pol.title}?` : `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`;
       const card = appendRow(botId, 'card', {
-        type: 'card', card: 'approval', approvalId, title: origin === 'self' ? `Allow ${getBotRow(botId).name} to ${pol.title}?` : `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`,
-        detail: describeArgs(args), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(origin === 'user' ? {} : { origin }),
+        type: 'card', card: 'approval', approvalId, title,
+        detail, tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(origin === 'user' ? {} : { origin }),
       });
-      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' ? '' : pol.keys.join(','), 'pending', now());
+      // The origin lives on the approvals row, not on the card: a cleared conversation takes the card with it.
+      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' ? '' : pol.keys.join(','), 'pending', now(), origin);
       updateRow(botId, c.rowSeq, { ...body, status: 'awaiting-approval' });
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
       setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key || c.name), since: now() } });
       hub.emit(userId, { type: 'tasks', botId });
+      // Only a self ask waits with nobody watching: put it in the user's inbox so it is not lost.
+      if (origin === 'self') fileItem(userId, { botId, kind: 'decision', priority: 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title, body: detail.slice(0, 500), recommendation: 'Open the chat to see the full action and allow or decline it.' });
       return true;
     }
 
@@ -536,7 +567,9 @@ async function finishPending(ctx: ToolCtx, st: PendingState, _reason: string) {
     if (ap?.status === 'pending') {
       db.prepare("UPDATE approvals SET status='expired', resolved_at=? WHERE id=?").run(now(), ap.id);
       const card = getRow(botId, ap.row_seq);
-      if (card && card.body.type === 'card' && card.body.card === 'approval') updateRow(botId, ap.row_seq, { ...card.body, status: 'expired' });
+      // The row_seq belongs to the current generation: only rewrite the card this approval still owns.
+      if (card && card.body.type === 'card' && card.body.card === 'approval' && card.body.approvalId === ap.id) updateRow(botId, ap.row_seq, { ...card.body, status: 'expired' });
+      resolveByKey(ctx.userId, approvalKey(ap.id));
     }
   }
   for (const c of st.calls) {
@@ -650,13 +683,18 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   if (!ap || ap.user_id !== userId) throw new Error('not found');
   if (ap.status !== 'pending') return;
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') throw new Error('invalid decision');
-  const status = decision === 'deny' ? 'denied' : decision === 'always' ? 'always' : 'allowed';
+  // "Always allow" writes a policy that also covers chat and routines, which a self ask never grants:
+  // for a self approval it is a one-off allow, whatever the client sent.
+  const effective = decision === 'always' && ap.origin === 'self' ? 'allow' : decision;
+  const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
-  if (decision === 'always') {
+  if (effective === 'always') {
     const ins = db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')");
     for (const k of String(ap.tool).split(',').map((s) => s.trim()).filter(Boolean)) ins.run(userId, k);
   }
   const card = getRow(ap.bot_id, ap.row_seq);
-  if (card && card.body.type === 'card' && card.body.card === 'approval') updateRow(ap.bot_id, ap.row_seq, { ...card.body, status });
+  // The row_seq belongs to the current generation: only rewrite the card this approval still owns.
+  if (card && card.body.type === 'card' && card.body.card === 'approval' && card.body.approvalId === approvalId) updateRow(ap.bot_id, ap.row_seq, { ...card.body, status });
+  resolveByKey(userId, approvalKey(approvalId));
   enqueue(ap.bot_id, { type: 'resume' });
 }
