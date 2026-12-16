@@ -43,14 +43,13 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
         </div>
       </div>
       {self && <div className="approval-card__self">Grokbot wants to do this on its own initiative</div>}
-      {self
-        ? body.detail && <pre className="approval-card__detail">{body.detail}</pre>
-        : body.detail && <div className="card__body">{body.detail}</div>}
+      {body.detail && <pre className="approval-card__detail">{body.detail}</pre>}
       {pending ? (
         <>
+          {body.truncated && <div className="approval-card__truncated">This request is too long to show in full. Only allow it if you know what it does.</div>}
           <div className="card__actions">
             <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('deny')}>Don't allow</button>
-            {!self && body.tool !== 'delegate_coding_task' && <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('always')}>Always allow</button>}
+            {!self && !body.truncated && body.tool !== 'delegate_coding_task' && <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('always')}>Always allow</button>}
             <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('allow')}>Allow</button>
           </div>
           {error && <div className="card__error">{error}</div>}
