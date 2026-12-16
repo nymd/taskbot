@@ -18,6 +18,9 @@ import { readPagesTool, readPagesEnabled } from './readpages.js';
 import { INBOX_TOOLS } from './tools-inbox.js';
 import { OBJECTIVE_TOOLS } from './tools-objectives.js';
 import { P1_TOOLS } from './tools-p1.js';
+import { DELIVERABLE_TOOLS } from './tools-deliverables.js';
+import { DELEGATION_TOOLS } from './tools-delegations.js';
+import { LOGIN_TOOLS } from './tools-login.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { env } from '../env.js';
@@ -646,6 +649,9 @@ export const TOOLS: ToolDef[] = [
   ...INBOX_TOOLS,
   ...OBJECTIVE_TOOLS,
   ...P1_TOOLS,
+  ...DELIVERABLE_TOOLS,
+  ...DELEGATION_TOOLS,
+  ...LOGIN_TOOLS,
   ...WEB_TOOLS,
   ...(readPagesEnabled() ? [readPagesTool] : []),
 ];
