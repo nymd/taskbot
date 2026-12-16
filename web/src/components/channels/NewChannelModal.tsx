@@ -4,6 +4,8 @@ import type { ChannelColor, ChannelIconName } from './icons';
 import { useChannels } from './channelsStore';
 import { Modal } from '../modals/Modal';
 import { Icon } from '../Icon';
+import { useConfigUI } from '../../configStore';
+import { useStore } from '../../store';
 
 const ICON_ROWS: ChannelIconName[][] = [CHANNEL_ICONS.slice(0, 8), CHANNEL_ICONS.slice(8, 16), CHANNEL_ICONS.slice(16, 24), CHANNEL_ICONS.slice(24)];
 const COLOR_ROWS: ChannelColor[][] = [CHANNEL_COLOR_ORDER.slice(0, 5), CHANNEL_COLOR_ORDER.slice(5)];
@@ -27,6 +29,8 @@ export function NewChannelModal() {
     try {
       const channel = await create({ name: name.trim(), icon, color, purpose: purpose.trim() });
       select(channel.id);
+      useStore.getState().set({ mobilePane: 'chat' });
+      useConfigUI.getState().setView('channel');
       close();
     } catch {
       setError("Couldn't create the channel.");
@@ -45,14 +49,15 @@ export function NewChannelModal() {
           <p className="new-channel-modal__sub">A place to talk about one topic. Your main channel stays as it is.</p>
           <ChannelIcon icon={icon} color={color} size={56} />
           <div className="new-channel-modal__hint">Choose an icon</div>
+          <label className="new-channel-modal__label" htmlFor="new-channel-name">Name</label>
           <input
+            id="new-channel-name"
             className="text-input new-channel-modal__name"
             placeholder="Name"
             value={name}
             maxLength={60}
             onChange={(e) => setName(e.target.value)}
             autoFocus
-            aria-label="Name"
           />
           <div className="channel-icon-grid" role="radiogroup" aria-label="Icon">
             {ICON_ROWS.map((row, i) => (
@@ -73,6 +78,7 @@ export function NewChannelModal() {
             maxLength={280}
             onChange={(e) => setPurpose(e.target.value)}
           />
+          <div className="new-channel-modal__label">Color</div>
           <div className="channel-swatches" role="radiogroup" aria-label="Color">
             {COLOR_ROWS.map((row, i) => (
               <div key={i} className="channel-swatches__row">

@@ -23,8 +23,7 @@ export const useChannels = create<ChannelsState>((set) => ({
       const { channels } = await channelsApi.list();
       set({ channels, loaded: true });
     } catch {
-      // The API may not exist yet; render the section empty instead of spamming the console.
-      set({ loaded: true });
+      // The API may not exist yet; stay unloaded so the next mount retries, and render the section empty.
     }
   },
   create: async (c) => {

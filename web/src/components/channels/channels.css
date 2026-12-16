@@ -2,9 +2,9 @@
 
 .channels-section { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 14px; }
 .channels-section__head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 6px 0 10px; }
-.channels-section__title { font-size: 12px; font-weight: 600; line-height: 16px; letter-spacing: 0.4px; text-transform: uppercase; color: var(--color-text-tertiary); }
+.channels-section__title { font-size: 12px; font-weight: 600; line-height: 16px; letter-spacing: 0.4px; color: var(--color-text-tertiary); }
 .channels-section__actions { display: flex; align-items: center; gap: 2px; }
-.channels-section__btn { width: 32px; height: 32px; }
+.channels-section__actions .icon-btn--plain.channels-section__btn { width: 32px; height: 32px; }
 .channels-section__btn.is-active { background: var(--color-bg-active); }
 .channels-section__filter { width: 100%; margin: 2px 0 4px; }
 
@@ -23,7 +23,7 @@
 .new-channel-modal__body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; overflow-y: auto; }
 .new-channel-modal__sub { margin: 0; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); text-align: center; }
 .new-channel-modal__hint { font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); }
-.new-channel-modal__name { width: 100%; text-align: center; }
+.new-channel-modal__name { width: 100%; text-align: left; }
 .new-channel-modal__label { align-self: flex-start; font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-secondary); }
 .new-channel-modal__purpose { width: 100%; min-height: 64px; resize: vertical; text-align: left; }
 .new-channel-modal__error { font-size: 13px; line-height: 18px; color: var(--color-danger-text); }
