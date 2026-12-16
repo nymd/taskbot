@@ -44,8 +44,8 @@ function validateInt(key: string, v: unknown, lo: number, hi: number): number {
   return v;
 }
 
-function validateBool(v: unknown): boolean {
-  if (typeof v !== 'boolean') throw new Error('expected a boolean');
+function validateBool(key: string, v: unknown): boolean {
+  if (typeof v !== 'boolean') throw new Error(`${key} must be a boolean`);
   return v;
 }
 
@@ -65,12 +65,12 @@ export function setBriefingSettings(userId: string, patch: Partial<BriefingSetti
   if (patch.weeklyTime !== undefined) validateTime('weeklyTime', patch.weeklyTime);
   if (patch.weeklyDay !== undefined) validateInt('weeklyDay', patch.weeklyDay, 0, 6);
   if (patch.prepLeadMin !== undefined) validateInt('prepLeadMin', patch.prepLeadMin, 5, 240);
-  if (patch.morningEnabled !== undefined) validateBool(patch.morningEnabled);
-  if (patch.eveningEnabled !== undefined) validateBool(patch.eveningEnabled);
-  if (patch.weeklyEnabled !== undefined) validateBool(patch.weeklyEnabled);
-  if (patch.prepEnabled !== undefined) validateBool(patch.prepEnabled);
-  if (patch.conflictsEnabled !== undefined) validateBool(patch.conflictsEnabled);
-  if (patch.followupEnabled !== undefined) validateBool(patch.followupEnabled);
+  if (patch.morningEnabled !== undefined) validateBool('morningEnabled', patch.morningEnabled);
+  if (patch.eveningEnabled !== undefined) validateBool('eveningEnabled', patch.eveningEnabled);
+  if (patch.weeklyEnabled !== undefined) validateBool('weeklyEnabled', patch.weeklyEnabled);
+  if (patch.prepEnabled !== undefined) validateBool('prepEnabled', patch.prepEnabled);
+  if (patch.conflictsEnabled !== undefined) validateBool('conflictsEnabled', patch.conflictsEnabled);
+  if (patch.followupEnabled !== undefined) validateBool('followupEnabled', patch.followupEnabled);
   if (patch.timezone !== undefined) validateTimezone(patch.timezone);
 
   const cur = getBriefingSettings(userId);
@@ -118,7 +118,7 @@ function wakeText(kind: 'morning' | 'evening' | 'weekly', date: string): string 
   };
   return (
     `[briefing: ${kind} ${date}] Write the ${kind} briefing. ` +
-    sections[kind] + SAFETY +
+    sections[kind] + ' ' + SAFETY +
     'File exactly one file_finding with kind "finding", a short title, the briefing itself in body (under 4000 characters), ' +
     `dedupe_key "briefing:${kind}:${date}" and priority "normal". Then call stay_silent.`
   );
@@ -170,7 +170,8 @@ function tickUser(row: Row & { user_id: string }, at: number): void {
   let parts: LocalParts;
   try {
     parts = localParts(s.timezone, at);
-  } catch {
+  } catch (e: any) {
+    console.warn('[briefings] invalid stored timezone for', row.user_id, e?.message ?? String(e));
     return; // invalid stored timezone: skip this user, do not affect others
   }
   const kinds = dueKinds(s, parts);
@@ -182,8 +183,13 @@ function tickUser(row: Row & { user_id: string }, at: number): void {
   for (const kind of kinds) {
     const key = `wake:briefing:${kind}:${parts.date}`;
     if (!claimSlot(row.user_id, key, at)) continue;
-    const accepted = enqueueSelf(primary.id, wakeText(kind, parts.date));
-    if (!accepted) releaseSlot(row.user_id, key); // a refused enqueue lets a later tick inside the window retry
+    try {
+      const accepted = enqueueSelf(primary.id, wakeText(kind, parts.date));
+      if (!accepted) releaseSlot(row.user_id, key); // a refused enqueue lets a later tick inside the window retry
+    } catch (e) {
+      releaseSlot(row.user_id, key); // an enqueue that throws must not leave the slot claimed
+      throw e;
+    }
   }
 }
 
