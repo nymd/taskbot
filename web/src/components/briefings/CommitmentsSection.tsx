@@ -14,7 +14,7 @@ export function CommitmentsSection() {
   const [due, setDue] = useState('');
   const load = useCallback(() => {
     commitmentsApi.list()
-      .then((r) => { setItems(r.commitments); setError(null); })
+      .then((r) => { setItems(r.items); setError(null); })
       .catch((e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);
@@ -29,7 +29,7 @@ export function CommitmentsSection() {
   const add = () => {
     setFormError(null);
     const dueMs = due ? new Date(due).getTime() : null;
-    commitmentsApi.add({ direction, counterparty: counterparty.trim(), summary: summary.trim(), due: dueMs !== null && Number.isNaN(dueMs) ? null : dueMs })
+    commitmentsApi.add({ direction, counterparty: counterparty.trim(), summary: summary.trim(), dueAt: dueMs !== null && Number.isNaN(dueMs) ? null : dueMs })
       .then(() => { setCounterparty(''); setSummary(''); setDue(''); load(); })
       .catch((e: Error) => setFormError(e.message));
   };
@@ -38,7 +38,7 @@ export function CommitmentsSection() {
       <div className="cfg-row__text">
         <div className="cfg-row__title">{c.summary}</div>
         <div className="cfg-row__sub">
-          {c.counterparty}{c.due !== null ? ` · due ${shortDate(c.due)}` : ''}
+          {c.counterparty}{c.dueAt !== null ? ` · due ${shortDate(c.dueAt)}` : ''}
         </div>
       </div>
       {actions}

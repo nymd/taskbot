@@ -4,20 +4,27 @@ export type CommitmentDirection = 'by_user' | 'to_user';
 
 export interface Commitment {
   id: string;
-  status: CommitmentStatus;
   direction: CommitmentDirection;
   counterparty: string;
   summary: string;
-  due: number | null;
+  dueAt: number | null;
+  status: CommitmentStatus;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface BriefingSettings {
-  morningBriefing: { enabled: boolean; time: string };
-  endOfDay: { enabled: boolean; time: string };
-  weeklyReview: { enabled: boolean; weekday: number; time: string };
-  meetingPrep: { enabled: boolean; minutesBefore: number };
-  watchConflicts: boolean;
-  followUpAfterMeetings: boolean;
+  morningEnabled: boolean;
+  morningTime: string;
+  eveningEnabled: boolean;
+  eveningTime: string;
+  weeklyEnabled: boolean;
+  weeklyDay: number;
+  weeklyTime: string;
+  prepEnabled: boolean;
+  prepLeadMin: number;
+  conflictsEnabled: boolean;
+  followupEnabled: boolean;
   timezone: string;
 }
 
@@ -45,9 +52,9 @@ async function req<T>(method: string, path: string, body: unknown, key: keyof T)
 }
 
 export const commitmentsApi = {
-  list: () => req<{ commitments: Commitment[] }>('GET', '/commitments', undefined, 'commitments'),
-  add: (c: { direction: CommitmentDirection; counterparty: string; summary: string; due: number | null }) => req<{ commitment: Commitment }>('POST', '/commitments', c, 'commitment'),
-  setStatus: (id: string, status: CommitmentStatus) => req<{ commitment: Commitment }>('PATCH', `/commitments/${encodeURIComponent(id)}`, { status }, 'commitment'),
+  list: () => req<{ items: Commitment[] }>('GET', '/commitments', undefined, 'items'),
+  add: (c: { direction: CommitmentDirection; counterparty: string; summary: string; dueAt: number | null }) => req<{ item: Commitment }>('POST', '/commitments', c, 'item'),
+  setStatus: (id: string, status: CommitmentStatus) => req<{ item: Commitment }>('PATCH', `/commitments/${encodeURIComponent(id)}`, { status }, 'item'),
   remove: (id: string) => req<{ ok: true }>('DELETE', `/commitments/${encodeURIComponent(id)}`, undefined, 'ok'),
 };
 

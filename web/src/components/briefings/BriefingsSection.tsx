@@ -9,43 +9,48 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 interface BriefingForm {
   morningEnabled: boolean;
   morningTime: string;
-  endOfDayEnabled: boolean;
-  endOfDayTime: string;
+  eveningEnabled: boolean;
+  eveningTime: string;
   weeklyEnabled: boolean;
-  weeklyWeekday: number;
+  weeklyDay: number;
   weeklyTime: string;
   prepEnabled: boolean;
-  prepMinutes: string;
-  watchConflicts: boolean;
-  followUpAfterMeetings: boolean;
+  prepLeadMin: string;
+  conflictsEnabled: boolean;
+  followupEnabled: boolean;
   timezone: string;
 }
 
 function fromSettings(s: BriefingSettings): BriefingForm {
   return {
-    morningEnabled: s.morningBriefing.enabled,
-    morningTime: s.morningBriefing.time,
-    endOfDayEnabled: s.endOfDay.enabled,
-    endOfDayTime: s.endOfDay.time,
-    weeklyEnabled: s.weeklyReview.enabled,
-    weeklyWeekday: s.weeklyReview.weekday,
-    weeklyTime: s.weeklyReview.time,
-    prepEnabled: s.meetingPrep.enabled,
-    prepMinutes: String(s.meetingPrep.minutesBefore),
-    watchConflicts: s.watchConflicts,
-    followUpAfterMeetings: s.followUpAfterMeetings,
+    morningEnabled: s.morningEnabled,
+    morningTime: s.morningTime,
+    eveningEnabled: s.eveningEnabled,
+    eveningTime: s.eveningTime,
+    weeklyEnabled: s.weeklyEnabled,
+    weeklyDay: s.weeklyDay,
+    weeklyTime: s.weeklyTime,
+    prepEnabled: s.prepEnabled,
+    prepLeadMin: String(s.prepLeadMin),
+    conflictsEnabled: s.conflictsEnabled,
+    followupEnabled: s.followupEnabled,
     timezone: s.timezone,
   };
 }
 
 function toSettings(f: BriefingForm): BriefingSettings {
   return {
-    morningBriefing: { enabled: f.morningEnabled, time: f.morningTime },
-    endOfDay: { enabled: f.endOfDayEnabled, time: f.endOfDayTime },
-    weeklyReview: { enabled: f.weeklyEnabled, weekday: f.weeklyWeekday, time: f.weeklyTime },
-    meetingPrep: { enabled: f.prepEnabled, minutesBefore: parseInt(f.prepMinutes, 10) },
-    watchConflicts: f.watchConflicts,
-    followUpAfterMeetings: f.followUpAfterMeetings,
+    morningEnabled: f.morningEnabled,
+    morningTime: f.morningTime,
+    eveningEnabled: f.eveningEnabled,
+    eveningTime: f.eveningTime,
+    weeklyEnabled: f.weeklyEnabled,
+    weeklyDay: f.weeklyDay,
+    weeklyTime: f.weeklyTime,
+    prepEnabled: f.prepEnabled,
+    prepLeadMin: parseInt(f.prepLeadMin, 10),
+    conflictsEnabled: f.conflictsEnabled,
+    followupEnabled: f.followupEnabled,
     timezone: f.timezone.trim(),
   };
 }
@@ -69,7 +74,7 @@ export function BriefingsSection() {
     setForm((f) => (f ? { ...f, [key]: value } : f));
     setSaved(false);
   };
-  const minutes = form ? parseInt(form.prepMinutes, 10) : NaN;
+  const minutes = form ? parseInt(form.prepLeadMin, 10) : NaN;
   const minutesValid = Number.isInteger(minutes) && minutes >= 5 && minutes <= 240;
   const save = () => {
     if (!form || !minutesValid) return;
@@ -93,15 +98,15 @@ export function BriefingsSection() {
             <div className="cfg-row__text">
               <div className="cfg-row__title">End-of-day summary</div>
             </div>
-            <Switch on={form.endOfDayEnabled} onChange={(v) => set('endOfDayEnabled', v)} label="End-of-day summary" />
-            <input className="text-input obj-scan__interval" type="time" value={form.endOfDayTime} onChange={(e) => set('endOfDayTime', e.target.value)} aria-label="End-of-day summary time" />
+            <Switch on={form.eveningEnabled} onChange={(v) => set('eveningEnabled', v)} label="End-of-day summary" />
+            <input className="text-input obj-scan__interval" type="time" value={form.eveningTime} onChange={(e) => set('eveningTime', e.target.value)} aria-label="End-of-day summary time" />
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
               <div className="cfg-row__title">Weekly review</div>
             </div>
             <Switch on={form.weeklyEnabled} onChange={(v) => set('weeklyEnabled', v)} label="Weekly review" />
-            <select className="text-input obj-scan__interval" value={form.weeklyWeekday} onChange={(e) => set('weeklyWeekday', Number(e.target.value))} aria-label="Weekly review weekday">
+            <select className="text-input obj-scan__interval" value={form.weeklyDay} onChange={(e) => set('weeklyDay', Number(e.target.value))} aria-label="Weekly review weekday">
               {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
             </select>
             <input className="text-input obj-scan__interval" type="time" value={form.weeklyTime} onChange={(e) => set('weeklyTime', e.target.value)} aria-label="Weekly review time" />
@@ -112,19 +117,19 @@ export function BriefingsSection() {
               <div className="cfg-row__sub">Minutes before, 5 to 240.</div>
             </div>
             <Switch on={form.prepEnabled} onChange={(v) => set('prepEnabled', v)} label="Meeting prep" />
-            <input className="text-input obj-scan__interval" type="number" min={5} max={240} step={1} value={form.prepMinutes} onChange={(e) => set('prepMinutes', e.target.value)} aria-label="Meeting prep minutes before" />
+            <input className="text-input obj-scan__interval" type="number" min={5} max={240} step={1} value={form.prepLeadMin} onChange={(e) => set('prepLeadMin', e.target.value)} aria-label="Meeting prep minutes before" />
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
               <div className="cfg-row__title">Watch for calendar conflicts</div>
             </div>
-            <Switch on={form.watchConflicts} onChange={(v) => set('watchConflicts', v)} label="Watch for calendar conflicts" />
+            <Switch on={form.conflictsEnabled} onChange={(v) => set('conflictsEnabled', v)} label="Watch for calendar conflicts" />
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
               <div className="cfg-row__title">Follow up after recorded meetings</div>
             </div>
-            <Switch on={form.followUpAfterMeetings} onChange={(v) => set('followUpAfterMeetings', v)} label="Follow up after recorded meetings" />
+            <Switch on={form.followupEnabled} onChange={(v) => set('followupEnabled', v)} label="Follow up after recorded meetings" />
           </div>
           <div className="cfg-row">
             <div className="cfg-row__text">
