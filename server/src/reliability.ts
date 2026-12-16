@@ -4,6 +4,7 @@ import { fileItem, resolveByKey } from './inbox.js';
 import { composioEnabled, listAccounts, clearAccountCache } from './composio.js';
 import { DISCOVERY_META_TOOLS, innerToolCalls } from './app-accounts.js';
 import { strictReadOnly, toolMap } from './agent/tools.js';
+import { expireStaleSelfApprovals } from './agent/loop.js';
 import type { ToolCallBody } from './types.js';
 import type { ToolResult } from './agent/tools.js';
 
@@ -226,10 +227,12 @@ export function recoverFromRestart(): void {
 
 /**
  * Stall detection: a bot that has been running for over 30 minutes files a `problem` item in the
- * user's inbox; a bot no longer running closes its item.
+ * user's inbox; a bot no longer running closes its item. An unanswered self approval older than
+ * 7 days expires on the same tick.
  */
 export function stallTick(): void {
   const t = clock();
+  void expireStaleSelfApprovals(t).catch((e) => console.warn('[reliability] stale self approval expiry failed:', (e as Error).message));
   for (const r of db.prepare('SELECT id, user_id, name FROM bots').all() as any[]) {
     const live = getLive(r.id);
     const key = `stall:${r.id}`;
