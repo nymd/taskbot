@@ -581,9 +581,10 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     const body = (row?.body ?? {}) as ToolCallBody;
 
     // A run of parallel-safe calls at the head of the batch runs concurrently; shell calls are
-    // throttled to SHELL_PARALLEL_LIMIT because they can have side effects. Only calls this origin
-    // allows run there: a self batch of shell calls goes through the gate instead.
-    const head = st.approvalId ? 0 : origin === 'self' ? selfParallelHead(st.calls, gate) : parallelHeadCount(st.calls);
+    // throttled to SHELL_PARALLEL_LIMIT because they can have side effects. Only calls whose gate
+    // decision on their own arguments is `allow` run there: the first call the gate does not allow
+    // ends the head and goes through the single-call path (ask or block) below.
+    const head = st.approvalId ? 0 : gatedParallelHead(st.calls, gate);
     if (head >= 2) {
       const batch = st.calls.slice(0, head);
       const act = activityFor(batch[0].name);
@@ -678,11 +679,11 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
   return false;
 }
 
-/** Length of the parallel-safe run at the head of `calls` whose gate decision for this origin is `allow`. */
-function selfParallelHead(calls: { name: string }[], gate: (name: string, args: any) => { decision: string }): number {
+/** Length of the parallel-safe run at the head of `calls` whose gate decision, on the call's own arguments, is `allow`. */
+function gatedParallelHead(calls: { name: string; arguments: string }[], gate: (name: string, args: any) => { decision: string }): number {
   let n = 0;
   while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) {
-    if (gate(calls[n].name, {}).decision !== 'allow') break;
+    if (gate(calls[n].name, safeParse(calls[n].arguments) ?? {}).decision !== 'allow') break;
     n++;
   }
   return n;
