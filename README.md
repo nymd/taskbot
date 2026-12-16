@@ -84,6 +84,7 @@ Fill in these values in `.env`:
 | --- | --- | --- |
 | `COMPOSIO_API_KEY` | For app connections and Google sign-in | Optional |
 | `SESSION_SECRET` | Secret used to sign sessions | Always |
+| `ALLOWED_EMAILS` | Comma-separated emails allowed to sign in (empty allows anyone); set it and turn `DEV_LOGIN` off before the server is reachable from anything but this machine | Optional |
 | `XAI_API_KEY` | xAI text and voice API access | Only when using xAI |
 | `ORGO_API_KEY` | Cloud computer access; with no `COMPUTER_PROVIDER` set, `orgo` is used when this is set | Only for Orgo computers |
 | `ORGO_WORKSPACE_ID` | Workspace in which to create computers | Only with `COMPUTER_PROVIDER=orgo` |
