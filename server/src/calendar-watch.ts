@@ -7,7 +7,6 @@ import { claimSlot, claimsSince, releaseSlot } from './p1-slots.js';
 import { activeAccounts } from './composio.js';
 import { runAppTool } from './meetings/google.js';
 import { validAlias } from './app-accounts.js';
-import type { AppAccount } from './types.js';
 
 export interface CalEvent { id: string; icalUid: string; account: string | null; address?: string | null; start: number; end: number; allDay: boolean; declined: boolean; free: boolean }
 
@@ -190,14 +189,17 @@ async function tryConflictWake(userId: string, botId: string, s: ReturnType<type
   return false;
 }
 
-/** Fetch every google-calendar account's events for one user, raced against the fetch deadline.
- * Null means the fetch failed or timed out (both already logged); the bucket is then skipped.
- * A fetch that resolves after its deadline is ignored: no wake and no claim. */
-async function fetchUserEvents(userId: string, at: number, accounts: AppAccount[]): Promise<CalEvent[] | null> {
-  const multi = accounts.length > 1;
+/** List the user's google-calendar accounts and fetch their events, both inside one fetch deadline.
+ * Null means the lookup or the fetch failed or timed out (already logged); the bucket is then skipped.
+ * Work that resolves after its deadline is ignored: no fetch, no wake and no claim. */
+async function fetchUserEvents(userId: string, at: number): Promise<CalEvent[] | null> {
   const events: CalEvent[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let expired = false;
   const work = (async (): Promise<CalEvent[] | null> => {
+    const accounts = (await activeAccounts(userId)).filter((a) => a.toolkit === 'googlecalendar');
+    if (expired) return null; // the deadline passed while the accounts lookup ran
+    const multi = accounts.length > 1;
     for (const acc of accounts) {
       const label = acc.alias ?? undefined;
       const accountArg = multi ? label ?? acc.id : undefined; // an unlabelled account is still addressed, by its id
@@ -227,7 +229,10 @@ async function fetchUserEvents(userId: string, at: number, accounts: AppAccount[
     const raced = await Promise.race([
       work,
       new Promise<typeof FETCH_TIMEOUT>((resolve) => {
-        timer = setTimeout(() => resolve(FETCH_TIMEOUT), fetchTimeoutMs);
+        timer = setTimeout(() => {
+          expired = true;
+          resolve(FETCH_TIMEOUT);
+        }, fetchTimeoutMs);
       }),
     ]);
     if (raced === FETCH_TIMEOUT) {
@@ -249,8 +254,7 @@ async function tickUser(userId: string, at: number): Promise<void> {
   if (!primary) return; // no primary bot: leave no claim
   if (!claimSlot(userId, `poll:${Math.floor(at / BUCKET_MS)}`, at)) return; // already polled this 15-minute bucket
   db.prepare("DELETE FROM p1_slots WHERE user_id=? AND slot_key LIKE 'poll:%' AND created_at<?").run(userId, at - 2 * DAY);
-  const accounts = (await activeAccounts(userId)).filter((a) => a.toolkit === 'googlecalendar');
-  const events = await fetchUserEvents(userId, at, accounts);
+  const events = await fetchUserEvents(userId, at);
   if (events === null) return; // failed or timed-out fetch: nothing more for this user this bucket
   if (await tryPrepWake(userId, primary.id, s, events, at)) return;
   await tryConflictWake(userId, primary.id, s, events, at);

@@ -214,6 +214,39 @@ test('a user whose fetch hangs does not stop the other users', async () => {
   assert.deepEqual(slotRows('u_hang'), [`poll:${Math.floor(AT / BUCKET)}`]);
 });
 
+test('a user whose accounts lookup hangs does not stop the other users', async () => {
+  setFetchTimeoutMsForTests(50);
+  addUser('u_slowacct', { conflictsEnabled: true });
+  const botFast = addUser('u_fastacct', { conflictsEnabled: true });
+  const items = {
+    items: [
+      rawEv('s1', 's1', AT + HOUR, AT + 2 * HOUR),
+      rawEv('s2', 's2', AT + HOUR + 30 * MIN, AT + 2 * HOUR),
+    ],
+  };
+  let resolveSlow: (value: any) => void = () => {};
+  const slow = new Promise<any[]>((resolve) => { resolveSlow = resolve; });
+  const api: AccountsApi = {
+    async list(userId) { return userId === 'u_slowacct' ? ((await slow) as any[]) : [calAccount('a1', 'main')]; },
+    async authorize() { throw new Error('unused'); },
+    async setAlias() {},
+    async remove() {},
+    async refresh() { return { redirectUrl: '' }; },
+  };
+  setAccountsApiForTests(api);
+  const { calls } = stubRunner(() => items);
+  await calendarTick(AT);
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0].botId, botFast);
+  assert.equal(calls.length, 1); // only the fast user fetched
+  assert.deepEqual(slotRows('u_slowacct'), [`poll:${Math.floor(AT / BUCKET)}`]);
+  resolveSlow([calAccount('a2', 'late')]); // the late lookup must not fetch, wake or claim
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(wakes.length, 1);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(slotRows('u_slowacct'), [`poll:${Math.floor(AT / BUCKET)}`]);
+});
+
 test('no fetch when both settings are off or the user is paused', async () => {
   addUser('u_off', {});
   addUser('u_paused', { conflictsEnabled: true });
