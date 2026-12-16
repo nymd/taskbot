@@ -5,6 +5,7 @@ import { useConfigUI, useVersion } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
 import { relativeShort } from '../../lib/time';
 import { Glyph } from '../config/glyphs';
+import { Icon } from '../Icon';
 import '../config/ui';
 import { ConfirmButton } from '../config/ui';
 import './documents.css';
@@ -98,7 +99,7 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
   return (
     <section className="docs-detail">
       <div className="docs-detail__head">
-        <button type="button" className="link-btn link-btn--small docs-detail__back" onClick={onBack}>All documents</button>
+        <button type="button" className="link-btn link-btn--small docs-detail__back" onClick={onBack}><Glyph name="arrow_left" size={14} /> All documents</button>
         <div className="docs-detail__title">{title || 'Document'}</div>
       </div>
       {versions === null ? (
@@ -219,7 +220,7 @@ export function DocumentsIsland() {
   const waiting = items?.filter((d) => d.latestStatus === 'proposed').length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'documents' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'documents' ? 'chat' : 'documents')} title="Documents" aria-pressed={view === 'documents'}>
-      <span className="sidebar-island__icon"><Glyph name="doc" size={18} /></span>
+      <span className="sidebar-island__icon"><Icon name="file" size={18} /></span>
       <span className="sidebar-island__label">Documents</span>
       {waiting > 0 && <span className="sidebar-island__count" aria-label={`${waiting} waiting`}>{waiting}</span>}
     </button>
