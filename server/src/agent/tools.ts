@@ -42,7 +42,7 @@ export function assertCronInterval(schedule: string, timezone: string): void {
 export interface ToolCtx {
   userId: string;
   botId: string;
-  enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => void;
+  enqueueBotMessage: (fromBotId: string, toBotId: string, text: string, depth: number, reply?: boolean) => boolean;
   depth: number;
   origin: Origin;
   /** When the current tool call started (set by the agent loop), so a login wait opened mid-call is noticed. */
@@ -524,7 +524,8 @@ export const TOOLS: ToolDef[] = [
       // (it would sidestep the message_subagent block).
       if (ctx.origin === 'self' && target.hidden) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       if (ctx.depth >= 3) return { output: 'Too many hops between bots; answer the user directly instead.' };
-      ctx.enqueueBotMessage(ctx.botId, target.id, String(a.message), ctx.depth + 1);
+      const queued = ctx.enqueueBotMessage(ctx.botId, target.id, String(a.message), ctx.depth + 1);
+      if (!queued) return { output: `Not sent: ${target.name} cannot take a message right now (it is waiting on the user, background work is paused, or today's background limit is used up). No reply will come. Carry on without it, or tell the user.`, summary: 'Not sent' };
       return { output: `Sent to ${target.name}. Their reply will come back to you as a message.`, summary: `Messaged ${target.name}` };
     },
   },
@@ -538,7 +539,8 @@ export const TOOLS: ToolDef[] = [
       if (ctx.depth >= 2) return { output: 'Subagents cannot start more subagents. Do the work yourself.' };
       try {
         const sub = createSubagent(ctx.botId, String(a.goal), a.label);
-        ctx.enqueueBotMessage(ctx.botId, sub.id, String(a.goal), ctx.depth + 1);
+        const queued = ctx.enqueueBotMessage(ctx.botId, sub.id, String(a.goal), ctx.depth + 1);
+        if (!queued) return { output: JSON.stringify({ ok: true, subagent_id: sub.id, name: sub.name, note: 'The helper was created, but its goal could not be delivered. Send it a goal again once it can take messages.' }), summary: `Started ${sub.name}` };
         return { output: JSON.stringify({ ok: true, subagent_id: sub.id, name: sub.name, note: 'It will report back to you as a message. Continue with other work or end your turn.' }), summary: `Started ${sub.name}` };
       } catch (e: any) {
         return { output: String(e?.message ?? e) };
@@ -560,9 +562,10 @@ export const TOOLS: ToolDef[] = [
     activity: 'messaging_named',
     label: 'Checking with a helper',
     impl: async (a, ctx) => {
-      const sub = db.prepare('SELECT id FROM bots WHERE id=? AND parent_bot_id=?').get(a.subagent_id, ctx.botId) as any;
+      const sub = db.prepare('SELECT id, name FROM bots WHERE id=? AND parent_bot_id=?').get(a.subagent_id, ctx.botId) as any;
       if (!sub) return { output: 'No such subagent.' };
-      ctx.enqueueBotMessage(ctx.botId, sub.id, String(a.message), ctx.depth + 1);
+      const queued = ctx.enqueueBotMessage(ctx.botId, sub.id, String(a.message), ctx.depth + 1);
+      if (!queued) return { output: `Not sent: ${sub.name} cannot take a message right now (it is waiting on the user, background work is paused, or today's background limit is used up). No reply will come. Carry on without it, or tell the user.`, summary: 'Not sent' };
       return { output: 'Sent.' };
     },
   },
