@@ -1,6 +1,7 @@
 import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { getLive } from '../store.js';
+import { resolveByKey } from '../inbox.js';
 
 /**
  * Subagents (Grok Bot: CheckSubagent / MessageSubagent / StopSubagent, `sand-subagent-*`).
@@ -69,6 +70,11 @@ export function listSubagents(parentId: string) {
 export function deleteSubagent(parentId: string, subId: string) {
   const s = db.prepare('SELECT user_id FROM bots WHERE id=? AND parent_bot_id=?').get(subId, parentId) as any;
   if (!s) return false;
+  // Closing the inbox items of the subagent's pending approvals: the bot row (and its approvals) is
+  // deleted below, so the dismiss handler could not deny them afterwards.
+  for (const ap of db.prepare("SELECT id FROM approvals WHERE bot_id=? AND status='pending'").all(subId) as any[]) {
+    resolveByKey(s.user_id, `approval:${ap.id}`);
+  }
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(subId);
   db.prepare('DELETE FROM bots WHERE id=?').run(subId);
   return true;

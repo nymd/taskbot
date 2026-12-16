@@ -598,8 +598,14 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
       setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key || c.name), since: now() } });
       hub.emit(userId, { type: 'tasks', botId });
-      // Only a self ask waits with nobody watching: put it in the user's inbox so it is not lost.
-      if (origin === 'self') fileItem(userId, { botId, kind: 'decision', priority: 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title, body: detail.slice(0, 500), recommendation: 'Open the chat to see the full action and allow or decline it.' });
+      // Every origin files an inbox item so the request can be answered from a phone. Self shows the
+      // arguments; user and routine get fixed text that never leaks them.
+      const itemBody = origin === 'self'
+        ? detail.slice(0, 500)
+        : describeSelfArgs(args).length > MAX_APPROVAL_DETAIL
+          ? 'Waiting for your answer. This request is too large to show here: open the chat to answer it.'
+          : 'Waiting for your answer. Open Review to see the full request.';
+      fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
       return true;
     }
 
