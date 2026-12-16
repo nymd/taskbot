@@ -670,7 +670,7 @@ export type Decision = 'allow' | 'ask' | 'block';
 /** Built-ins a self-initiated turn may run without asking: read, research and drafting only. */
 const SELF_ALLOWED_TOOLS = new Set([
   'recall', 'search_history', 'read_history', 'search_meetings', 'read_meeting', 'search_web', 'read_webpage', 'read_pages',
-  'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user',
+  'list_routines', 'list_subagents', 'list_event_triggers', 'stay_silent', 'create_task', 'update_task', 'send_to_bot', 'ask_user', 'request_login',
   'file_finding', 'list_objectives', 'update_objective', 'complete_objective', 'confirm_objective',
   'remember_shared', 'recall_shared', 'track_commitment', 'list_commitments',
 ]);

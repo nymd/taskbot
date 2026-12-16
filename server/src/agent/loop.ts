@@ -19,6 +19,7 @@ import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
 import { setApprovalDismissHandler } from '../inbox.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
+import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, loginWaitSince, openLoginWait } from '../login-waits.js';
 
 const llm = llmClient(360_000);
 
@@ -489,14 +490,31 @@ async function runTurn(botId: string, trigger: Trigger) {
 
 /** Run one allowed call: impl, row update, result. A throwing impl becomes an error ToolResult. */
 async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls'][number], body: ToolCallBody, args: any): Promise<ToolResult> {
+  const gated = LOGIN_WAIT_GATED_TOOLS.has(c.name);
+  const startedAt = now();
+  const refused = (): ToolResult => {
+    updateRow(ctx.botId, c.rowSeq, { ...body, status: 'denied', summary: LOGIN_WAIT_REFUSAL });
+    return { output: LOGIN_WAIT_REFUSAL, summary: 'Not run' };
+  };
   try {
+    // While the user is signing in on the computer, every gated tool of this user is refused, unrun.
+    if (gated && openLoginWait(ctx.userId)) return refused();
     const impl = toolMap.get(c.name);
     const invoke = async (): Promise<ToolResult> =>
       impl ? await impl.impl(args, { ...ctx, depth: st.depth }) : await runComposioTool(ctx, c.name, args);
     // An external change (a Composio write or shell) is ledgered so a crash can never repeat it.
-    const res = isLedgeredCall(c.name, args)
-      ? await runLedgered(ctx.botId, ledgerKeyFor(ctx.botId, c), invoke)
-      : await invoke();
+    let res: ToolResult;
+    try {
+      res = isLedgeredCall(c.name, args)
+        ? await runLedgered(ctx.botId, ledgerKeyFor(ctx.botId, c), invoke)
+        : await invoke();
+    } catch (e) {
+      // A gated call that had a login wait open during it is refused even when its impl threw.
+      if (gated && loginWaitSince(ctx.userId, startedAt)) return refused();
+      throw e;
+    }
+    // The user may have started signing in while this gated call ran: its output (and any images) is replaced.
+    if (gated && loginWaitSince(ctx.userId, startedAt)) return refused();
     updateRow(ctx.botId, c.rowSeq, { ...body, status: 'done', summary: res.summary });
     return res;
   } catch (e: any) {
