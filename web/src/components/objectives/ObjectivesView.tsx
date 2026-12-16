@@ -2,6 +2,11 @@ import { useConfigUI } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
 import { Glyph } from '../config/glyphs';
 import '../config/ui';
+import './objectives.css';
+import { AutonomySection } from './AutonomySection';
+import { ObjectivesSection, useObjectives } from './ObjectivesSection';
+import { PermissionsSection } from './PermissionsSection';
+import { ScannerSection } from './ScannerSection';
 
 /** Full objectives view in the main column (sidebar → Objectives). */
 export function ObjectivesView() {
@@ -22,17 +27,28 @@ export function ObjectivesView() {
         )}
         <div className="tasks-view__title">Objectives</div>
       </header>
+      <div className="tasks-view__scroll">
+        <div className="tasks-view__inner obj-view">
+          <ObjectivesSection />
+          <AutonomySection />
+          <ScannerSection />
+          <PermissionsSection />
+        </div>
+      </div>
     </main>
   );
 }
 
-/** Sidebar entry for the objectives view. */
+/** Sidebar entry for the objectives view, with a count of blocked objectives. */
 export function ObjectivesIsland() {
   const view = useConfigUI((s) => s.view);
+  const { objectives } = useObjectives();
+  const blocked = objectives?.filter((o) => o.status === 'blocked').length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'objectives' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'objectives' ? 'chat' : 'objectives')} title="Objectives" aria-pressed={view === 'objectives'}>
       <span className="sidebar-island__icon"><Glyph name="tasks" size={18} /></span>
       <span className="sidebar-island__label">Objectives</span>
+      {blocked > 0 && <span className="sidebar-island__count" aria-label={`${blocked} blocked`}>{blocked}</span>}
     </button>
   );
 }
