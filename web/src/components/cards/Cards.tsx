@@ -200,6 +200,41 @@ export function DraftCard({ body }: { body: Card<'draft'> }) {
   );
 }
 
+// ---------------- login ----------------
+
+export function LoginCard({ row, body }: { row: Row; body: Card<'login'> }) {
+  const { busy, error, run } = useBusy();
+  const open = body.status === 'open';
+  const finish = (kind: 'done' | 'cancel') => run(kind, () => (kind === 'done' ? api.loginDone(body.waitId) : api.loginCancel(body.waitId)));
+  return (
+    <div className={`card login-card${open ? '' : ' is-resolved'}`}>
+      <div className="card__head">
+        <ToolkitLogo name={body.site} size={44} />
+        <div className="card__titles">
+          <div className="card__title">Sign in to {body.site}</div>
+        </div>
+      </div>
+      {body.reason && <div className="card__body">{body.reason}</div>}
+      {open ? (
+        <>
+          <div className="card__actions">
+            <a className="link-btn" href={`/?screen=${encodeURIComponent(row.botId)}`}>Take over the screen</a>
+            <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => finish('cancel')}>Cancel</button>
+            <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => finish('done')}>Done</button>
+          </div>
+          <div className="approval-card__self">Grokbot can't see or use the computer until you press Done or Cancel. Never paste a password into the chat.</div>
+          {error && <div className="card__error">{error}</div>}
+        </>
+      ) : (
+        <div className={`card__outcome is-${body.status}`}>
+          <Icon name={body.status === 'done' ? 'check' : 'close'} size={12} opacity={0.7} />
+          {body.status === 'done' ? 'Signed in' : 'Cancelled'}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CardRow({ row }: { row: Row }) {
   const b = row.body;
   if (b.type !== 'card') return null;
@@ -208,6 +243,7 @@ export function CardRow({ row }: { row: Row }) {
     case 'question': return <QuestionCard row={row} body={b} />;
     case 'connect': return <ConnectCard row={row} body={b} />;
     case 'draft': return <DraftCard body={b} />;
+    case 'login': return <LoginCard row={row} body={b} />;
     default: return null;
   }
 }

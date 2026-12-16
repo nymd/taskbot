@@ -129,6 +129,14 @@ export type CardBody =
       text: string;
       approvalId: string;
       status: 'pending' | 'sent' | 'discarded';
+    }
+  | {
+      type: 'card';
+      card: 'login';
+      waitId: string;
+      site: string;
+      reason: string;
+      status: 'open' | 'done' | 'cancelled';
     };
 
 export interface EventBody {
