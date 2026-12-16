@@ -294,7 +294,9 @@ export function inboxTick(): void {
   for (const userId of new Set(due)) hub.emit(userId, { type: 'inbox' });
   for (const row of db.prepare("SELECT DISTINCT user_id FROM inbox_items WHERE push_pending=1 AND status='open'").all() as any[]) {
     if (!inWorkingHours(row.user_id, t)) continue;
-    db.prepare('UPDATE inbox_items SET push_pending=0 WHERE user_id=? AND push_pending=1').run(row.user_id);
+    // Only open items are pushed now; a snoozed item keeps its flag, and a later tick delivers its
+    // push once the reopen made the item open.
+    db.prepare("UPDATE inbox_items SET push_pending=0 WHERE user_id=? AND push_pending=1 AND status='open'").run(row.user_id);
     push(row.user_id);
   }
 }

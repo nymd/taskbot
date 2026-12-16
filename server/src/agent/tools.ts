@@ -799,8 +799,10 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
   if (base.decision === 'block') return base;
   const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
   // A blocked row hidden behind an ask is still a block: the rule may not make any item approvable.
-  if (base.keys.some((k) => isBlockedKey(userId, k)) || rd?.decision === 'block') return { decision: 'block', key: '', keys: [], title: toolName };
+  // The base decision already covers rows its own lookup found; only when a rule matched is the wider
+  // per-key re-check worth running, and it must return exactly what the base lookup returned.
   if (!rd) return base;
+  if (base.keys.some((k) => isBlockedKey(userId, k)) || rd?.decision === 'block') return { decision: 'block', key: '', keys: [], title: toolName };
   // The wider blocked-row check guards a rule allow AND a rule ask: a blocked row the base lookup missed
   // (lowercase slug, a different account spelling) still means block, never an allow or an approval card.
   if (widerBlock(userId, toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
@@ -846,11 +848,9 @@ function isBlockedKey(userId: string, key: string): boolean {
   const at = key.lastIndexOf('@');
   if (at > 0) {
     const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
-    if (p?.mode === 'blocked') return true;
-    const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key.slice(0, at)) as any;
-    return p2?.mode === 'blocked';
+    if (p) return p.mode === 'blocked';
   }
-  const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
+  const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, at > 0 ? key.slice(0, at) : key) as any;
   return p2?.mode === 'blocked';
 }
 
