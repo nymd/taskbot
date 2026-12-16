@@ -1,5 +1,5 @@
 import { db, now } from './db.js';
-import { appendHistory, getBotRow, getLive, getRow, updateRow } from './store.js';
+import { appendHistory, getBotRow, getLive, getRow, scrubSelfHistory, updateRow } from './store.js';
 import { fileItem, resolveByKey } from './inbox.js';
 import { composioEnabled, listAccounts, clearAccountCache } from './composio.js';
 import { DISCOVERY_META_TOOLS, innerToolCalls } from './app-accounts.js';
@@ -166,7 +166,10 @@ function closeBatch(botId: string, st: PendingState): void {
     const row = getRow(botId, c.rowSeq);
     if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status, summary: status === 'done' ? 'done' : 'Interrupted by a restart' });
   }
-  appendHistory(botId, outputs.map(({ __endTurn, ...o }: any) => o));
+  const stripped = outputs.map(({ __endTurn, ...o }: any) => o);
+  // A self batch's outputs (including any raw reads it produced before the crash) are stamped so the
+  // restart scrub below can replace them with the scrubbed form.
+  appendHistory(botId, st.origin === 'self' ? stripped.map((o: any) => ({ ...o, __self: true })) : stripped);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(botId);
 }
 
@@ -221,6 +224,12 @@ export function recoverFromRestart(): void {
       dedupeKey: `restart:${botId}`,
       title: `${b.name} was interrupted by a restart`,
     });
+  }
+
+  // A restart must not leave raw self content behind: every bot whose turn is over (no batch waiting
+  // on an approval) has its leftover `__self` items scrubbed. Bots still waiting keep their raw content.
+  for (const { id } of db.prepare('SELECT id FROM bots').all() as { id: string }[]) {
+    if (!stillPending.has(id)) scrubSelfHistory(id);
   }
 }
 

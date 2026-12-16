@@ -162,6 +162,58 @@ export function appendHistory(botId: string, items: any[]) {
   db.transaction(() => items.forEach((it, i) => ins.run(botId, b.generation, start + i, JSON.stringify(it), now())))();
 }
 
+// ---------- self-origin scrubbing ----------
+
+/** Stored in place of a tool result produced during grokbot's own background work. */
+export const SELF_OMITTED_OUTPUT = '[omitted: read during grokbot\'s own background work]';
+
+/** Stored in place of the user-message trigger that started a self turn. */
+export const SELF_TRIGGER_PLACEHOLDER = '[grokbot background work started]';
+
+/**
+ * Rewrite one stored history item for readers other than the self turn that produced it: the trigger
+ * becomes a placeholder, tool outputs and arguments lose their raw content, reasoning is dropped.
+ * Items without the `__self` marker are returned unchanged. Returns null for items that carry no
+ * useful content once scrubbed (reasoning), which callers treat as "remove".
+ */
+export function scrubSelfItem(item: any): any | null {
+  if (!item || !item.__self) return item;
+  const { __self, ...rest } = item;
+  if (item.type === 'function_call_output') return { ...rest, output: SELF_OMITTED_OUTPUT };
+  if (item.type === 'function_call') return { ...rest, arguments: '{}' };
+  if (item.role === 'user') return { role: 'user', content: SELF_TRIGGER_PLACEHOLDER };
+  if (item.type === 'reasoning') return null;
+  return { ...rest };
+}
+
+/**
+ * Scrub every `__self`-marked item of a bot's current history in place: from now on the model, the
+ * transcript and search_history only see the scrubbed form of the self turn's content. Idempotent and
+ * a no-op when nothing is marked.
+ */
+export function scrubSelfHistory(botId: string): void {
+  const b = getBotRow(botId);
+  if (!b) return;
+  const rows = db.prepare('SELECT idx, item FROM llm_items WHERE bot_id=? AND generation=? ORDER BY idx ASC').all(botId, b.generation) as { idx: number; item: string }[];
+  const up = db.prepare('UPDATE llm_items SET item=? WHERE bot_id=? AND generation=? AND idx=?');
+  const del = db.prepare('DELETE FROM llm_items WHERE bot_id=? AND generation=? AND idx=?');
+  const plan: { idx: number; item: string | null }[] = [];
+  for (const r of rows) {
+    let item: any;
+    try { item = JSON.parse(r.item); } catch { continue; }
+    if (!item || !item.__self) continue;
+    const scrubbed = scrubSelfItem(item);
+    plan.push({ idx: r.idx, item: scrubbed === null ? null : JSON.stringify(scrubbed) });
+  }
+  if (!plan.length) return;
+  db.transaction(() => {
+    for (const { idx, item } of plan) {
+      if (item === null) del.run(botId, b.generation, idx);
+      else up.run(item, botId, b.generation, idx);
+    }
+  })();
+}
+
 // ---------- live state ----------
 
 const live = new Map<string, LiveState>();

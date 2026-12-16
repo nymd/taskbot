@@ -4,7 +4,7 @@ import { env } from '../env.js';
 import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
-import { getBotRow, getLive } from '../store.js';
+import { getBotRow, getLive, scrubSelfItem } from '../store.js';
 import { compactionMethod, buildStructuredRequest, parseLlmJson } from './llm-compat.js';
 import { archiveItems } from './history-archive.js';
 import { isContextOverflow } from './context-window.js';
@@ -246,8 +246,11 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
 
   const split = pickSplit(items, limit, memoryConfig.keepTurns);
   if (split <= 0) return items;
-  const old = items.slice(0, split);
+  const oldSlice = items.slice(0, split);
   const keep = items.slice(split);
+  // Compaction works on the scrubbed form: what self work read is summarised or dropped without its
+  // raw content, and the archive only ever holds the scrubbed form (search_history must not leak it).
+  const old = oldSlice.map(scrubSelfItem).filter((it) => it !== null);
   if (!opts.force && estimateChars(old) < limit * 0.15) return items; // not worth it
 
   const bot = getBotRow(botId);
@@ -303,7 +306,12 @@ export async function maybeCompact(botId: string, items: any[], opts: { force?: 
     const cur = db.prepare('SELECT COUNT(*) n FROM llm_items WHERE bot_id=? AND generation=?').get(botId, bot.generation) as any;
     if (cur.n !== items.length) return false;
     const times = (db.prepare('SELECT created_at FROM llm_items WHERE bot_id=? AND generation=? ORDER BY idx').all(botId, bot.generation) as any[]).map((r) => r.created_at ?? null);
-    archived = archiveItems(botId, bot.generation, old.map((item, i) => ({ item, createdAt: times[i] ?? null })));
+    // Archive the scrubbed form, aligned with the original rows' timestamps; items that scrub to
+    // nothing (reasoning) are not archived (the archive drops them anyway).
+    archived = archiveItems(botId, bot.generation, oldSlice.flatMap((item, i) => {
+      const scrubbed = scrubSelfItem(item);
+      return scrubbed === null ? [] : [{ item: scrubbed, createdAt: times[i] ?? null }];
+    }));
     db.prepare('DELETE FROM llm_items WHERE bot_id=? AND generation=?').run(botId, bot.generation);
     const ins = db.prepare('INSERT INTO llm_items(bot_id,generation,idx,item,created_at) VALUES (?,?,?,?,?)');
     next.forEach((it, i) => ins.run(botId, bot.generation, i, JSON.stringify(it), i < replaced.length ? now() : times[split + (i - replaced.length)] ?? null));

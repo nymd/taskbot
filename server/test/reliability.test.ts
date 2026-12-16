@@ -1,7 +1,7 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
-import { appendHistory, getBotRow, listRows, loadHistory, setLive } from '../src/store.js';
+import { appendHistory, getBotRow, listRows, loadHistory, SELF_OMITTED_OUTPUT, setLive } from '../src/store.js';
 import {
   NOT_RUN_OUTPUT,
   OUTCOME_UNKNOWN,
@@ -149,7 +149,10 @@ test('the real crash: an allowed approval with a started ledger row is closed, n
   assert.equal(ran, 0, 'the interrupted call must not run again');
   assert.equal(db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('b_rc1'), undefined, 'the pending turn is gone');
   const out = loadHistory('b_rc1').map((i) => JSON.stringify(i)).join('\n');
-  assert.ok(out.includes(OUTCOME_UNKNOWN), out);
+  // The self batch's outputs are stamped and then scrubbed by the restart recovery: the raw
+  // outcome note is replaced by the placeholder for later readers.
+  assert.ok(out.includes(SELF_OMITTED_OUTPUT), out);
+  assert.ok(!out.includes(OUTCOME_UNKNOWN), 'the self batch\'s raw outcome note is scrubbed');
   assert.ok(!out.includes('Skipped'), 'the call that ran must not be reported as Skipped');
   const items = listItems('u_b_rc1').filter((i) => i.source === 'reliability');
   assert.equal(items.length, 1);
