@@ -23,6 +23,13 @@ import { startMemoryConsolidation } from './agent/memory.js';
 import { startConversationTitles } from './conversation-titles.js';
 import { meetingsApi, meetingsIngestApi } from './routes-meetings.js';
 import { startMeetings } from './meetings/pipeline.js';
+import { inboxApi, initInbox } from './inbox.js';
+import { pushApi } from './push.js';
+import { objectivesApi, initObjectives } from './objectives.js';
+import { scannerApi, initScanner } from './scanner.js';
+import { initReliability } from './reliability.js';
+import { permissionsApi } from './permissions.js';
+import { autonomyApi } from './routes-autonomy.js';
 import { backfillMeetingIndex } from './meetings/search.js';
 import { resumeDirtyDocs } from './meetings/refresh.js';
 
@@ -35,6 +42,12 @@ app.get('/api/health', (c) => c.json({ ok: true, model: env.llmModel }));
 app.route('/api/checkins', checkinsApi);
 app.route('/api/rooms', roomsApi);
 app.route('/api/meetings-ingest', meetingsIngestApi);
+app.route('/api/inbox', inboxApi);
+app.route('/api/push', pushApi);
+app.route('/api/objectives', objectivesApi);
+app.route('/api/scanner', scannerApi);
+app.route('/api/autonomy', autonomyApi);
+app.route('/api/permissions', permissionsApi);
 app.route('/api', api);
 app.route('/api', configApi);
 app.route('/api', meetingsApi);
@@ -65,6 +78,10 @@ startMemoryConsolidation();
 startConversationTitles();
 if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   startMeetings();
+  initInbox();
+  initObjectives();
+  initScanner();
+  initReliability();
   try {
     backfillMeetingIndex();
   } catch (e: any) {
