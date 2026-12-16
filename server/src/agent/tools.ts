@@ -827,18 +827,22 @@ function widerBlock(userId: string, toolName: string, args: any): boolean {
     const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, slug) as any;
     if (p?.mode === 'blocked') return true;
     const a = it.account;
+    // LIKE metacharacters in the slug must match literally; underscores in every slug would
+    // otherwise act as single-character wildcards and match other slugs' rows.
+    const pattern = `${slug.replace(/[\\%_]/g, (c) => `\\${c}`)}@%`;
     if (a === undefined) {
-      const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
+      const rows = db.prepare(`SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ? ESCAPE '\\'`).all(userId, pattern) as any[];
       if (rows.some((r) => r.mode === 'blocked')) return true;
       continue;
     }
     if (a.trim().toLowerCase().startsWith('ca_')) {
-      // An item addressed by connected-account id can be any account row: block only if one is actually blocked.
-      const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
+      // An item addressed by connected-account id cannot be matched to an alias here, so any
+      // blocked SLUG@<account> row for this slug blocks the call (fails closed).
+      const rows = db.prepare(`SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ? ESCAPE '\\'`).all(userId, pattern) as any[];
       if (rows.some((r) => r.mode === 'blocked')) return true;
       continue;
     }
-    const rows = db.prepare('SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ?').all(userId, `${slug}@%`) as any[];
+    const rows = db.prepare(`SELECT tool, mode FROM policies WHERE user_id=? AND tool LIKE ? ESCAPE '\\'`).all(userId, pattern) as any[];
     if (rows.some((r) => r.mode === 'blocked' && r.tool.split('@')[1]?.toLowerCase() === a.trim().toLowerCase())) return true;
   }
   return false;
