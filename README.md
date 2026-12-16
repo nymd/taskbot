@@ -42,7 +42,7 @@ Bots do more than answer. They check in on their own, work toward goals you give
 - **Objectives.** Multi-day goals owned by a Bot, with steps, blockers, and dependencies. Bots enqueue self turns to make progress (capped at 24 wakes per user per 24 h, 20 active objectives per user), and completion is verified in a separate turn before it counts.
 - **Proactive scan.** Off by default. Turn on **Scan on a schedule** under **Objectives** and Grokbot looks across connected apps and files every 30 minutes (configurable, 15–1440) — but only when you have not written in 20 minutes and have active app accounts.
 - **Pause switch.** **Pause everything grokbot does on its own** (Objectives → Autonomy) stops check-ins, scans, and objective work; your routines keep running. Every self-initiated decision is recorded in a recent-activity feed there.
-- **Asks before changing anything.** On its own turns a Bot may read, research, and draft without asking. Everything else — for example a Composio call with any write in it — pauses for your approval first, and subagent control and blocked tools stay out of reach.
+- **Asks before changing anything.** On its own turns a Bot may read, research, and draft without asking. Everything else — for example a Composio call with any write in it — pauses for your approval first, and subagent control and blocked tools stay out of reach. The one exception is a standing **Always allow** rule you have explicitly marked to also apply when grokbot works on its own.
 
 ### Web push
 

@@ -178,8 +178,11 @@ export const SELF_TRIGGER_PLACEHOLDER = '[grokbot background work started]';
  */
 export function scrubSelfItem(item: any): any | null {
   if (!item || !item.__self) return item;
-  const { __self, ...rest } = item;
-  if (item.type === 'function_call_output') return { ...rest, output: SELF_OMITTED_OUTPUT };
+  const { __self, __ran, ...rest } = item;
+  if (item.type === 'function_call_output') {
+    const ran = __ran === true ? ' (the call ran)' : __ran === false ? ' (the call did not run)' : '';
+    return { ...rest, output: `${SELF_OMITTED_OUTPUT}${ran}` };
+  }
   if (item.type === 'function_call') return { ...rest, arguments: '{}' };
   if (item.role === 'user') {
     return { role: 'user', content: item.__answer ? `[Answer to a question from grokbot's background work] ${item.__answer}` : SELF_TRIGGER_PLACEHOLDER };
