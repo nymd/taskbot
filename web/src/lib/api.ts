@@ -44,6 +44,9 @@ export const api = {
   answer: (id: string, seq: number, answer: string) => req<{ ok: true }>('POST', `/bots/${id}/cards/${seq}/answer`, { answer }),
   dismiss: (id: string, seq: number) => req<{ ok: true }>('POST', `/bots/${id}/cards/${seq}/dismiss`),
 
+  loginDone: (id: string) => req<{ ok: true }>('POST', `/login-waits/${encodeURIComponent(id)}/done`),
+  loginCancel: (id: string) => req<{ ok: true }>('POST', `/login-waits/${encodeURIComponent(id)}/cancel`),
+
   deleteTask: (id: string) => req<{ ok: true }>('DELETE', `/tasks/${encodeURIComponent(id)}`),
   completeTask: (id: string) => req<{ ok: true }>('POST', `/tasks/${encodeURIComponent(id)}/done`),
 
