@@ -71,6 +71,12 @@ What a self turn may run without asking is the `selfDecision` gate (`server/src/
 - **Meeting follow-up** (`server/src/meetings/pipeline.ts`): opt-in (**Follow up after recorded meetings**). After a recorded meeting finishes, a read-only self turn re-reads the meeting, extracts commitments and follow-up drafts, and files them as one `followup` finding — capped at 6 follow-ups per user per 24 h.
 - **Scanner instructions** (`server/src/scanner.ts`): the proactive scan also looks for commitments the user made or is owed, deadlines in the next 7 days, messages waiting on the user, and things the user said they would do, drafting replies in the finding's recommendation without sending anything.
 
+## Documents, delegated work and the background cap
+
+- **Documents** (`server/src/deliverables.ts`, `agent/tools-deliverables.ts`): versioned documents the user keeps and reviews — reports, notes, plans, data files, code. Each version is 1..200-character title and at most 40,000 characters of text, filed under origin `user`, `routine` or `self`; the newest 50 versions are kept per document (the newest accepted one survives pruning), up to 200 documents per user. A version a `user` turn writes is `accepted`; a routine or self turn's is a `proposed` version. A self turn reads proposals and drafts; user and routine turns see only accepted versions, so a proposal the user has not reviewed reads as "waiting for the user to review it". Reads come paged (12,000 characters), and `save_deliverable` on an existing document must carry the `base_version` it last read — a stale base is refused, not overwritten. The user reviews versions under **Documents** in the sidebar.
+- **Delegated coding work** (`server/src/delegations.ts`, `agent/tools-delegations.ts`): `delegate_coding_task` hands a brief to Claude Code or Codex running on the user's own computer. The call always waits for the user's approval (never a standing allow), then starts a detached script under `/root/grokbot/delegations/<id>` on the user's machine via Orgo bash. A minute tick polls each running row for the script's exit file and the output tail, marks it `review` or `failed`, kills runs over 2 hours (failed after 24 even when the poll call fails), and files a Needs you item per finished run for the user to accept or reject. The CLI must be installed and signed in on that computer. At most 3 runs per user run at once.
+- **Background-turn cap** (`server/src/self-budget.ts`): every self-origin turn — a self wake, a self bot message — is admitted against the user's daily cap (default 100, 0..10000, `Background turns per day` under Objectives → Autonomy) in a rolling 24-hour window; at the cap, the turn is skipped, and a queued self bot message still spends a slot when it is later dropped. Turns the user triggers themselves (their own buttons, their own messages) are not counted, and routine turns are not counted either. Log rows older than 48 hours are pruned.
+
 ## Bots working together
 
 - **`send_to_bot`:** delivers a message to another Bot's queue. The reply comes back the same way.
@@ -90,6 +96,7 @@ SQLite (`data/grokbot.db`, WAL) holds:
 - inbox items and settings, objectives, permission rules, push subscriptions and keys
 - autonomy settings and activity, scanner settings, action ledger, reliability incidents
 - shared memories, commitments, briefing settings, slot claims
+- deliverables and their versions, delegations, login waits, background-turn budget settings and turn log
 
 Secrets live only in `.env` on the server.
 
