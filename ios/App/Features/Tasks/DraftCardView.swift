@@ -89,7 +89,7 @@ struct DraftCardView: View {
         if snapshot.checkedSent {
             lines.append("This may send the email twice.")
         }
-        if snapshot.recipients.isEmpty {
+        if draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty {
             lines.append("No recipients.")
         } else {
             if !draft.to.isEmpty {

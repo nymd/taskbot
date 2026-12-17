@@ -16,6 +16,7 @@ struct TaskListView: View {
     @State private var showNewTask = false
     @State private var pushedTaskID: String?
     @State private var deleteTarget: TaskItem?
+    @State private var startingTaskIDs: Set<String> = []
     @State private var actionError: String?
 
     private var sections: [TaskSection] {
@@ -215,7 +216,10 @@ struct TaskListView: View {
     // MARK: - actions
 
     private func startTask(_ task: TaskItem) {
+        guard !startingTaskIDs.contains(task.id) else { return }
+        startingTaskIDs.insert(task.id)
         Task {
+            defer { startingTaskIDs.remove(task.id) }
             do {
                 let updated = try await model.start(id: task.id)
                 actionError = nil
