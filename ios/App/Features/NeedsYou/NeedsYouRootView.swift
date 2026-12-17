@@ -5,37 +5,34 @@ import TaskbotKit
 struct NeedsYouRootView: View {
     @Environment(AppSession.self) private var session
     @Binding var selectedTab: Tab
-    @State private var linkedItemID: String?
+    @State private var linkedItem: InboxItem?
     @State private var path = NavigationPath()
 
     var body: some View {
         NavigationStack(path: $path) {
             NeedsYouView()
-                .navigationDestination(item: $linkedItemID) { id in
-                    if let item = session.inbox.items.first(where: { $0.id == id }) {
-                        InboxItemDetailView(item: item)
-                            .id(id)
-                    } else {
-                        NeedsYouView()
-                            .id("needsyou-fallback-\(id)")
-                    }
+                .navigationDestination(item: $linkedItem) { item in
+                    InboxItemDetailView(item: item)
+                        .id(item.id)
                 }
                 .onChange(of: session.pendingLink, initial: true) { _, link in
                     guard let link else { return }
                     guard link.kind == .approval || link.kind == .inbox else { return }
-                    Task { await resolveInboxLink(link.id) }
+                    Task { await resolveInboxLink(link) }
                 }
         }
     }
 
-    private func resolveInboxLink(_ id: String) async {
+    private func resolveInboxLink(_ link: PushLink) async {
         await session.inbox.reload()
         await session.inbox.awaitInFlight()
         path = NavigationPath()
-        if session.inbox.items.contains(where: { $0.id == id }) {
-            linkedItemID = id
+        if let item = session.inbox.items.first(where: { $0.id == link.id }) {
+            linkedItem = item
         }
-        session.pendingLink = nil
+        if session.pendingLink == link {
+            session.pendingLink = nil
+        }
     }
 }
 

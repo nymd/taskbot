@@ -22,6 +22,9 @@ final class AppSession {
     /// Set by `PushController` when a notification tap arrives.
     var pendingLink: PushLink?
 
+    /// The tab the root `TabView` shows; reset to Needs you on sign-out.
+    var selectedTab: Tab = .needsYou
+
     /// Set when APNs registration fails; surfaced in More.
     var pushRegistrationError: String?
 
@@ -89,7 +92,10 @@ final class AppSession {
         KeychainStore.clear()
         inbox.clear()
         pendingLink = nil
+        selectedTab = .needsYou
         state = .signedOut
+        UIApplication.shared.unregisterForRemoteNotifications()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
     }
 
@@ -102,7 +108,7 @@ final class AppSession {
             _ = await group.next()
             group.cancelAll()
         }
-        if case .signedIn = state {
+        if case .signedIn(let currentClient) = state, currentClient === client {
             signOut()
         }
     }

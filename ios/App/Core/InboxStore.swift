@@ -18,6 +18,7 @@ final class InboxStore {
     private var client: TaskbotClient?
     private var reloadAgain = false
     private var runningReload: Task<Void, Never>?
+    private var reloadGeneration = 0
 
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
@@ -31,8 +32,8 @@ final class InboxStore {
     func clear() {
         items = []
         loadError = nil
+        reloadGeneration += 1
         setClient(nil)
-        runningReload = nil
     }
 
     /// Awaits any in-flight reload so the caller can inspect a consistent item list.
@@ -53,18 +54,27 @@ final class InboxStore {
         let task = Task { @MainActor [weak self] () -> Void in await self?.performReload() }
         runningReload = task
         await task.value
-        if !reloadAgain { runningReload = nil }
     }
 
     private func performReload() async {
+        let generation = reloadGeneration
+        guard let client else {
+            runningReload = nil
+            return
+        }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            if reloadGeneration == generation {
+                runningReload = nil
+            }
+        }
         repeat {
             reloadAgain = false
             guard let client else { return }
             do {
                 let fetched = try await client.inbox(status: .open)
-                guard self.client != nil else { return }
+                guard reloadGeneration == generation, self.client === client else { return }
                 items = fetched
                 loadError = nil
             } catch let error as TaskbotError {

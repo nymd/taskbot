@@ -21,7 +21,9 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
     weak var session: AppSession? {
         didSet {
             guard let session else { return }
-            if let link = heldLink {
+            if !session.isSignedIn {
+                heldLink = nil
+            } else if let link = heldLink {
                 session.pendingLink = link
                 heldLink = nil
             }
@@ -55,7 +57,12 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
         }()
         Task { @MainActor in
             guard let session, case .signedIn(let client) = session.state else { return }
-            try? await client.registerApns(token: hex, environment: environment)
+            do {
+                try await client.registerApns(token: hex, environment: environment)
+                session.pushRegistrationError = nil
+            } catch {
+                session.pushRegistrationError = "Registration failed."
+            }
         }
     }
 
@@ -96,7 +103,7 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
 
         let link = PushLink(kind: kind, id: idStr)
         Task { @MainActor in
-            if let session {
+            if let session, session.isSignedIn {
                 session.pendingLink = link
             } else {
                 heldLink = link

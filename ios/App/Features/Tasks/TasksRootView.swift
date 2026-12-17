@@ -67,7 +67,9 @@ struct TasksRootView: View {
         if model.task(id: id) != nil {
             linkedTask = LinkedTask(id: id)
         }
-        session.pendingLink = nil
+        if session.pendingLink == PushLink(kind: .task, id: id) {
+            session.pendingLink = nil
+        }
     }
 }
 

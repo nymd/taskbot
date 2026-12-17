@@ -44,15 +44,7 @@ struct MoreRootView: View {
 
     @ViewBuilder
     private var notificationsRow: some View {
-        if let error = session.pushRegistrationError {
-            HStack {
-                Text("Notifications")
-                Spacer()
-                Text("Unavailable: \(error)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-        } else if notificationStatus == .denied {
+        if notificationStatus == .denied {
             HStack {
                 Text("Notifications")
                 Spacer()
@@ -66,11 +58,21 @@ struct MoreRootView: View {
                 .font(.subheadline)
             }
         } else if notificationStatus == .authorized || notificationStatus == .provisional || notificationStatus == .ephemeral {
-            HStack {
-                Text("Notifications")
-                Spacer()
-                Text("On")
-                    .foregroundStyle(.secondary)
+            if let error = session.pushRegistrationError {
+                HStack {
+                    Text("Notifications")
+                    Spacer()
+                    Text("Unavailable: \(error)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                HStack {
+                    Text("Notifications")
+                    Spacer()
+                    Text("On")
+                        .foregroundStyle(.secondary)
+                }
             }
         } else {
             HStack {
