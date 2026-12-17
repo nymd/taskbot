@@ -13,12 +13,14 @@ import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
 import { Glyph } from './glyphs';
 import { ConfirmButton } from './ui';
+import { IPhoneSection } from './IPhoneSection';
 
 const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'general', label: 'General' },
   { id: 'computer', label: 'Computer' },
   { id: 'permissions', label: 'Permissions' },
   { id: 'apps', label: 'Connected apps' },
+  { id: 'iphone', label: 'iPhone' },
   { id: 'account', label: 'Account' },
 ];
 
@@ -51,6 +53,7 @@ export function AppSettings() {
           {section === 'computer' && <ComputerSection />}
           {section === 'permissions' && <PermissionsSection />}
           {section === 'apps' && <AppsSection />}
+          {section === 'iphone' && <IPhoneSection />}
           {section === 'account' && <AccountSection />}
         </div>
       </div>
@@ -59,7 +62,7 @@ export function AppSettings() {
   );
 }
 
-function PageHead({ title, sub }: { title: string; sub?: string }) {
+export function PageHead({ title, sub }: { title: string; sub?: string }) {
   return (
     <div className="app-settings__head">
       <h1>{title}</h1>
