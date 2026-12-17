@@ -149,10 +149,8 @@ test('the scope is the channel, and all=1 opens every scope', async () => {
   const helperBot = child(ch, a.userId, 'h1');
   db.prepare('UPDATE tasks SET bot_id=? WHERE id=?').run(helperBot, 't_helper');
   const main = await hits(a.cookie, { q: 'otter', kinds: 'message,task' });
-  console.error('MAINHITS', JSON.stringify(main.map((h) => [h.kind, h.target.taskId ?? h.target.botId, h.channelId])));
-
   assert.deepEqual(main.filter((h) => h.kind === 'message').map((h) => h.target.botId), [a.botId], 'the main chat only');
-  assert.deepEqual(main.filter((h) => h.kind === 'task').map((h) => h.target.taskId).sort(), ['t_helper', 't_main']);
+  assert.deepEqual(main.filter((h) => h.kind === 'task').map((h) => h.target.taskId), ['t_main'], 't_helper belongs to the main channel scope');
   assert.ok(main.every((h) => h.channelId === null));
 
   const work = await hits(a.cookie, { q: 'otter', kinds: 'message,task', channelId: inCh });

@@ -360,11 +360,7 @@ searchApi.get('/', (c) => {
   for (const kind of KINDS) {
     if (!want.includes(kind)) continue;
     if (kind === 'message') hits.push(...messageHits(user.id, q, scope, all));
-    else if (kind === 'task') {
-      const rows = db.prepare('SELECT t.id, t.bot_id, t.channel_bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=?').all(user.id);
-      console.error('ROUTE', JSON.stringify([scope, all, like, rows.map((r: any) => [r.id, r.channel_bot_id, taskScopeOf(r), scopeOfBot(String(r.bot_id))])]));
-      hits.push(...taskHits(user.id, like, scope, all));
-    }
+    else if (kind === 'task') hits.push(...taskHits(user.id, like, scope, all));
     else if (kind === 'draft') hits.push(...draftHits(user.id, like, scope, all));
     else if (kind === 'document') hits.push(...documentHits(user.id, like, scope, all));
     else if (kind === 'file') hits.push(...fileHits(user.id, like, scope, all));
