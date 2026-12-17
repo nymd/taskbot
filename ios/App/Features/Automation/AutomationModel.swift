@@ -566,7 +566,7 @@ final class AutomationModel {
         await runWrite(
             pauseStore,
             screen: .pause,
-            patch: { paused },
+            patch: { _ in paused },
             message: "Could not change the pause switch.",
             request: { try await $0.setAutonomyPaused(paused: paused).paused },
             loadedValue: { self.isPaused },
