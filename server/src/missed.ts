@@ -93,7 +93,7 @@ function addPausedMiss(userId: string, refId: string, name: string, firstAt: num
       .run(Math.min(existing.first_at, firstAt), Math.max(existing.last_at, lastAt), existing.count + count, Math.max(existing.created_at, at), existing.id);
     return;
   }
-  db.prepare('INSERT INTO missed_runs(id,user_id,kind,ref_id,name,first_at,last_at,count,status,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+  db.prepare('INSERT INTO missed_runs(id,user_id,kind,ref_id,name,first_at,last_at,count,status,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
     .run(newId('msr'), userId, 'routine', refId, name, firstAt, lastAt, count, 'pending', 'paused', at);
 }
 
@@ -129,7 +129,7 @@ function detectMissed(prevAt: number, at: number): OfflineRow[] {
           continue;
         }
         const rowId = newId('msr');
-        db.prepare('INSERT INTO missed_runs(id,user_id,kind,ref_id,name,first_at,last_at,count,status,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        db.prepare('INSERT INTO missed_runs(id,user_id,kind,ref_id,name,first_at,last_at,count,status,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
           .run(rowId, userId, 'routine', r.id, r.name, firstAt, lastAt, fires.length, 'pending', 'offline', at);
         offline.push({ rowId, userId, refId: r.id, botId: r.bot_id, name: r.name, firstAt, lastAt, count: fires.length });
       } catch (e) {
@@ -236,9 +236,10 @@ missedApi.post('/:id/run', (c) => {
   const row = ownMissed(userId, id);
   if (!row) return c.json({ error: 'not found' }, 404);
   if (isFullyPaused(userId)) return c.json({ error: 'paused' }, 409);
-  const claimed = db.prepare("UPDATE missed_runs SET status='ran' WHERE id=? AND status='pending'").run(id);
+  const claimed = db.prepare("UPDATE missed_runs SET status='ran' WHERE id=? AND user_id=? AND status='pending'").run(id, userId);
   if (claimed.changes === 0) return c.json({ error: 'not pending' }, 409);
-  const res = runRoutine(row.ref_id);
+  const owns = db.prepare('SELECT 1 AS x FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=? AND b.user_id=?').get(row.ref_id, userId);
+  const res = owns ? runRoutine(row.ref_id, { manual: true }) : { ok: false as const, reason: 'no such routine' };
   if (!res.ok) {
     db.prepare("UPDATE missed_runs SET status='pending' WHERE id=?").run(id);
     return c.json({ error: res.reason }, 409);
@@ -252,7 +253,7 @@ missedApi.post('/:id/skip', (c) => {
   const id = c.req.param('id');
   const row = ownMissed(userId, id);
   if (!row) return c.json({ error: 'not found' }, 404);
-  const claimed = db.prepare("UPDATE missed_runs SET status='skipped' WHERE id=? AND status='pending'").run(id);
+  const claimed = db.prepare("UPDATE missed_runs SET status='skipped' WHERE id=? AND user_id=? AND status='pending'").run(id, userId);
   if (claimed.changes === 0) return c.json({ error: 'not pending' }, 409);
   resolveByKey(userId, `missed:${id}`);
   return c.json({ ok: true });

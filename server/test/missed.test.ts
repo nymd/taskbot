@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Cron } from 'croner';
 import { db, now } from '../src/db.js';
@@ -32,7 +32,7 @@ function seedSession(userId: string): string {
 function insertMissed(id: string, userId: string, refId: string, opts: { firstAt?: number; lastAt?: number; count?: number; status?: string; reason?: string } = {}) {
   const firstAt = opts.firstAt ?? T0;
   const lastAt = opts.lastAt ?? firstAt;
-  db.prepare('INSERT INTO missed_runs(id,user_id,kind,ref_id,name,first_at,last_at,count,status,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+  db.prepare('INSERT INTO missed_runs(id,user_id,kind,ref_id,name,first_at,last_at,count,status,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
     .run(id, userId, 'routine', refId, `Routine ${refId}`, firstAt, lastAt, opts.count ?? 1, opts.status ?? 'pending', opts.reason ?? 'offline', lastAt);
 }
 function setCatchUpMode(routineId: string, mode: string) {
@@ -54,6 +54,12 @@ async function call(method: string, path: string, cookie: string, opts: { header
   });
 }
 const jsonBody = (body: unknown) => ({ headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+// croner arms a ref'd timer per scheduled job; stop every one so the test process can exit.
+// (Event routines hold no timer, and their table columns need initTriggers, which these tests never run.)
+after(() => {
+  for (const r of db.prepare("SELECT id FROM routines WHERE schedule NOT LIKE 'event:%'").all() as any[]) unscheduleRoutine(r.id);
+});
 
 // ---------- detection ----------
 
