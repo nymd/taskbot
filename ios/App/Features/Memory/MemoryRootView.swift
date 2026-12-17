@@ -69,6 +69,7 @@ struct MemoryRootView: View {
                 AddMemorySheetButton(
                     isAdding: $isAdding,
                     onAdd: { kind, subject, text in
+                        guard !isAdding else { return nil }
                         isAdding = true
                         defer { isAdding = false }
                         return await model.add(kind: kind, subject: subject, text: text)
@@ -336,7 +337,6 @@ private struct AddMemorySheet: View {
     @State private var kind: MemoryKind = .fact
     @State private var subject = ""
     @State private var text = ""
-    @State private var isAdding = false
     @State private var isSubmitting = false
     @State private var submitError: String?
 
@@ -375,10 +375,7 @@ private struct AddMemorySheet: View {
                 PrimaryButton(title: isSubmitting ? "Adding…" : "Add", enabled: isValid && !isSubmitting) {
                     let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
                     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !isAdding else {
-                        submitError = "Adding a memory is already in progress."
-                        return
-                    }
+                    guard !isAdding else { return }
                     isAdding = true
                     isSubmitting = true
                     submitError = nil
