@@ -216,9 +216,10 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
   };
 
   // Which to-dos have an email draft waiting. Fetched once per list render cycle for the visible
-  // rows; the row that has one leads with "Review draft" instead of "Start".
+  // rows; the row that has one leads with "Review draft" instead of "Start". Keyed on the task
+  // state and updatedAt as well as the ids, so a draft changing on a to-do refetches its flag.
   const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
-  const draftFetchKey = (tasks ?? []).filter((t) => t.state === 'todo').map((t) => t.id).join(',');
+  const draftFetchKey = (tasks ?? []).filter((t) => t.state === 'todo').map((t) => `${t.id}:${t.updatedAt}`).join(',');
   useEffect(() => {
     const ids = draftFetchKey ? draftFetchKey.split(',') : [];
     if (ids.length === 0) { setDraftIds(new Set()); return; }

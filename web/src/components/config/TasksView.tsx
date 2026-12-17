@@ -3,10 +3,10 @@ import type { Bot, Task } from '@shared/types';
 import { api } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
 import { useConfigUI, useVersion } from '../../configStore';
-import { useStore } from '../../store';
 import { Glyph } from './glyphs';
 import { Menu } from '../Menu';
 import { Icon } from '../Icon';
+import { PENDING_TASK_KEY } from '../tasks/TasksScreen';
 import './ui';
 
 const STATE_LABEL: Record<Task['state'], string> = { todo: 'Not started', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting for you', done: 'Done' };
@@ -50,8 +50,10 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
   const anchor = useRef<HTMLSpanElement>(null);
 
   const openThread = () => {
-    useStore.getState().selectBot(t.threadBotId ?? t.botId);
-    useConfigUI.getState().setView('chat');
+    // The task thread may belong to a hidden bot, so the chat view would have no bot: open the
+    // Tasks screen with this task selected instead, which loads the thread itself.
+    try { localStorage.setItem(PENDING_TASK_KEY, t.id); } catch { /* ignore */ }
+    useConfigUI.getState().setView('tasks');
   };
 
   const complete = async () => {
@@ -102,7 +104,7 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
             <span className="task-row__complete-ring" aria-hidden />
           </button>
         )}
-        <button type="button" className="task-row__titlebtn" onClick={openThread} title={`Open the task thread`}>
+        <button type="button" className="task-row__titlebtn" onClick={openThread} title="Open this task">
           <span className="task-row__title">{t.title}</span>
         </button>
         <span className="task-row__menu-anchor" ref={anchor}>
@@ -111,8 +113,8 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
           </button>
           {menu && (
             <Menu align="right" onClose={() => setMenu(false)} items={[
-              ...(done ? [] : [{ label: 'Mark done', hint: 'Stays in the list under Done', onSelect: complete }]),
-              { label: 'Dismiss', hint: 'Deleted for good — cannot come back', danger: true, onSelect: dismiss },
+              ...(done ? [] : [{ label: 'Mark done', hint: 'Reversible — it stays in the list under Done', onSelect: complete }]),
+              { label: 'Dismiss', hint: 'Permanent — it cannot come back', danger: true, onSelect: dismiss },
             ]} />
           )}
         </span>

@@ -203,8 +203,8 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
             <Icon name="more" size={18} opacity={0.66} />
           </button>
           {menu && <Menu align="right" onClose={() => setMenu(false)} items={[
-            { label: 'Mark done', hint: 'Stays in the list under Resolved', onSelect: complete },
-            { label: 'Delete', hint: 'Removed for good — it cannot come back', danger: true, onSelect: remove },
+            { label: task.state === 'done' ? 'Mark not done' : 'Mark done', hint: task.state === 'done' ? 'Reversible — it comes back to the list' : 'Reversible — it stays in the list under Resolved', onSelect: complete },
+            { label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove },
           ]} />}
         </span>
         <div className="task-detail__nav">
