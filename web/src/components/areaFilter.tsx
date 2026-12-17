@@ -16,12 +16,12 @@ export function matchesAreaFilter(area: Area | undefined, filter: AreaFilter): b
 export function useAreaFilter(key: string, fallback: AreaFilter = 'all'): [AreaFilter, (f: AreaFilter) => void] {
   const [filter, setFilter] = useState<AreaFilter>(() => {
     try {
-      const v = localStorage.getItem(`grokbot.areaFilter.${key}`);
+      const v = localStorage.getItem(`taskbot.areaFilter.${key}`);
       return AREA_FILTERS.includes(v as AreaFilter) ? (v as AreaFilter) : fallback;
     } catch { return fallback; }
   });
   useEffect(() => {
-    try { localStorage.setItem(`grokbot.areaFilter.${key}`, filter); } catch { /* ignore */ }
+    try { localStorage.setItem(`taskbot.areaFilter.${key}`, filter); } catch { /* ignore */ }
   }, [key, filter]);
   return [filter, setFilter];
 }

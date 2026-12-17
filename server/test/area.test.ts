@@ -29,7 +29,7 @@ function login(userId: string): string {
   const t = now();
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, 'A', t);
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * DAY);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 function makeBot(userId: string, id: string, primary = 1): void {
@@ -360,7 +360,7 @@ test('PATCH /api/inbox/:id/area and GET /api/inbox', async () => {
     assert.equal(bad.status, 400);
 
     login('u_ia2');
-    const foreign = await app.request(`/api/inbox/${first}/area`, { method: 'PATCH', headers: { cookie: 'grokbot_session=tok_u_ia2', 'content-type': 'application/json' }, body: JSON.stringify({ area: 'work' }) });
+    const foreign = await app.request(`/api/inbox/${first}/area`, { method: 'PATCH', headers: { cookie: 'taskbot_session=tok_u_ia2', 'content-type': 'application/json' }, body: JSON.stringify({ area: 'work' }) });
     assert.equal(foreign.status, 404);
 
     const list = await app.request('/api/inbox', { headers: { cookie } });

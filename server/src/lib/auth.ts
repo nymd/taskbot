@@ -6,10 +6,10 @@ import { token } from './ids.js';
 import { userIdForDeviceToken } from '../devices.js';
 import type { User } from '../types.js';
 
-const COOKIE = 'grokbot_session';
+const COOKIE = 'taskbot_session';
 const TTL_MS = 30 * 24 * 3600 * 1000;
 
-export const PRIVATE_MSG = 'This grokbot is private.';
+export const PRIVATE_MSG = 'This taskbot is private.';
 
 export function isAllowedEmail(email: string | undefined): boolean {
   const list = env.allowedEmails;

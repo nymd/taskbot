@@ -6,8 +6,8 @@ import { db, now } from '../src/db.js';
 import { signFileToken, verifyFileToken, desktopFilesApi, setFileDeps } from '../src/desktop/files.js';
 import { OrgoError, type AgentEndpoint } from '../src/provider-types.js';
 
-const COMPUTER = 'grokbot-desktop-abc';
-const FILE = '/root/grokbot/files/b/x.html';
+const COMPUTER = 'taskbot-desktop-abc';
+const FILE = '/root/taskbot/files/b/x.html';
 
 function makeApp() {
   const app = new Hono<AuthVars>();
@@ -90,14 +90,14 @@ test('route forwards upstream Content-Length', async () => {
     fileStream: async () =>
       new Response('abcd', { status: 200, headers: { 'Content-Length': '4', 'Content-Disposition': 'attachment; filename="y.txt"' } }),
   });
-  const res = await makeApp().request(`/f/${signFileToken(COMPUTER, '/root/grokbot/files/b/y.txt', 60_000)}`);
+  const res = await makeApp().request(`/f/${signFileToken(COMPUTER, '/root/taskbot/files/b/y.txt', 60_000)}`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-length'), '4');
   setFileDeps({ ensure: async () => COMPUTER });
 });
 
 test('route sanitises a basename with a quote and newline in the fallback header', async () => {
-  const p = '/root/grokbot/files/b/we"ird\r\nname.txt';
+  const p = '/root/taskbot/files/b/we"ird\r\nname.txt';
   setFileDeps({
     ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' }),
@@ -114,7 +114,7 @@ test('route sanitises a basename with a quote and newline in the fallback header
 });
 
 test('route builds a UTF-8 disposition for a non-ASCII name without an upstream header', async () => {
-  const p = '/root/grokbot/files/b/报告.md';
+  const p = '/root/taskbot/files/b/报告.md';
   setFileDeps({
     ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' }),
@@ -146,16 +146,16 @@ test('route 410 for an expired token', async () => {
 
 test('route 404 for a computer owned by another user', async () => {
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u2', 'u2@example.com', 'U2', now());
-  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u2', 'grokbot-desktop-other', 'running', now());
+  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u2', 'taskbot-desktop-other', 'running', now());
   setFileDeps({ ensure: async () => COMPUTER });
-  const res = await makeApp().request(`/f/${signFileToken('grokbot-desktop-other', FILE, 60_000)}`);
+  const res = await makeApp().request(`/f/${signFileToken('taskbot-desktop-other', FILE, 60_000)}`);
   assert.equal(res.status, 404);
   assert.deepEqual(await res.json(), { error: 'not found' });
 });
 
 test('route 404 when the computer row is unknown', async () => {
   setFileDeps({ ensure: async () => COMPUTER });
-  const res = await makeApp().request(`/f/${signFileToken('grokbot-desktop-nobody', FILE, 60_000)}`);
+  const res = await makeApp().request(`/f/${signFileToken('taskbot-desktop-nobody', FILE, 60_000)}`);
   assert.equal(res.status, 404);
 });
 

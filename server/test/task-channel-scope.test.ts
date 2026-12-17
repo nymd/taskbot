@@ -30,7 +30,7 @@ function seed(id: string): string {
   return userId;
 }
 
-const cookie = (userId: string) => `grokbot_session=tok_${userId}`;
+const cookie = (userId: string) => `taskbot_session=tok_${userId}`;
 const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
 
 /** Script the model: the given outputs in order, the last one repeated. */

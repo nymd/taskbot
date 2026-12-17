@@ -21,7 +21,7 @@ function seed(id: string, userId = `u_${id}`): string {
   db.prepare('INSERT OR REPLACE INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * 24 * 3600 * 1000);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, userId, 'B', t, t);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 function insertDelegation(id: string, userId: string, status: string, result = ''): void {

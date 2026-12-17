@@ -21,17 +21,17 @@ const llm = llmClient(300_000);
 const num = (v: string | undefined, d: number) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
 
 export const memoryConfig = {
-  /** Compact when the history estimate passes this many characters (~4 chars/token). GROKBOT_COMPACT_TOKENS overrides. */
-  compactChars: process.env.GROKBOT_COMPACT_TOKENS ? num(process.env.GROKBOT_COMPACT_TOKENS, 75_000) * 4 : num(process.env.GROKBOT_COMPACT_CHARS, 300_000),
+  /** Compact when the history estimate passes this many characters (~4 chars/token). TASKBOT_COMPACT_TOKENS overrides. */
+  compactChars: process.env.TASKBOT_COMPACT_TOKENS ? num(process.env.TASKBOT_COMPACT_TOKENS, 75_000) * 4 : num(process.env.TASKBOT_COMPACT_CHARS, 300_000),
   /** User turns kept verbatim after a compaction. */
-  keepTurns: num(process.env.GROKBOT_COMPACT_KEEP_TURNS, 4),
+  keepTurns: num(process.env.TASKBOT_COMPACT_KEEP_TURNS, 4),
   /** Minutes without a message before consolidation runs. */
-  consolidateIdleMin: num(process.env.GROKBOT_CONSOLIDATE_IDLE_MIN, 10),
-  consolidateSweepSec: num(process.env.GROKBOT_CONSOLIDATE_SWEEP_SEC, 60),
+  consolidateIdleMin: num(process.env.TASKBOT_CONSOLIDATE_IDLE_MIN, 10),
+  consolidateSweepSec: num(process.env.TASKBOT_CONSOLIDATE_SWEEP_SEC, 60),
   /** 'auto' tries xAI /responses/compact then falls back to a summary; 'summary' skips xAI compaction. */
-  compactMethod: process.env.GROKBOT_COMPACT_METHOD === 'summary' ? 'summary' : 'auto',
+  compactMethod: process.env.TASKBOT_COMPACT_METHOD === 'summary' ? 'summary' : 'auto',
   /** Character budget for the memory section of the system prompt. */
-  promptMemoryChars: num(process.env.GROKBOT_PROMPT_MEMORY_CHARS, 4000),
+  promptMemoryChars: num(process.env.TASKBOT_PROMPT_MEMORY_CHARS, 4000),
 };
 
 // ---------------------------------------------------------------------------

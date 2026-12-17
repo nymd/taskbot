@@ -1,7 +1,7 @@
 {
-  "name": "grokbot",
+  "name": "taskbot",
   "private": true,
-  "description": "Grokbot: internal reverse-engineering clone of xAI Grok Bot. Internal research use only; do not distribute.",
+  "description": "Taskbot: a self-hosted assistant that works on your tasks.",
   "workspaces": ["server", "web"],
   "scripts": {
     "dev": "npm run dev -w server & npm run dev -w web",
@@ -11,7 +11,7 @@
     "test": "npm test -w server",
     "test:desktop": "python3 -B -m unittest discover -s desktop/tests -v",
     "test:stealth": "node --test desktop/tests/stealth_test.js",
-    "desktop:build": "docker build -t grokbot-desktop:latest desktop"
+    "desktop:build": "docker build -t taskbot-desktop:latest desktop"
   },
   "engines": { "node": ">=22" }
 }

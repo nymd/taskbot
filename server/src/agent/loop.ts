@@ -89,7 +89,7 @@ async function toolsForTurn(userId: string): Promise<any[]> {
 }
 
 /**
- * Enqueue a self-initiated turn: false when the bot is unknown, the user paused grokbot's own work,
+ * Enqueue a self-initiated turn: false when the bot is unknown, the user paused taskbot's own work,
  * a turn is running, an approval is pending, or the user's daily background-turn cap is spent;
  * otherwise a droppable `system` turn with origin `self`. `manual` (the user's own buttons) skips
  * the cap and is not counted.
@@ -362,15 +362,15 @@ function triggerItem(t: Trigger): any | null {
 
 // ---------- the turn ----------
 
-/** What grokbot's own work looks like when it did not run: paused, or an approval went unanswered. */
-export const SELF_PAUSED_OUTPUT = "Not run: the user paused grokbot's own work.";
+/** What taskbot's own work looks like when it did not run: paused, or an approval went unanswered. */
+export const SELF_PAUSED_OUTPUT = "Not run: the user paused taskbot's own work.";
 
 async function runTurn(botId: string, trigger: Trigger) {
   const bot = getBotRow(botId);
   if (!bot) return;
   const userId: string = bot.user_id;
   // Before anything else: a droppable self trigger (check-in, scanner, a self bot message) leaves
-  // live state exactly as it found it when an approval is pending or the user paused grokbot.
+  // live state exactly as it found it when an approval is pending or the user paused taskbot.
   // Bot triggers whose origin resolves to self are droppable too.
   const droppableSelf =
     (trigger.type === 'system' || trigger.type === 'bot') && trigger.origin === 'self' && !(trigger.type === 'system' && trigger.continuation);
@@ -441,7 +441,7 @@ async function runTurn(botId: string, trigger: Trigger) {
       // A user-caused continuation (an answer, a connect, a solved captcha) while paused is kept for
       // the record but changes nothing until the user unpauses.
       if (trigger.type === 'system' && trigger.continuation && origin === 'self' && isPaused(userId)) {
-        appendRow(botId, 'notice', { type: 'notice', text: "Paused: grokbot will not act on this until you unpause.", tone: 'info' });
+        appendRow(botId, 'notice', { type: 'notice', text: "Paused: taskbot will not act on this until you unpause.", tone: 'info' });
         return;
       }
       // A droppable self trigger that reached the queue after its checks (paused mid-flight) is dropped here too.
@@ -730,7 +730,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     if (decision === 'block') {
       record(c.name, 'block');
       res = origin === 'self'
-        ? { output: 'Skipped: this is grokbot working on its own and the user has not allowed it. Do not retry; tell the user what you could not do.', summary: 'Not allowed' }
+        ? { output: 'Skipped: this is taskbot working on its own and the user has not allowed it. Do not retry; tell the user what you could not do.', summary: 'Not allowed' }
         : { output: 'The user declined this action. Do not retry it. Find another way, or tell the user what you could not do.', summary: 'Not allowed' };
       updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Not allowed' });
     } else {

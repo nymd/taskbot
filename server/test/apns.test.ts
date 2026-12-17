@@ -25,7 +25,7 @@ setContextTokensForTests(null);
 const KEY_FILE = fileURLToPath(new URL('./.apns-key-test.pem', import.meta.url));
 const KEY_ID = 'kid123';
 const TEAM_ID = 'team123';
-const TOPIC = 'app.grokbot.push';
+const TOPIC = 'app.taskbot.push';
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
 /** The shell stub, so a self approval can exist without touching the machine. */
@@ -48,9 +48,9 @@ before(() => {
     APNS_TEAM_ID: process.env.APNS_TEAM_ID,
     APNS_TOPIC: process.env.APNS_TOPIC,
     ALLOWED_EMAILS: process.env.ALLOWED_EMAILS,
-    GROKBOT_DEVICE_URL: process.env.GROKBOT_DEVICE_URL,
+    TASKBOT_DEVICE_URL: process.env.TASKBOT_DEVICE_URL,
   };
-  process.env.GROKBOT_DEVICE_URL = 'https://devices.example.com';
+  process.env.TASKBOT_DEVICE_URL = 'https://devices.example.com';
   process.env.APNS_KEY_PATH = KEY_FILE;
   process.env.APNS_KEY_ID = KEY_ID;
   process.env.APNS_TEAM_ID = TEAM_ID;
@@ -142,7 +142,7 @@ const apnsRow = (id: string) => db.prepare('SELECT apns_token, apns_env FROM dev
 function sessionCookie(userId: string): string {
   const t = `apns_sess_${userId}_${now()}_${Math.random().toString(36).slice(2)}`;
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(t, userId, now(), now() + 3600_000);
-  return `grokbot_session=${t}`;
+  return `taskbot_session=${t}`;
 }
 
 /** A working-hours window around the real UTC hour, safe across an hour boundary: the inside

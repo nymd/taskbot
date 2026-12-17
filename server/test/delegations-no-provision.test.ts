@@ -65,7 +65,7 @@ test('cancel: a running row with no computer fails without provisioning one', as
   seedUser('u_np2');
   seedRunning('g_np2', 'u_np2');
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run('tok_np2', 'u_np2', Date.now(), Date.now() + 30 * 24 * HOUR);
-  const res = await delegationsApi.request('/g_np2/cancel', { method: 'POST', headers: { cookie: 'grokbot_session=tok_np2' } });
+  const res = await delegationsApi.request('/g_np2/cancel', { method: 'POST', headers: { cookie: 'taskbot_session=tok_np2' } });
   assert.equal(res.status, 200);
   const r = row('g_np2');
   assert.equal(r.status, 'failed');

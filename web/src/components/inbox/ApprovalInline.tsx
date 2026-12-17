@@ -99,7 +99,7 @@ export function ApprovalInline({
                 <button type="button" className="cfg-btn cfg-btn--secondary inbox-approval__action" disabled={busy} onClick={() => decide('deny')}>Don't allow</button>
                 <button type="button" className="cfg-btn cfg-btn--primary inbox-approval__action" disabled={busy || approval.paused} onClick={() => decide('allow')}>Allow</button>
               </div>
-              {approval.paused && <div className="inbox-approval__paused">Unpause grokbot under Objectives to allow this.</div>}
+              {approval.paused && <div className="inbox-approval__paused">Unpause taskbot under Objectives to allow this.</div>}
               {error && <div className="inbox-row__error" role="alert">{error}</div>}
             </>
           ) : (

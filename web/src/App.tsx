@@ -51,7 +51,7 @@ function Shell() {
     const stop = startEvents();
     // OAuth popups post back here; refresh connection-dependent views and the open transcript.
     const onMsg = (e: MessageEvent) => {
-      if ((e.data as { type?: string })?.type !== 'grokbot-connected') return;
+      if ((e.data as { type?: string })?.type !== 'taskbot-connected') return;
       const s = useStore.getState();
       s.set({ connectionsVersion: s.connectionsVersion + 1 });
       if (s.selectedBotId) s.loadRows(s.selectedBotId).catch(() => {});
@@ -73,7 +73,7 @@ function Shell() {
       useStore.getState().loadBots().then(openInbox, openInbox);
     }
     const onSwMsg = (e: MessageEvent) => {
-      if ((e.data as { type?: string })?.type === 'grokbot-open-inbox') openInbox();
+      if ((e.data as { type?: string })?.type === 'taskbot-open-inbox') openInbox();
     };
     const sw = navigator.serviceWorker;
     sw?.addEventListener('message', onSwMsg);

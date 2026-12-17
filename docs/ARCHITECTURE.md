@@ -1,13 +1,13 @@
 # Architecture
 
-grokbot-clone is a web app (`web/`) plus a Node server (`server/`) that runs every Bot's agent loop. The model is Grok 4.7 through the xAI Responses API. Each user's Bots act on one Orgo cloud computer and use apps connected through Composio.
+taskbot is a web app (`web/`) plus a Node server (`server/`) that runs every Bot's agent loop. The model runs through the xAI Responses API. Each user's Bots act on one Orgo cloud computer and use apps connected through Composio.
 
 ## Components
 
 | Piece | Where | What it does |
 |---|---|---|
 | API + realtime | `server/src/routes*.ts`, `lib/hub.ts` | JSON over HTTP, plus one Server-Sent Events stream per user (`GET /api/events`) carrying row updates, live state, roster changes and computer state |
-| Agent loop | `server/src/agent/loop.ts` | Per-Bot serial queue. Each turn builds the system prompt and history, streams `grok-4.7` with function tools plus server-side `web_search`/`x_search`, runs tool calls, and repeats until the model answers |
+| Agent loop | `server/src/agent/loop.ts` | Per-Bot serial queue. Each turn builds the system prompt and history, streams the xAI model with function tools plus server-side `web_search`/`x_search`, runs tool calls, and repeats until the model answers |
 | Tools | `server/src/agent/tools.ts` | Computer use (`computer_*`, `open_browser`, `shell`, `save_file`), memory (`remember`/`recall`, `search_history`/`read_history`), routines (cron and app events), tasks, `send_to_bot`, subagents, group chats, `ask_user`, `request_app_connection`, `stay_silent`, plus Composio's meta tools for 1,000+ apps |
 | Memory | `server/src/agent/memory.ts`, `agent/prompt.ts`, `agent/history-archive.ts`, `agent/history-search.ts` | Compacts long histories with xAI `POST /v1/responses/compact` (falls back to a summary). Consolidates durable facts after a chat goes idle. Keeps a bounded memory section in the prompt. Compacted history is archived (text only) and searchable with `search_history` / `read_history`, so compaction no longer loses detail |
 | Computers | `server/src/computer.ts`, `orgo.ts`, `idle.ts` | One Orgo Linux VM per user, with one Orgo *screen* (a separate X display with its own desktop) per Bot, up to 4, leased least-recently-used among idle Bots. Auto-suspends after 20 idle minutes and wakes on the next computer action |
@@ -76,7 +76,7 @@ What a self turn may run without asking is the `selfDecision` gate (`server/src/
 - **Documents** (`server/src/deliverables.ts`, `agent/tools-deliverables.ts`): versioned documents the user keeps and reviews — reports, notes, plans, data files, code. Each version is 1..200-character title and at most 40,000 characters of text, filed under origin `user`, `routine` or `self`; the newest 50 versions are kept per document (the newest accepted one survives pruning), up to 200 documents per user. A version a `user` turn writes is `accepted`; a routine or self turn's is a `proposed` version. A self turn reads proposals and drafts; user and routine turns see only accepted versions, so a proposal the user has not reviewed reads as "waiting for the user to review it". Reads come paged (12,000 characters), and `save_deliverable` on an existing document must carry the `base_version` it last read — a stale base is refused, not overwritten. The user reviews versions under **Documents** in the sidebar.
 - **Login handoff** (`server/src/login-waits.ts`, `agent/tools-login.ts`): `request_login` posts a login card (site, reason, Done and Cancel buttons) and ends the turn. While a login wait is open, every gated tool — computer actions, `open_browser`, `shell`, `save_file`, `request_captcha_help`, `delegate_coding_task`, web search and page reads — is refused with "Not run: the user is signing in on the computer" and never executes. A gated call already running when the user starts signing in has its output withheld and reports that it may have taken effect. Done and Cancel (`POST /api/login-waits/:id/done|cancel`) close the wait, update the card, and enqueue a continuation trigger for the bot. Waits expire after 30 minutes and are cancelled on bot delete.
 - **Approving from Needs you** (`GET /api/approvals/:id` in `server/src/routes.ts`): every approval — regardless of origin (`user`, `routine`, `self`) — files a Needs you inbox item so the user can answer it from a phone without opening chat. The GET endpoint returns the full approval detail (recomputed from stored args with all control and private-use characters escaped, up to 20,000 characters); an approval larger than that is denied with "too large to approve" only for a self request or a `delegate_coding_task` call; a large approval from a chat turn or a routine still files its inbox item, which says the request is too large to show there and must be answered in the chat (Needs you offers no Allow for it). Allow is shown only next to the complete arguments so the user never approves a truncated or reformatted view.
-- **Delegated coding work** (`server/src/delegations.ts`, `agent/tools-delegations.ts`): `delegate_coding_task` hands a brief to Claude Code or Codex running on the user's own computer. The call always waits for the user's approval (never a standing allow), then starts a detached script under `/root/grokbot/delegations/<id>` on the user's machine via Orgo bash. A minute tick polls each running row for the script's exit file and the output tail, marks it `review` or `failed`, kills runs over 2 hours (failed after 24 even when the poll call fails), and files a Needs you item per finished run for the user to accept or reject. The CLI must be installed and signed in on that computer. At most 3 runs per user run at once.
+- **Delegated coding work** (`server/src/delegations.ts`, `agent/tools-delegations.ts`): `delegate_coding_task` hands a brief to Claude Code or Codex running on the user's own computer. The call always waits for the user's approval (never a standing allow), then starts a detached script under `/root/taskbot/delegations/<id>` on the user's machine via Orgo bash. A minute tick polls each running row for the script's exit file and the output tail, marks it `review` or `failed`, kills runs over 2 hours (failed after 24 even when the poll call fails), and files a Needs you item per finished run for the user to accept or reject. The CLI must be installed and signed in on that computer. At most 3 runs per user run at once.
 - **Background-turn cap** (`server/src/self-budget.ts`): every self-origin turn — a self wake, a self bot message — is admitted against the user's daily cap (default 100, 0..10000, `Background turns per day` under Objectives → Autonomy) in a rolling 24-hour window; at the cap, the turn is skipped, and a queued self bot message still spends a slot when it is later dropped. Turns the user triggers themselves (their own buttons, their own messages) are not counted, and routine turns are not counted either. Log rows older than 48 hours are pruned.
 
 ## Bots working together
@@ -87,7 +87,7 @@ What a self turn may run without asking is the `selfDecision` gate (`server/src/
 
 ## Data
 
-SQLite (`data/grokbot.db`, WAL) holds:
+SQLite (`data/taskbot.db`, WAL) holds:
 - users and sessions
 - Bots, rows, model history
 - approvals, policies
@@ -106,6 +106,6 @@ Secrets live only in `.env` on the server.
 
 | Service | Used for | Notes |
 |---|---|---|
-| xAI | `grok-4.7` (Responses API), realtime voice, TTS, STT | `prompt_cache_key` per Bot and generation, `safety_identifier` from a hashed user id |
+| xAI | Responses API model, realtime voice, TTS, STT | `prompt_cache_key` per Bot and generation, `safety_identifier` from a hashed user id |
 | Orgo | VMs, screens, actions (screenshot, click, type, key, scroll, drag, bash), VNC, files | Rate limit is about 600 control calls/min per computer. An in-VM executor is a possible next step |
 | Composio | Sign-in, connectors, marketplace, triggers | Uses Composio-managed OAuth apps by default. Register your own OAuth clients for production branding |

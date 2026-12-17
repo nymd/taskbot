@@ -82,7 +82,7 @@ export function PermissionsSection() {
         {mode === 'always_allow' && (
           <label className="obj-add__check">
             <input type="checkbox" checked={unattended} onChange={(e) => setUnattended(e.target.checked)} />
-            <span>Also allow when grokbot works on its own</span>
+            <span>Also allow when taskbot works on its own</span>
           </label>
         )}
         {mode === 'always_allow' && (

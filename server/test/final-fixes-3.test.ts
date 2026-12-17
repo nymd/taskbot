@@ -20,7 +20,7 @@ function login(userId: string): string {
   const t = now();
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, 'R', t);
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * 24 * 3600 * 1000);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 function seed(id: string, userId = `u_${id}`) {
@@ -169,7 +169,7 @@ test('what a self turn read is omitted from the next user turn, which still sees
     if (it.type === 'function_call') assert.ok(userFirst.input.some((o) => o.type === 'function_call_output' && o.call_id === it.call_id), `pair for ${it.call_id}`);
     if (it.type === 'function_call_output') assert.ok(userFirst.input.some((c) => c.type === 'function_call' && c.call_id === it.call_id), `pair for ${it.call_id}`);
   }
-  assert.ok(userFirst.input.some((it) => it.role === 'user' && it.content === '[grokbot background work started]'), 'the self trigger is a placeholder');
+  assert.ok(userFirst.input.some((it) => it.role === 'user' && it.content === '[taskbot background work started]'), 'the self trigger is a placeholder');
   assert.ok(userFirst.input.some((it) => it.type === 'message' && it.role === 'assistant' && JSON.stringify(it.content).includes('noted the email')), 'the self turn\'s words are kept');
 
   // The user turn's own tool output is untouched.

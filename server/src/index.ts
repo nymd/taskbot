@@ -76,9 +76,9 @@ app.route('/api', configApi);
 app.route('/api', meetingsApi);
 app.route('/api/desktop-files', desktopFilesApi);
 
-console.log(`[grokbot] computers: ${env.computerProvider === 'orgo' ? 'Orgo' : 'local Docker desktops'}`);
-if (!env.composioKey) console.warn('[grokbot] warning: COMPOSIO_API_KEY is empty, so app connections and Google sign-in are off');
-if (!env.llmIsXai && !env.searxngUrl) console.warn('[grokbot] warning: SEARXNG_URL is empty, so bots have no web search');
+console.log(`[taskbot] computers: ${env.computerProvider === 'orgo' ? 'Orgo' : 'local Docker desktops'}`);
+if (!env.composioKey) console.warn('[taskbot] warning: COMPOSIO_API_KEY is empty, so app connections and Google sign-in are off');
+if (!env.llmIsXai && !env.searxngUrl) console.warn('[taskbot] warning: SEARXNG_URL is empty, so bots have no web search');
 
 // Serve the built web app in production.
 const webDist = path.resolve(new URL('.', import.meta.url).pathname, '../../web/dist');
@@ -87,20 +87,20 @@ if (fs.existsSync(webDist)) {
   app.get('*', (c) => c.html(fs.readFileSync(path.join(webDist, 'index.html'), 'utf8')));
 }
 
-const server = serve({ fetch: app.fetch, port: env.port, hostname: env.host }, (info) => console.log(`[grokbot] server on http://${env.host}:${info.port} (model ${env.llmModel})`));
+const server = serve({ fetch: app.fetch, port: env.port, hostname: env.host }, (info) => console.log(`[taskbot] server on http://${env.host}:${info.port} (model ${env.llmModel})`));
 attachVncRelay(server as unknown as Server);
-if (env.devLogin && !['127.0.0.1', 'localhost', '::1'].includes(env.host)) console.warn(`[grokbot] DEV_LOGIN=1 while listening on ${env.host}: anyone who can reach this port can sign in as any email. Set DEV_LOGIN=0 before exposing the server.`);
-// GROKBOT_NO_SCHEDULER=1 for extra dev/test servers sharing a database copy, so routines and triggers don't fire twice.
-if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
+if (env.devLogin && !['127.0.0.1', 'localhost', '::1'].includes(env.host)) console.warn(`[taskbot] DEV_LOGIN=1 while listening on ${env.host}: anyone who can reach this port can sign in as any email. Set DEV_LOGIN=0 before exposing the server.`);
+// TASKBOT_NO_SCHEDULER=1 for extra dev/test servers sharing a database copy, so routines and triggers don't fire twice.
+if (process.env.TASKBOT_NO_SCHEDULER !== '1') {
   initRoutines(enqueue);
   void initTriggers(enqueue);
 initProactive(enqueue);
   initLoginWaits();
-} else console.log('[grokbot] scheduler disabled (GROKBOT_NO_SCHEDULER=1)');
+} else console.log('[taskbot] scheduler disabled (TASKBOT_NO_SCHEDULER=1)');
 startIdleWatcher();
 startMemoryConsolidation();
 startConversationTitles();
-if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
+if (process.env.TASKBOT_NO_SCHEDULER !== '1') {
   startMeetings();
   initInbox();
   initObjectives();

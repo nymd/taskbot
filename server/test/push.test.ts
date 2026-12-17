@@ -8,7 +8,7 @@ function login(userId: string): string {
   const t = now();
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, 'U', t);
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 86_400_000);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 const EP_A = 'https://updates.push.services.mozilla.com/wpush/v2/aaaa';
@@ -82,7 +82,7 @@ test('GET /key serves the uncompressed public key that signs the sends', async (
   assert.deepEqual(v.header, { typ: 'JWT', alg: 'ES256' });
   assert.equal(v.claims.aud, 'https://updates.push.services.mozilla.com');
   assert.ok(Math.abs(v.claims.exp - (Math.floor(Date.now() / 1000) + 12 * 3600)) < 60, `exp was ${v.claims.exp}`);
-  assert.equal(v.claims.sub, 'mailto:grokbot@localhost', 'no PUSH_SUBJECT and a non-https SERVER_URL');
+  assert.equal(v.claims.sub, 'mailto:taskbot@localhost', 'no PUSH_SUBJECT and a non-https SERVER_URL');
   assert.equal(v.sig.length, 64);
   const pub = crypto.createPublicKey({
     key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') },

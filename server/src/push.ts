@@ -38,7 +38,7 @@ export function pushSubject(serverUrl: string = env.serverUrl): string {
   const s = (process.env.PUSH_SUBJECT ?? '').trim();
   if (s) return s;
   if (serverUrl.startsWith('https://')) return serverUrl;
-  return 'mailto:grokbot@localhost';
+  return 'mailto:taskbot@localhost';
 }
 
 type VapidKeys = { privateKey: KeyObject; publicKeyB64: string };

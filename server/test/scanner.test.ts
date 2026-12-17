@@ -218,7 +218,7 @@ test('intervalMin of 0 -> 400', async () => {
   
   const res = await app.request('/api/scanner', {
     method: 'PUT',
-    headers: { cookie: 'grokbot_session=tok_u_invalid', 'content-type': 'application/json' },
+    headers: { cookie: 'taskbot_session=tok_u_invalid', 'content-type': 'application/json' },
     body: JSON.stringify({ intervalMin: 0 }),
   });
   
@@ -233,7 +233,7 @@ test('intervalMin of "abc" -> 400', async () => {
   
   const res = await app.request('/api/scanner', {
     method: 'PUT',
-    headers: { cookie: 'grokbot_session=tok_u_invalid2', 'content-type': 'application/json' },
+    headers: { cookie: 'taskbot_session=tok_u_invalid2', 'content-type': 'application/json' },
     body: JSON.stringify({ intervalMin: 'abc' }),
   });
   
@@ -248,7 +248,7 @@ test('intervalMin of 14 -> 400', async () => {
   
   const res = await app.request('/api/scanner', {
     method: 'PUT',
-    headers: { cookie: 'grokbot_session=tok_u_invalid3', 'content-type': 'application/json' },
+    headers: { cookie: 'taskbot_session=tok_u_invalid3', 'content-type': 'application/json' },
     body: JSON.stringify({ intervalMin: 14 }),
   });
   

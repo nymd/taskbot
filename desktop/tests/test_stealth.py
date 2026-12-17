@@ -302,7 +302,7 @@ class EntrypointTest(unittest.TestCase):
             text = f.read()
         self.assertIn('stealth.py', text)
         lines = [l for l in text.splitlines() if l.strip()]
-        exec_line = 'exec python3 /opt/grokbot/agent.py'
+        exec_line = 'exec python3 /opt/taskbot/agent.py'
         self.assertEqual(lines[-1], exec_line)
         exec_idx = lines.index(exec_line)
         self.assertTrue(any('stealth.py' in l for l in lines[:exec_idx]))

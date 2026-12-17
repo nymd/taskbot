@@ -7,8 +7,8 @@ import { inspectContainer } from './docker.js';
 export function desktopSecrets(id: string): { token: string; vncPassword: string } {
   const hmac = (msg: string) => createHmac('sha256', env.sessionSecret).update(msg).digest();
   return {
-    token: hmac('grokbot-desktop-token:' + id).toString('hex'),
-    vncPassword: hmac('grokbot-desktop-vnc:' + id).toString('base64url').slice(0, 8),
+    token: hmac('taskbot-desktop-token:' + id).toString('hex'),
+    vncPassword: hmac('taskbot-desktop-vnc:' + id).toString('base64url').slice(0, 8),
   };
 }
 

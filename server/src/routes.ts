@@ -243,7 +243,7 @@ api.post('/bots/:id/messages', async (c) => {
   const userId = c.get('user').id;
   // A pending question card from self-initiated work continues that turn, not the conversation:
   // a typed reply to it escalates like the card-answer route does — but only while the card is the
-  // newest thing the bot said, is recent, and (for a self card) the user has not paused grokbot.
+  // newest thing the bot said, is recent, and (for a self card) the user has not paused taskbot.
   // A user-origin card (or one with no origin) never continues: its typed reply is an ordinary user
   // message, exactly as before this feature existed. Any pending question card of this generation,
   // however stale, still means the user answered something: waiting tasks resume either way.
@@ -353,7 +353,7 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   if (!row || row.body.type !== 'card' || row.body.card !== 'question') return c.json({ error: 'not a question' }, 400);
   const cardOrigin: Origin = (row.body as any).origin ?? 'user';
   if (cardOrigin === 'self' && isPaused(c.get('user').id)) {
-    return c.json({ error: "Grokbot's own work is paused. Unpause it under Objectives, then answer." }, 409);
+    return c.json({ error: "Taskbot's own work is paused. Unpause it under Objectives, then answer." }, 409);
   }
   updateRow(b.id, row.seq, { ...row.body, status: 'answered', answer });
   appendRow(b.id, 'message', { type: 'message', role: 'user', text: answer });
@@ -445,7 +445,7 @@ const CARD_FRESH_MS = 30 * 60_000;
  * The pending question card a typed message may continue, or null. Only a card whose stored origin is
  * exactly `self` or `routine` may continue, and then only when ALL hold: it is the newest
  * message-or-card row of this generation (checked before the new message row is appended), it was
- * created less than 30 minutes ago, and — for a self card — the user has not paused grokbot's own
+ * created less than 30 minutes ago, and — for a self card — the user has not paused taskbot's own
  * work. A user-origin card, or one with no origin, never continues: its typed reply is an ordinary
  * user message and the card is left as it is. When a self/routine card exists but fails any of those
  * checks, every pending self/routine question card of the generation is dismissed first, so it can
@@ -691,7 +691,7 @@ api.get('/apps/callback', async (c) => {
     }
   }
   const target = JSON.stringify(new URL(env.appUrl).origin).replace(/</g, '\\u003c');
-  return c.html(`<!doctype html><meta charset="utf-8"><title>Connected</title><body style="font-family:system-ui;padding:40px;text-align:center">${ok ? 'Connected. You can close this window.' : 'Connection failed.'}<script>try{window.opener&&window.opener.postMessage({type:'grokbot-connected',slug:${JSON.stringify(slug).replace(/</g, '\\u003c')},ok:${ok}},${target})}catch(e){};setTimeout(()=>window.close(),800)</script></body>`);
+  return c.html(`<!doctype html><meta charset="utf-8"><title>Connected</title><body style="font-family:system-ui;padding:40px;text-align:center">${ok ? 'Connected. You can close this window.' : 'Connection failed.'}<script>try{window.opener&&window.opener.postMessage({type:'taskbot-connected',slug:${JSON.stringify(slug).replace(/</g, '\\u003c')},ok:${ok}},${target})}catch(e){};setTimeout(()=>window.close(),800)</script></body>`);
 });
 
 api.patch('/apps/:slug/accounts/:id', async (c) => {

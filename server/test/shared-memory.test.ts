@@ -27,7 +27,7 @@ const insertRow = (id: string, userId: string, kind: string, subject: string, te
 const call = async (userId: string, method: string, path: string, body?: unknown) => {
   const res = await sharedMemoryApi.request(path, {
     method,
-    headers: { cookie: `grokbot_session=tok_${userId}`, 'content-type': 'application/json' },
+    headers: { cookie: `taskbot_session=tok_${userId}`, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, body: (await res.json()) as any };
