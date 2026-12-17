@@ -80,6 +80,7 @@ final class InboxStore {
                 items = fetched
                 loadError = nil
             } catch let error as TaskbotError {
+                guard reloadGeneration == generation, self.client === client else { return }
                 if case .unauthorized = error {
                     loadError = nil
                     onUnauthorized?()
@@ -87,6 +88,7 @@ final class InboxStore {
                     loadError = "Could not load your inbox."
                 }
             } catch {
+                guard reloadGeneration == generation, self.client === client else { return }
                 loadError = "Could not load your inbox."
             }
         } while reloadAgain
