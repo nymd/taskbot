@@ -1,6 +1,25 @@
 import AppIntents
 import TaskbotKit
 
+private struct RequestTimeoutError: Error {}
+
+/// Runs `operation`, giving up after `seconds` by racing it against a sleep; the loser is cancelled.
+private func withTaskbotTimeout<T: Sendable>(
+    seconds: UInt64,
+    _ operation: @Sendable @escaping () async throws -> T
+) async throws -> T {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        group.addTask { try await operation() }
+        group.addTask {
+            try await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            throw RequestTimeoutError()
+        }
+        let value = try await group.next()!
+        group.cancelAll()
+        return value
+    }
+}
+
 /// Reads the open inbox and speaks what needs you. Changes nothing.
 struct WhatNeedsMeIntent: AppIntent {
     static let title: LocalizedStringResource = "What needs me"
@@ -15,7 +34,7 @@ struct WhatNeedsMeIntent: AppIntent {
         }
         let items: [InboxItem]
         do {
-            items = try await client.inbox()
+            items = try await withTaskbotTimeout(seconds: 8) { try await client.inbox() }
         } catch let error as TaskbotError {
             if case .unauthorized = error {
                 text = Self.notPairedMessage
@@ -68,7 +87,7 @@ struct AddTaskIntent: AppIntent {
             return .result(dialog: IntentDialog(stringLiteral: Self.notPairedMessage))
         }
         do {
-            _ = try await client.createTask(title: text)
+            _ = try await withTaskbotTimeout(seconds: 8) { try await client.createTask(title: text) }
         } catch let error as TaskbotError {
             if case .unauthorized = error {
                 return .result(dialog: IntentDialog(stringLiteral: Self.notPairedMessage))
