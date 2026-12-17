@@ -5,7 +5,7 @@ import { env } from './env.js';
 import { PRIMARY_BOT } from './bot-defaults.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
-import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireUser, userFromCookieHeader, type AuthVars } from './lib/auth.js';
+import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireUser, userFromBearer, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
@@ -61,7 +61,7 @@ function findOrCreateUser(rawEmail: string, name?: string, preferId?: string): {
 // ---------- auth ----------
 
 api.get('/auth/me', (c) => {
-  const user = userFromCookieHeader(c.req.header('cookie'));
+  const user = userFromCookieHeader(c.req.header('cookie')) ?? userFromBearer(c.req.header('authorization'));
   return c.json({ user, devLogin: env.devLogin });
 });
 
