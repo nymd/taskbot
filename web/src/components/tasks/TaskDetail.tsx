@@ -52,6 +52,15 @@ function buildItems(rows: Row[]): Item[] {
   return items;
 }
 
+/** The first message of a task thread is the machine-written brief (the server's taskBrief):
+ *  it opens with "Work on this task." and carries a fenced "Task details" block. The title and
+ *  description above already show it, so the thread does not render that message. */
+function isTaskBrief(row: Row): boolean {
+  const b = row.body;
+  if (b.type !== 'message') return false;
+  return b.text.startsWith('Work on this task.') && /^Task details[^\n]*\n```/m.test(b.text);
+}
+
 function errorMessage(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
@@ -93,7 +102,10 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
 
   const transcript = useStore((s) => (task.threadBotId ? s.transcripts[task.threadBotId] : undefined));
   const live = useStore((s) => (task.threadBotId ? s.live[task.threadBotId] : undefined));
-  const rows = useMemo(() => sortedRows(transcript), [transcript]);
+  const rows = useMemo(() => {
+    const all = sortedRows(transcript);
+    return all.length > 0 && isTaskBrief(all[0]) ? all.slice(1) : all;
+  }, [transcript]);
   const items = useMemo(() => buildItems(rows), [rows]);
 
   const running = !!live?.isRunning || task.state === 'working';

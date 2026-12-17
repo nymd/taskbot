@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../lib/api';
 import { Icon } from '../Icon';
 import { tasksApi, type TaskDraft } from './tasksApi';
@@ -35,15 +35,20 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // After a 409 the draft changed on the server: record the rev that 409'd. "Review changes"
-  // is disabled until the refetched draft has a newer rev; Send and Save stay disabled until
+  // stays disabled until a refetch has completed after the 409 — even when the refetched draft
+  // kept the same rev (stale attempt or changed account); Send and Save stay disabled until
   // the user has pressed "Review changes" for the current rev, and a rev, attempt or accountId
   // that changes again after the press requires it again.
   const [staleRev, setStaleRev] = useState<number | null>(null);
+  const [staleRefetched, setStaleRefetched] = useState(false);
+  // The rev the form was opened against: Save must send this, not the rev of a draft refetched
+  // mid-edit, or it would silently overwrite a newer agent draft with the older typed text.
+  const editBaseRev = useRef(draft.rev);
   const [reviewedRev, setReviewedRev] = useState<number | null>(null);
   const [reviewedAttempt, setReviewedAttempt] = useState<number | null>(null);
   const [reviewedAccountId, setReviewedAccountId] = useState<string | null>(null);
   const needsReview = staleRev !== null || (reviewedRev !== null && (draft.rev > reviewedRev || draft.attempt !== reviewedAttempt || draft.accountId !== reviewedAccountId));
-  const canReview = staleRev === null || draft.rev > staleRev;
+  const canReview = staleRev === null || staleRefetched;
 
   const syncFields = (d: TaskDraft) => {
     setTo(d.to.join(', '));
@@ -59,6 +64,11 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     syncFields(draft);
   }, [draft, editing]);
 
+  // A refetch that lands after a 409 (a new draft object from the parent) unblocks "Review changes".
+  useEffect(() => {
+    if (staleRev !== null) setStaleRefetched(true);
+  }, [draft]);
+
   const cancel = () => {
     syncFields(draft);
     setErr(null);
@@ -67,6 +77,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
 
   const reviewChanges = () => {
     syncFields(draft);
+    editBaseRev.current = draft.rev;
     setErr(null);
     setStaleRev(null);
     setReviewedRev(draft.rev);
@@ -99,13 +110,14 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       body,
     };
     try {
-      await tasksApi.updateDraft(draft.id, draft.rev, patch);
+      await tasksApi.updateDraft(draft.id, editBaseRev.current, patch);
       setEditing(false);
       onChanged();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setErr('This draft changed. Review the changes before saving again.');
         setStaleRev(draft.rev);
+        setStaleRefetched(false);
         setReviewedRev(null);
         onChanged();
       } else {
@@ -127,6 +139,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       if (e instanceof ApiError && e.status === 409) {
         setErr('This draft changed. Review the changes before sending again.');
         setStaleRev(draft.rev);
+        setStaleRefetched(false);
         setReviewedRev(null);
         onChanged();
       } else {
@@ -150,19 +163,11 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     );
   }
 
-  if (draft.status === 'sent') {
-    return (
-      <div className="draft-card">
-        <div className="draft-card__sent">Sent</div>
-      </div>
-    );
-  }
-
   return (
     <div className="draft-card">
       <div className="draft-card__top">
         <div className="draft-card__title">Email</div>
-        {!editing && (
+        {!editing && draft.status !== 'sent' && (
           <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard" title="Discard">
             <Icon name="close" size={14} opacity={0.66} />
           </button>
@@ -242,27 +247,31 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
           )}
           {err && <div className="draft-card__error" role="alert">{err}</div>}
 
-          <div className="draft-card__buttons">
-            {draft.status === 'unknown' ? (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => send(true)} disabled={busy || needsReview}>
-                I checked, send it
-              </button>
-            ) : (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(true)} disabled={busy}>
-                Edit
-              </button>
-            )}
-            <span className="draft-card__buttons-right">
-              {needsReview && (
-                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges} disabled={!canReview}>Review changes</button>
-              )}
-              {draft.status !== 'unknown' && (
-                <button type="button" className="btn btn--primary btn--sm" onClick={() => send()} disabled={busy || !draft.from || needsReview}>
-                  Send
+          {draft.status === 'sent' ? (
+            <div className="draft-card__sent">Sent</div>
+          ) : (
+            <div className="draft-card__buttons">
+              {draft.status === 'unknown' ? (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => send(true)} disabled={busy || needsReview}>
+                  I checked, send it
+                </button>
+              ) : (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => { editBaseRev.current = draft.rev; setEditing(true); }} disabled={busy}>
+                  Edit
                 </button>
               )}
-            </span>
-          </div>
+              <span className="draft-card__buttons-right">
+                {needsReview && (
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges} disabled={!canReview}>Review changes</button>
+                )}
+                {draft.status !== 'unknown' && (
+                  <button type="button" className="btn btn--primary btn--sm" onClick={() => send()} disabled={busy || !draft.from || needsReview}>
+                    Send
+                  </button>
+                )}
+              </span>
+            </div>
+          )}
         </>
       )}
     </div>

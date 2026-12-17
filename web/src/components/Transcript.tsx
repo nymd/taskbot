@@ -121,7 +121,8 @@ interface Props { bot: Bot; rows: Row[]; live: LiveState | undefined; loaded: bo
 /** Renders the grouped items of a rows list. No scroller of its own.
  *  With `collapseBeforeLastAssistant`, tool-call and activity rows before the last assistant
  *  message fold behind one "N earlier steps" line (used by the task detail thread). */
-export function TranscriptBody({ items, running, live, rows, collapseBeforeLastAssistant }: {
+export function TranscriptBody({ bot, items, running, live, rows, collapseBeforeLastAssistant }: {
+  bot?: Bot;
   items: Item[];
   running: boolean;
   live?: LiveState;
@@ -179,7 +180,7 @@ export function TranscriptBody({ items, running, live, rows, collapseBeforeLastA
       )}
       {pre.map((it) => (foldable(it) && !foldOpen ? null : renderItem(it)))}
       {items.slice(collapse >= 0 ? collapse : 0).map(renderItem)}
-      {showActivity && <ActivityLine live={live} rows={rows} />}
+      {showActivity && <ActivityLine bot={bot} live={live} rows={rows} />}
     </>
   );
 }
@@ -221,7 +222,7 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
     <div className="transcript" ref={scrollRef} onScroll={onScroll}>
       <div className="transcript__col">
         {loaded && rows.length === 0 && <EmptyChat bot={bot} />}
-        <TranscriptBody items={items} running={running} live={live} rows={rows} />
+        <TranscriptBody bot={bot} items={items} running={running} live={live} rows={rows} />
       </div>
     </div>
       {showJump && (
