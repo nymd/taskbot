@@ -51,10 +51,9 @@ public struct EventStream: Sendable {
     private func run(continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation) async {
         var delay = Self.initialDelay
         while !Task.isCancelled {
+            var sawHello = false
             do {
-                try await connect(continuation: continuation)
-                // A stream that ended without error was healthy: reset the backoff.
-                delay = Self.initialDelay
+                sawHello = try await connect(continuation: continuation)
             } catch is CancellationError {
                 break
             } catch {
@@ -72,6 +71,12 @@ public struct EventStream: Sendable {
                     continuation.finish(throwing: error)
                     return
                 }
+            }
+            // A connection that delivered a `hello` was healthy: reset the backoff and reconnect
+            // at once. Anything else backs off first, even when the connection ended cleanly.
+            if sawHello {
+                delay = Self.initialDelay
+            } else {
                 try? await Task.sleep(for: delay)
                 if Task.isCancelled { break }
                 delay = min(delay * 2, Self.maxDelay)
@@ -80,7 +85,9 @@ public struct EventStream: Sendable {
         continuation.finish()
     }
 
-    private func connect(continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation) async throws {
+    /// Connects once and relays events until the server closes the stream. Returns whether the
+    /// connection delivered a `hello`.
+    private func connect(continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation) async throws -> Bool {
         let request = makeRequest()
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -97,15 +104,20 @@ public struct EventStream: Sendable {
             throw TaskbotError.server(http.statusCode, "Event stream failed with status \(http.statusCode)")
         }
         var parser = SSEParser()
+        var sawHello = false
         for try await byte in bytes {
             if Task.isCancelled { throw CancellationError() }
             for message in parser.feed(Data([byte])) {
                 guard let json = message.json else { continue }
                 guard case .object = json else { continue }
                 guard let event = try? JSONDecoder().decode(ServerEvent.self, from: Data(message.data.utf8)) else { continue }
+                if case .hello = event {
+                    sawHello = true
+                }
                 continuation.yield(event)
             }
         }
         // The server closed the stream: the caller reconnects.
+        return sawHello
     }
 }

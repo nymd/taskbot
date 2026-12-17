@@ -67,4 +67,50 @@ extension StubbedTests {
             #expect(StubURLProtocol.requests.count >= 1)
         }
     }
+
+    /// Waits until the stub has seen two connection attempts, then returns how long that took.
+    private func waitSecondsUntilSecondRequest() async throws -> TimeInterval {
+        let start = Date()
+        let deadline = Date().addingTimeInterval(10)
+        while StubURLProtocol.requests.count < 2, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return Date().timeIntervalSince(start)
+    }
+
+    @Test func reconnectAfterHelloHappensAtOnce() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"hello\",\"serverTime\":1}\n\ndata: {\"type\":\"ping\"}\n\n")
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"ping\"}\n\n")
+            let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
+            let consumer = Task {
+                for try await _ in stream.events() {
+                    if StubURLProtocol.requests.count >= 2 { break }
+                }
+            }
+            let elapsed = try await waitSecondsUntilSecondRequest()
+            consumer.cancel()
+            _ = try? await consumer.value
+            #expect(StubURLProtocol.requests.count >= 2)
+            #expect(elapsed < 0.9, "A connection that delivered a hello must reconnect without a delay")
+        }
+    }
+
+    @Test func cleanEndWithoutHelloBacksOffBeforeReconnecting() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"ping\"}\n\n")
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"ping\"}\n\n")
+            let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
+            let consumer = Task {
+                for try await _ in stream.events() {
+                    if StubURLProtocol.requests.count >= 2 { break }
+                }
+            }
+            let elapsed = try await waitSecondsUntilSecondRequest()
+            consumer.cancel()
+            _ = try? await consumer.value
+            #expect(StubURLProtocol.requests.count >= 2)
+            #expect(elapsed >= 0.9, "A clean end without a hello must back off before reconnecting")
+        }
+    }
 }

@@ -48,13 +48,7 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
-        let environment: TaskbotClient.ApnsEnvironment = {
-            #if DEBUG
-            return .sandbox
-            #else
-            return .production
-            #endif
-        }()
+        let environment = Self.apnsEnvironment()
         Task { @MainActor in
             guard let session, case .signedIn(let client) = session.state else { return }
             do {
@@ -72,6 +66,44 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
     ) {
         Task { @MainActor in
             session?.pushRegistrationError = "Registration failed."
+        }
+    }
+
+    /// The APNs environment to register with: the embedded provisioning profile's
+    /// `aps-environment` when the app was built with one, the build flag when it was not.
+    private static func apnsEnvironment() -> TaskbotClient.ApnsEnvironment {
+        if let fromProfile = Self.apsEnvironmentFromProvisioningProfile() {
+            return fromProfile
+        }
+        #if DEBUG
+        return .sandbox
+        #else
+        return .production
+        #endif
+    }
+
+    /// Reads `aps-environment` from `embedded.mobileprovision`. The profile is a CMS envelope
+    /// around an XML plist, so the plist portion is parsed out of the raw bytes; `development`
+    /// means the sandbox environment.
+    private static func apsEnvironmentFromProvisioningProfile() -> TaskbotClient.ApnsEnvironment? {
+        guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
+              let data = FileManager.default.contents(atPath: path) else { return nil }
+        guard let xmlStart = data.range(of: Data("<?xml".utf8)),
+              let plistEnd = data.range(of: Data("</plist>".utf8), in: xmlStart.upperBound..<data.endIndex) else {
+            return nil
+        }
+        let xml = data[xmlStart.lowerBound..<plistEnd.upperBound]
+        guard let profile = try? PropertyListSerialization.propertyList(from: xml, options: [], format: nil) as? [String: Any],
+              let apsEnvironment = profile["aps-environment"] as? String else {
+            return nil
+        }
+        switch apsEnvironment {
+        case "development":
+            return .sandbox
+        case "production":
+            return .production
+        default:
+            return nil
         }
     }
 
