@@ -28,6 +28,23 @@ final class AppSession {
     /// Set when APNs registration fails; surfaced in More.
     var pushRegistrationError: String?
 
+    /// Screens subscribe to server events here. Each call returns a stream that receives every
+    /// event; the continuation is removed when its consumer finishes or the session stops.
+    @ObservationIgnored private var eventListeners: [UUID: AsyncStream<ServerEvent>.Continuation] = [:]
+
+    /// A stream of every server event, for screens that need to react to them.
+    func events() -> AsyncStream<ServerEvent> {
+        AsyncStream { continuation in
+            let id = UUID()
+            eventListeners[id] = continuation
+            continuation.onTermination = { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.eventListeners[id] = nil
+                }
+            }
+        }
+    }
+
     var isSignedIn: Bool {
         if case .signedIn = state { return true }
         return false
@@ -61,6 +78,10 @@ final class AppSession {
         offlineTask = nil
         inboxReloadTask?.cancel()
         inboxReloadTask = nil
+        for continuation in eventListeners.values {
+            continuation.finish()
+        }
+        eventListeners.removeAll()
     }
 
     /// Restores a saved session from the Keychain and starts the event stream.
@@ -201,6 +222,9 @@ final class AppSession {
     private func handle(_ event: ServerEvent) {
         lastEventAt = Date()
         isOffline = false
+        for continuation in eventListeners.values {
+            continuation.yield(event)
+        }
         switch event {
         case .inbox:
             reloadInbox()
