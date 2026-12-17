@@ -99,7 +99,13 @@ struct BotSettingsView: View {
                         onDelete: { skill in deleteSkillTarget = skill }
                     )
                 case .memories:
-                    MemoriesSection(bot: bot, memories: settings.memories, model: model, onDeleted: { Task { await load() }, onError: { message in actionError = message })
+                    MemoriesSection(
+                    bot: bot,
+                    memories: settings.memories,
+                    model: model,
+                    onDeleted: { Task { await load() } },
+                    onError: { message in actionError = message }
+                )
                 }
 
                 Card {
