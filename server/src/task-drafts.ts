@@ -6,7 +6,6 @@ import { hub } from './lib/hub.js';
 import { activeAccounts, executeComposio } from './composio.js';
 import { parseAddress } from './permissions.js';
 import { taskOfThread } from './task-threads.js';
-import type { ToolDef } from './agent/tools.js';
 import type { AppAccount } from './types.js';
 
 /**
@@ -141,27 +140,8 @@ function parseRecipients(v: unknown): string[] | null {
 
 const PROPOSE_NOT_A_TASK = 'Only available while working on a task.';
 
-const proposeEmailDraft: ToolDef = {
-  name: 'propose_email_draft',
-  description:
-    "Propose an email for the user to review and send themselves: it appears as a card on the task and nothing is sent until the user presses Send. Works only while working on a task; it replaces the task's existing draft. Never claim an attachment.",
-  parameters: {
-    type: 'object',
-    properties: {
-      to: { type: 'array', items: { type: 'string' } },
-      cc: { type: 'array', items: { type: 'string' } },
-      bcc: { type: 'array', items: { type: 'string' } },
-      subject: { type: 'string' },
-      body: { type: 'string' },
-      account: { type: 'string' },
-    },
-    required: ['to', 'subject', 'body'],
-    additionalProperties: false,
-  },
-  activity: 'working',
-  label: 'Proposing an email draft',
-  impl: async (a, ctx) => {
-    const t = taskOfThread(ctx.botId);
+const proposeEmailDraftImpl = async (a: any, ctx: { userId: string; botId: string }) => {
+  const t = taskOfThread(ctx.botId);
     if (!t) return { output: PROPOSE_NOT_A_TASK, summary: 'No task' };
     const to = parseRecipients(a?.to);
     if (!to) return { output: 'propose_email_draft needs "to" as a list of addresses without control characters', summary: 'Nothing proposed' };
@@ -196,11 +176,10 @@ const proposeEmailDraft: ToolDef = {
     }
     emitTasks(ctx.userId, t.id);
     return { output: JSON.stringify({ ok: true, id, rev, status: 'draft' }), summary: 'Proposed an email draft' };
-  },
 };
 
-/** The task-draft tools appended to the agent's tool list. */
-export const TASK_DRAFT_TOOLS: ToolDef[] = [proposeEmailDraft];
+/** The propose implementation, wrapped as a ToolDef by agent/tools-task-drafts.ts. */
+export const proposeEmailDraft = { impl: proposeEmailDraftImpl };
 
 // ---------- the send ----------
 
