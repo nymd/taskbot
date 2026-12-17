@@ -91,10 +91,12 @@ final class ChatModel {
                 // fetched page that neither overlaps nor adjoins the held rows would leave a
                 // permanent hole, so it replaces them instead.
                 if let oldest = rows.map(\.seq).min() {
-                    let newest = response.rows.map(\.seq).max()
-                    let overlaps = newest.map { $0 >= oldest } ?? false
-                    let adjoins = newest.map { $0 == oldest - 1 } ?? false
-                    if overlaps || adjoins {
+                    let newest = rows.map(\.seq).max() ?? oldest
+                    // The fetched page overlaps or adjoins the held rows when its OLDEST seq is
+                    // at or before the newest held seq plus one; a page entirely above that (held
+                    // 1-200, fetched 301-500) leaves a permanent hole and replaces instead.
+                    let oldestFetched = response.rows.map(\.seq).min()
+                    if let oldestFetched, oldestFetched <= newest + 1 {
                         merge(response.rows)
                     } else {
                         rows = response.rows
@@ -104,7 +106,11 @@ final class ChatModel {
                     rows = response.rows
                     clearPerGenerationState()
                 }
-                hasEarlier = response.rows.count >= Self.pageSize && !hasPagedEarlier
+                // Only recompute `hasEarlier` while the user has not paged back: once earlier
+                // pages are on screen, a short newest page must not hide them.
+                if !hasPagedEarlier {
+                    hasEarlier = response.rows.count >= Self.pageSize
+                }
             } else {
                 rows = response.rows
                 generation = response.generation

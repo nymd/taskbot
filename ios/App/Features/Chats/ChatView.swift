@@ -47,9 +47,9 @@ struct ChatView: View {
         .onAppear {
             isOnScreen = true
             chat?.isVisible = true
-            // Re-seed live state: the bot may have finished while this chat was off screen.
+            // Fetch current live state: the bot may have finished while this chat was off screen.
             if let chat {
-                refreshLive(chat)
+                Task { await refreshLive(chat) }
             }
         }
         .onDisappear {
@@ -528,7 +528,7 @@ struct ChatView: View {
         newChat.isVisible = isOnScreen
         newChat.isSceneActive = scenePhase == .active
         if existing != nil {
-            refreshLive(newChat)
+            await refreshLive(newChat)
         }
         // Subscribe before loading: events yielded during the load are buffered by the
         // stream and applied below, so nothing between the two is missed.
@@ -539,14 +539,24 @@ struct ChatView: View {
         }
     }
 
-    /// Re-applies live state from the list/channel data, which keeps updating in the
-    /// background: without this, "Working…" and the Stop button would survive the bot
-    /// finishing while the chat was off screen.
-    private func refreshLive(_ chat: ChatModel) {
-        if target.channelId != nil {
-            chat.seed(live: resolvedChannel?.thread.live)
-        } else {
-            chat.seed(live: model.liveState(for: botId))
+    /// Re-fetches the current live state from the server, so a bot that finished while this
+    /// chat was off screen no longer shows "Working…", and one that started does. The list
+    /// data can be stale; only the fresh response is authoritative.
+    private func refreshLive(_ chat: ChatModel) async {
+        guard let client = currentClient() else { return }
+        do {
+            if target.channelId != nil {
+                let channels = try await client.channels()
+                chat.seed(live: channels.first { $0.thread.id == botId }?.thread.live)
+            } else {
+                let response = try await client.bots()
+                chat.seed(live: response.live.first { $0.botId == botId })
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if Task.isCancelled { return }
+            // A failed refresh keeps the last known state; the next `live` event corrects it.
         }
     }
 
