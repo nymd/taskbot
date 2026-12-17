@@ -344,3 +344,53 @@ test('cross-site cookie writes are refused and one user cannot preview or releas
   assert.equal((await (await get('/api/autonomy', a.cookie)).json()).fullyPaused, true);
   assert.equal((await (await get('/api/autonomy', b.cookie)).json()).fullyPaused, false);
 });
+
+// ---------- 6. the voice gates sit after the body read ----------
+
+test('a pause pressed during a voice upload is still honoured: /preview and /stt check after the body read', async () => {
+  const { botId, cookie } = seed();
+  env.xaiKey = 'test';
+  // Count every fetch: the gate must stop both requests before they leave for xAI.
+  const realFetch = globalThis.fetch;
+  let xaiCalls = 0;
+  globalThis.fetch = (async () => { xaiCalls++; return new Response('nope', { status: 502 }); }) as typeof fetch;
+  try {
+    /** A request body that stalls on its first read until released. */
+    const stalledBody = () => {
+      let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+      let signalRead!: () => void;
+      const readStarted = new Promise<void>((r) => { signalRead = r; });
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) { ctrl = c; },
+        pull() { signalRead(); },
+      });
+      return { stream, readStarted, release: (bytes: Uint8Array) => { ctrl.enqueue(bytes); ctrl.close(); } };
+    };
+
+    // /preview: the JSON body stalls, the pause is pressed while it is stalled, then the body arrives.
+    const prev = stalledBody();
+    const prevPromise = app.request('/api/voice/preview', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: prev.stream as any, duplex: 'half' } as any);
+    await prev.readStarted; // the handler is inside c.req.json(), waiting for the upload
+    assert.equal((await post('/api/autonomy/full-pause', cookie)).status, 200);
+    prev.release(new TextEncoder().encode(JSON.stringify({ botId })));
+    const prevRes = await prevPromise;
+    assert.equal(prevRes.status, 409);
+    assert.deepEqual(await prevRes.json(), PAUSED);
+
+    // /stt: the same with a stalled multipart recording.
+    const stt = stalledBody();
+    const sttPromise = app.request('/api/voice/stt', { method: 'POST', headers: { cookie }, body: stt.stream as any, duplex: 'half' } as any);
+    await stt.readStarted;
+    assert.equal((await post('/api/autonomy/full-pause', cookie)).status, 200); // a second pause is a no-op
+    const fd = new FormData();
+    fd.append('file', new File([new Uint8Array(300).fill(65)], 'dictation.webm', { type: 'audio/webm' }));
+    stt.release(new Uint8Array(await new Response(fd).arrayBuffer()));
+    const sttRes = await sttPromise;
+    assert.equal(sttRes.status, 409);
+    assert.deepEqual(await sttRes.json(), PAUSED);
+
+    assert.equal(xaiCalls, 0, 'neither upload reached xAI');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

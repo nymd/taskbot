@@ -443,11 +443,12 @@ setInterval(() => {
 
 voiceApi.post('/preview', async (c) => {
   if (!voiceEnabled()) return c.json({ error: 'Voice needs XAI_API_KEY' }, 503);
-  // A full pause stops the TTS preview before it reaches xAI.
-  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const user = c.get('user');
   const p = await c.req.json<{ botId?: string; voice?: string; speed?: number; language?: string; text?: string; codec?: 'mp3' | 'pcm' }>().catch(() => ({} as any));
   const bot = ownBot(user.id, p.botId);
+  // A full pause stops the TTS preview before it reaches xAI. The check sits after the body read, so a
+  // pause pressed while the request is still uploading is honoured too.
+  if (isFullyPaused(user.id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const s = bot ? settingsOf(bot) : { voice: 'luna', speed: 1, language: 'auto' };
   const voice = String(p.voice || s.voice).slice(0, 80);
   const language = p.language && langName(p.language) ? p.language : s.language;
@@ -471,9 +472,10 @@ voiceApi.post('/preview', async (c) => {
 
 voiceApi.post('/stt', async (c) => {
   if (!voiceEnabled()) return c.json({ error: 'Voice needs XAI_API_KEY' }, 503);
-  // A full pause stops transcription before it reaches xAI.
-  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const form = await c.req.formData().catch(() => null);
+  // A full pause stops transcription before it reaches xAI. The check sits after the body read, so a
+  // pause pressed while the recording is still uploading is honoured too.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const file = form?.get('file');
   if (!file || typeof file === 'string') return c.json({ error: 'file required' }, 400);
   if (file.size > 25 * 1024 * 1024) return c.json({ error: 'recording too long' }, 413);
