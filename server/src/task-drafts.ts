@@ -255,8 +255,18 @@ export function setSendDeadlineForTests(ms: number | null): void {
   sendDeadlineMs = ms ?? 60_000;
 }
 
-/** Draft ids whose GMAIL_SEND_EMAIL call has not returned yet: a second send for one of them is refused. */
-const sendInFlight = new Set<string>();
+/** A call in flight blocks a resend for at most this long: one that never returns must not lock the
+ *  send route until the server restarts. After the ceiling a checkedSent resend of an unknown draft
+ *  is allowed again. */
+const SEND_IN_FLIGHT_CEILING_MS = 600_000;
+let sendInFlightCeilingMs = SEND_IN_FLIGHT_CEILING_MS;
+export function setSendInFlightCeilingForTests(ms: number | null): void {
+  sendInFlightCeilingMs = ms ?? SEND_IN_FLIGHT_CEILING_MS;
+}
+
+/** Draft ids whose GMAIL_SEND_EMAIL call has not returned yet, with the time it started: a second
+ *  send for one of them is refused until the entry expires. */
+const sendInFlight = new Map<string, number>();
 
 function setStatus(id: string, attempt: number, status: string, error: string | null, taskId: string, userId: string): void {
   const res = db.prepare('UPDATE task_drafts SET status=?, error=?, updated_at=? WHERE id=? AND attempt=?').run(status, error, now(), id, attempt);
@@ -285,7 +295,7 @@ async function sendDraft(r: any, userId: string, accountId: string | null, attem
     },
   };
   if (accountId) tool.account = accountId;
-  sendInFlight.add(r.id);
+  sendInFlight.set(r.id, now());
   const timer = setTimeout(() => {
     setStatus(r.id, attempt, 'unknown', 'the send did not answer within 60s', r.task_id, userId);
   }, sendDeadlineMs);
@@ -400,7 +410,8 @@ taskDraftsApi.post('/task-drafts/:id/send', requireUser, async (c) => {
   if (crossSite(c)) return c.json({ error: 'cross-site request' }, 403);
   const r = db.prepare('SELECT * FROM task_drafts WHERE id=? AND user_id=?').get(c.req.param('id'), userId) as any;
   if (!r) return c.json({ error: 'not found' }, 404);
-  if (sendInFlight.has(r.id)) return c.json({ error: 'the first send is still in progress' }, 409);
+  const startedAt = sendInFlight.get(r.id);
+  if (startedAt !== undefined && now() - startedAt < sendInFlightCeilingMs) return c.json({ error: 'the first send is still in progress' }, 409);
   let b: any;
   try { b = await c.req.json(); } catch { return c.json({ error: 'invalid body' }, 400); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
