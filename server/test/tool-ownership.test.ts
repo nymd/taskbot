@@ -113,3 +113,43 @@ test('delete_routine only removes a routine the caller owns', async () => {
   assert.ok(calls.includes('disable:trg_own2'), `the trigger was disabled: ${calls.join(', ')}`);
   assert.ok(calls.includes('delete:trg_own2'), `the trigger was deleted: ${calls.join(', ')}`);
 });
+
+test('a name resolves to the same-named Bot in the caller scope, not the first row', async () => {
+  const t = now();
+  const userId = 'u_own3';
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, 'own3@example.test', 'O', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_own3', userId, 'B', 1, t, t);
+  // A channel thread with a helper below it, named like a main-scope Bot. The channel rows are
+  // inserted first, so the first row by name is in the channel scope.
+  db.prepare("INSERT OR REPLACE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_own3_ch', userId, 'Helper', 'Channel', 1, t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_own3_ch_helper', userId, 'Helper', 'b_own3_ch', t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('b_own3_main_helper', userId, 'Helper', t, t);
+
+  // From the main chat the name resolves to the Bot in the main scope, not to the first row in the
+  // channel, which the main chat cannot reach.
+  const sent: { from: string; to: string; text: string }[] = [];
+  const ctx = {
+    userId,
+    botId: 'b_own3',
+    depth: 0,
+    origin: 'user' as const,
+    enqueueBotMessage: (from: string, to: string, text: string) => { sent.push({ from, to, text }); return true; },
+  };
+  const out = await toolMap.get('send_to_bot')!.impl({ bot_name: 'Helper', message: 'hi' }, ctx as any);
+  assert.ok(!String(out.output).includes('No bot named'), String(out.output));
+  assert.deepEqual(sent.map((s) => s.to), ['b_own3_main_helper'], 'the name resolved to the Bot in the main scope');
+
+  // The same rule holds inside a channel: a Bot there resolves the name to a same-named Bot in its
+  // own channel, even when the first row by name is in another channel.
+  db.prepare("INSERT OR REPLACE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_own3_ch2', userId, 'Watcher', 'Channel', 1, t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_own3_cha_helper', userId, 'Watcher', 'b_own3_ch', t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_own3_ch2_helper', userId, 'Watcher', 'b_own3_ch2', t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_own3_ch2_mid', userId, 'Mid', 'b_own3_ch2', t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_own3_ch2_caller', userId, 'Caller', 'b_own3_ch2_mid', t, t);
+
+  const chSent: { from: string; to: string; text: string }[] = [];
+  const chCtx = { ...ctx, botId: 'b_own3_ch2_caller', enqueueBotMessage: (from: string, to: string, text: string) => { chSent.push({ from, to, text }); return true; } };
+  const chOut = await toolMap.get('send_to_bot')!.impl({ bot_name: 'Watcher', message: 'hi' }, chCtx as any);
+  assert.ok(String(chOut.output).includes('not an active Bot you can message from a channel'), String(chOut.output));
+  assert.deepEqual(chSent, [], 'the channel caller was refused, but the name did resolve in its scope');
+});

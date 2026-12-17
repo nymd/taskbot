@@ -109,14 +109,20 @@ async function onScreen<T>(ctx: ToolCtx, fn: (computerId: string, screenId: stri
 function botByName(userId: string, name: string, callerBotId: string) {
   // A channel thread is not a team member: a name never resolves to one, even when it is named
   // like the user's primary Bot.
-  const row = db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").get(userId, name.trim()) as any;
-  if (!row) return undefined;
+  const rows = db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").all(userId, name.trim()) as any[];
   // A Bot at or below a channel thread belongs to that channel: outside it the name does not resolve,
   // so the main chat cannot reach into a channel and one channel cannot reach into another. A Bot in
-  // the main scope stays resolvable from a channel, where the send checks refuse it.
-  const root = channelRootOf(row.id);
-  if (root && root !== channelRootOf(callerBotId)) return undefined;
-  return row;
+  // the main scope stays resolvable from a channel, where the send checks refuse it. Several Bots can
+  // share a name: the first row is not the answer — return the one that resolves in the caller's
+  // scope (the main scope for a main caller), and only then report the name as not found.
+  const callerRoot = channelRootOf(callerBotId);
+  let mainScope: any;
+  for (const row of rows) {
+    const root = channelRootOf(row.id);
+    if (root === callerRoot) return row;
+    if (!root && mainScope === undefined) mainScope = row;
+  }
+  return mainScope;
 }
 
 // A task records the thread that created it (create_task run from a task thread or a helper below
