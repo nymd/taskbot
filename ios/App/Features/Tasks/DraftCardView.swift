@@ -189,7 +189,7 @@ struct DraftCardView: View {
             if !draft.bcc.isEmpty {
                 displayRow("Bcc", draft.bcc.joined(separator: "\n"))
             }
-            displayRow("From", draft.from ?? "No account selected")
+            displayRow("From", draft.from ?? "No account selected", isPlaceholder: draft.from == nil)
             displayRow("Subject", draft.subject.isEmpty ? "(no subject)" : draft.subject)
 
             Text(draftSafeText(draft.body))
@@ -213,7 +213,7 @@ struct DraftCardView: View {
         }
     }
 
-    private func displayRow(_ label: String, _ value: String) -> some View {
+    private func displayRow(_ label: String, _ value: String, isPlaceholder: Bool = false) -> some View {
         HStack(alignment: .top, spacing: Spacing.m) {
             Text(label)
                 .font(.footnote)
@@ -221,7 +221,7 @@ struct DraftCardView: View {
                 .frame(width: 60, alignment: .leading)
             Text(draftSafeText(value))
                 .font(.footnote)
-                .foregroundStyle(Theme.textPrimary)
+                .foregroundStyle(isPlaceholder ? Theme.danger : Theme.textPrimary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
