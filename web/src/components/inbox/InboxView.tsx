@@ -456,11 +456,15 @@ export function InboxView() {
   );
 }
 
-/** Sidebar entry for the inbox view. */
+/**
+ * The badge counts only decisions still waiting on the user: one blocked objective is one notice, not two
+ * requests, so informational items in the Updates section never add to it. The list is filtered to `open`,
+ * which the server already keeps free of resolved items.
+ */
 export function InboxIsland() {
   const view = useConfigUI((s) => s.view);
   const { items } = useInbox();
-  const waiting = items?.filter((i) => i.priority === 'urgent' || i.priority === 'normal').length ?? 0;
+  const waiting = items?.filter(asksForDecision).length ?? 0;
   return (
     <button type="button" className={`sidebar-island${view === 'inbox' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'inbox' ? 'chat' : 'inbox')} title="Needs you" aria-pressed={view === 'inbox'}>
       <span className="sidebar-island__icon"><Icon name="star" size={18} /></span>
