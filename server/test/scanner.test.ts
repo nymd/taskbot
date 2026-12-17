@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { setAccountsApiForTests, type AccountsApi } from '../src/composio.js';
 import { setSelfEnqueue, enqueueSelf } from '../src/agent/origin.js';
-import { setScannerClockForTests, setScanItemsForTests, runScan, scannerTick } from '../src/scanner.js';
+import { setScannerClockForTests, setScanItemsForTests, runScan, scannerTick, mainScopeItems } from '../src/scanner.js';
+import { initChannels } from '../src/channels.js';
 import { Hono } from 'hono';
 import { scannerApi } from '../src/scanner.js';
 
@@ -271,4 +272,42 @@ test('scan text contains [proactive scan] marker', async () => {
   // We need to access the internal accounts map in makeAccountsApi, but it's not exposed.
   // For now, just verify the function runs without error.
   await runScan('u_marker');
+});
+
+test('main-scope scan excludes channel-filed and channel-commitment items', () => {
+  initChannels();
+  const t = now();
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_scope', 'u_scope@test.com', 'S', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_scope', 'u_scope', 'Primary', 1, t, t);
+  db.prepare("INSERT OR REPLACE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_scope_ch', 'u_scope', 'Channel', 'Channel', 1, t, t);
+  db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,greeting_pending,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run('chn_scope', 'u_scope', 'Channel', 'ch-scope', 'topic', 'blue', '', 'b_scope_ch', 0, t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_scope_child', 'u_scope', 'Helper', 'b_scope_ch', t, t);
+
+  const insertItem = (id: string, key: string, botId: string | null) =>
+    db.prepare("INSERT OR REPLACE INTO inbox_items(id,user_id,bot_id,kind,priority,title,body,recommendation,source,dedupe_key,status,created_at,updated_at) VALUES (?,'u_scope',?,'finding','normal',?,'','','',?,'open',?,?)")
+      .run(id, botId, `Item ${id}`, key, t, t);
+  insertItem('inb_main', 'main-key', 'b_scope');
+  insertItem('inb_bot', 'bot-key', 'b_scope_child'); // filed from a channel helper
+  insertItem('inb_key', 'channel:b_scope_ch:x', 'b_scope'); // channel: dedupe key on a main Bot
+  insertItem('inb_commit_main', `commitment:cmt_main:${t}`, 'b_scope');
+  insertItem('inb_commit_ch', `commitment:cmt_ch:${t}`, 'b_scope');
+  db.prepare('INSERT OR IGNORE INTO commitments(id,user_id,bot_id,direction,counterparty,summary,due_at,status,channel_bot_id,notified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run('cmt_main', 'u_scope', 'b_scope', 'by_user', 'Ana', 'pay', t, 'open', null, null, t, t);
+  db.prepare('INSERT OR IGNORE INTO commitments(id,user_id,bot_id,direction,counterparty,summary,due_at,status,channel_bot_id,notified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run('cmt_ch', 'u_scope', 'b_scope', 'by_user', 'Ana', 'pay', t, 'open', 'b_scope_ch', null, t, t);
+
+  const keys = mainScopeItems('u_scope').map((i) => i.dedupeKey);
+  assert.ok(keys.includes('main-key'), keys.join(','));
+  assert.ok(keys.includes(`commitment:cmt_main:${t}`), keys.join(','));
+  assert.ok(!keys.includes('bot-key'), 'an item filed from a channel Bot is excluded');
+  assert.ok(!keys.includes('channel:b_scope_ch:x'), 'a channel: dedupe key is excluded');
+  assert.ok(!keys.includes(`commitment:cmt_ch:${t}`), 'a due commitment of a channel is excluded');
+
+  db.prepare("DELETE FROM commitments WHERE id IN ('cmt_main','cmt_ch')").run();
+  db.prepare("DELETE FROM inbox_items WHERE user_id='u_scope'").run();
+  db.prepare("DELETE FROM channels WHERE id='chn_scope'").run();
+  db.prepare("DELETE FROM bots WHERE id IN ('b_scope_ch','b_scope_child')").run();
+  db.prepare("DELETE FROM bots WHERE id='b_scope'").run();
+  db.prepare("DELETE FROM users WHERE id='u_scope'").run();
 });

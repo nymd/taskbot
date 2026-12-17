@@ -272,3 +272,26 @@ test('file_finding refuses a model-supplied dedupe_key starting with "channel:" 
   db.prepare("DELETE FROM channels WHERE id='chn_ff3h'").run();
   db.prepare("DELETE FROM bots WHERE id='b_ff3h-ch'").run();
 });
+
+test('file_finding from a channel keeps two keyless findings as two items', async () => {
+  initChannels();
+  seed('b_ff3k', 'u_ff3k');
+  db.prepare("INSERT OR IGNORE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_ff3k-ch', 'u_ff3k', 'Channel', 'Channel', 1, now(), now());
+  db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('chn_ff3k', 'u_ff3k', 'Channel', 'ch-ff3k', 'topic', 'blue', '', 'b_ff3k-ch', now(), now());
+  const tool = INBOX_TOOLS.find((t) => t.name === 'file_finding')!;
+  const chCtx: any = { userId: 'u_ff3k', botId: 'b_ff3k-ch', enqueueBotMessage: () => undefined, depth: 0, origin: 'user' };
+
+  const first = await tool.impl({ kind: 'finding', title: 'First keyless note' }, chCtx);
+  assert.ok(first.output.includes('"ok":true'), first.output);
+  const second = await tool.impl({ kind: 'finding', title: 'Second keyless note' }, chCtx);
+  assert.ok(second.output.includes('"ok":true'), second.output);
+
+  const rows = db.prepare("SELECT * FROM inbox_items WHERE user_id='u_ff3k' AND dedupe_key=''").all() as any[];
+  assert.equal(rows.length, 2, 'each keyless finding is its own item');
+  const titles = rows.map((r) => r.title).sort();
+  assert.deepEqual(titles, ['First keyless note', 'Second keyless note']);
+  db.prepare("DELETE FROM channels WHERE id='chn_ff3k'").run();
+  db.prepare("DELETE FROM bots WHERE id='b_ff3k-ch'").run();
+  db.prepare("DELETE FROM inbox_items WHERE user_id='u_ff3k'").run();
+});
