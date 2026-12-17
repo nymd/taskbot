@@ -110,8 +110,9 @@ const keepFileTool: ToolDef = {
         taskId: await taskOfBot(ctx.botId),
       });
       return { output: JSON.stringify({ ok: true, file_id: id, name }), summary: `Kept ${name}` };
-    } catch (e: any) {
-      return { output: JSON.stringify({ ok: false, message: String(e?.message ?? e) }), summary: 'Keep failed' };
+    } catch {
+      // The raw error can carry server paths (the files dir, orgo URLs): the model gets a short one.
+      return { output: JSON.stringify({ ok: false, message: 'The file could not be kept.' }), summary: 'Keep failed' };
     }
   },
 };

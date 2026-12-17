@@ -283,6 +283,26 @@ test('keep_file is refused during a login wait and during a full pause', async (
   }
 });
 
+test('keep_file answers a short message, never the raw error with server paths', async () => {
+  seedUser('u_kerr');
+  seedBot('bot_kerr', 'u_kerr');
+  db.prepare("INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,'running',?)").run('u_kerr', 'c_kerr', now());
+  const savedGetComputer = orgo.getComputer;
+  orgo.getComputer = async () => {
+    throw new Error("ENOENT: no such file or directory, open '/root/taskbot/files/data/abc.png' (cwd /srv/taskbot)");
+  };
+  try {
+    const out = await keep({ path: '/root/x.txt' }, ctx('u_kerr', 'bot_kerr'));
+    assert.equal(out.ok, false);
+    const msg = String(out.message);
+    assert.ok(msg.length > 0 && msg.length <= 120, `the message is short: ${msg}`);
+    assert.equal(msg.includes('/root/'), false, 'no server paths in the message');
+    assert.equal(msg.includes('ENOENT'), false, 'the raw error text is not returned');
+  } finally {
+    orgo.getComputer = savedGetComputer;
+  }
+});
+
 test('a task thread asks before keep_file runs; a helper below it asks too', () => {
   seedUser('u_kt');
   seedBot('bot_kt', 'u_kt', { label: 'primary' });
