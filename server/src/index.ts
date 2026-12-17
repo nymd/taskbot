@@ -30,6 +30,7 @@ import { initReliability } from './reliability.js';
 import { backfillMeetingIndex } from './meetings/search.js';
 import { resumeDirtyDocs } from './meetings/refresh.js';
 import { recoverTaskDrafts } from './task-drafts.js';
+import { startFileCleanup } from './files/store.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -72,6 +73,7 @@ if (process.env.TASKBOT_NO_SCHEDULER !== '1') {
   initBriefings();
   initCalendarWatch();
   initReliability();
+  startFileCleanup();
   try {
     backfillMeetingIndex();
   } catch (e: any) {
