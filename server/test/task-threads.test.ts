@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { api } from '../src/routes.js';
 import { emitBot, listRows } from '../src/store.js';
-import { enqueue, interrupt, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { interrupt, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { listItems } from '../src/inbox.js';
@@ -474,6 +474,7 @@ test('a thread paused on an approval is needs_input; Allow makes it working agai
   resolveApproval('u_b_tt18', ap.id, 'allow');
   await waitFor(() => taskRow(taskId).state === 'working');
   assert.equal(taskRow(taskId).state, 'working');
+  await waitFor(() => release !== null);
   release?.();
   await waitFor(() => taskRow(taskId).state === 'ready');
 });
@@ -490,19 +491,12 @@ test('a thread that ends on an open login wait is needs_input, and startup recov
   const other = mkTask('u_b_tt19', 'Still queued');
   const otherThread = ensureTaskThread(other.id);
   db.prepare("UPDATE tasks SET state='working' WHERE id=?").run(other.id);
-  let releaseOther: (() => void) | null = null;
-  setModelCallForTests(async () => {
-    await new Promise<void>((r) => {
-      releaseOther = r;
-    });
-    return { output: [msg('still going')] };
-  });
-  await enqueue(otherThread, { type: 'user', text: 'keep going' });
-  await waitFor(() => releaseOther !== null);
+  db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(otherThread, JSON.stringify({ calls: [], outputs: [], approvalId: '', depth: 0, origin: 'user' }));
   recoverTaskThreads();
   assert.equal(taskRow(other.id).state, 'working');
-  releaseOther?.();
-  await waitFor(() => !isBotBusy(otherThread));
+  db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(otherThread);
+  recoverTaskThreads();
+  assert.equal(taskRow(other.id).state, 'needs_input');
   assert.equal(taskRow(taskId).state, 'needs_input');
   const done = await app.request(`/api/bots/${threadId}/messages`, {
     method: 'POST',

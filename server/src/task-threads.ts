@@ -288,6 +288,7 @@ export function recoverTaskThreads(): void {
   const rows = db.prepare("SELECT id, bot_id, thread_bot_id FROM tasks WHERE thread_bot_id IS NOT NULL AND state='working'").all() as any[];
   for (const t of rows) {
     if (taskWaitingOnUser(String(t.thread_bot_id))) continue;
+    if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(String(t.thread_bot_id))) continue;
     db.prepare("UPDATE tasks SET state='needs_input', updated_at=? WHERE id=?").run(now(), t.id);
     const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(t.bot_id) as any;
     if (owner) emitTasks(owner.user_id, t.bot_id);
