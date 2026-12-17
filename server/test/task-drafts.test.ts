@@ -182,6 +182,15 @@ test('a named account that does not resolve is refused with the available labels
   assert.equal((await draftsOf(taskId)).length, 0);
 });
 
+test('an account-list outage is a friendly answer, not a tool error', async () => {
+  setAccountsApiForTests({ list: async () => { throw new Error('Composio /connected_accounts: 503'); }, authorize: (async () => { throw new Error('no'); }) as any, setAlias: async () => {}, remove: async () => {}, refresh: async () => {} });
+  const taskId = mkTask('outage');
+  const r = await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' });
+  assert.equal(r.output, 'Could not check the connected Gmail accounts right now. Try again in a minute.');
+  assert.equal(r.summary, 'Nothing proposed');
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM task_drafts WHERE task_id=?').get(taskId) as any).n, 0);
+});
+
 test('from falls back to displayName then id when there is no alias', async () => {
   accounts([{ id: 'acct_display', toolkit: { slug: 'gmail' }, status: 'ACTIVE', state: { val: { displayName: 'Display Name' } } }]);
   const taskId = mkTask('display name');

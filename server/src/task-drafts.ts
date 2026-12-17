@@ -166,7 +166,12 @@ const proposeEmailDraftImpl = async (a: any, ctx: { userId: string; botId: strin
 
   // With several Gmail accounts connected, an account must be named and resolvable: a draft with no
   // sender could never be sent, so the proposal is refused and the model is asked to pass one.
-  const accounts = await gmailAccounts(ctx.userId);
+  let accounts: AppAccount[];
+  try {
+    accounts = await gmailAccounts(ctx.userId);
+  } catch {
+    return { output: 'Could not check the connected Gmail accounts right now. Try again in a minute.', summary: 'Nothing proposed' };
+  }
   const resolved = pickAccount(accounts, account);
   if (accounts.length > 1 && !resolved) {
     const labels = accounts.map(fromLabel).join(', ');
