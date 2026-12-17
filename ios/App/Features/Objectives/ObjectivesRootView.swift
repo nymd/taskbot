@@ -8,6 +8,7 @@ struct ObjectivesRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = ObjectivesModel()
     @State private var actionError: String?
+    @State private var isBusy = false
     @State private var showFinished = false
     @State private var expandedObjectiveIDs: Set<String> = []
     @State private var expandedDelegationIDs: Set<String> = []
@@ -52,7 +53,7 @@ struct ObjectivesRootView: View {
     }
 
     private var isLoadingFirst: Bool {
-        model.isLoading && model.objectives.isEmpty && model.commitments.isEmpty && model.delegations.isEmpty
+        !model.hasLoaded
     }
 
     var body: some View {
@@ -75,8 +76,20 @@ struct ObjectivesRootView: View {
                 Task { await connect() }
             }
         }
+        .onAppear {
+            model.isVisible = true
+        }
         .onDisappear {
             model.stopPolling()
+        }
+        .refreshable {
+            actionError = nil
+            await model.reload()
+        }
+        .alert("Could not complete that action.", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK", role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError ?? "")
         }
         .sheet(isPresented: $showAddCommitment) {
             ObjectivesAddCommitmentSheet(model: model) {
@@ -169,7 +182,9 @@ struct ObjectivesRootView: View {
                 finishedObjectives: finishedObjectives,
                 showFinished: $showFinished,
                 expandedObjectiveIDs: $expandedObjectiveIDs,
-                error: actionError ?? model.loadError,
+                didLoad: model.didLoadObjectives,
+                error: model.objectivesError,
+                isBusy: isBusy,
                 onPause: { objective in
                     run("Could not pause the objective.") { try await model.pauseObjective(objective) }
                 },
@@ -183,6 +198,10 @@ struct ObjectivesRootView: View {
                 proposed: proposedCommitments,
                 owe: oweCommitments,
                 owed: owedCommitments,
+                didLoad: model.didLoadCommitments,
+                error: model.commitmentsError,
+                isBusy: isBusy,
+                onAdd: { showAddCommitment = true },
                 onTrack: { commitment in
                     run("Could not track the commitment.") { try await model.trackCommitment(commitment) }
                 },
@@ -197,6 +216,9 @@ struct ObjectivesRootView: View {
                 inProgress: inProgressDelegations,
                 finished: finishedDelegations,
                 expandedDelegationIDs: $expandedDelegationIDs,
+                didLoad: model.didLoadDelegations,
+                error: model.delegationsError,
+                isBusy: isBusy,
                 onAccept: { delegation in
                     run("Could not accept the delegation.") { try await model.acceptDelegation(delegation) }
                 },
@@ -208,21 +230,23 @@ struct ObjectivesRootView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
-            await model.reload()
-        }
     }
 
     // MARK: - shared
 
     private func run(_ fallback: String, _ operation: @escaping @MainActor () async throws -> Void) {
+        guard !isBusy else { return }
+        isBusy = true
         Task {
+            defer { isBusy = false }
             do {
                 try await operation()
                 actionError = nil
             } catch {
                 actionError = ObjectivesModel.errorMessage(from: error, fallback: fallback)
                 model.handleUnauthorizedIfNeeded(error)
+                if case TaskbotError.unauthorized = error { return }
+                await model.reload()
             }
         }
     }
@@ -232,6 +256,8 @@ struct ObjectivesRootView: View {
     private func connect() async {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
+        model.onUnauthorized = { session.handleUnauthorized() }
+        model.isVisible = true
         await model.reload()
     }
 
@@ -252,7 +278,9 @@ private struct ObjectivesSectionView: View {
     let finishedObjectives: [Objective]
     @Binding var showFinished: Bool
     @Binding var expandedObjectiveIDs: Set<String>
+    let didLoad: Bool
     let error: String?
+    let isBusy: Bool
     let onPause: @MainActor (Objective) async -> Void
     let onResume: @MainActor (Objective) async -> Void
     let onCancel: (Objective) -> Void
@@ -266,7 +294,9 @@ private struct ObjectivesSectionView: View {
                     .foregroundStyle(Theme.danger)
                     .listRowBackground(Color.clear)
             }
-            if openObjectives.isEmpty {
+            if !didLoad {
+                // A list that never loaded shows no empty state.
+            } else if openObjectives.isEmpty {
                 Text("No open objectives.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
@@ -277,6 +307,7 @@ private struct ObjectivesSectionView: View {
                         objective: objective,
                         collapsed: false,
                         isExpanded: expandedObjectiveIDs.contains(objective.id),
+                        isBusy: isBusy,
                         onToggleExpanded: toggleExpanded,
                         onPause: onPause,
                         onResume: onResume,
@@ -292,7 +323,8 @@ private struct ObjectivesSectionView: View {
                         ObjectivesObjectiveRowView(
                             objective: objective,
                             collapsed: true,
-                            isExpanded: false,
+                            isExpanded: expandedObjectiveIDs.contains(objective.id),
+                            isBusy: isBusy,
                             onToggleExpanded: toggleExpanded,
                             onPause: onPause,
                             onResume: onResume,
@@ -336,6 +368,7 @@ private struct ObjectivesObjectiveRowView: View {
     let objective: Objective
     let collapsed: Bool
     let isExpanded: Bool
+    let isBusy: Bool
     let onToggleExpanded: (String) -> Void
     let onPause: @MainActor (Objective) async -> Void
     let onResume: @MainActor (Objective) async -> Void
@@ -381,22 +414,22 @@ private struct ObjectivesObjectiveRowView: View {
         HStack(spacing: Spacing.s) {
             switch objective.status {
             case .active, .waiting, .verifying:
-                ObjectivesSmallButtonView(title: "Pause") {
+                ObjectivesSmallButtonView(title: "Pause", isBusy: isBusy) {
                     await onPause(objective)
                 }
             case .paused, .blocked:
-                ObjectivesSmallButtonView(title: "Resume") {
+                ObjectivesSmallButtonView(title: "Resume", isBusy: isBusy) {
                     await onResume(objective)
                 }
             default:
                 EmptyView()
             }
             if objective.status != .done, objective.status != .canceled {
-                ObjectivesSmallButtonView(title: "Cancel") {
+                ObjectivesSmallButtonView(title: "Cancel", isBusy: isBusy) {
                     onCancel(objective)
                 }
             }
-            ObjectivesSmallButtonView(title: "Delete") {
+            ObjectivesSmallButtonView(title: "Delete", isBusy: isBusy) {
                 onDelete(objective)
             }
         }
@@ -436,6 +469,11 @@ private struct ObjectivesObjectiveMetaRow: View {
                 Text("Blocked: \(objective.blocker)")
                     .font(.caption)
                     .foregroundStyle(Theme.danger)
+            }
+            if let nextCheckAt = objective.nextCheckAt {
+                Text(ObjectivesDisplay.nextRunLabel(nextCheckAt))
+                    .font(.caption)
+                    .foregroundStyle(Theme.textTertiary)
             }
         }
     }
@@ -499,6 +537,10 @@ private struct CommitmentsSectionView: View {
     let proposed: [Commitment]
     let owe: [Commitment]
     let owed: [Commitment]
+    let didLoad: Bool
+    let error: String?
+    let isBusy: Bool
+    let onAdd: () -> Void
     let onTrack: @MainActor (Commitment) async -> Void
     let onDiscard: (Commitment) -> Void
     let onDone: @MainActor (Commitment) async -> Void
@@ -510,40 +552,82 @@ private struct CommitmentsSectionView: View {
 
     var body: some View {
         Section {
+            if let error {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+                    .listRowBackground(Color.clear)
+            }
+            if !proposed.isEmpty {
+                ObjectivesGroupHeading("Waiting for you")
+            }
             ForEach(proposed, id: \.id) { commitment in
-                CommitmentsProposalRowView(commitment: commitment, onTrack: onTrack, onDiscard: onDiscard)
+                CommitmentsProposalRowView(commitment: commitment, isBusy: isBusy, onTrack: onTrack, onDiscard: onDiscard)
+            }
+            if !owe.isEmpty {
+                ObjectivesGroupHeading("You owe")
             }
             ForEach(owe, id: \.id) { commitment in
-                CommitmentsOpenRowView(commitment: commitment, onDone: onDone, onDrop: onDrop)
+                CommitmentsOpenRowView(commitment: commitment, isBusy: isBusy, onDone: onDone, onDrop: onDrop)
+            }
+            if !owed.isEmpty {
+                ObjectivesGroupHeading("Owed to you")
             }
             ForEach(owed, id: \.id) { commitment in
-                CommitmentsOpenRowView(commitment: commitment, onDone: onDone, onDrop: onDrop)
+                CommitmentsOpenRowView(commitment: commitment, isBusy: isBusy, onDone: onDone, onDrop: onDrop)
             }
-            if count == 0 {
+            if didLoad, count == 0 {
                 Text("No commitments.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
                     .listRowBackground(Color.clear)
             }
         } header: {
-            SectionHeader(title: "Commitments", count: count)
+            HStack {
+                SectionHeader(title: "Commitments", count: count)
+                Spacer()
+                Button {
+                    onAdd()
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .foregroundStyle(Theme.link)
+                }
+                .buttonStyle(.plain)
+            }
         }
+    }
+}
+
+private struct ObjectivesGroupHeading: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.textTertiary)
+            .textCase(nil)
+            .listRowBackground(Color.clear)
     }
 }
 
 private struct CommitmentsProposalRowView: View {
     let commitment: Commitment
+    let isBusy: Bool
     let onTrack: @MainActor (Commitment) async -> Void
     let onDiscard: (Commitment) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            CommitmentsCommitmentHeaderView(commitment: commitment, proposed: true)
+            CommitmentsCommitmentHeaderView(commitment: commitment)
             HStack(spacing: Spacing.s) {
-                ObjectivesSmallButtonView(title: "Track") {
+                ObjectivesSmallButtonView(title: "Track", isBusy: isBusy) {
                     await onTrack(commitment)
                 }
-                ObjectivesSmallButtonView(title: "Discard") {
+                ObjectivesSmallButtonView(title: "Discard", isBusy: isBusy) {
                     onDiscard(commitment)
                 }
             }
@@ -555,17 +639,18 @@ private struct CommitmentsProposalRowView: View {
 
 private struct CommitmentsOpenRowView: View {
     let commitment: Commitment
+    let isBusy: Bool
     let onDone: @MainActor (Commitment) async -> Void
     let onDrop: (Commitment) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            CommitmentsCommitmentHeaderView(commitment: commitment, proposed: false)
+            CommitmentsCommitmentHeaderView(commitment: commitment)
             HStack(spacing: Spacing.s) {
-                ObjectivesSmallButtonView(title: "Done") {
+                ObjectivesSmallButtonView(title: "Done", isBusy: isBusy) {
                     await onDone(commitment)
                 }
-                ObjectivesSmallButtonView(title: "Drop") {
+                ObjectivesSmallButtonView(title: "Drop", isBusy: isBusy) {
                     onDrop(commitment)
                 }
             }
@@ -577,7 +662,6 @@ private struct CommitmentsOpenRowView: View {
 
 private struct CommitmentsCommitmentHeaderView: View {
     let commitment: Commitment
-    let proposed: Bool
 
     var body: some View {
         HStack(alignment: .top) {
@@ -586,7 +670,7 @@ private struct CommitmentsCommitmentHeaderView: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(Theme.textPrimary)
                 HStack(spacing: Spacing.s) {
-                    Text(proposed ? "Proposed" : (commitment.direction == .byUser ? "You owe" : "Owed to you"))
+                    Text(commitment.direction == .byUser ? "You owe" : (commitment.direction == .toUser ? "Owed to you" : "Proposed"))
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                     if !commitment.counterparty.isEmpty {
@@ -612,6 +696,9 @@ private struct DelegationsSectionView: View {
     let inProgress: [Delegation]
     let finished: [Delegation]
     @Binding var expandedDelegationIDs: Set<String>
+    let didLoad: Bool
+    let error: String?
+    let isBusy: Bool
     let onAccept: @MainActor (Delegation) async -> Void
     let onReject: @MainActor (Delegation) async -> Void
     let onCancel: (Delegation) -> Void
@@ -622,44 +709,70 @@ private struct DelegationsSectionView: View {
 
     var body: some View {
         Section {
-            ForEach(review, id: \.id) { delegation in
-                DelegationRowView(
-                    delegation: delegation,
-                    isExpanded: expandedDelegationIDs.contains(delegation.id),
-                    onToggleExpanded: toggleExpanded,
-                    onAccept: onAccept,
-                    onReject: onReject,
-                    onCancel: onCancel
-                )
+            if let error {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+                    .listRowBackground(Color.clear)
             }
-            ForEach(inProgress, id: \.id) { delegation in
-                DelegationRowView(
-                    delegation: delegation,
-                    isExpanded: expandedDelegationIDs.contains(delegation.id),
-                    onToggleExpanded: toggleExpanded,
-                    onAccept: onAccept,
-                    onReject: onReject,
-                    onCancel: onCancel
-                )
-            }
-            ForEach(finished, id: \.id) { delegation in
-                DelegationRowView(
-                    delegation: delegation,
-                    isExpanded: expandedDelegationIDs.contains(delegation.id),
-                    onToggleExpanded: toggleExpanded,
-                    onAccept: onAccept,
-                    onReject: onReject,
-                    onCancel: onCancel
-                )
-            }
-            if count == 0 {
+            if !didLoad {
+                // A list that never loaded shows no empty state.
+            } else if count == 0 {
                 Text("Nothing delegated yet.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
                     .listRowBackground(Color.clear)
+            } else {
+                delegationRows
             }
         } header: {
             SectionHeader(title: "Delegated work", count: count)
+        }
+    }
+
+    @ViewBuilder
+    private var delegationRows: some View {
+        if !review.isEmpty {
+            ObjectivesGroupHeading("Needs review")
+        }
+        ForEach(review, id: \.id) { delegation in
+            DelegationRowView(
+                delegation: delegation,
+                isExpanded: expandedDelegationIDs.contains(delegation.id),
+                isBusy: isBusy,
+                onToggleExpanded: toggleExpanded,
+                onAccept: onAccept,
+                onReject: onReject,
+                onCancel: onCancel
+            )
+        }
+        if !inProgress.isEmpty {
+            ObjectivesGroupHeading("In progress")
+        }
+        ForEach(inProgress, id: \.id) { delegation in
+            DelegationRowView(
+                delegation: delegation,
+                isExpanded: expandedDelegationIDs.contains(delegation.id),
+                isBusy: isBusy,
+                onToggleExpanded: toggleExpanded,
+                onAccept: onAccept,
+                onReject: onReject,
+                onCancel: onCancel
+            )
+        }
+        if !finished.isEmpty {
+            ObjectivesGroupHeading("Finished")
+        }
+        ForEach(finished, id: \.id) { delegation in
+            DelegationRowView(
+                delegation: delegation,
+                isExpanded: expandedDelegationIDs.contains(delegation.id),
+                isBusy: isBusy,
+                onToggleExpanded: toggleExpanded,
+                onAccept: onAccept,
+                onReject: onReject,
+                onCancel: onCancel
+            )
         }
     }
 
@@ -675,6 +788,7 @@ private struct DelegationsSectionView: View {
 private struct DelegationRowView: View {
     let delegation: Delegation
     let isExpanded: Bool
+    let isBusy: Bool
     let onToggleExpanded: (String) -> Void
     let onAccept: @MainActor (Delegation) async -> Void
     let onReject: @MainActor (Delegation) async -> Void
@@ -694,17 +808,17 @@ private struct DelegationRowView: View {
             }
             if delegation.status == .review {
                 HStack(spacing: Spacing.s) {
-                    ObjectivesSmallButtonView(title: "Accept") {
+                    ObjectivesSmallButtonView(title: "Accept", isBusy: isBusy) {
                         await onAccept(delegation)
                     }
-                    ObjectivesSmallButtonView(title: "Reject") {
+                    ObjectivesSmallButtonView(title: "Reject", isBusy: isBusy) {
                         await onReject(delegation)
                     }
                 }
             }
             if delegation.status == .running {
                 HStack(spacing: Spacing.s) {
-                    ObjectivesSmallButtonView(title: "Cancel") {
+                    ObjectivesSmallButtonView(title: "Cancel", isBusy: isBusy) {
                         onCancel(delegation)
                     }
                 }
@@ -755,15 +869,18 @@ private struct DelegationRowHeaderView: View {
 /// A small pill-shaped action button used across the Objectives rows.
 private struct ObjectivesSmallButtonView: View {
     let title: String
+    var isBusy = false
     let action: () async -> Void
 
     var body: some View {
         Button {
+            guard !isBusy else { return }
             Task { await action() }
         } label: {
             Text(title)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.textPrimary)
+                .opacity(isBusy ? 0.5 : 1)
                 .padding(.horizontal, Spacing.m)
                 .padding(.vertical, Spacing.s)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
@@ -773,6 +890,7 @@ private struct ObjectivesSmallButtonView: View {
                 )
         }
         .buttonStyle(.plain)
+        .disabled(isBusy)
     }
 }
 
@@ -801,7 +919,7 @@ struct ObjectivesAddCommitmentSheet: View {
                 TextField("Summary", text: $summary)
                 Toggle("Has a due date", isOn: $hasDueDate)
                 if hasDueDate {
-                    DatePicker("Due", selection: $dueDate, displayedComponents: [.date])
+                    DatePicker("Due", selection: $dueDate, displayedComponents: [.date, .hourAndMinute])
                 }
                 if let error {
                     Text(error)

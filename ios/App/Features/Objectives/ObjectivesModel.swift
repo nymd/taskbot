@@ -101,7 +101,7 @@ enum ObjectivesDisplay {
                 proposed.append(commitment)
             case (.byUser, .open):
                 owe.append(commitment)
-            case (.toUser, .open):
+            case (.toUser, .open), (.unknown, .open):
                 owed.append(commitment)
             default:
                 continue
@@ -123,6 +123,26 @@ enum ObjectivesDisplay {
             .sorted { $0.updatedAt > $1.updatedAt }
             .prefix(10)
         return (review, inProgress, Array(finished))
+    }
+
+    /// "Next today 8:00 AM"-style label for `nextCheckAt`, like the web's nextRunLabel.
+    static func nextRunLabel(_ milliseconds: Int) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
+        let calendar = Calendar.current
+        let timeFormatter = DateFormatter()
+        timeFormatter.timeStyle = .short
+        timeFormatter.dateStyle = .none
+        let time = timeFormatter.string(from: date)
+        let dayFormatter = DateFormatter()
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+        if calendar.isDateInToday(date) {
+            return "Next today \(time)"
+        }
+        if calendar.isDateInTomorrow(date) {
+            return "Next tomorrow \(time)"
+        }
+        dayFormatter.dateFormat = "EEE"
+        return "Next \(dayFormatter.string(from: date)) \(time)"
     }
 
     /// The open objectives (not done or canceled), newest `updatedAt` first.
@@ -149,13 +169,29 @@ final class ObjectivesModel {
     private(set) var commitments: [Commitment] = []
     private(set) var delegations: [Delegation] = []
     private(set) var isLoading = false
-    var loadError: String?
+    private(set) var hasLoaded = false
+
+    /// Whether each list has ever loaded successfully; no empty state before the first load.
+    private(set) var didLoadObjectives = false
+    private(set) var didLoadCommitments = false
+    private(set) var didLoadDelegations = false
+
+    /// A load error per list, shown separately so one failing GET does not block the others.
+    private(set) var objectivesError: String?
+    private(set) var commitmentsError: String?
+    private(set) var delegationsError: String?
+
+    /// Whether the view is on screen; polling never restarts after it disappears.
+    var isVisible = false
 
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
 
     private var client: TaskbotClient?
     private var pollTask: Task<Void, Never>?
+
+    /// Bumped on every reload so overlapping reloads drop stale results.
+    private var generation = 0
 
     // MARK: - client
 
@@ -167,21 +203,57 @@ final class ObjectivesModel {
 
     func reload() async {
         guard let client else { return }
+        generation += 1
+        let myGeneration = generation
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if generation == myGeneration {
+                isLoading = false
+                hasLoaded = true
+            }
+        }
         do {
             async let objectives = client.objectives()
             async let commitments = client.commitments()
             async let delegations = client.delegations()
-            self.objectives = try await objectives
-            self.commitments = try await commitments
-            self.delegations = try await delegations
-            loadError = nil
-        } catch {
-            loadError = Self.errorMessage(from: error, fallback: "Could not load objectives.")
-            handleUnauthorizedIfNeeded(error)
+            do {
+                let value = try await objectives
+                if generation == myGeneration {
+                    self.objectives = value
+                    didLoadObjectives = true
+                    objectivesError = nil
+                }
+            } catch {
+                reportLoadFailure(error, generation: myGeneration, fallback: "Could not load objectives.", setter: { [weak self] message in self?.objectivesError = message })
+            }
+            do {
+                let value = try await commitments
+                if generation == myGeneration {
+                    self.commitments = value
+                    didLoadCommitments = true
+                    commitmentsError = nil
+                }
+            } catch {
+                reportLoadFailure(error, generation: myGeneration, fallback: "Could not load commitments.", setter: { [weak self] message in self?.commitmentsError = message })
+            }
+            do {
+                let value = try await delegations
+                if generation == myGeneration {
+                    self.delegations = value
+                    didLoadDelegations = true
+                    delegationsError = nil
+                }
+            } catch {
+                reportLoadFailure(error, generation: myGeneration, fallback: "Could not load delegated work.", setter: { [weak self] message in self?.delegationsError = message })
+            }
         }
         startPollingIfNeeded()
+    }
+
+    private func reportLoadFailure(_ error: Error, generation: Int, fallback: String, setter: @escaping @MainActor (String) -> Void) {
+        handleUnauthorizedIfNeeded(error)
+        guard self.generation == generation else { return }
+        setter(Self.errorMessage(from: error, fallback: fallback))
     }
 
     /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
@@ -191,14 +263,19 @@ final class ObjectivesModel {
         }
     }
 
-    /// Polls every 15 s while any delegation is waiting or running; stops when they settle.
+    /// Polls every 15 s while any delegation is waiting or running; stops when they settle or the
+    /// view disappears.
     private func startPollingIfNeeded() {
-        guard pollTask == nil, delegations.contains(where: { $0.status == .waiting || $0.status == .running }) else { return }
+        guard isVisible, pollTask == nil, delegations.contains(where: { $0.status == .waiting || $0.status == .running }) else { return }
         pollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
+                do {
+                    try await Task.sleep(for: .seconds(15))
+                } catch {
+                    return
+                }
                 if Task.isCancelled { return }
-                guard let self else { return }
+                guard let self, self.isVisible else { return }
                 await self.reload()
                 if !self.delegations.contains(where: { $0.status == .waiting || $0.status == .running }) {
                     self.pollTask = nil
@@ -209,6 +286,7 @@ final class ObjectivesModel {
     }
 
     func stopPolling() {
+        isVisible = false
         pollTask?.cancel()
         pollTask = nil
     }
