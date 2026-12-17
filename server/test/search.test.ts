@@ -407,22 +407,25 @@ test('settings match on their title and keywords', async () => {
   assert.deepEqual(none, []);
 });
 
-test('settings match whole words only, from the start, with at least 3 characters', async () => {
+test('settings match word starts, at least 3 characters, Unicode-aware', async () => {
   const a = seed('a');
   // "in" and "co" are substrings of many keywords but not words of their own.
   const short = await hits(a.cookie, { q: 'in co', kinds: 'setting' });
   assert.deepEqual(short, [], 'a two-character fragment matches nothing');
-  // A word that starts inside another word does not match: "brief" is a substring of "briefings".
-  const inside = await hits(a.cookie, { q: 'rief', kinds: 'setting' });
-  assert.deepEqual(inside, [], 'a mid-word fragment matches nothing');
-  // A word at the start of a keyword still matches: "pause" starts "paused", "bot" starts "bots".
-  const pause = await hits(a.cookie, { q: 'pause', kinds: 'setting' });
-  assert.deepEqual(pause.map((h) => h.target.section), ['autonomy']);
+  // A query word of 3+ characters matches the start of any word: "perm" starts "permissions".
+  const perm = await hits(a.cookie, { q: 'perm', kinds: 'setting' });
+  assert.deepEqual(perm.map((h) => h.target.section), ['permissions']);
   const bot = await hits(a.cookie, { q: 'bot', kinds: 'setting' });
   assert.deepEqual(bot.map((h) => h.target.section), ['bot']);
   // A longer query still works word by word: one whole word is enough.
   const mixed = await hits(a.cookie, { q: 'in permissions', kinds: 'setting' });
   assert.deepEqual(mixed.map((h) => h.target.section), ['permissions']);
+  // A mid-word fragment does not match: "rief" is a fragment of "briefings", not a word start.
+  const inside = await hits(a.cookie, { q: 'rief', kinds: 'setting' });
+  assert.deepEqual(inside, [], 'a mid-word fragment matches nothing');
+  // A keyword followed by punctuation still matches (no trailing whitespace requirement).
+  const punct = await hits(a.cookie, { q: 'rules, policy', kinds: 'setting' });
+  assert.deepEqual(punct.map((h) => h.target.section), ['permissions']);
 });
 
 test('a meeting-search failure is logged without the query and other kinds still come back', async () => {
