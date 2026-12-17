@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { appendRow, BotGoneError, getLive } from '../src/store.js';
-import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
+import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests, turnDepthForTests } from '../src/agent/loop.js';
 
 const seed = (id: string) => {
   const t = now();
@@ -56,6 +56,7 @@ test('a turn whose bot was deleted ends quietly', async () => {
     assert.equal((db.prepare('SELECT COUNT(*) c FROM pending_turns WHERE bot_id=?').get('b_gone2') as any).c, 0, 'no pending turn is left for the id');
     assert.deepEqual(getLive('b_gone2'), { botId: 'b_gone2', isRunning: false, activity: null, awaiting: null, startedAt: null }, 'the live state is cleared');
     assert.equal(isBotBusy('b_gone2'), false, 'the queue is cleared');
+    assert.equal(turnDepthForTests('b_gone2'), undefined, 'the turn-depth entry is dropped, not left at zero forever');
   } finally {
     console.error = realError;
     setModelCallForTests(null);
