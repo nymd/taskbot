@@ -29,6 +29,11 @@ public enum AvatarShape: String, Codable, Sendable, Hashable {
 
     /// A shape this build does not know yet.
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public enum AvatarColor: String, Codable, Sendable, Hashable {
@@ -46,12 +51,22 @@ public enum AvatarColor: String, Codable, Sendable, Hashable {
 
     /// A color this build does not know yet.
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public enum BotMode: String, Codable, Sendable, Hashable {
     case personal
     case teammate
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 /// 'room' = group chat: members answer instead of the bot itself.
@@ -59,6 +74,11 @@ public enum BotKind: String, Codable, Sendable, Hashable {
     case agent
     case room
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public enum BotEffort: String, Codable, Sendable, Hashable {
@@ -67,6 +87,11 @@ public enum BotEffort: String, Codable, Sendable, Hashable {
     case high
     case xhigh
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct Bot: Codable, Sendable, Hashable, Equatable {

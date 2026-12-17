@@ -19,6 +19,12 @@ public struct User: Codable, Sendable, Hashable, Equatable {
 public enum Area: String, Codable, Sendable, Hashable {
     case work
     case personal
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct MeResponse: Codable, Sendable, Hashable, Equatable {

@@ -8,6 +8,11 @@ public enum InboxKind: String, Codable, Sendable, Hashable {
     case opportunity
     case followup
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public enum InboxPriority: String, Codable, Sendable, Hashable {
@@ -15,6 +20,11 @@ public enum InboxPriority: String, Codable, Sendable, Hashable {
     case normal
     case low
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public enum InboxStatus: String, Codable, Sendable, Hashable {
@@ -23,6 +33,11 @@ public enum InboxStatus: String, Codable, Sendable, Hashable {
     case dismissed
     case snoozed
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct InboxItem: Codable, Sendable, Hashable, Equatable {

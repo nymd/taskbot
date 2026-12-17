@@ -16,6 +16,11 @@ public enum ActivityKind: String, Codable, Sendable, Hashable {
     case draftingFile = "drafting_file"
     case remembering
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct LiveActivity: Codable, Sendable, Hashable, Equatable {

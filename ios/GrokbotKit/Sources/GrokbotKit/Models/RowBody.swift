@@ -135,6 +135,11 @@ public struct VoiceCallRecord: Codable, Sendable, Hashable, Equatable {
             case user
             case assistant
             case unknown
+
+            public init(from decoder: Decoder) throws {
+                let raw = try decoder.singleValueContainer().decode(String.self)
+                self = Self(rawValue: raw) ?? .unknown
+            }
         }
 
         public let role: Role
@@ -167,6 +172,11 @@ public struct VoiceCallRecord: Codable, Sendable, Hashable, Equatable {
         case started
         case ended
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let id: String
@@ -221,6 +231,11 @@ public struct NoticeBody: Codable, Sendable, Hashable, Equatable {
         case warn
         case error
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String

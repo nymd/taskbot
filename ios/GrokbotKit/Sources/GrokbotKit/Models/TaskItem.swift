@@ -7,6 +7,11 @@ public enum TaskState: String, Codable, Sendable, Hashable {
     case todo
     case done
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct TaskItem: Codable, Sendable, Hashable, Equatable {

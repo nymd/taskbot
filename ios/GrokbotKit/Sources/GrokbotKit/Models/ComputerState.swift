@@ -11,6 +11,11 @@ public enum ComputerStatus: String, Codable, Sendable, Hashable {
     case error
     case stopped
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct ComputerScreen: Codable, Sendable, Hashable, Equatable {

@@ -7,6 +7,11 @@ public enum TurnOrigin: String, Codable, Sendable, Hashable {
     /// `self` is a reserved word in Swift, so the case keeps a different name and the raw value.
     case selfOrigin = "self"
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 /// A pending or resolved approval, the response of `GET /api/approvals/:id`.
@@ -82,6 +87,12 @@ public enum ApprovalDecision: String, Codable, Sendable, Hashable {
     case allow
     case always
     case deny
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct ApprovalDecisionRequest: Codable, Sendable, Hashable, Equatable {

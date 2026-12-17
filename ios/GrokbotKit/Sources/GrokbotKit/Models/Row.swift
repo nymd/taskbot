@@ -7,6 +7,11 @@ public enum RowKind: String, Codable, Sendable, Hashable {
     case event
     case notice
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct MessageCitation: Codable, Sendable, Hashable, Equatable {
@@ -26,6 +31,11 @@ public struct MessageFrom: Codable, Sendable, Hashable, Equatable {
         case routine
         case voice
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let kind: Source
@@ -64,6 +74,11 @@ public struct MessageBody: Codable, Sendable, Hashable, Equatable {
         case user
         case assistant
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String
@@ -127,6 +142,11 @@ public struct ToolCallBody: Codable, Sendable, Hashable, Equatable {
         case awaitingApproval = "awaiting-approval"
         case denied
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String
@@ -211,6 +231,11 @@ public enum CardKind: String, Codable, Sendable, Hashable {
     case draft
     case login
     case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
 }
 
 public struct ApprovalCard: Codable, Sendable, Hashable, Equatable {
@@ -221,6 +246,11 @@ public struct ApprovalCard: Codable, Sendable, Hashable, Equatable {
         case denied
         case expired
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String
@@ -325,6 +355,11 @@ public struct QuestionCard: Codable, Sendable, Hashable, Equatable {
         case answered
         case dismissed
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String
@@ -391,6 +426,11 @@ public struct ConnectCard: Codable, Sendable, Hashable, Equatable {
         case connected
         case skipped
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String
@@ -469,6 +509,11 @@ public struct DraftCard: Codable, Sendable, Hashable, Equatable {
         case slack
         case message
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public enum Status: String, Codable, Sendable, Hashable {
@@ -476,6 +521,11 @@ public struct DraftCard: Codable, Sendable, Hashable, Equatable {
         case sent
         case discarded
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String
@@ -548,6 +598,11 @@ public struct LoginCard: Codable, Sendable, Hashable, Equatable {
         case done
         case cancelled
         case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
     }
 
     public let type: String
