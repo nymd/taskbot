@@ -1092,9 +1092,13 @@ export async function releaseHeld(userId: string, runIds: string[], discardIds: 
   const discard = new Set(discardIds);
   const run = new Set(runIds);
   const rows: { id: string; botId: string; trigger: Trigger }[] = [];
-  for (const id of new Set([...runIds, ...discardIds])) {
+  // Only the caller's own rows are considered, in held order: claimHeld has no user check, so a row
+  // id from another user must never claim that user's row. Unknown ids are simply not here.
+  for (const h of readHeld(userId)) {
+    const id = h.id;
+    if (!run.has(id) && !discard.has(id)) continue; // this release call does not mention this row
     const claimed = claimHeld(id);
-    if (!claimed) continue; // unknown ids are ignored
+    if (!claimed) continue; // claimed in between: ignore
     if (discard.has(id)) {
       // A discarded resume also closes the batch its approval parked.
       if (claimed.trigger.type === 'resume' && db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(claimed.botId)) {

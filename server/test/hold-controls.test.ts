@@ -415,3 +415,27 @@ test('releaseHeld queues every released row before any of them runs, so a supers
   assert.ok(hist.includes('first released message'), 'the first message ran');
   assert.ok(hist.includes('second released message'), 'the superseded second message left its text in history');
 });
+
+test("releaseHeld only claims the caller's own rows", async () => {
+  seed('hc_t9a');
+  seed('hc_t9b');
+  setFullPause('u_hc_t9a', true);
+  setFullPause('u_hc_t9b', true);
+  await enqueue('hc_t9a', { type: 'user', text: 'a message' });
+  await enqueue('hc_t9b', { type: 'user', text: 'b message' });
+  const bRow = listHeld('u_hc_t9b')[0];
+  assert.ok(bRow, 'the other user has a held row');
+  setFullPause('u_hc_t9a', false);
+  setFullPause('u_hc_t9b', false);
+  script([done]);
+  // The first release call mentions the other user's row: it must not claim or run it.
+  await releaseHeld('u_hc_t9a', [bRow.id], []);
+  await botQueue('hc_t9b');
+  assert.equal(readHeldForBot('hc_t9b').length, 1, "the other user's row is still held");
+  assert.ok(!historyText('hc_t9b').includes('b message'), "the other user's message did not run");
+  // The owning user's release call runs it.
+  await releaseHeld('u_hc_t9b', [bRow.id], []);
+  await botQueue('hc_t9b');
+  assert.ok(historyText('hc_t9b').includes('b message'), 'the owner ran it');
+  assert.equal(readHeldForBot('hc_t9b').length, 0, 'no hold is left');
+});
