@@ -545,7 +545,7 @@ public struct MeetingDetail: Codable, Sendable, Hashable, Equatable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // A detail is a summary plus the transcript; the summary's tolerance applies to both.
-        let summary = try MeetingSummary(from: c)
+        let summary = try MeetingSummary(from: decoder)
         id = summary.id
         title = summary.title
         app = summary.app

@@ -140,7 +140,7 @@ private struct MeetingsRow: View {
         if minutes < 60 {
             return "\(max(minutes, 0)) min"
         }
-        return "\(minutes / 60) h \(String(minutes % 60).padStart(2, "0")) min"
+        return String(format: "%d h %02d min", minutes / 60, minutes % 60)
     }
 
     private var docURL: URL? {
