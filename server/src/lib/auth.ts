@@ -99,11 +99,9 @@ export const requireUser: MiddlewareHandler<AuthVars> = async (c, next) => {
   const header = c.req.header('authorization');
   const d = userFromBearer(header);
   if (!d) {
-    // DEV_LOGIN=1: bearers are refused outright with 401, even for a live device (the same switch
-    // as minting and pairing). Otherwise, a token that names a live device while the feature is off
-    // (TASKBOT_DEVICE_URL unset, empty ALLOWED_EMAILS) gets 503 so the phone keeps its pairing
-    // instead of erasing it on a 401. An unknown or revoked token stays 401.
-    if (header?.startsWith('Bearer ') && env.devLogin) return c.json({ error: 'unauthenticated' }, 401);
+    // A token that names a live device while the feature is off (TASKBOT_DEVICE_URL unset, empty
+    // ALLOWED_EMAILS, DEV_LOGIN=1) gets 503 so the phone keeps its pairing instead of erasing it
+    // on a 401. An unknown or revoked token stays 401.
     if (header?.startsWith('Bearer ') && deviceTokenExists(header) && deviceFeatureOff()) {
       return c.json({ error: 'device access is off on this server' }, 503);
     }
