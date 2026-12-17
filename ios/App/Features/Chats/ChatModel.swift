@@ -53,6 +53,12 @@ final class ChatModel {
         }
     }
 
+    /// Seeds the live state when the chat opens, from the list data, so status shows
+    /// before the first `live` event arrives.
+    func seed(live: LiveState?) {
+        self.live = live
+    }
+
     func load(client: TaskbotClient) async {
         guard !isLoading else { return }
         isLoading = true

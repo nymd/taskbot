@@ -370,6 +370,11 @@ struct ChatView: View {
             await model.reload(client: client)
         }
         let newChat = ChatModel(botId: botId, channel: resolvedChannel)
+        if let channelId = target.channelId {
+            newChat.seed(live: resolvedChannel?.thread.live)
+        } else {
+            newChat.seed(live: model.liveState(for: botId))
+        }
         chat = newChat
         // Subscribe before loading: events yielded during the load are buffered by the
         // stream and applied below, so nothing between the two is missed.
