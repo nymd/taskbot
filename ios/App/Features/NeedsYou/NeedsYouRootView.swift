@@ -28,7 +28,9 @@ struct NeedsYouRootView: View {
         await session.inbox.awaitInFlight()
         path = NavigationPath()
         if let item = session.inbox.items.first(where: { $0.id == link.id }) {
-            linkedItem = item
+            if session.pendingLink == link {
+                linkedItem = item
+            }
         }
         if session.pendingLink == link {
             session.pendingLink = nil
