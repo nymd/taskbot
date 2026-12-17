@@ -163,19 +163,11 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     );
   }
 
-  if (draft.status === 'sent') {
-    return (
-      <div className="draft-card">
-        <div className="draft-card__sent">Sent</div>
-      </div>
-    );
-  }
-
   return (
     <div className="draft-card">
       <div className="draft-card__top">
         <div className="draft-card__title">Email</div>
-        {!editing && (
+        {!editing && draft.status !== 'sent' && (
           <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard" title="Discard">
             <Icon name="close" size={14} opacity={0.66} />
           </button>
@@ -255,27 +247,31 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
           )}
           {err && <div className="draft-card__error" role="alert">{err}</div>}
 
-          <div className="draft-card__buttons">
-            {draft.status === 'unknown' ? (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => send(true)} disabled={busy || needsReview}>
-                I checked, send it
-              </button>
-            ) : (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => { editBaseRev.current = draft.rev; setEditing(true); }} disabled={busy}>
-                Edit
-              </button>
-            )}
-            <span className="draft-card__buttons-right">
-              {needsReview && (
-                <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges} disabled={!canReview}>Review changes</button>
-              )}
-              {draft.status !== 'unknown' && (
-                <button type="button" className="btn btn--primary btn--sm" onClick={() => send()} disabled={busy || !draft.from || needsReview}>
-                  Send
+          {draft.status === 'sent' ? (
+            <div className="draft-card__sent">Sent</div>
+          ) : (
+            <div className="draft-card__buttons">
+              {draft.status === 'unknown' ? (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => send(true)} disabled={busy || needsReview}>
+                  I checked, send it
+                </button>
+              ) : (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => { editBaseRev.current = draft.rev; setEditing(true); }} disabled={busy}>
+                  Edit
                 </button>
               )}
-            </span>
-          </div>
+              <span className="draft-card__buttons-right">
+                {needsReview && (
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={reviewChanges} disabled={!canReview}>Review changes</button>
+                )}
+                {draft.status !== 'unknown' && (
+                  <button type="button" className="btn btn--primary btn--sm" onClick={() => send()} disabled={busy || !draft.from || needsReview}>
+                    Send
+                  </button>
+                )}
+              </span>
+            </div>
+          )}
         </>
       )}
     </div>
