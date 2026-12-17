@@ -99,6 +99,15 @@ export function channelRootOf(botId: string | null | undefined): string | null {
 }
 
 /**
+ * The channel a Bot works in: the channel itself for a channel thread or a helper below it, and for a
+ * task thread whose task belongs to a channel. Null in the user's main scope.
+ */
+export function channelOfBot(botId: string | null | undefined): any | null {
+  const root = channelRootOf(botId);
+  return root ? channelOfThread(root) : null;
+}
+
+/**
  * The scope key a Bot's writes belong to: the channel thread's Bot id when the Bot is a channel
  * thread or sits below one, null for the user's main scope. Anything stored per channel keeps to its
  * own channel with this, so a channel's work never shows in another channel or in the main chat.

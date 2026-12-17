@@ -2,12 +2,13 @@ import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
-import { channelsApi, channelScopeOf, initChannels } from '../src/channels.js';
+import { channelsApi, channelScopeOf, initChannels, deleteChannel } from '../src/channels.js';
 import { createTask, startTask } from '../src/task-threads.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { initRooms } from '../src/agent/rooms.js';
 import { isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { toolMap, type ToolCtx } from '../src/agent/tools.js';
+import { systemPrompt } from '../src/agent/prompt.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 
 initSubagents();
@@ -163,4 +164,56 @@ test('a task started from a channel keeps the channel scope for its thread and h
   assert.equal(channelScopeOf(mainThread), null, 'a main-chat task thread is in the main scope');
   const mainList2 = JSON.parse(String((await callAs('list_deliverables', userId, mainThread)).output)) as any[];
   assert.deepEqual(mainList2.map((d) => d.title), ['Main doc'], 'the main task thread stays in the main scope');
+});
+
+test('a channel task thread and its helpers carry the channel purpose line', async () => {
+  const userId = seed('b_tcs2');
+  const ch = await createChannel(userId, 'Research Ops', 'Vendor research and comparisons');
+  const chThread = ch.thread.id as string;
+  const { threadId } = await startChannelTask(userId, chThread, 'Summarise the vendor reports');
+  addHelper(userId, 'b_tcs2_child', 'H', threadId);
+
+  for (const botId of [chThread, threadId, 'b_tcs2_child']) {
+    const p = await systemPrompt(userId, botId);
+    assert.ok(p.includes('You are a channel thread'), `${botId} carries the channel line`);
+    assert.ok(p.includes('"Research Ops"'), `${botId} names the channel`);
+    assert.ok(p.includes('Vendor research and comparisons'), `${botId} carries the channel purpose`);
+  }
+});
+
+test('a channel thread, its task thread and its helpers are not told to delegate to the team', async () => {
+  const userId = seed('b_tcs3');
+  // A second visible Bot makes the main chat's team list non-empty, so its presence is asserted too.
+  const t = now();
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('b_tcs3_other', userId, 'Other', t, t);
+  const ch = await createChannel(userId, 'Research Ops', 'Vendor research');
+  const chThread = ch.thread.id as string;
+  const { threadId } = await startChannelTask(userId, chThread, 'Summarise the vendor reports');
+  addHelper(userId, 'b_tcs3_child', 'H', threadId);
+
+  for (const botId of [chThread, threadId, 'b_tcs3_child']) {
+    const p = await systemPrompt(userId, botId);
+    assert.ok(!p.includes('send_to_bot to delegate'), `${botId} is not told to delegate`);
+    assert.ok(!p.includes('Other Bots on the team'), `${botId} has no team list`);
+    assert.ok(!p.includes('only Bot on the team'), `${botId} has no team placeholder`);
+  }
+
+  // The main chat keeps both lines.
+  const pm = await systemPrompt(userId, 'b_tcs3');
+  assert.ok(pm.includes('send_to_bot to delegate'), 'the main Bot is told to delegate');
+  assert.ok(pm.includes('Other Bots on the team'), 'the main Bot has the team list');
+  assert.ok(pm.includes('- Other'), 'the team list names the other Bot');
+
+  // A task thread in the main chat is unchanged: it still carries the team lines.
+  const mainTask = createTask(userId, 'Main chat task');
+  assert.ok(mainTask.ok);
+  script([msg('done')]);
+  const started = startTask(userId, mainTask.task.id);
+  assert.ok(started.ok);
+  const mainThread = started.task.threadBotId as string;
+  await settled(mainThread);
+  const pt = await systemPrompt(userId, mainThread);
+  assert.ok(pt.includes('send_to_bot to delegate'), 'a main-chat task thread still carries the delegation line');
+  assert.ok(pt.includes('Other Bots on the team'), 'a main-chat task thread still has the team list');
+  assert.ok(!pt.includes('You are a channel thread'), 'a main-chat task thread has no channel line');
 });
