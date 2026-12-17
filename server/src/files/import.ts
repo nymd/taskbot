@@ -2,7 +2,7 @@ import { db } from '../db.js';
 import { env } from '../env.js';
 import { sha256 } from '../lib/ids.js';
 import { orgo } from '../orgo.js';
-import { channelScopeOf } from '../channels.js';
+import { channelScopeOrBroken } from '../channels.js';
 import { isFullyPaused } from '../agent/origin.js';
 import { openLoginWait } from '../login-waits.js';
 import { createFile, replaceParts, filePath } from './store.js';
@@ -159,8 +159,10 @@ export async function importLibrary(userId: string, botId: string, box: ImportBo
       entries.push({ size, name });
     }
   }
-  // The channel scope the stored rows belong to: the bot's channel thread, or null for the main scope.
-  const scope = channelScopeOf(botId);
+  // The channel scope the stored rows belong to: the bot's channel thread, or null for the main
+  // scope. A broken parent chain (undefined) is an error: the rows would land in no scope at all.
+  const scope = channelScopeOrBroken(botId);
+  if (scope === undefined) throw new Error('the bot has no channel scope: a parent row is missing');
   const started = Date.now();
   const seen = new Set<string>();
   let imported = 0;

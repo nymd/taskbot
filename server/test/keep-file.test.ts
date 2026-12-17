@@ -412,6 +412,36 @@ test('importLibrary stops when the user pauses or a sign-in wait opens mid-impor
   }
 });
 
+test('an orphaned bot: keep_file refuses and the import route answers an error', async () => {
+  seedUser('u_ob');
+  seedBot('bot_ob', 'u_ob');
+  // The parent row is gone: the channel chain is broken, not the main scope.
+  db.prepare("UPDATE bots SET parent_bot_id='bot_ob_ghost' WHERE id='bot_ob'").run();
+  let calls = 0;
+  const restore = stubComputer('u_ob', 'bot_ob', 'screen-ob', () => {
+    calls++;
+    return { exit_code: 0, output: '' };
+  });
+  try {
+    const out = await keep({ path: '/root/x.txt' }, ctx('u_ob', 'bot_ob'));
+    assert.equal(out.ok, false);
+    assert.match(String(out.message), /channel/i);
+    assert.equal(calls, 0, 'the computer was not touched');
+
+    const ck = login('u_ob');
+    const res = await app.request('/api/files/import-library', {
+      method: 'POST',
+      headers: { Cookie: ck, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botId: 'bot_ob' }),
+    });
+    assert.equal(res.status, 502, 'the import route answers an error');
+    assert.ok((await res.json()).error);
+    db.prepare('DELETE FROM files WHERE user_id=?').run('u_ob');
+  } finally {
+    restore();
+  }
+});
+
 test('importLibrary never follows a symlink', async () => {
   seedUser('u_is');
   seedBot('bot_is', 'u_is');
