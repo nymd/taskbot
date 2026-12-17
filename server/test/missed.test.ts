@@ -202,6 +202,33 @@ test('once mode with a refused run goes back to pending and files an ask item', 
   }
 });
 
+test('one row whose catch-up throws does not drop the other rows', () => {
+  seedUser('u_thr'); seedBot('b_thr_bad', 'u_thr'); seedBot('b_thr_ok', 'u_thr');
+  seedRoutine('r_thr_bad', 'b_thr_bad', '*/5 * * * *');
+  seedRoutine('r_thr_ok', 'b_thr_ok', '*/5 * * * *');
+  setCatchUpMode('r_thr_bad', 'once');
+  setCatchUpMode('r_thr_ok', 'once');
+  const calls: any[] = [];
+  initRoutines((botId, t) => {
+    if (botId === 'b_thr_bad') throw new Error('enqueue boom'); // runRoutine throws for this bot
+    calls.push({ botId, t });
+    return Promise.resolve();
+  });
+  unscheduleRoutine('r_thr_bad');
+  unscheduleRoutine('r_thr_ok');
+  resetHeartbeat();
+  beat(T0);
+  beat(T0 + HOUR);
+  const rows = missedRows('u_thr');
+  assert.equal(rows.length, 2);
+  const bad = rows.find((r) => r.ref_id === 'r_thr_bad')!;
+  const ok = rows.find((r) => r.ref_id === 'r_thr_ok')!;
+  assert.equal(bad.status, 'pending'); // the throw left the row for the user
+  assert.equal(ok.status, 'ran'); // the other row was still processed
+  assert.equal(calls.filter((c) => c.t.routineId === 'r_thr_ok').length, 1);
+  assert.equal(inboxRows('u_thr').length, 0); // nothing filed for either row
+});
+
 // ---------- paused users ----------
 
 test('a paused user: scheduled runs record a paused row that merges repeats', () => {

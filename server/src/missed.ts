@@ -196,7 +196,15 @@ export function beat(at: number = now()): void {
     db.prepare('UPDATE heartbeat SET at=? WHERE id=1').run(at);
     return;
   }
-  for (const row of detectMissed(prev.at as number, at)) applyCatchUpMode(row);
+  for (const row of detectMissed(prev.at as number, at)) {
+    try {
+      applyCatchUpMode(row);
+    } catch (e) {
+      // One bad row must not drop the rest; the row stays pending for the user, and nothing is
+      // filed for it here (filing twice would need the dedupe key, which the normal path owns).
+      console.warn('[missed] catch-up failed for', row.rowId, e instanceof Error ? e.message : e);
+    }
+  }
 }
 
 let missedWorkStarted = false;
