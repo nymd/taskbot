@@ -90,16 +90,16 @@ const num = (v: string | undefined, d: number) => (v !== undefined && v !== '' &
 
 export function budgetFor(contextTokens: number | null, isSubagent: boolean, vars: NodeJS.ProcessEnv = process.env): ContextBudget {
   let envChars: number | undefined;
-  const gt = vars.GROKBOT_COMPACT_TOKENS;
-  const gc = vars.GROKBOT_COMPACT_CHARS;
-  // Non-numeric values count as unset (like GROKBOT_SUBAGENT_COMPACT_TOKENS below).
+  const gt = vars.TASKBOT_COMPACT_TOKENS;
+  const gc = vars.TASKBOT_COMPACT_CHARS;
+  // Non-numeric values count as unset (like TASKBOT_SUBAGENT_COMPACT_TOKENS below).
   const gtNum = gt !== undefined && gt !== '' && Number.isFinite(Number(gt)) ? Number(gt) : undefined;
   const gcNum = gc !== undefined && gc !== '' && Number.isFinite(Number(gc)) ? Number(gc) : undefined;
   if (gtNum !== undefined && gtNum > 0) envChars = gtNum * 4;
   else if (gcNum !== undefined && gcNum > 0) envChars = gcNum;
   const fallback = envChars ?? 300_000;
   let subEnvChars: number | undefined;
-  const gst = vars.GROKBOT_SUBAGENT_COMPACT_TOKENS;
+  const gst = vars.TASKBOT_SUBAGENT_COMPACT_TOKENS;
   if (gst !== undefined && gst !== '' && Number.isFinite(Number(gst))) {
     const c = Number(gst) * 4;
     if (c > 0) subEnvChars = c;

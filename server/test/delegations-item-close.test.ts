@@ -15,7 +15,7 @@ function seedUser(id: string): void {
 function login(userId: string): string {
   seedUser(userId);
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, Date.now(), Date.now() + 30 * 24 * HOUR);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 function seedRow(id: string, userId: string, status: string): void {

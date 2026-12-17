@@ -108,7 +108,7 @@ export async function probePage(ctx: ToolCtx): Promise<PageProbe> {
     const r = await orgo.bash(
       state.orgoId,
       screen.screenId,
-      `f=/root/grokbot/profiles/${ctx.botId}/DevToolsActivePort; if [ -f "$f" ]; then curl -s --max-time 1 "http://127.0.0.1:$(head -1 "$f")/json/list" || echo '[]'; else echo 'NOFILE'; fi`,
+      `f=/root/taskbot/profiles/${ctx.botId}/DevToolsActivePort; if [ -f "$f" ]; then curl -s --max-time 1 "http://127.0.0.1:$(head -1 "$f")/json/list" || echo '[]'; else echo 'NOFILE'; fi`,
       5,
     );
     const raw = (r?.output ?? '').trim();

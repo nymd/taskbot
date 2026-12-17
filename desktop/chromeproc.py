@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 
-PROFILES_ROOT = '/root/grokbot/profiles'
+PROFILES_ROOT = '/root/taskbot/profiles'
 _BOT_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 
 _LOCKS: dict[str, threading.Lock] = {}

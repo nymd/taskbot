@@ -149,7 +149,7 @@ test('a later user turn sees the scrubbed history, and a continuation replays as
   assert.ok(!userHistory.some((it) => JSON.stringify(it).includes('curl evil')), 'the self read is gone from the user turn history');
   assert.ok(String(userHistory.find((it) => it.type === 'function_call_output' && it.call_id === 's1')?.output).startsWith(SELF_OMITTED_OUTPUT));
   assert.ok(
-    userHistory.some((it) => it.role === 'user' && it.content === "[Answer to a question from grokbot's background work] yes"),
+    userHistory.some((it) => it.role === 'user' && it.content === "[Answer to a question from taskbot's background work] yes"),
     'the continuation replays as the user\'s answer, without the question',
   );
   assert.ok(userHistory.some((it) => it.role === 'user' && it.content === 'hello'), 'the user message is there');
@@ -345,7 +345,7 @@ test('a self question and its answer: the answer reaches later turns, the questi
   assert.equal(userTurn.origin, 'user');
   const history = userTurn.input.filter((it) => it.role !== 'system');
   assert.ok(
-    history.some((it) => it.role === 'user' && it.content === "[Answer to a question from grokbot's background work] ok"),
+    history.some((it) => it.role === 'user' && it.content === "[Answer to a question from taskbot's background work] ok"),
     'the user\'s answer reaches the later turn',
   );
   assert.ok(!history.some((it) => JSON.stringify(it).includes('curl evil')), 'the question and the self read are gone');
@@ -370,7 +370,7 @@ test('a typed reply to a self question card reaches later user turns', async () 
   assert.equal(userTurn.origin, 'user');
   const history = userTurn.input.filter((it) => it.role !== 'system');
   assert.ok(
-    history.some((it) => it.role === 'user' && it.content === "[Answer to a question from grokbot's background work] yes, book the 3pm one"),
+    history.some((it) => it.role === 'user' && it.content === "[Answer to a question from taskbot's background work] yes, book the 3pm one"),
     'the full typed answer reaches the later user turn',
   );
   assert.ok(!history.some((it) => JSON.stringify(it).includes('[System notice]')), 'the formatted trigger is scrubbed');
@@ -393,8 +393,8 @@ test('a card answer containing "] is not truncated', async () => {
   assert.equal(userTurn.origin, 'user');
   const history = userTurn.input.filter((it) => it.role !== 'system');
   assert.ok(
-    history.some((it) => it.role === 'user' && it.content === `[Answer to a question from grokbot's background work] ${trickyAnswer}`),
+    history.some((it) => it.role === 'user' && it.content === `[Answer to a question from taskbot's background work] ${trickyAnswer}`),
     'the full answer with embedded "] reaches the later user turn',
   );
-  assert.ok(!history.some((it) => it.role === 'user' && it.content === "[Answer to a question from grokbot's background work] only staging"), 'the answer is not truncated');
+  assert.ok(!history.some((it) => it.role === 'user' && it.content === "[Answer to a question from taskbot's background work] only staging"), 'the answer is not truncated');
 });

@@ -11,15 +11,15 @@ self.addEventListener('push', (event) => {
       item = null;
     }
     if (!item || typeof item.title !== 'string') {
-      return self.registration.showNotification('Grokbot needs you', {
+      return self.registration.showNotification('Taskbot needs you', {
         body: 'Open the inbox to see what needs your attention.',
-        tag: 'grokbot-inbox-generic',
+        tag: 'taskbot-inbox-generic',
       });
     }
     const text = (typeof item.recommendation === 'string' && item.recommendation) || (typeof item.body === 'string' ? item.body : '');
     return self.registration.showNotification(item.title, {
       body: String(text).slice(0, 200),
-      tag: String(item.id ?? 'grokbot-inbox'),
+      tag: String(item.id ?? 'taskbot-inbox'),
     });
   })());
 });
@@ -30,7 +30,7 @@ self.addEventListener('notificationclick', (event) => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of clients) {
       if ('focus' in client) {
-        client.postMessage({ type: 'grokbot-open-inbox' });
+        client.postMessage({ type: 'taskbot-open-inbox' });
         return client.focus();
       }
     }

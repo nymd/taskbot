@@ -42,7 +42,7 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
           <div className="card__sub">{name}</div>
         </div>
       </div>
-      {self && <div className="approval-card__self">Grokbot wants to do this on its own initiative</div>}
+      {self && <div className="approval-card__self">Taskbot wants to do this on its own initiative</div>}
       {body.detail && <pre className="approval-card__detail">{body.detail}</pre>}
       {pending ? (
         <>
@@ -221,7 +221,7 @@ export function LoginCard({ row, body }: { row: Row; body: Card<'login'> }) {
             <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => finish('cancel')}>Cancel</button>
             <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => finish('done')}>Done</button>
           </div>
-          <div className="approval-card__self">Grokbot can't see or use the computer until you press Done or Cancel. Never paste a password into the chat.</div>
+          <div className="approval-card__self">Taskbot can't see or use the computer until you press Done or Cancel. Never paste a password into the chat.</div>
           {error && <div className="card__error">{error}</div>}
         </>
       ) : (

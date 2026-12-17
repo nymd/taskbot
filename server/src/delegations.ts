@@ -8,7 +8,7 @@ import './p2-schema.js';
 
 /**
  * Delegated coding tasks: each `running` row owns a directory on the user's computer under
- * /root/grokbot/delegations/<id>. A detached script runs the coding agent there; this module
+ * /root/taskbot/delegations/<id>. A detached script runs the coding agent there; this module
  * starts it, polls it and kills it. Every computer call goes through one injectable Runner.
  */
 
@@ -21,7 +21,7 @@ const COMMANDS: Record<Executor, string> = {
   codex: 'codex exec --skip-git-repo-check --sandbox workspace-write -- "$(cat ../brief.txt)"',
 };
 
-export let DELEGATIONS_DIR = '/root/grokbot/delegations';
+export let DELEGATIONS_DIR = '/root/taskbot/delegations';
 const TWO_HOURS_MS = 2 * 3_600_000;
 const TWENTY_FOUR_HOURS_MS = 24 * 3_600_000;
 
@@ -29,7 +29,7 @@ let runnerOverride: Runner | null = null;
 
 /** Test seam: point the run directory elsewhere (used with real bash tests). */
 export function setDelegationsDirForTests(dir: string | null): void {
-  DELEGATIONS_DIR = dir ?? '/root/grokbot/delegations';
+  DELEGATIONS_DIR = dir ?? '/root/taskbot/delegations';
 }
 
 /** Test seam: replace the computer runner; null restores the default (Orgo bash). */

@@ -34,7 +34,7 @@ function seedUser(id: string): void {
 function login(userId: string): string {
   seedUser(userId);
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, Date.now(), Date.now() + 30 * 24 * HOUR);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 function seedRow(id: string, userId: string, status: string, opts: { executor?: string; startedAt?: number; result?: string } = {}): void {
@@ -88,7 +88,7 @@ test('start inserts a running row whose command carries the base64 brief and nev
   assert.ok(calls[0].command.includes(b64), 'the command carries the base64 of the brief');
   assert.ok(!calls[0].command.includes('rm -rf /'), 'the raw brief is not interpolated');
   assert.ok(!calls[0].command.includes('"quotes"'), 'the raw brief is not interpolated');
-  assert.ok(calls[0].command.includes('/root/grokbot/delegations/'), 'the run directory is created');
+  assert.ok(calls[0].command.includes('/root/taskbot/delegations/'), 'the run directory is created');
 });
 
 test('the brief reaches the coding agent after -- for both executors', async () => {
@@ -231,7 +231,7 @@ test('tick: older than 2 hours with no exit kills (pkill -TERM -s) then fails; a
   await delegationsTick(AT);
   const kills = calls.filter((c) => c.command.includes('pkill -TERM -s'));
   assert.equal(kills.length, 1, 'exactly one kill ran');
-  assert.ok(kills[0].command.includes('/root/grokbot/delegations/g_old'), 'the kill names the run directory');
+  assert.ok(kills[0].command.includes('/root/taskbot/delegations/g_old'), 'the kill names the run directory');
   assert.ok(kills[0].command.includes('/cancel'), 'the kill marks the run cancelled');
   assert.equal(row('g_old').status, 'failed');
   assert.equal(row('g_old').result, 'timed out after 2 hours');

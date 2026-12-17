@@ -53,7 +53,7 @@ test('a disallowed email gets 403 and no user row', async () => {
   const app = new Hono().route('/api', api);
   const res = await app.request('/api/auth/dev', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'stranger@else.test' }) });
   assert.equal(res.status, 403);
-  assert.equal((await res.json()).error, 'This grokbot is private.');
+  assert.equal((await res.json()).error, 'This taskbot is private.');
   assert.equal(userRow('stranger@else.test'), undefined);
   delete process.env.ALLOWED_EMAILS;
 });
@@ -63,11 +63,11 @@ test('a session of a removed email is rejected by an API route and userFromCooki
   const t = mkSession('al-gone');
   process.env.ALLOWED_EMAILS = 'owner@allowed.test';
   const app = new Hono().route('/api', api);
-  const res = await app.request('/api/bots', { headers: { cookie: `grokbot_session=${t}` } });
+  const res = await app.request('/api/bots', { headers: { cookie: `taskbot_session=${t}` } });
   assert.equal(res.status, 401);
-  assert.equal(userFromCookieHeader(`grokbot_session=${t}`), null);
+  assert.equal(userFromCookieHeader(`taskbot_session=${t}`), null);
   delete process.env.ALLOWED_EMAILS;
-  assert.ok(userFromCookieHeader(`grokbot_session=${t}`));
+  assert.ok(userFromCookieHeader(`taskbot_session=${t}`));
 });
 
 test('dev login behind a proxy answers 404 whatever DEV_LOGIN says', async () => {

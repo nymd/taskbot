@@ -70,8 +70,8 @@ export const env = {
   orgoCpu: Number(process.env.ORGO_CPU ?? 2),
   orgoResolution: process.env.ORGO_RESOLUTION ?? '1280x800x24',
   /** Local Docker desktop settings. */
-  desktopImage: str('DESKTOP_IMAGE', 'grokbot-desktop:latest'),
-  desktopNetwork: str('DESKTOP_NETWORK', 'grokbot-desktops'),
+  desktopImage: str('DESKTOP_IMAGE', 'taskbot-desktop:latest'),
+  desktopNetwork: str('DESKTOP_NETWORK', 'taskbot-desktops'),
   desktopMemoryGb: num(process.env.DESKTOP_MEMORY_GB, 8),
   desktopCpus: num(process.env.DESKTOP_CPUS, 2),
   desktopResolution: str('DESKTOP_RESOLUTION', '1280x800x24'),
@@ -128,13 +128,13 @@ export const env = {
   modelLeaseUrl: url('MODEL_LEASE_URL'),
   modelLeaseToken: str('MODEL_LEASE_TOKEN', ''),
   modelLeaseProfile: str('MODEL_LEASE_PROFILE', ''),
-  modelLeaseHolder: str('MODEL_LEASE_HOLDER', 'grokbot'),
+  modelLeaseHolder: str('MODEL_LEASE_HOLDER', 'taskbot'),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
   get allowedEmails(): string[] {
     return parseAllowedEmails();
   },
-  dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
+  dbPath: process.env.DB_PATH ?? new URL('../../data/taskbot.db', import.meta.url).pathname,
 };
 
 if (env.llmIsXai && !env.llmKey) {

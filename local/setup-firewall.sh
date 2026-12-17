@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Firewall for grokbot's Docker desktops (bridge interface gb-desktops), managed by ufw so it
+# Firewall for taskbot's Docker desktops (bridge interface gb-desktops), managed by ufw so it
 # survives reboots. Desktops keep internet access; they can no longer open connections to this
 # host or to private networks (LAN, other Docker networks, Tailscale CGNAT, link-local).
 # Connections from the server into the desktops are unaffected. Safe to run more than once.
@@ -9,7 +9,7 @@ set -euo pipefail
 IFACE=gb-desktops
 PRIVATE=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16
 AFTER=/etc/ufw/after.rules
-MARK='# grokbot desktops'
+MARK='# taskbot desktops'
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 command -v ufw >/dev/null || { echo "ufw is not installed" >&2; exit 1; }
@@ -46,7 +46,7 @@ fi
 ufw reload
 
 # 3. Check from a running desktop, if there is one.
-c=$(docker ps --filter name=grokbot-desktop- --format '{{.Names}}' | head -1 || true)
+c=$(docker ps --filter name=taskbot-desktop- --format '{{.Names}}' | head -1 || true)
 if [ -n "$c" ]; then
   host_ip=$(ip -4 -o addr show "$IFACE" | awk '{print $4}' | cut -d/ -f1)
   lan_gw=$(ip route show default | awk '{print $3; exit}')

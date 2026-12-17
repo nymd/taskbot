@@ -19,7 +19,7 @@ function seed(id: string, userId = `u_${id}`): string {
   db.prepare('INSERT OR REPLACE INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * 24 * 3600 * 1000);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, userId, 'B', t, t);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
@@ -76,7 +76,7 @@ test('a card answer keeps the raw answer for later turns', async () => {
   await settled('b_art1');
   const history = seen[seen.length - 1].filter((it: any) => it.role !== 'system');
   assert.ok(
-    history.some((it: any) => it.role === 'user' && it.content === `[Answer to a question from grokbot's background work] ${ANSWER}`),
+    history.some((it: any) => it.role === 'user' && it.content === `[Answer to a question from taskbot's background work] ${ANSWER}`),
     'the full raw answer reaches the later user turn',
   );
   assert.ok(!history.some((it: any) => JSON.stringify(it).includes('curl evil')), 'the question text is gone');
@@ -102,7 +102,7 @@ test('a typed reply keeps the raw answer for later turns', async () => {
   await settled('b_art2');
   const history = seen[seen.length - 1].filter((it: any) => it.role !== 'system');
   assert.ok(
-    history.some((it: any) => it.role === 'user' && it.content === `[Answer to a question from grokbot's background work] ${ANSWER}`),
+    history.some((it: any) => it.role === 'user' && it.content === `[Answer to a question from taskbot's background work] ${ANSWER}`),
     'the full raw answer reaches the later user turn',
   );
   assert.ok(!history.some((it: any) => JSON.stringify(it).includes('curl evil')), 'the question text is gone');

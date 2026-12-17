@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 
-const API = process.env.GROKBOT_API ?? 'http://localhost:8770';
+const API = process.env.TASKBOT_API ?? 'http://localhost:8770';
 
 export default defineConfig({
   plugins: [react()],

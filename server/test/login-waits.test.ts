@@ -36,7 +36,7 @@ function seed(id: string, userId = `u_${id}`): string {
   db.prepare('INSERT OR REPLACE INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * 24 * 3600 * 1000);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, userId, 'B', t, t);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 function seedComputer(userId: string, botId: string, screenId: string) {
@@ -459,14 +459,14 @@ test('the login-wait routes check ownership and state', async () => {
   setModelCallForTests(async () => ({ output: [msg('ok')] }));
   // No session: 401. A foreign user: 404. An unknown id: 404.
   assert.equal((await app.request(`/api/login-waits/${waitId}/done`, { method: 'POST' })).status, 401);
-  assert.equal((await app.request(`/api/login-waits/${waitId}/done`, { method: 'POST', headers: { cookie: 'grokbot_session=tok_u_lw_route_b' } })).status, 404);
-  assert.equal((await app.request('/api/login-waits/lw_nope/done', { method: 'POST', headers: { cookie: 'grokbot_session=tok_u_lw_route_a' } })).status, 404);
+  assert.equal((await app.request(`/api/login-waits/${waitId}/done`, { method: 'POST', headers: { cookie: 'taskbot_session=tok_u_lw_route_b' } })).status, 404);
+  assert.equal((await app.request('/api/login-waits/lw_nope/done', { method: 'POST', headers: { cookie: 'taskbot_session=tok_u_lw_route_a' } })).status, 404);
   // Done, then done again and cancel: 409 both times. With no card row the status still changes.
-  assert.equal((await app.request(`/api/login-waits/${waitId}/done`, { method: 'POST', headers: { cookie: 'grokbot_session=tok_u_lw_route_a' } })).status, 200);
+  assert.equal((await app.request(`/api/login-waits/${waitId}/done`, { method: 'POST', headers: { cookie: 'taskbot_session=tok_u_lw_route_a' } })).status, 200);
   await settled('b_lw_route_a');
   assert.equal(waitStatus(waitId), 'done');
-  assert.equal((await app.request(`/api/login-waits/${waitId}/done`, { method: 'POST', headers: { cookie: 'grokbot_session=tok_u_lw_route_a' } })).status, 409);
-  assert.equal((await app.request(`/api/login-waits/${waitId}/cancel`, { method: 'POST', headers: { cookie: 'grokbot_session=tok_u_lw_route_a' } })).status, 409);
+  assert.equal((await app.request(`/api/login-waits/${waitId}/done`, { method: 'POST', headers: { cookie: 'taskbot_session=tok_u_lw_route_a' } })).status, 409);
+  assert.equal((await app.request(`/api/login-waits/${waitId}/cancel`, { method: 'POST', headers: { cookie: 'taskbot_session=tok_u_lw_route_a' } })).status, 409);
 });
 
 test('waits older than 30 minutes are cancelled by the expiry tick', async () => {

@@ -29,7 +29,7 @@ for (const u of [USER, OTHER]) {
   db.prepare('INSERT OR IGNORE INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${u}`, u, T0, T0 + 30 * 86_400_000);
 }
 
-const cookie = (u: string) => `grokbot_session=tok_${u}`;
+const cookie = (u: string) => `taskbot_session=tok_${u}`;
 const req = (method: string, path: string, u = USER, headers: Record<string, string> = {}, body?: unknown) =>
   taskDraftsApi.request(path, { method, headers: { cookie: cookie(u), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) , ...headers }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 
@@ -637,9 +637,9 @@ test('with ALLOW_EMAIL_SEND unset the route still sends while a real agent turn 
   }
 });
 
-test('recoverTaskDrafts runs at startup regardless of GROKBOT_NO_SCHEDULER', () => {
+test('recoverTaskDrafts runs at startup regardless of TASKBOT_NO_SCHEDULER', () => {
   const src = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf8');
-  const noSched = src.indexOf("GROKBOT_NO_SCHEDULER");
+  const noSched = src.indexOf("TASKBOT_NO_SCHEDULER");
   assert.ok(noSched !== -1, 'index.ts still has the scheduler guard');
   const call = src.indexOf('recoverTaskDrafts();');
   assert.ok(call !== -1, 'index.ts calls recoverTaskDrafts()');

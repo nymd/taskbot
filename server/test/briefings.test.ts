@@ -118,7 +118,7 @@ function session(userId: string): string {
 test('router round-trips settings; defaults on GET', async () => {
   addUser('u_route');
   const tok = session('u_route');
-  const headers = { cookie: `grokbot_session=${tok}`, 'content-type': 'application/json' };
+  const headers = { cookie: `taskbot_session=${tok}`, 'content-type': 'application/json' };
   const got = await app.request('/api/briefings/settings', { headers });
   assert.equal(got.status, 200);
   const gotBody = (await got.json()) as { settings: BriefingSettings };
@@ -141,7 +141,7 @@ test('router round-trips settings; defaults on GET', async () => {
 test('router returns 400 for invalid input', async () => {
   addUser('u_400');
   const tok = session('u_400');
-  const headers = { cookie: `grokbot_session=${tok}`, 'content-type': 'application/json' };
+  const headers = { cookie: `taskbot_session=${tok}`, 'content-type': 'application/json' };
   const cases = [
     JSON.stringify({ morningTime: '99:99' }),
     JSON.stringify({ morningTime: '09:00' , eveningTime: '25:00' }),

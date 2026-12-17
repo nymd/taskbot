@@ -42,10 +42,10 @@ beforeEach(() => {
 });
 
 test('containerName is stable and unique per key', () => {
-  const a1 = containerName('grokbot-box-u1');
-  assert.match(a1, /^grokbot-desktop-[0-9a-f]{12}$/);
-  assert.equal(a1, containerName('grokbot-box-u1'));
-  assert.notEqual(a1, containerName('grokbot-box-u2'));
+  const a1 = containerName('taskbot-box-u1');
+  assert.match(a1, /^taskbot-desktop-[0-9a-f]{12}$/);
+  assert.equal(a1, containerName('taskbot-box-u1'));
+  assert.notEqual(a1, containerName('taskbot-box-u2'));
 });
 
 test('desktopSecrets are deterministic, distinct, and well-formed', () => {
@@ -98,7 +98,7 @@ test('createComputer on a fresh system creates the network and the container', a
   let started = false;
   dockerMock = fakeDocker((args) => {
     const [cmd, a1] = args;
-    if (cmd === 'network') return a1 === 'inspect' ? { code: 1, stderr: 'Error: No such network: grokbot-desktops' } : {};
+    if (cmd === 'network') return a1 === 'inspect' ? { code: 1, stderr: 'Error: No such network: taskbot-desktops' } : {};
     if (cmd === 'inspect') return started ? { stdout: inspectResult('running') } : { code: 1, stderr: 'Error: No such container: xyz' };
     if (cmd === 'run') { started = true; return {}; }
     return {};
@@ -137,7 +137,7 @@ test('createComputer creates the network on Docker 29 "not found" stderr', async
   let started = false;
   dockerMock = fakeDocker((args) => {
     const [cmd, a1] = args;
-    if (cmd === 'network') return a1 === 'inspect' ? { code: 1, stderr: 'Error response from daemon: network grokbot-desktops not found' } : {};
+    if (cmd === 'network') return a1 === 'inspect' ? { code: 1, stderr: 'Error response from daemon: network taskbot-desktops not found' } : {};
     if (cmd === 'inspect') return started ? { stdout: inspectResult('running') } : { code: 1, stderr: 'Error: No such container: xyz' };
     if (cmd === 'run') { started = true; return {}; }
     return {};
@@ -178,7 +178,7 @@ test('createComputer with a missing image rejects with a build hint', async () =
     const [cmd, a1] = args;
     if (cmd === 'network') return {};
     if (cmd === 'inspect') return { code: 1, stderr: 'Error: No such container: xyz' };
-    if (cmd === 'run') return { code: 125, stderr: `Unable to find image '${env.desktopImage}': pull access denied for grokbot-desktop, repository does not exist` };
+    if (cmd === 'run') return { code: 125, stderr: `Unable to find image '${env.desktopImage}': pull access denied for taskbot-desktop, repository does not exist` };
     return {};
   });
   await assert.rejects(
@@ -274,7 +274,7 @@ test('cdpFetch passes the endpoint, screen and body through to the agent', async
 });
 
 test('exportFile returns a desktop-files url', async () => {
-  const r = await localDesktop.exportFile(ID, '/root/grokbot/files/b/x.md');
+  const r = await localDesktop.exportFile(ID, '/root/taskbot/files/b/x.md');
   assert.ok(r.url?.startsWith('/api/desktop-files/'), r.url);
 });
 

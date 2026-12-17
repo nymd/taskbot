@@ -143,9 +143,9 @@ test('health false when fetch throws', async () => {
 
 test('fileStream resolves non-2xx without throwing', async () => {
   const calls = stub(() => new Response('nope', { status: 403 }));
-  const res = await agent.fileStream(ep, '/root/grokbot/files/b/x.html');
+  const res = await agent.fileStream(ep, '/root/taskbot/files/b/x.html');
   assert.equal(res.status, 403);
-  assert.equal(calls[0].url, 'http://10.0.0.5:7400/files?path=' + encodeURIComponent('/root/grokbot/files/b/x.html'));
+  assert.equal(calls[0].url, 'http://10.0.0.5:7400/files?path=' + encodeURIComponent('/root/taskbot/files/b/x.html'));
   setAgentFetch(null);
 });
 

@@ -15,8 +15,8 @@ _DISABLE_VALUES = {'0', 'false', 'off', 'no'}
 
 
 def enabled(environ: dict[str, str] = os.environ) -> bool:
-    """GROKBOT_HUMAN_INPUT gate; on by default, 0/false/off/no (any case) disables."""
-    return environ.get('GROKBOT_HUMAN_INPUT', '').strip().lower() not in _DISABLE_VALUES
+    """TASKBOT_HUMAN_INPUT gate; on by default, 0/false/off/no (any case) disables."""
+    return environ.get('TASKBOT_HUMAN_INPUT', '').strip().lower() not in _DISABLE_VALUES
 
 
 class Humanizer:

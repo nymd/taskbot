@@ -83,7 +83,7 @@ export const isInFlight = (routineId: string) => inFlight.has(routineId);
 export type StartGate = { ok: true } | { ok: false; reason: string };
 
 /**
- * True when the bot's pending turn is a self approval: grokbot's own work parks such a row unattended,
+ * True when the bot's pending turn is a self approval: taskbot's own work parks such a row unattended,
  * so it must not hold up a routine. User and routine approvals keep blocking as before. A row whose
  * stored state cannot be read keeps blocking, as before.
  */

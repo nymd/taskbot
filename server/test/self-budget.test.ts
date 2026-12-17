@@ -274,7 +274,7 @@ test('the budget API validates perDay and reports usage', async () => {
   const req = (method: string, body?: unknown) =>
     app.request('/api/autonomy-budget', {
       method,
-      headers: { cookie: 'grokbot_session=tok_sb11', 'content-type': 'application/json' },
+      headers: { cookie: 'taskbot_session=tok_sb11', 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
 

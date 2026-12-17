@@ -38,10 +38,10 @@ function seed(id: string, primary = false): string {
   db.prepare('INSERT OR REPLACE INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * 24 * 3600 * 1000);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(id, userId, 'B', primary ? 1 : 0, t, t);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
-const cookie = (id: string) => `grokbot_session=tok_u_${id}`;
+const cookie = (id: string) => `taskbot_session=tok_u_${id}`;
 const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
 const call = (name: string, args: any, id: string) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) });
 
@@ -83,14 +83,14 @@ const approvalsOf = (botId: string) => db.prepare("SELECT * FROM approvals WHERE
 async function startTaskViaApi(userId: string, title: string) {
   const res = await app.request('/api/tasks', {
     method: 'POST',
-    headers: { cookie: `grokbot_session=tok_${userId}`, 'content-type': 'application/json' },
+    headers: { cookie: `taskbot_session=tok_${userId}`, 'content-type': 'application/json' },
     body: JSON.stringify({ title }),
   });
   assert.equal(res.status, 200);
   const created = (await res.json() as any).task;
   const start = await app.request(`/api/tasks/${created.id}/start`, {
     method: 'POST',
-    headers: { cookie: `grokbot_session=tok_${userId}` },
+    headers: { cookie: `taskbot_session=tok_${userId}` },
   });
   assert.equal(start.status, 200);
   const started = (await start.json() as any).task;

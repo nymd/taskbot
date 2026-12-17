@@ -1,4 +1,4 @@
-"""meetrec daemon: detect meetings, record them, hand them to the grokbot server."""
+"""meetrec daemon: detect meetings, record them, hand them to the taskbot server."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from meetrec.recorder import Recording, fix_wav_header
 
 log = logging.getLogger("meetrec")
 
-DEFAULT_DIR = "/home/alex/repos/grokbot/data/meetings"
+DEFAULT_DIR = "/home/alex/repos/taskbot/data/meetings"
 DEFAULT_URL = "http://127.0.0.1:8770"
 INGEST_PATH = "/api/meetings-ingest"
 SOCKET_NAME = "meetrec.sock"
@@ -46,7 +46,7 @@ def stop() -> None:
 class Config:
     dir: Path
     apps: tuple[str, ...]
-    grokbot_url: str
+    taskbot_url: str
     token: str
     poll: float = 2.0
     start_polls: int = 2
@@ -60,7 +60,7 @@ def config_from_env(env: Mapping[str, str]) -> Config:
     return Config(
         dir=Path(env.get("MEETREC_DIR") or DEFAULT_DIR),
         apps=parse_apps(env.get("MEETREC_APPS")),
-        grokbot_url=(env.get("GROKBOT_URL") or DEFAULT_URL).rstrip("/"),
+        taskbot_url=(env.get("TASKBOT_URL") or DEFAULT_URL).rstrip("/"),
         token=env.get("MEETINGS_TOKEN") or "",
     )
 
@@ -237,7 +237,7 @@ class Daemon:
         self._hits = 0
         self._notify(
             f"Recording meeting ({app})",
-            'Run "PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard" to drop it.',
+            'Run "PYTHONPATH=/home/alex/repos/taskbot/meetrec python3 -m meetrec discard" to drop it.',
         )
         return self._status_reply()
 
@@ -344,7 +344,7 @@ class Daemon:
                 log.info("no MEETINGS_TOKEN, skipping ingest")
                 self._no_token_logged = True
             return
-        url = f"{self.cfg.grokbot_url}{INGEST_PATH}"
+        url = f"{self.cfg.taskbot_url}{INGEST_PATH}"
         current = self._dir
         for path in self._meeting_dirs():
             if current is not None and path == current:

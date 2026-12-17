@@ -1,6 +1,6 @@
-"""HTTP control service for a Grokbot desktop container.
+"""HTTP control service for a Taskbot desktop container.
 
-Runs inside the desktop container and lets the Grokbot server drive the
+Runs inside the desktop container and lets the Taskbot server drive the
 X displays: screenshots, mouse/keyboard input, shell commands, screen
 management and Library downloads. Standard library only.
 """
@@ -23,12 +23,12 @@ import urllib.parse
 from typing import Any
 import humaninput
 
-LIBRARY_ROOT = '/root/grokbot/files'
+LIBRARY_ROOT = '/root/taskbot/files'
 DEFAULT_DISPLAY = ':99'
 DEFAULT_VNC_PORT = 5900
 DEFAULT_SCREEN = 'default'
 MAX_EXTRA_SCREENS = 3
-VNC_PASSWD_FILE = '/etc/grokbot/vncpasswd'
+VNC_PASSWD_FILE = '/etc/taskbot/vncpasswd'
 MAX_BODY_BYTES = 4 * 1024 * 1024
 MAX_OUTPUT_CHARS = 200000
 SECRET_ENV = ('DESKTOP_TOKEN', 'VNC_PASSWORD')
@@ -144,7 +144,7 @@ def run_bash(command: str, display: str, timeout: int, cwd: str | None = None) -
     background jobs never see EPIPE/SIGPIPE. A bash that does not exit in time
     still has its group killed and reports exit_code 124.
     """
-    fd, script = tempfile.mkstemp(prefix='grokbot-cmd-', suffix='.sh')
+    fd, script = tempfile.mkstemp(prefix='taskbot-cmd-', suffix='.sh')
     with os.fdopen(fd, 'w', encoding='utf-8') as handle:
         handle.write(command)
     env = {key: value for key, value in os.environ.items() if key not in SECRET_ENV}
@@ -432,7 +432,7 @@ class Desktop:
         full_env = {key: value for key, value in os.environ.items() if key not in SECRET_ENV}
         if env:
             full_env.update(env)
-        log_path = f'/tmp/grokbot-{name}-{number}.log'
+        log_path = f'/tmp/taskbot-{name}-{number}.log'
         log = open(log_path, 'wb')
         try:
             return subprocess.Popen(
@@ -875,7 +875,7 @@ def main() -> None:
         sys.stderr.write('agent: DESKTOP_TOKEN is required\n')
         sys.exit(2)
     resolution = os.environ.get('RESOLUTION') or '1280x800x24'
-    for directory in ('/root/grokbot/profiles', LIBRARY_ROOT):
+    for directory in ('/root/taskbot/profiles', LIBRARY_ROOT):
         os.makedirs(directory, exist_ok=True)
     for secret in SECRET_ENV:
         os.environ.pop(secret, None)

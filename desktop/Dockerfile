@@ -1,4 +1,4 @@
-# Build: npm run desktop:build (docker build -t grokbot-desktop:latest desktop)
+# Build: npm run desktop:build (docker build -t taskbot-desktop:latest desktop)
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -60,11 +60,11 @@ RUN sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
   && echo America/Vancouver > /etc/timezone \
   && fc-cache -f
 
-COPY agent.py cdp.py cdpfetch.py chromeproc.py humaninput.py stealth.py stealth.js entrypoint.sh /opt/grokbot/
-RUN chmod +x /opt/grokbot/entrypoint.sh
+COPY agent.py cdp.py cdpfetch.py chromeproc.py humaninput.py stealth.py stealth.js entrypoint.sh /opt/taskbot/
+RUN chmod +x /opt/taskbot/entrypoint.sh
 
 WORKDIR /root
 
 EXPOSE 7400 5900 5901 5902 5903
 
-ENTRYPOINT ["/usr/bin/tini", "--", "/opt/grokbot/entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/taskbot/entrypoint.sh"]

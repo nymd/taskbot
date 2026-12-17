@@ -20,10 +20,10 @@ function seed(id: string, primary = false): string {
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,instructions,effort,avatar_shape,avatar_color,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .run(id, userId, 'B', '', 'medium', 'star', 'red', primary ? 1 : 0, t, t);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
-const cookie = (id: string) => `grokbot_session=tok_u_${id}`;
+const cookie = (id: string) => `taskbot_session=tok_u_${id}`;
 const t0 = now();
 
 function makeChannel(userId: string, threadId: string) {

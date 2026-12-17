@@ -12,7 +12,7 @@ const pushed: string[] = [];
 db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_ib', 'u_ib@example.test', 'U', START);
 db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run('tok_u_ib', 'u_ib', now(), now() + 30 * DAY);
 
-const cookie = 'grokbot_session=tok_u_ib';
+const cookie = 'taskbot_session=tok_u_ib';
 
 setInboxClockForTests(() => t);
 setNotifyForTests(async (userId) => { pushed.push(userId); });

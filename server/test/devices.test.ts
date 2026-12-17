@@ -8,24 +8,24 @@ const URL = 'https://devices.example.com';
 let saved: string | undefined;
 
 before(() => {
-  saved = process.env.GROKBOT_DEVICE_URL;
-  process.env.GROKBOT_DEVICE_URL = URL;
+  saved = process.env.TASKBOT_DEVICE_URL;
+  process.env.TASKBOT_DEVICE_URL = URL;
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES(?,?,?,?)').run('du1', 'du1@test.co', 'DU1', Date.now());
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES(?,?,?,?)').run('du2', 'du2@test.co', 'DU2', Date.now());
 });
 
 after(() => {
-  if (saved === undefined) delete process.env.GROKBOT_DEVICE_URL;
-  else process.env.GROKBOT_DEVICE_URL = saved;
+  if (saved === undefined) delete process.env.TASKBOT_DEVICE_URL;
+  else process.env.TASKBOT_DEVICE_URL = saved;
 });
 
 test('deviceUrl reads the env var at call time and requires https://', () => {
   assert.equal(deviceUrl(), URL);
-  process.env.GROKBOT_DEVICE_URL = 'http://insecure.example.com';
+  process.env.TASKBOT_DEVICE_URL = 'http://insecure.example.com';
   assert.equal(deviceUrl(), null);
-  delete process.env.GROKBOT_DEVICE_URL;
+  delete process.env.TASKBOT_DEVICE_URL;
   assert.equal(deviceUrl(), null);
-  process.env.GROKBOT_DEVICE_URL = URL;
+  process.env.TASKBOT_DEVICE_URL = URL;
 });
 
 test('mintCode stores a hashed code with 5 minute expiry and clears older codes', () => {
@@ -75,12 +75,12 @@ test('two pairs with one code give exactly one token', () => {
 
 test('feature is off without the env var: pair and token lookup return null', () => {
   const { code } = mintCode('du1');
-  process.env.GROKBOT_DEVICE_URL = '';
+  process.env.TASKBOT_DEVICE_URL = '';
   assert.equal(deviceUrl(), null);
   assert.equal(pairDevice(code, 'Phone'), null);
   assert.equal(userIdForDeviceToken('anything'), null);
   // the code was not consumed while the feature is off
-  process.env.GROKBOT_DEVICE_URL = URL;
+  process.env.TASKBOT_DEVICE_URL = URL;
   assert.ok(pairDevice(code, 'Phone'));
 });
 
