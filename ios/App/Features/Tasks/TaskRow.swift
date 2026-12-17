@@ -11,10 +11,10 @@ private let taskNeedsAmber = Color(uiColor: UIColor { trait in
 /// One row of the task list: status glyph, title, age and the status/summary line.
 struct TaskRow: View {
     let task: TaskItem
+    let isStarting: Bool
     let onStart: (TaskItem) -> Void
 
     @State private var startTapCount = 0
-    @State private var isStarting = false
 
     var body: some View {
         HStack(spacing: Spacing.m) {
@@ -41,7 +41,6 @@ struct TaskRow: View {
             if task.state == .todo {
                 Button {
                     guard !isStarting else { return }
-                    isStarting = true
                     startTapCount += 1
                     onStart(task)
                 } label: {
@@ -170,7 +169,7 @@ private enum TaskRowPreviewStub {
 #Preview {
     VStack(spacing: Spacing.m) {
         ForEach(TaskRowPreviewStub.tasks(), id: \.id) { task in
-            TaskRow(task: task) { _ in }
+            TaskRow(task: task, isStarting: false) { _ in }
                 .padding(.horizontal)
         }
     }
