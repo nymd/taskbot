@@ -1,7 +1,7 @@
 import Foundation
 
-/// The grokbot HTTP API. Every method sends `Authorization: Bearer <token>`; the token is never logged.
-public actor GrokbotClient {
+/// The taskbot HTTP API. Every method sends `Authorization: Bearer <token>`; the token is never logged.
+public actor TaskbotClient {
     public nonisolated let baseURL: URL
 
     private let token: String
@@ -407,7 +407,7 @@ public actor GrokbotClient {
         if urlString.hasSuffix("/") { urlString.removeLast() }
         urlString += "/api/devices/pair"
         guard let url = URL(string: urlString) else {
-            throw GrokbotError.transport("Could not build the pairing URL")
+            throw TaskbotError.transport("Could not build the pairing URL")
         }
         struct Body: Encodable {
             let code: String
@@ -420,35 +420,35 @@ public actor GrokbotClient {
             request.httpBody = try JSONEncoder().encode(Body(code: code, name: name))
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         } catch {
-            throw GrokbotError.transport("Could not encode request body")
+            throw TaskbotError.transport("Could not encode request body")
         }
         let data: Data
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw GrokbotError.transport(String(describing: error))
+            throw TaskbotError.transport(String(describing: error))
         }
         guard let http = response as? HTTPURLResponse else {
-            throw GrokbotError.transport("Not an HTTP response")
+            throw TaskbotError.transport("Not an HTTP response")
         }
         switch http.statusCode {
         case 200...299:
             break
         case 401:
-            throw GrokbotError.unauthorized
+            throw TaskbotError.unauthorized
         case 404:
-            throw GrokbotError.notFound
+            throw TaskbotError.notFound
         case 409:
-            throw GrokbotError.conflict(Self.errorMessage(from: data) ?? "Conflict")
+            throw TaskbotError.conflict(Self.errorMessage(from: data) ?? "Conflict")
         default:
-            throw GrokbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+            throw TaskbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
         }
         struct TokenResponse: Decodable { let token: String }
         do {
             return try JSONDecoder().decode(TokenResponse.self, from: data).token
         } catch {
-            throw GrokbotError.decoding(String(describing: error))
+            throw TaskbotError.decoding(String(describing: error))
         }
     }
 
@@ -466,7 +466,7 @@ public actor GrokbotClient {
                 request.httpBody = try JSONEncoder().encode(body)
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             } catch {
-                throw GrokbotError.transport("Could not encode request body")
+                throw TaskbotError.transport("Could not encode request body")
             }
         }
         return request
@@ -491,27 +491,27 @@ public actor GrokbotClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw GrokbotError.transport(String(describing: error))
+            throw TaskbotError.transport(String(describing: error))
         }
         guard let http = response as? HTTPURLResponse else {
-            throw GrokbotError.transport("Not an HTTP response")
+            throw TaskbotError.transport("Not an HTTP response")
         }
         switch http.statusCode {
         case 200...299:
             break
         case 401:
-            throw GrokbotError.unauthorized
+            throw TaskbotError.unauthorized
         case 404:
-            throw GrokbotError.notFound
+            throw TaskbotError.notFound
         case 409:
-            throw GrokbotError.conflict(Self.errorMessage(from: data) ?? "Conflict")
+            throw TaskbotError.conflict(Self.errorMessage(from: data) ?? "Conflict")
         default:
-            throw GrokbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+            throw TaskbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
         }
         do {
             return try JSONDecoder().decode(Response.self, from: data)
         } catch {
-            throw GrokbotError.decoding(String(describing: error))
+            throw TaskbotError.decoding(String(describing: error))
         }
     }
 

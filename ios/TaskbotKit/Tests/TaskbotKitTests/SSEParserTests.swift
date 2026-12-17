@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import GrokbotKit
+@testable import TaskbotKit
 
 @Suite(.timeLimit(.minutes(1)))
 struct SSEParserTests {

@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import GrokbotKit
+import TaskbotKit
 
 /// The detail screen's state: the task thread and its drafts, plus the actions on them.
 /// The list model replaces the task after every action so both screens agree.
@@ -18,10 +18,10 @@ final class TaskDetailModel {
     /// Bumped after every drafts reload completes; draft cards watch it to unlock "Review changes".
     private(set) var reloadCount = 0
 
-    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
 
-    private var client: GrokbotClient?
+    private var client: TaskbotClient?
     private var taskID: String?
     private var threadBotId: String?
     private weak var tasksModel: TasksModel?
@@ -33,7 +33,7 @@ final class TaskDetailModel {
     }
 
     func configure(
-        client: GrokbotClient,
+        client: TaskbotClient,
         taskID: String,
         threadBotId: String?,
         tasksModel: TasksModel
@@ -154,9 +154,9 @@ final class TaskDetailModel {
         pollTask = nil
     }
 
-    /// Hands a `GrokbotError.unauthorized` to the session; every other error is shown as-is.
+    /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
     func handleUnauthorizedIfNeeded(_ error: Error) {
-        if case GrokbotError.unauthorized = error {
+        if case TaskbotError.unauthorized = error {
             onUnauthorized?()
         }
     }

@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import GrokbotKit
+import TaskbotKit
 
 /// Which section of the task list a task belongs to, following the web's rule.
 enum TaskSectionKey: Hashable {
@@ -19,10 +19,10 @@ final class TasksModel {
     private(set) var isLoading = false
     var loadError: String?
 
-    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
 
-    private var client: GrokbotClient?
+    private var client: TaskbotClient?
     private var pollTask: Task<Void, Never>?
 
     // MARK: - classification (the web's rule)
@@ -81,7 +81,7 @@ final class TasksModel {
 
     // MARK: - client
 
-    func setClient(_ client: GrokbotClient?) {
+    func setClient(_ client: TaskbotClient?) {
         self.client = client
     }
 
@@ -113,9 +113,9 @@ final class TasksModel {
         startPollingIfNeeded()
     }
 
-    /// Hands a `GrokbotError.unauthorized` to the session; every other error is shown as-is.
+    /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
     func handleUnauthorizedIfNeeded(_ error: Error) {
-        if case GrokbotError.unauthorized = error {
+        if case TaskbotError.unauthorized = error {
             onUnauthorized?()
         }
     }
@@ -146,7 +146,7 @@ final class TasksModel {
 
     /// Starts a task; the updated task replaces the stored one and polling begins.
     func start(id: String) async throws -> TaskItem {
-        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
         let task = try await client.startTask(id: id)
         replace(task)
         startPollingIfNeeded()
@@ -154,32 +154,32 @@ final class TasksModel {
     }
 
     func create(title: String) async throws -> TaskItem {
-        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
         let task = try await client.createTask(title: title)
         replace(task)
         return task
     }
 
     func complete(id: String) async throws {
-        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
         try await client.completeTask(id: id)
         await reload()
     }
 
     func delete(id: String) async throws {
-        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
         try await client.deleteTask(id: id)
         tasks.removeAll { $0.id == id }
     }
 
     func setArea(id: String, area: Area?) async throws {
-        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
         try await client.setTaskArea(id: id, area: area)
         await reload()
     }
 
     static func errorMessage(from error: Error, fallback: String) -> String {
-        guard let error = error as? GrokbotError else { return fallback }
+        guard let error = error as? TaskbotError else { return fallback }
         switch error {
         case .conflict(let message), .server(_, let message), .decoding(let message), .transport(let message):
             return message.isEmpty ? fallback : message

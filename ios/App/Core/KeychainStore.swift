@@ -6,7 +6,7 @@ struct KeychainSaveFailure: Error {}
 
 /// The device token and its base URL, stored as a generic password in the Keychain.
 enum KeychainStore {
-    private static let service = "ai.grokbot.app"
+    private static let service = "ai.taskbot.app"
     private static let account = "device-session"
 
     /// Saves the token and base URL, replacing any previous session. Returns false when the

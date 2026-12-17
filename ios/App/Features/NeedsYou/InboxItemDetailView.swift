@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// The full view of one inbox item: title, body, recommendation, area and the item's actions.
 struct InboxItemDetailView: View {

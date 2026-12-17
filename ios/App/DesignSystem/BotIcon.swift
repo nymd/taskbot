@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// A plain line icon for a bot: a fixed table maps each `AvatarShape` to an SF Symbol.
 struct BotIcon: View {

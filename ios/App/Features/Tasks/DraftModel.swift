@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import GrokbotKit
+import TaskbotKit
 
 /// The values a send was confirmed against, captured when Send was tapped.
 struct DraftSendSnapshot: Equatable, Sendable {
@@ -65,10 +65,10 @@ final class DraftModel {
     /// Bumped by the detail model after every drafts reload; the review gate watches it.
     private(set) var reloadCount = 0
 
-    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
 
-    private var client: GrokbotClient?
+    private var client: TaskbotClient?
     private var currentDraft: TaskDraft?
     private var conflictPending = false
     private var conflictedReloadCount: Int?
@@ -104,7 +104,7 @@ final class DraftModel {
         noteDraft(draft)
     }
 
-    func setClient(_ client: GrokbotClient?) {
+    func setClient(_ client: TaskbotClient?) {
         self.client = client
     }
 
@@ -178,7 +178,7 @@ final class DraftModel {
             onAdopt(updated)
             isEditing = false
             await onChanged()
-        } catch let failure as GrokbotError {
+        } catch let failure as TaskbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
                 conflictPending = true
@@ -232,7 +232,7 @@ final class DraftModel {
             hasSent = true
             onAdopt(updated)
             await onChanged()
-        } catch let failure as GrokbotError {
+        } catch let failure as TaskbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
                 conflictPending = true
@@ -261,7 +261,7 @@ final class DraftModel {
             let updated = try await client.discardDraft(id: draft.id, rev: rev)
             onAdopt(updated)
             await onChanged()
-        } catch let failure as GrokbotError {
+        } catch let failure as TaskbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
                 conflictPending = true
@@ -277,7 +277,7 @@ final class DraftModel {
     }
 
     private func handleUnauthorizedIfNeeded(_ failure: Error) {
-        if case GrokbotError.unauthorized = failure {
+        if case TaskbotError.unauthorized = failure {
             onUnauthorized?()
         }
     }

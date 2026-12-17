@@ -1,6 +1,6 @@
 import SwiftUI
 import AVFoundation
-import GrokbotKit
+import TaskbotKit
 
 /// What the QR code holds: the server URL and the pairing code.
 struct PairPayload: Decodable {
@@ -13,7 +13,7 @@ func pairingErrorMessage(_ error: Error) -> String {
     if error is KeychainSaveFailure {
         return "Could not save the login on this device."
     }
-    if let error = error as? GrokbotError {
+    if let error = error as? TaskbotError {
         switch error {
         case .unauthorized:
             return "That code is invalid or expired."
@@ -47,10 +47,10 @@ struct PairingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 VStack(alignment: .leading, spacing: Spacing.s) {
-                    Text("Connect to grokbot")
+                    Text("Connect to taskbot")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(Theme.textPrimary)
-                    Text("Scan the QR code from your grokbot settings, or enter the address and code below.")
+                    Text("Scan the QR code from your taskbot settings, or enter the address and code below.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
                 }
@@ -81,7 +81,7 @@ struct PairingView: View {
                     Text("Server address")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
-                    TextField("https://your-grokbot.example", text: $urlString)
+                    TextField("https://your-taskbot.example", text: $urlString)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

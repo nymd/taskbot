@@ -1,6 +1,6 @@
 import Foundation
 
-/// The origin of the turn that did the work; `self` marks grokbot's own background work.
+/// The origin of the turn that did the work; `self` marks taskbot's own background work.
 public enum TurnOrigin: String, Codable, Sendable, Hashable {
     case user
     case routine
@@ -25,7 +25,7 @@ public struct Approval: Codable, Sendable, Hashable, Equatable {
     public let tool: String
     /// The full detail recomputed from the stored args server-side.
     public let detail: String
-    /// True when this is self-origin work and the user has paused grokbot.
+    /// True when this is self-origin work and the user has paused taskbot.
     public let paused: Bool
 
     public init(id: String, botId: String, status: String, origin: TurnOrigin, title: String, tool: String, detail: String, paused: Bool) {

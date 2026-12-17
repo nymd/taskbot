@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// One email draft: recipients, subject, body and the send/edit/discard actions.
 struct DraftCardView: View {
@@ -30,7 +30,7 @@ struct DraftCardView: View {
         _model = State(initialValue: DraftModel(draft: draft, onAdopt: onAdopt, onChanged: onChanged))
     }
 
-    private var currentClient: GrokbotClient? {
+    private var currentClient: TaskbotClient? {
         if case .signedIn(let client) = session.state { return client }
         return nil
     }

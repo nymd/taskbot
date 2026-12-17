@@ -7,11 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A10000000000000000000001 /* GrokbotKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000020 /* GrokbotKit */; };
+		A10000000000000000000001 /* TaskbotKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000020 /* TaskbotKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A10000000000000000000002 /* Grokbot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Grokbot.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000002 /* Taskbot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Taskbot.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -27,7 +27,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000001 /* GrokbotKit in Frameworks */,
+				A10000000000000000000001 /* TaskbotKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -45,7 +45,7 @@
 		A10000000000000000000006 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000002 /* Grokbot.app */,
+				A10000000000000000000002 /* Taskbot.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -53,9 +53,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		A10000000000000000000007 /* Grokbot */ = {
+		A10000000000000000000007 /* Taskbot */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A10000000000000000000008 /* Build configuration list for PBXNativeTarget "Grokbot" */;
+			buildConfigurationList = A10000000000000000000008 /* Build configuration list for PBXNativeTarget "Taskbot" */;
 			buildPhases = (
 				A10000000000000000000009 /* Sources */,
 				A10000000000000000000004 /* Frameworks */,
@@ -68,12 +68,12 @@
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000003 /* App */,
 			);
-			name = Grokbot;
+			name = Taskbot;
 			packageProductDependencies = (
-				A10000000000000000000020 /* GrokbotKit */,
+				A10000000000000000000020 /* TaskbotKit */,
 			);
-			productName = Grokbot;
-			productReference = A10000000000000000000002 /* Grokbot.app */;
+			productName = Taskbot;
+			productReference = A10000000000000000000002 /* Taskbot.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -91,7 +91,7 @@
 					};
 				};
 			};
-			buildConfigurationList = A1000000000000000000000C /* Build configuration list for PBXProject "Grokbot" */;
+			buildConfigurationList = A1000000000000000000000C /* Build configuration list for PBXProject "Taskbot" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -101,13 +101,13 @@
 			mainGroup = A10000000000000000000005;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A10000000000000000000021 /* XCLocalSwiftPackageReference "GrokbotKit" */,
+				A10000000000000000000021 /* XCLocalSwiftPackageReference "TaskbotKit" */,
 			);
 			productRefGroup = A10000000000000000000006 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				A10000000000000000000007 /* Grokbot */,
+				A10000000000000000000007 /* Taskbot */,
 			);
 		};
 /* End PBXProject section */
@@ -169,15 +169,15 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = grokbot;
-				INFOPLIST_KEY_NSCameraUsageDescription = "grokbot uses the camera only to scan the pairing QR code shown in its settings.";
+				INFOPLIST_KEY_CFBundleDisplayName = taskbot;
+				INFOPLIST_KEY_NSCameraUsageDescription = "taskbot uses the camera only to scan the pairing QR code shown in its settings.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = io.nymd.grokbot;
+				PRODUCT_BUNDLE_IDENTIFIER = io.nymd.taskbot;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
@@ -192,15 +192,15 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = grokbot;
-				INFOPLIST_KEY_NSCameraUsageDescription = "grokbot uses the camera only to scan the pairing QR code shown in its settings.";
+				INFOPLIST_KEY_CFBundleDisplayName = taskbot;
+				INFOPLIST_KEY_NSCameraUsageDescription = "taskbot uses the camera only to scan the pairing QR code shown in its settings.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = io.nymd.grokbot;
+				PRODUCT_BUNDLE_IDENTIFIER = io.nymd.taskbot;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 6.0;
@@ -211,7 +211,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		A1000000000000000000000C /* Build configuration list for PBXProject "Grokbot" */ = {
+		A1000000000000000000000C /* Build configuration list for PBXProject "Taskbot" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A1000000000000000000000D /* Debug */,
@@ -220,7 +220,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A10000000000000000000008 /* Build configuration list for PBXNativeTarget "Grokbot" */ = {
+		A10000000000000000000008 /* Build configuration list for PBXNativeTarget "Taskbot" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A1000000000000000000000F /* Debug */,
@@ -232,16 +232,16 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		A10000000000000000000021 /* XCLocalSwiftPackageReference "GrokbotKit" */ = {
+		A10000000000000000000021 /* XCLocalSwiftPackageReference "TaskbotKit" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = GrokbotKit;
+			relativePath = TaskbotKit;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		A10000000000000000000020 /* GrokbotKit */ = {
+		A10000000000000000000020 /* TaskbotKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = GrokbotKit;
+			productName = TaskbotKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import GrokbotKit
+import TaskbotKit
 
 /// The open inbox: one fetch shared by the Needs you view and the tab badge.
 @MainActor
@@ -15,14 +15,14 @@ final class InboxStore {
         items.filter { $0.priority == .urgent || $0.priority == .normal }.count
     }
 
-    private var client: GrokbotClient?
+    private var client: TaskbotClient?
     private var reloadAgain = false
 
-    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
 
     /// Points the store at the signed-in client; call before `reload`.
-    func setClient(_ client: GrokbotClient?) {
+    func setClient(_ client: TaskbotClient?) {
         self.client = client
     }
 
@@ -52,7 +52,7 @@ final class InboxStore {
                 guard self.client != nil else { return }
                 items = fetched
                 loadError = nil
-            } catch let error as GrokbotError {
+            } catch let error as TaskbotError {
                 if case .unauthorized = error {
                     loadError = nil
                     onUnauthorized?()
@@ -70,7 +70,7 @@ final class InboxStore {
         guard let client else { return }
         do {
             _ = try await client.updateInboxItem(id: id, status: status, snoozedUntil: snoozedUntil)
-        } catch let error as GrokbotError {
+        } catch let error as TaskbotError {
             if case .unauthorized = error {
                 onUnauthorized?()
             }
@@ -83,7 +83,7 @@ final class InboxStore {
         guard let client else { return }
         do {
             try await client.setInboxItemArea(id: id, area: area)
-        } catch let error as GrokbotError {
+        } catch let error as TaskbotError {
             if case .unauthorized = error {
                 onUnauthorized?()
             }

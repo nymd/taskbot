@@ -1,9 +1,9 @@
 import Foundation
 
 /// One Server-Sent Event message. `data` is the payload with the `data:` prefixes stripped and
-/// joined by "\n"; grokbot's server sends a single JSON object there.
+/// joined by "\n"; taskbot's server sends a single JSON object there.
 public struct SSEMessage: Sendable, Hashable, Equatable {
-    /// The `event:` field, nil when the frame carried none (grokbot's server sends data-only frames).
+    /// The `event:` field, nil when the frame carried none (taskbot's server sends data-only frames).
     public let event: String?
     public let id: String?
     public let data: String

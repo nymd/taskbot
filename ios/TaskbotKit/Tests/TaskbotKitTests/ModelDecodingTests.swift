@@ -1,13 +1,13 @@
 import Foundation
 import Testing
 
-@testable import GrokbotKit
+@testable import TaskbotKit
 
 /// One fixture of each model, shaped from the server code, plus the unknown-value tolerance cases.
 @Suite(.timeLimit(.minutes(1)))
 struct ModelDecodingTests {
     private let botJSON = """
-    {"id":"bot_1","name":"Grok","label":"Main","description":"My bot","instructions":"Be helpful",
+    {"id":"bot_1","name":"Taskbot","label":"Main","description":"My bot","instructions":"Be helpful",
      "avatarShape":"blob","avatarColor":"black","mode":"personal","isPrimary":true,"kind":"agent",
      "pinned":true,"effort":"high","voice":"eve","voiceSpeed":1.1,"voiceLanguage":"auto",
      "generation":3,"unread":2,"lastPreview":"Hello","lastActivityAt":1734500000000,"createdAt":1734400000000}
@@ -16,7 +16,7 @@ struct ModelDecodingTests {
     @Test func botDecodes() throws {
         let bot = try decodeFixture(botJSON, as: Bot.self)
         #expect(bot.id == "bot_1")
-        #expect(bot.name == "Grok")
+        #expect(bot.name == "Taskbot")
         #expect(bot.label == "Main")
         #expect(bot.description == "My bot")
         #expect(bot.instructions == "Be helpful")
@@ -328,7 +328,7 @@ struct ModelDecodingTests {
         let json = """
         {"id":"ch_1","name":"Team","slug":"team","icon":"star","color":"blue","purpose":"Team space",
          "unread":true,"greetingPending":false,"createdAt":1734400000000,
-         "thread":{"id":"bot_1","name":"Grok","label":"","description":"","instructions":"",
+         "thread":{"id":"bot_1","name":"Taskbot","label":"","description":"","instructions":"",
           "avatarShape":"blob","avatarColor":"black","mode":"personal","isPrimary":true,"kind":"room",
           "pinned":false,"effort":"high","voice":"eve","voiceSpeed":1.0,"voiceLanguage":"en",
           "generation":1,"unread":2,"lastPreview":"hi","lastActivityAt":1734500000000,"createdAt":1734400000000,
