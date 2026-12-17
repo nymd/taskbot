@@ -115,16 +115,15 @@ test('a paused approval, allowed during the pause, runs once on release before t
   const sh = countingShell();
   try {
     const approvalId = await parkShellAsk(botId);
-    // Pause, then a message arrives: it is held behind the pause.
     setFullPause(userId, true);
-    await enqueue(botId, { type: 'user', text: 'held during pause' });
-    await botQueue(botId);
-    assert.equal(readHeldForBot(botId).length, 1, 'the message is held');
-    // The approval is allowed while paused: the resume is held behind the pause too.
+    // The approval is allowed while paused: the resume is held first.
     resolveApproval(userId, approvalId, 'allow');
     await botQueue(botId);
+    // Then a message arrives: it is held behind the resume.
+    await enqueue(botId, { type: 'user', text: 'held during pause' });
+    await botQueue(botId);
     const held = readHeldForBot(botId);
-    assert.deepEqual(held.map((h) => h.trigger.type), ['user', 'resume'], 'the message and the resume are held');
+    assert.deepEqual(held.map((h) => h.trigger.type), ['resume', 'user'], 'the resume and the message are held, resume first');
     assert.equal(sh.count(), 0, 'the approved tool did not run while paused');
     // Unpause and release everything.
     setFullPause(userId, false);
@@ -504,5 +503,33 @@ test('a held resume whose approval was denied reads declined, not approved', asy
     assert.ok(held[0].summary.startsWith('declined: '), `summary reads declined, got: ${held[0].summary}`);
   } finally {
     setFullPause(userId, false);
+  }
+});
+
+test('releaseHeld runs rows in held order, not resume-first and not the runIds order', async () => {
+  seed('hc_t12');
+  const botId = 'hc_t12';
+  const userId = 'u_hc_t12';
+  const sh = countingShell();
+  try {
+    const approvalId = await parkShellAsk(botId);
+    setFullPause(userId, true);
+    // The message is held first, the resume second.
+    await enqueue(botId, { type: 'user', text: 'held before resume' });
+    await botQueue(botId);
+    resolveApproval(userId, approvalId, 'allow');
+    await botQueue(botId);
+    const held = readHeldForBot(botId);
+    assert.deepEqual(held.map((h) => h.trigger.type), ['user', 'resume'], 'the message is held before the resume');
+    assert.equal(sh.count(), 0, 'nothing ran during the pause');
+    setFullPause(userId, false);
+    const ids = listHeld(userId).map((h) => h.id); // held order: [message, resume]
+    // Release with the runIds in reverse held order: held order must still win.
+    await releaseHeld(userId, [ids[1], ids[0]], []);
+    await botQueue(botId);
+    assert.ok(historyText(botId).includes('held before resume'), 'the first-held message ran');
+    assert.equal(sh.count(), 0, 'the message denied the parked batch, so the approved tool never ran');
+  } finally {
+    sh.restore();
   }
 });
