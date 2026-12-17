@@ -114,9 +114,13 @@ final class AutomationModel {
     private var loadTask: Task<Void, Never>?
     private var hasLoadedOnce = false
 
-    /// Bumped by every settings write and by every load start. A load that captured an older
-    /// generation stops before it writes its result, so a stale GET can never overwrite a newer
-    /// change, and a change made during a load wins over the load's answers.
+    /// Bumped by every settings write and by the start of each screen's load. Each subscreen
+    /// checks its own generation, so one screen's stale answer is dropped without stranding the
+    /// other screens at loading.
+    private var stateGenerations: [AutomationScreen: Int] = [:]
+
+    /// The newest generation across all screens; a write must beat every in-flight load, so it
+    /// bumps this counter too.
     private var stateGeneration = 0
 
     /// Pending time-picker commits, one per field key. A wheel change stores the latest value and
@@ -125,6 +129,10 @@ final class AutomationModel {
     private var pendingTimeCommits: [String: (value: String, ready: Bool, screen: AutomationScreen, apply: @MainActor (String) async -> Void)] = [:]
     private var timeCommitTask: Task<Void, Never>?
     private var writeQueue: Task<Void, Never>?
+
+    /// The routines screen's load task, so a second pull-to-refresh never runs two passes at once.
+    private var routinesLoadTask: Task<Void, Never>?
+    private var routinesReloadQueued = false
 
     /// The last server truth and the unconfirmed changes of each writable screen.
     private let pauseStore = SettingsStore<Bool>()
@@ -258,8 +266,8 @@ final class AutomationModel {
     }
 
     /// One load pass: pending writes finish first, then a fresh generation is captured and every
-    /// subscreen loads under it. A write that starts during the pass bumps the generation, and
-    /// the remaining loads stop instead of overwriting the newer change with a stale answer.
+    /// subscreen loads under it. A write that starts during the pass bumps its own screen's
+    /// generation too, so that screen's stale answer is dropped while the others still apply.
     private func reload(reset: Bool) async {
         guard client != nil else { return }
         guard !Task.isCancelled else { return }
@@ -267,6 +275,9 @@ final class AutomationModel {
         guard !Task.isCancelled else { return }
         stateGeneration += 1
         let generation = stateGeneration
+        for screen in AutomationScreen.allCases {
+            stateGenerations[screen] = max(stateGenerations[screen, default: 0], generation)
+        }
         if reset {
             pauseState = .loading
             activityState = .loading
@@ -300,7 +311,7 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.autonomy().paused
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.pause] else { return }
             pauseStore.confirmed = value
             pauseState = .loaded(value)
             actionErrors[.pause] = nil
@@ -308,7 +319,7 @@ final class AutomationModel {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.pause] else { return }
             pauseState = .failed(Self.errorText(from: error, fallback: "Could not load the pause switch."))
             reportUnauthorized(error)
         }
@@ -318,14 +329,14 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.autonomyActivity()
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.activity] else { return }
             activityState = .loaded(value)
             actionErrors[.activity] = nil
         } catch is CancellationError {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.activity] else { return }
             activityState = .failed(Self.errorText(from: error, fallback: "Could not load the activity."))
             reportUnauthorized(error)
         }
@@ -335,7 +346,7 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.autonomyBudget()
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.budget] else { return }
             budgetStore.confirmed = value
             budgetState = .loaded(value)
             actionErrors[.budget] = nil
@@ -343,7 +354,7 @@ final class AutomationModel {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.budget] else { return }
             budgetState = .failed(Self.errorText(from: error, fallback: "Could not load the background budget."))
             reportUnauthorized(error)
         }
@@ -353,7 +364,7 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.scanner()
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.scanner] else { return }
             scannerStore.confirmed = value
             scannerState = .loaded(value)
             actionErrors[.scanner] = nil
@@ -361,7 +372,7 @@ final class AutomationModel {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.scanner] else { return }
             scannerState = .failed(Self.errorText(from: error, fallback: "Could not load the scan settings."))
             reportUnauthorized(error)
         }
@@ -371,7 +382,7 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.briefings()
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.briefings] else { return }
             briefingsStore.confirmed = value
             briefingsState = .loaded(value)
             actionErrors[.briefings] = nil
@@ -379,7 +390,7 @@ final class AutomationModel {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.briefings] else { return }
             briefingsState = .failed(Self.errorText(from: error, fallback: "Could not load the briefings."))
             reportUnauthorized(error)
         }
@@ -389,7 +400,7 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.checkins()
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.checkins] else { return }
             checkinsStore.confirmed = value
             checkinsState = .loaded(value)
             actionErrors[.checkins] = nil
@@ -397,7 +408,7 @@ final class AutomationModel {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.checkins] else { return }
             checkinsState = .failed(Self.errorText(from: error, fallback: "Could not load the check-ins."))
             reportUnauthorized(error)
         }
@@ -407,7 +418,7 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.notificationHours()
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.notificationHours] else { return }
             hoursStore.confirmed = value
             hoursState = .loaded(value)
             actionErrors[.notificationHours] = nil
@@ -415,7 +426,7 @@ final class AutomationModel {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.notificationHours] else { return }
             hoursState = .failed(Self.errorText(from: error, fallback: "Could not load the notification hours."))
             reportUnauthorized(error)
         }
@@ -425,14 +436,14 @@ final class AutomationModel {
         guard let client else { return }
         do {
             let value = try await client.permissions()
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.permissions] else { return }
             permissionsState = .loaded(value)
             actionErrors[.permissions] = nil
         } catch is CancellationError {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.permissions] else { return }
             permissionsState = .failed(Self.errorText(from: error, fallback: "Could not load the permissions."))
             reportUnauthorized(error)
         }
@@ -441,7 +452,8 @@ final class AutomationModel {
     /// Routines belong to a bot, so every bot is listed and their routines gathered one after
     /// another: one call per bot keeps the server quiet. One bot's routines failing does not
     /// hide the others: the failing bot is skipped and the screen says so; an unauthorized call
-    /// fails the whole screen.
+    /// fails the whole screen. The load note survives a later successful pass, so the user still
+    /// sees which bot could not be loaded until something else replaces it.
     private func loadRoutines(generation: Int) async {
         guard let client else { return }
         var rows: [AutomationRoutineRow] = []
@@ -458,7 +470,7 @@ final class AutomationModel {
                 } catch {
                     if Task.isCancelled { return }
                     if case TaskbotError.unauthorized = error {
-                        guard generation == stateGeneration else { return }
+                        guard generation == stateGenerations[.routines] else { return }
                         routinesState = .failed(Self.errorText(from: error, fallback: "Could not load the routines."))
                         reportUnauthorized(error)
                         return
@@ -466,14 +478,16 @@ final class AutomationModel {
                     failedBot = bot.name
                 }
             }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.routines] else { return }
             routinesState = .loaded(rows)
-            actionErrors[.routines] = failedBot.map { "Could not load the routines for \($0)." }
+            if let failedBot {
+                actionErrors[.routines] = "Could not load the routines for \(failedBot)."
+            }
         } catch is CancellationError {
             return
         } catch {
             if Task.isCancelled { return }
-            guard generation == stateGeneration else { return }
+            guard generation == stateGenerations[.routines] else { return }
             routinesState = .failed(Self.errorText(from: error, fallback: "Could not load the routines."))
             reportUnauthorized(error)
         }
@@ -487,16 +501,28 @@ final class AutomationModel {
     }
 
     /// Schedules a time-picker commit: the latest value for `key` wins, and the call goes out
-    /// once the wheel has been still for a moment. Each commit's writer serializes itself; the
-    /// loop stays sequential, so one burst of wheel turns never drops a value.
+    /// once the wheel has been still for a moment. The debounce task only waits; it hands the
+    /// picked values to a separate apply task, so cancelling the timer (a newer pick, or a
+    /// reload draining the queue) can never drop a value that was already chosen.
     func commitTimeLater(key: String, value: String, ready: Bool, screen: AutomationScreen, apply: @escaping @MainActor (String) async -> Void) {
         pendingTimeCommits[key] = (value, ready, screen, apply)
         timeCommitTask?.cancel()
         timeCommitTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled, let self else { return }
-            let pending = self.pendingTimeCommits
-            self.pendingTimeCommits = [:]
+            self.startPendingCommits()
+        }
+    }
+
+    /// Takes every pending commit out of the map and applies them one after another. Each apply
+    /// runs through `serialized`, so two commits never overlap; a cancelled or replaced timer
+    /// cannot drop a value, because the values live in `pendingTimeCommits` until they are taken.
+    private func startPendingCommits() {
+        guard !pendingTimeCommits.isEmpty else { return }
+        let pending = pendingTimeCommits
+        pendingTimeCommits = [:]
+        Task { [weak self] in
+            guard let self else { return }
             for (_, item) in pending.sorted(by: { $0.key < $1.key }) {
                 guard !Task.isCancelled else { return }
                 guard item.ready else {
@@ -509,14 +535,17 @@ final class AutomationModel {
     }
 
     /// Runs one write after any earlier one finished, so two PUTs never overlap. Every write
-    /// bumps the generation first, so a load that started earlier stops before it overwrites
-    /// the result with a stale answer.
-    private func serialized(_ body: @escaping @MainActor () async -> Void) async {
+    /// bumps the generation first — both the global counter and the screen's own — so a load
+    /// that started earlier stops before it overwrites the result with a stale answer, and a
+    /// load still waiting on the queue captures its generation after the write has already
+    /// bumped the counter.
+    private func serialized(_ body: @escaping @MainActor () async -> Void, screen: AutomationScreen? = nil) async {
         let previous = writeQueue
         let task = Task { [weak self] in
             _ = await previous?.value
             guard let self, !Task.isCancelled else { return }
             self.stateGeneration += 1
+            if let screen { self.stateGenerations[screen] = max(self.stateGenerations[screen, default: 0], self.stateGeneration) }
             await body()
         }
         writeQueue = task
@@ -538,9 +567,10 @@ final class AutomationModel {
     ) async {
         guard client != nil, let current = loadedValue() else { return }
         stateGeneration += 1
+        stateGenerations[screen] = max(stateGenerations[screen, default: 0], stateGeneration)
         let id = store.begin(patch)
         setState(.loaded(store.optimistic(from: current)))
-        await serialized {
+        await serialized({
             guard let client = self.client else {
                 setState(.loaded(store.fail(id, fallback: current)))
                 return
@@ -557,7 +587,7 @@ final class AutomationModel {
                 self.actionErrors[screen] = Self.errorText(from: error, fallback: message)
                 self.reportUnauthorized(error)
             }
-        }
+        }, screen: screen)
     }
 
     // MARK: - autonomy
@@ -792,12 +822,13 @@ final class AutomationModel {
 
     // MARK: - routines
 
-    /// Turning a routine on can answer 409 when the bot is at its routine limit; the row then
-    /// reloads and the switch shows the server's state again.
+    /// Turns a routine on can answer 409 when the bot is at its routine limit; the row then
+    /// reloads and the switch shows the server's state again. The write bumps the routines
+    /// generation, so a load that started before it cannot overwrite the newer row.
     func setRoutineEnabled(_ row: AutomationRoutineRow, enabled: Bool) async {
         guard client != nil, case .loaded = routinesState else { return }
         markBusy(row.id, busy: true)
-        await serialized {
+        await serialized({
             guard let client = self.client else {
                 self.markBusy(row.id, busy: false)
                 return
@@ -814,15 +845,17 @@ final class AutomationModel {
                 self.actionErrors[.routines] = Self.errorText(from: error, fallback: "Could not change the routine.")
                 self.reportUnauthorized(error)
             }
-        }
+        }, screen: .routines)
     }
 
     /// Runs a routine now. The row reloads afterwards so its next-run time is the server's; the
-    /// reload runs after the write queue is empty, so it can never wait on its own write.
+    /// reload runs after the write queue is empty, so it can never wait on its own write. A run
+    /// failure stays on screen: the following reload must not wipe it.
     func runRoutine(_ row: AutomationRoutineRow) async {
         guard client != nil, case .loaded = routinesState else { return }
         markBusy(row.id, busy: true)
-        await serialized {
+        var failedMessage: String?
+        await serialized({
             guard let client = self.client else {
                 self.markBusy(row.id, busy: false)
                 return
@@ -835,16 +868,20 @@ final class AutomationModel {
             } catch {
                 self.markBusy(row.id, busy: false)
                 if Task.isCancelled { return }
-                self.actionErrors[.routines] = Self.errorText(from: error, fallback: "Could not run the routine.")
+                failedMessage = Self.errorText(from: error, fallback: "Could not run the routine.")
+                self.actionErrors[.routines] = failedMessage
                 self.reportUnauthorized(error)
             }
-        }
+        }, screen: .routines)
         await reloadRoutines()
+        if let failedMessage {
+            actionErrors[.routines] = failedMessage
+        }
     }
 
     func deleteRoutine(_ row: AutomationRoutineRow) async {
         guard client != nil, case .loaded = routinesState else { return }
-        await serialized {
+        await serialized({
             guard let client = self.client else { return }
             do {
                 _ = try await client.deleteRoutine(id: row.id)
@@ -859,7 +896,7 @@ final class AutomationModel {
                 self.actionErrors[.routines] = Self.errorText(from: error, fallback: "Could not delete the routine.")
                 self.reportUnauthorized(error)
             }
-        }
+        }, screen: .routines)
     }
 
     /// Marks one row busy or idle without touching the rest of the list.
@@ -881,12 +918,28 @@ final class AutomationModel {
     }
 
     /// Reloads the routines alone, for the row list's own pull-to-refresh: pending writes finish
-    /// first and the load carries a fresh generation, so it can never show a stale row.
+    /// first and the load carries a fresh generation, so it can never show a stale row. A second
+    /// call while one runs is coalesced into one more pass after it finishes.
     func reloadRoutines() async {
         guard client != nil else { return }
-        await writeQueue?.value
-        stateGeneration += 1
-        await loadRoutines(generation: stateGeneration)
+        guard routinesLoadTask == nil else {
+            routinesReloadQueued = true
+            return
+        }
+        let task: Task<Void, Never> = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.routinesReloadQueued = false
+                await self.writeQueue?.value
+                guard !Task.isCancelled else { return }
+                self.stateGeneration += 1
+                self.stateGenerations[.routines] = max(self.stateGenerations[.routines, default: 0], self.stateGeneration)
+                await self.loadRoutines(generation: self.stateGeneration)
+            } while self.routinesReloadQueued && !Task.isCancelled
+        }
+        routinesLoadTask = task
+        _ = await task.result
+        if routinesLoadTask == task { routinesLoadTask = nil }
     }
 
     // MARK: - errors
