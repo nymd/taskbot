@@ -109,6 +109,9 @@ final class TaskDetailModel {
         do {
             let updated = try await client.replyTask(id: taskID, text: trimmed)
             tasksModel?.replace(updated)
+            if updated.state == .working {
+                setTaskWorking(true)
+            }
             await loadAll()
             return true
         } catch {
