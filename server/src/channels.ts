@@ -48,6 +48,30 @@ export function channelOfThread(botId: string): any | null {
   }
 }
 
+/**
+ * The channel thread at the top of a Bot's parent chain: walking parent_bot_id up from any Bot (the
+ * thread itself or a helper below it) returns the Bot whose row is a channel thread, or null when
+ * there is none above. Tolerates a missing bots table.
+ */
+export function channelRootOf(botId: string | null | undefined): string | null {
+  if (!botId) return null;
+  let cur: string | null = botId;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (isChannelThreadRow(db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(cur) as any)) return cur;
+    const b = db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(cur) as any;
+    if (!b) return null;
+    cur = b.parent_bot_id ?? null;
+  }
+  return null;
+}
+
+/** Whether a Bot is a channel thread or descended from one (like isRestrictedBot, for channels). */
+export function isChannelBot(botId: string | null | undefined): boolean {
+  return !!channelRootOf(botId);
+}
+
 function channelJson(ch: any) {
   const t = getBotRow(ch.thread_bot_id);
   if (!t) return null;
