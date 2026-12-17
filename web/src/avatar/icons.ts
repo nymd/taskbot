@@ -33,7 +33,7 @@ const ICONS: Record<string, IconDef> = {
 };
 
 const MAPPINGS: Record<string, keyof typeof ICONS> = {
-  blob: 'blob', cloud: 'cloud', square: 'tablet', sparkle: 'sparkle', clover: 'clover',
+  blob: 'blob', cloud: 'cloud', square: 'square', sparkle: 'sparkle', clover: 'clover',
   heart: 'heart', flower: 'flower', teardrop: 'teardrop', tablet: 'tablet', wedge: 'wedge',
   house: 'house', star: 'star', hex: 'hex',
   pebble: 'blob', bean: 'blob', egg: 'cloud', squircle: 'cloud', capsule: 'tablet',

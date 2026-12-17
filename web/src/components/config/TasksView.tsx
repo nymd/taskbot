@@ -5,15 +5,12 @@ import { api } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
-import { useFormFactor, useStore } from '../../store';
+import { useStore } from '../../store';
 import { AreaTag, areaOf } from '../AreaTag';
-import { AREA_FILTER_LABEL, AreaFilterBar, matchesAreaFilter, useAreaFilter } from '../areaFilter';
 import { Glyph } from './glyphs';
 import './ui';
 
-type Filter = 'all' | 'open' | 'done';
-
-const STATE_LABEL: Record<Task['state'], string> = { todo: 'Your to-do', working: 'Working on it', needs_input: 'Waiting on you', done: 'Done' };
+const STATE_LABEL: Record<Task['state'], string> = { todo: 'Your to-do', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting on you', done: 'Done' };
 
 function when(t: Task): string {
   const r = relativeShort(t.updatedAt);
@@ -61,71 +58,8 @@ function useTasks(botId?: string): Task[] | null {
 }
 
 function sortTasks(list: Task[]) {
-  const rank = { todo: 0, needs_input: 1, working: 2, done: 3 } as const;
+  const rank = { todo: 0, ready: 1, needs_input: 2, working: 3, done: 4 } as const;
   return [...list].sort((a, b) => rank[a.state] - rank[b.state] || b.updatedAt - a.updatedAt);
-}
-
-/** Full Tasks view in the main column (sidebar → Tasks). */
-export function TasksView() {
-  const bots = useStore((s) => s.bots);
-  const tasks = useTasks();
-  const formFactor = useFormFactor();
-  const [filter, setFilter] = useState<Filter>('open');
-  const [area, setAreaFilter] = useAreaFilter('tasks');
-  const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
-  const counts = useMemo(() => ({ open: tasks?.filter((t) => t.state !== 'done').length ?? 0, done: tasks?.filter((t) => t.state === 'done').length ?? 0 }), [tasks]);
-  const stateShown = useMemo(() => (tasks ?? []).filter((t) => filter === 'all' || (filter === 'done' ? t.state === 'done' : t.state !== 'done')), [tasks, filter]);
-  const shown = useMemo(() => sortTasks(stateShown.filter((t) => matchesAreaFilter(areaOf(t), area))), [stateShown, area]);
-  const hiddenByArea = useMemo(() => stateShown.filter((t) => !matchesAreaFilter(areaOf(t), area)).length, [stateShown, area]);
-
-  return (
-    <main className="chat tasks-view">
-      <header className="tasks-view__header">
-        {formFactor === 'phone' && (
-          <button
-            type="button"
-            className="back-btn"
-            onClick={() => { useStore.getState().set({ mobilePane: 'list' }); useConfigUI.getState().setView('chat'); }}
-            aria-label="Back to bots"
-            title="Back to bots"
-          >
-            <Glyph name="arrow_left" size={18} opacity={0.8} />
-          </button>
-        )}
-        <div className="tasks-view__title">Tasks</div>
-        <div className="segmented" role="tablist" aria-label="Filter tasks">
-          {([['open', `In progress${counts.open ? ` ${counts.open}` : ''}`], ['done', 'Done'], ['all', 'All']] as [Filter, string][]).map(([f, label]) => (
-            <button key={f} type="button" role="tab" aria-selected={filter === f} className={filter === f ? 'is-active' : ''} onClick={() => setFilter(f)}>{label}</button>
-          ))}
-        </div>
-      </header>
-      <div className="tasks-view__area-bar">
-        <AreaFilterBar value={area} onChange={setAreaFilter} label="Filter tasks by area" />
-      </div>
-      <div className="tasks-view__scroll">
-        <div className="tasks-view__inner">
-          {tasks === null ? <div className="cfg-empty">Loading…</div> : shown.length === 0 ? (
-            <div className="tasks-empty">
-              <Glyph name="tasks" size={28} opacity={0.35} />
-              {area !== 'all' && hiddenByArea > 0 ? (
-                <>
-                  <div className="tasks-empty__title">No {AREA_FILTER_LABEL[area].toLowerCase()} tasks</div>
-                  <div className="tasks-empty__sub">The {AREA_FILTER_LABEL[area]} filter is hiding {hiddenByArea === 1 ? 'a task' : `${hiddenByArea} tasks`}. Show them all, or set a task’s area from its row.</div>
-                </>
-              ) : (
-                <>
-                  <div className="tasks-empty__title">{filter === 'done' ? 'Nothing finished yet' : 'Nothing in progress'}</div>
-                  <div className="tasks-empty__sub">Give a Bot a multi-part request and every piece gets its own row here, so progress is easy to follow.</div>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="task-list">{shown.map((t) => <TaskRow key={t.id} t={t} bot={byId.get(t.botId)} showBot />)}</div>
-          )}
-        </div>
-      </div>
-    </main>
-  );
 }
 
 /** Sidebar entry for the Tasks view, with a count of tasks waiting on the user. */

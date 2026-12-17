@@ -548,8 +548,8 @@ function doSave(id: string): void {
   const tx = db.transaction((): Row => {
     for (const item of mine) {
       const note = `From "${title}" (${date})${item.due ? `, due ${item.due}` : ''}: "${item.evidence}"`;
-      db.prepare('INSERT INTO tasks(id,bot_id,title,state,note,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
-        .run(newId('task'), botId, item.task.slice(0, 200), 'todo', note, area, now(), now());
+      db.prepare('INSERT INTO tasks(id,bot_id,title,state,note,area,description,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .run(newId('task'), botId, item.task.slice(0, 200), 'todo', note, area, note.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 600), 'meeting', now(), now());
     }
     const existing = (db.prepare('SELECT text FROM memories WHERE bot_id=? ORDER BY created_at DESC LIMIT 500').all(botId) as any[]).map((r) => r.text as string);
     const added: string[] = [];

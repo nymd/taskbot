@@ -12,7 +12,7 @@ import { CreateGroupModal } from './components/modals/CreateGroupModal';
 import { SearchModal } from './components/modals/SearchModal';
 import { ConversationsModal } from './components/modals/ConversationsModal';
 import { ConfigLayer } from './components/config/ConfigLayer';
-import { TasksView } from './components/config/TasksView';
+import { TasksScreen } from './components/tasks/TasksScreen';
 import { MeetingsView } from './components/meetings/MeetingsView';
 import { InboxView } from './components/inbox/InboxView';
 import { ObjectivesView } from './components/objectives/ObjectivesView';
@@ -115,7 +115,7 @@ function Shell() {
   return (
     <div className={classes}>
       <Sidebar />
-      {view === 'tasks' ? <TasksView /> : view === 'meetings' ? <MeetingsView /> : view === 'inbox' ? <InboxView /> : view === 'objectives' ? <ObjectivesView /> : view === 'memory' ? <MemoryView /> : view === 'documents' ? <DocumentsView /> : view === 'channel' ? <ChannelView key={channelId ?? ''} /> : <ChatView />}
+      {view === 'tasks' ? <TasksScreen /> : view === 'meetings' ? <MeetingsView /> : view === 'inbox' ? <InboxView /> : view === 'objectives' ? <ObjectivesView /> : view === 'memory' ? <MemoryView /> : view === 'documents' ? <DocumentsView /> : view === 'channel' ? <ChannelView key={channelId ?? ''} /> : <ChatView />}
       {detailsOpen && hasBot && view === 'chat' && <DetailsPanel />}
       {modal === 'create' && <CreateBotModal />}
       {modal === 'group' && <CreateGroupModal />}

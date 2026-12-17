@@ -56,7 +56,7 @@
 .area-stripe.is-personal::before { background: var(--area-personal); }
 
 /* ---------- filter row above the list ---------- */
-.tasks-view__area-bar { display: flex; align-items: center; gap: 8px; padding: 10px 20px 0; flex-shrink: 0; }
+.tasks-view__area-bar { display: flex; align-items: center; gap: 8px; padding: 10px 20px 0; flex-shrink: 0; width: 100%; max-width: 720px; margin: 0 auto; }
 .area-filter { padding: 2px; border-radius: var(--radius-full); background: var(--color-bg-subtle); }
 .area-filter button { min-height: 32px; padding: 0 14px; border: 0; background: transparent; font-family: inherit; cursor: pointer; }
 .area-filter button.is-active { background: var(--color-bg-tertiary); }
@@ -72,6 +72,7 @@
   .task-row { flex-wrap: wrap; gap: 8px; }
   .task-row__open { flex: 1 1 100%; }
   .task-row .area-tag, .task-row .task-chip, .task-row__dismiss { min-height: 32px; }
+  .task-row .task-chip { display: inline-flex; align-items: center; }
   .task-row .area-tag--sm { padding: 0 10px; }
   .inbox-row__open { align-items: center; }
   .inbox-row .area-tag { min-height: 32px; padding: 0 10px; }

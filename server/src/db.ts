@@ -180,6 +180,9 @@ addColumn('meetings', 'doc_dirty', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'doc_rev', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'wait_reason', 'TEXT');
 addColumn('bots', 'turn_origin', "TEXT NOT NULL DEFAULT 'user'");
+// Subagent/task-thread lineage: added here so every database has them, not only ones that ran initSubagents.
+addColumn('bots', 'parent_bot_id', 'TEXT');
+addColumn('bots', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 // The origin that asked for the approval, read back on resolution: a cleared conversation orphans its
 // cards, so the decision must never depend on the card's origin.
@@ -193,6 +196,23 @@ CREATE TABLE IF NOT EXISTS task_sources (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, source_key)
 );`);
+// legacy marks a claim that predates message ids in source keys: a two-part `gmail:<thread>` (or a
+// three-part `gdrive:<file>:<comment>`) claim. The first startup that adds the column marks every
+// existing row 1; create_task then treats a more specific key over a legacy base claim as a rescan of
+// an already-handled request.
+{
+  const cols = db.prepare('PRAGMA table_info(task_sources)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'legacy')) {
+    db.exec('ALTER TABLE task_sources ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE task_sources SET legacy=1');
+  }
+}
+addColumn('tasks', 'summary', "TEXT NOT NULL DEFAULT ''");
+addColumn('tasks', 'description', "TEXT NOT NULL DEFAULT ''");
+addColumn('tasks', 'due_at', 'INTEGER');
+addColumn('tasks', 'source', 'TEXT');
+addColumn('tasks', 'important', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('tasks', 'thread_bot_id', 'TEXT');
 
 /**
  * Rename the primary Bot of users who signed up before it lost its old persona, but only while it still
@@ -311,6 +331,33 @@ try {
   backfillTaskAreas();
 } catch (err) {
   console.warn('[grokbot] task area backfill failed:', err instanceof Error ? err.message : err);
+}
+
+/** Fill the task source of tasks that predate it: the key claimed in task_sources says gmail or gdrive
+ *  from its prefix; a note the meeting pipeline wrote starts with `From "`. Only fills NULL; never
+ *  overwrites a source a task already has. Idempotent: a second run finds nothing to do. */
+export function backfillTaskSources(): void {
+  const rows = db.prepare('SELECT id, note FROM tasks WHERE source IS NULL').all() as { id: string; note: string | null }[];
+  if (rows.length === 0) return;
+  // A task can claim several keys in one millisecond (the message key and its base), so order is not
+  // enough; prefer a gdrive: key, since a Drive comment's task is never a Gmail thread.
+  const keyFor = db.prepare("SELECT source_key FROM task_sources WHERE task_id=? ORDER BY CASE WHEN source_key LIKE 'gdrive:%' THEN 0 ELSE 1 END, created_at ASC LIMIT 1");
+  const set = db.prepare('UPDATE tasks SET source=? WHERE id=? AND source IS NULL');
+  for (const r of rows) {
+    let source: string | null = null;
+    if (typeof r.note === 'string' && r.note.startsWith('From "')) source = 'meeting';
+    else {
+      const k = keyFor.get(r.id) as { source_key: string } | undefined;
+      if (k && k.source_key.startsWith('gmail:')) source = 'gmail';
+      else if (k && k.source_key.startsWith('gdrive:')) source = 'gdrive';
+    }
+    if (source) set.run(source, r.id);
+  }
+}
+try {
+  backfillTaskSources();
+} catch (err) {
+  console.warn('[grokbot] task source backfill failed:', err instanceof Error ? err.message : err);
 }
 
 export const now = () => Date.now();

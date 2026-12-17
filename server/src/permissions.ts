@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireUser, type AuthVars } from './lib/auth.js';
+import { requireCookieUser, requireUser, type AuthVars } from './lib/auth.js';
 import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import type { PermissionRule } from './types.js';
@@ -222,7 +222,7 @@ permissionsApi.get('/', (c) => {
   return c.json({ rules: rows.map(toRule) });
 });
 
-permissionsApi.post('/', async (c) => {
+permissionsApi.post('/', requireCookieUser, async (c) => {
   const user = c.get('user');
   let b: any;
   try { b = await c.req.json(); } catch { return c.json({ error: 'invalid body' }, 400); }
@@ -256,7 +256,7 @@ permissionsApi.post('/', async (c) => {
   return c.json({ rule: stored });
 });
 
-permissionsApi.delete('/:id', (c) => {
+permissionsApi.delete('/:id', requireCookieUser, (c) => {
   const user = c.get('user');
   const r = db.prepare('DELETE FROM permission_rules WHERE id=? AND user_id=?').run(c.req.param('id'), user.id);
   if (!r.changes) return c.json({ error: 'not found' }, 404);
