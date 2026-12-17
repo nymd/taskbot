@@ -60,6 +60,7 @@ final class TaskDetailModel {
     /// Called by draft cards after they act, so the card list always reflects the server.
     func reloadDrafts() async {
         await loadDrafts()
+        updatePolling()
     }
 
     private func loadRows() async {
@@ -79,11 +80,11 @@ final class TaskDetailModel {
         do {
             drafts = try await client.drafts(taskId: taskID)
             draftsError = nil
+            reloadCount += 1
         } catch {
             draftsError = TasksModel.errorMessage(from: error, fallback: "Could not load drafts.")
             handleUnauthorizedIfNeeded(error)
         }
-        reloadCount += 1
     }
 
     /// Replaces a draft the client returned (send, save, discard), keeping the card in step.
