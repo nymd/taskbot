@@ -2,13 +2,13 @@ import Foundation
 
 /// Date formatting shared by the Needs you views: unix-milliseconds to human strings.
 enum Formatting {
-    private static let relativeFormatter: RelativeDateTimeFormatter = {
+    private nonisolated(unsafe) static let relativeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
         return formatter
     }()
 
-    private static let dateFormatter: DateFormatter = {
+    private nonisolated(unsafe) static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none

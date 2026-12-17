@@ -259,7 +259,7 @@ final class ScannerViewController: UIViewController {
     }
 }
 
-extension ScannerViewController: AVCaptureMetadataOutputObjectsDelegate {
+extension ScannerViewController: @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
         guard let object = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
               object.type == .qr,

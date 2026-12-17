@@ -60,7 +60,7 @@ struct NeedsYouView: View {
         }
     }
 
-    @SwipeActions
+    @ViewBuilder
     private func rowSwipeActions(for item: InboxItem) -> some View {
         if InboxActions.isApproval(source: item.source) {
             Button {
@@ -88,15 +88,15 @@ struct NeedsYouView: View {
         }
     }
 
-    private struct Group: Identifiable {
+    private struct InboxGroup: Identifiable {
         let title: String
         let items: [InboxItem]
         var id: String { title }
     }
 
-    private var groups: [Group] {
+    private var groups: [InboxGroup] {
         let items = session.inbox.items
-        var result: [Group] = []
+        var result: [InboxGroup] = []
         for (title, priority) in [("Urgent", InboxPriority.urgent), ("Normal", InboxPriority.normal), ("Low", InboxPriority.low)] {
             let inGroup = items
                 .filter { $0.priority == priority }
@@ -107,7 +107,7 @@ struct NeedsYouView: View {
                     return lhs.createdAt > rhs.createdAt
                 }
             if !inGroup.isEmpty {
-                result.append(Group(title: title, items: inGroup))
+                result.append(InboxGroup(title: title, items: inGroup))
             }
         }
         return result

@@ -48,9 +48,9 @@ final class AppSession {
         guard let url = URL(string: urlString), url.scheme == "https", url.host != nil else {
             throw GrokbotError.transport("Enter the full https address from the QR code.")
         }
-        let client = try await GrokbotClient.pair(baseURL: url, code: code, name: UIDevice.current.name, session: .shared)
-        KeychainStore.save(token: client.token, baseURL: url.absoluteString)
-        signIn(token: client.token, baseURLString: url.absoluteString)
+        let token = try await GrokbotClient.pair(baseURL: url, code: code, name: UIDevice.current.name, session: .shared)
+        KeychainStore.save(token: token, baseURL: url.absoluteString)
+        signIn(token: token, baseURLString: url.absoluteString)
     }
 
     /// Clears the Keychain, stops the stream and shows the pairing screen.
@@ -95,18 +95,14 @@ final class AppSession {
     private func startStream(token: String, baseURL: URL) {
         streamTask?.cancel()
         let stream = EventStream(baseURL: baseURL, token: token)
-        streamTask = Task { [weak self] in
+        streamTask = Task { @MainActor [weak self] in
             do {
                 for try await event in stream.events() {
-                    await MainActor.run {
-                        self?.handle(event)
-                    }
+                    self?.handle(event)
                 }
             }
             if Task.isCancelled { return }
-            await MainActor.run {
-                self?.signOut()
-            }
+            self?.signOut()
         }
     }
 
@@ -139,9 +135,3 @@ final class AppSession {
     }
 }
 
-extension GrokbotClient {
-    /// The bearer token; the client keeps it private, the session needs it for the event stream.
-    var token: String {
-        _token
-    }
-}

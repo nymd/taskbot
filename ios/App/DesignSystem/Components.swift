@@ -1,4 +1,5 @@
 import SwiftUI
+import GrokbotKit
 
 /// A soft card container: surface colour, hairline border, medium corner radius.
 struct Card<Content: View>: View {
