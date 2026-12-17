@@ -34,6 +34,14 @@ export function initChannels(): void {
   );`);
 }
 
+// A task started from a channel stays in that channel: the channel thread Bot the task belongs to, or
+// NULL for the user's main scope. Filled when the task's thread is made (ensureTaskThread) and cleared
+// when the channel is deleted. Idempotent, like the column migrations in db.ts and p1/p2-schema.
+{
+  const cols = db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'channel_bot_id')) db.exec('ALTER TABLE tasks ADD COLUMN channel_bot_id TEXT');
+}
+
 /** A channel's thread Bot row: hidden, childless, labelled 'Channel'. */
 export function isChannelThreadRow(r: { hidden?: number | null; parent_bot_id?: string | null; label?: string | null } | null | undefined): boolean {
   return !!r && Number(r.hidden ?? 0) === 1 && !r.parent_bot_id && r.label === 'Channel';
@@ -49,9 +57,25 @@ export function channelOfThread(botId: string): any | null {
 }
 
 /**
+ * The channel thread a task belongs to, read from the task's channel column: a task created from a Bot
+ * inside a channel keeps that channel, so its thread and every helper below it take the channel's
+ * scope. Null for a main-scope task. Tolerates a missing tasks table or column (tests that never init).
+ */
+function taskChannelOf(threadBotId: string): string | null {
+  try {
+    const r = db.prepare('SELECT channel_bot_id FROM tasks WHERE thread_bot_id=?').get(threadBotId) as any;
+    return r?.channel_bot_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The channel thread at the top of a Bot's parent chain: walking parent_bot_id up from any Bot (the
  * thread itself or a helper below it) returns the Bot whose row is a channel thread, or null when
- * there is none above. Tolerates a missing bots table.
+ * there is none above. A task thread is not a channel thread, but a task thread whose task belongs to
+ * a channel takes that channel: its task's channel thread is the scope of the thread and of every
+ * helper below it. Tolerates a missing bots table.
  */
 export function channelRootOf(botId: string | null | undefined): string | null {
   if (!botId) return null;
@@ -59,12 +83,28 @@ export function channelRootOf(botId: string | null | undefined): string | null {
   const seen = new Set<string>();
   while (cur && !seen.has(cur)) {
     seen.add(cur);
-    if (isChannelThreadRow(db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(cur) as any)) return cur;
+    const row = db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(cur) as any;
+    if (isChannelThreadRow(row)) return cur;
+    // A task thread row (hidden, childless, labelled 'Task', like isTaskThreadRow) carries its task's
+    // channel, when the task was made from inside one.
+    if (row && Number(row.hidden ?? 0) === 1 && !row.parent_bot_id && row.label === 'Task') {
+      const ch = taskChannelOf(cur);
+      if (ch) return ch;
+    }
     const b = db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(cur) as any;
     if (!b) return null;
     cur = b.parent_bot_id ?? null;
   }
   return null;
+}
+
+/**
+ * The channel a Bot works in: the channel itself for a channel thread or a helper below it, and for a
+ * task thread whose task belongs to a channel. Null in the user's main scope.
+ */
+export function channelOfBot(botId: string | null | undefined): any | null {
+  const root = channelRootOf(botId);
+  return root ? channelOfThread(root) : null;
 }
 
 /**
@@ -139,7 +179,7 @@ function subtreeOf(botId: string): string[] {
 /**
  * Delete a channel and its whole thread subtree: stop their turns, close their pending approvals and
  * inbox items, unschedule their routines, re-home every task owned by a Bot in the subtree onto the
- * user's primary Bot, and delete the rows.
+ * user's primary Bot and drop its channel link, and delete the rows.
  */
 export function deleteChannel(userId: string, ch: any): void {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
@@ -150,7 +190,8 @@ export function deleteChannel(userId: string, ch: any): void {
     }
     db.prepare("UPDATE inbox_items SET status='done', updated_at=? WHERE user_id=? AND bot_id=? AND status IN ('open','snoozed')").run(now(), userId, id);
     for (const r of listRoutines(id)) unscheduleRoutine(r.id);
-    if (primary) db.prepare('UPDATE tasks SET bot_id=? WHERE bot_id=?').run(primary.id, id);
+    // The channel is going away: its tasks go back to the main scope, link included.
+    if (primary) db.prepare('UPDATE tasks SET bot_id=?, channel_bot_id=NULL WHERE bot_id=?').run(primary.id, id);
     db.prepare('DELETE FROM screens WHERE bot_id=?').run(id);
     db.prepare('DELETE FROM bots WHERE id=?').run(id);
   }
