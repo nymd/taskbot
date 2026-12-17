@@ -119,7 +119,7 @@ final class ConnectionsModel {
             replace(account)
             return account
         } catch is CancellationError {
-            throw error
+            throw CancellationError()
         } catch {
             if Task.isCancelled { throw error }
             await reload()
@@ -134,7 +134,7 @@ final class ConnectionsModel {
         do {
             try await client.disconnectConnectionAccount(slug: slug, accountID: accountID)
         } catch is CancellationError {
-            throw error
+            throw CancellationError()
         } catch {
             if Task.isCancelled { throw error }
             await reload()
@@ -150,7 +150,7 @@ final class ConnectionsModel {
         do {
             try await client.disconnectConnection(slug: slug)
         } catch is CancellationError {
-            throw error
+            throw CancellationError()
         } catch {
             if Task.isCancelled { throw error }
             await reload()

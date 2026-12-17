@@ -520,7 +520,7 @@ final class AutomationModel {
         guard case .loaded = checkinsState else { return }
         isSavingTimes = true
         await serialized {
-            guard let client, case .loaded = self.checkinsState else { return }
+            guard let client = self.client, case .loaded = self.checkinsState else { return }
             do {
                 self.checkinsState = .loaded(try await client.updateCheckins(times: times))
                 self.actionError = nil
