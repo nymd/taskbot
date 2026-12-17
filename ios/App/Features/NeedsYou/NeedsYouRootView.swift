@@ -27,14 +27,13 @@ struct NeedsYouRootView: View {
         await session.inbox.reload()
         await session.inbox.awaitInFlight()
         path = NavigationPath()
+        guard session.pendingLink == link, session.inbox.loadError == nil else { return }
         if let item = session.inbox.items.first(where: { $0.id == link.id }) {
-            if session.pendingLink == link {
-                linkedItem = item
-            }
+            linkedItem = item
+        } else {
+            session.inbox.loadError = "Could not find that item."
         }
-        if session.pendingLink == link {
-            session.pendingLink = nil
-        }
+        session.pendingLink = nil
     }
 }
 

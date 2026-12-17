@@ -102,19 +102,23 @@ final class TasksModel {
 
     // MARK: - loading and polling
 
-    func reload() async {
-        guard let client else { return }
+    @discardableResult
+    func reload() async -> Bool {
+        guard let client else { return false }
         isLoading = true
         defer { isLoading = false }
+        var loaded = false
         do {
             tasks = try await client.tasks()
             loadError = nil
+            loaded = true
         } catch is CancellationError {
         } catch {
             loadError = Self.errorMessage(from: error, fallback: "Could not load tasks.")
             handleUnauthorizedIfNeeded(error)
         }
         startPollingIfNeeded()
+        return loaded
     }
 
     /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
