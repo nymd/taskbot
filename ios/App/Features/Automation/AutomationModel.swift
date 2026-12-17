@@ -756,7 +756,7 @@ final class AutomationModel {
             screen: .checkins,
             patch: { AutomationCheckins(enabled: $0.enabled, times: times, timezone: firstSaveZone ?? $0.timezone) },
             message: "Could not save the check-in times.",
-            request: { try await $0.updateCheckins(times: times, enabled: current?.enabled, timezone: firstSaveZone ?? current?.timezone) },
+            request: { try await $0.updateCheckins(enabled: current?.enabled, times: times, timezone: firstSaveZone ?? current?.timezone) },
             loadedValue: { self.checkins },
             setState: { self.checkinsState = $0 }
         )
