@@ -2,14 +2,10 @@ import AppIntents
 import TaskbotKit
 
 /// Reads the open inbox and speaks what needs you. Changes nothing.
-struct WhatNeedsMeIntent: AppIntent, ProvidesDialog {
+struct WhatNeedsMeIntent: AppIntent {
     static let title: LocalizedStringResource = "What needs me"
     static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
-
-    private var spoken = "I couldn't reach Taskbot."
-
-    var dialog: Dialog { IntentDialog(stringLiteral: spoken) }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         var text: String
@@ -52,17 +48,13 @@ struct WhatNeedsMeIntent: AppIntent, ProvidesDialog {
 }
 
 /// Creates a task, at most. Never starts, approves, sends or deletes anything.
-struct AddTaskIntent: AppIntent, ProvidesDialog {
+struct AddTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Add a task"
     static let openAppWhenRun = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @Parameter(title: "Task", requestValueDialog: "What's the task?")
     var title: String
-
-    private var spoken = "I couldn't reach Taskbot."
-
-    var dialog: Dialog { IntentDialog(stringLiteral: spoken) }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
