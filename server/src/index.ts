@@ -7,6 +7,7 @@ import { env } from './env.js';
 import { createApp } from './app.js';
 import { attachVncRelay } from './vnc.js';
 import { initRoutines } from './routines.js';
+import { startMissedWork } from './missed.js';
 import { initTriggers } from './triggers.js';
 import { initProactive } from './proactive.js';
 import { initSubagents } from './agent/subagents.js';
@@ -60,6 +61,7 @@ if (process.env.TASKBOT_NO_SCHEDULER !== '1') {
   void initTriggers(enqueue);
 initProactive(enqueue);
   initLoginWaits();
+  startMissedWork();
 } else console.log('[taskbot] scheduler disabled (TASKBOT_NO_SCHEDULER=1)');
 startIdleWatcher();
 startMemoryConsolidation();
