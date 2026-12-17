@@ -11,7 +11,7 @@ import { listItems } from '../src/inbox.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { orgo } from '../src/orgo.js';
 import { hub } from '../src/lib/hub.js';
-import { policyFor } from '../src/agent/tools.js';
+import { policyFor, TOOLS } from '../src/agent/tools.js';
 import {
   createTask,
   deleteTaskThread,
@@ -301,6 +301,21 @@ test('create_task from a thread belongs to the owning task Bot', () => {
   assert.equal(taskBotFor(thread), 'b_tt9');
   assert.equal(taskBotFor('b_tt9_child'), 'b_tt9');
   assert.equal(taskBotFor('b_tt9'), 'b_tt9');
+});
+
+test('update_task from a thread reaches the owning task, and an unknown id is refused', async () => {
+  seed('b_tt23', true);
+  const task = mkTask('u_b_tt23', 'Scoped update');
+  const thread = ensureTaskThread(task.id);
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_tt23_child', 'u_b_tt23', 'H', thread, t, t);
+  const ctxOf = (botId: string) => ({ userId: 'u_b_tt23', botId, enqueueBotMessage: () => false, depth: 0, origin: 'user' as const });
+  const update = TOOLS.find((t) => t.name === 'update_task')!;
+  const out = await update.impl({ task_id: task.id, state: 'done' }, ctxOf('b_tt23_child'));
+  assert.equal(out.output, 'Updated.');
+  assert.equal(taskRow(task.id).state, 'done');
+  const missing = await update.impl({ task_id: 'task_nope', state: 'done' }, ctxOf('b_tt23_child'));
+  assert.equal(missing.output, 'No task with that id.');
 });
 
 test('startup recovery flips working thread tasks to needs_input and leaves others alone', () => {

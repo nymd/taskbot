@@ -621,8 +621,10 @@ export const TOOLS: ToolDef[] = [
       const note = typeof a.note === 'string' && ctx.origin === 'self'
         ? a.note.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
         : a.note ?? null;
-      db.prepare('UPDATE tasks SET state=?, note=COALESCE(?, note), updated_at=? WHERE id=? AND bot_id=?').run(a.state, note, now(), a.task_id, ctx.botId);
-      hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
+      // A task from a thread lives on the thread's home Bot: the update is scoped to it.
+      const res = db.prepare('UPDATE tasks SET state=?, note=COALESCE(?, note), updated_at=? WHERE id=? AND bot_id=?').run(a.state, note, now(), a.task_id, taskBotFor(ctx.botId));
+      if (!res.changes) return { output: 'No task with that id.' };
+      hub.emit(ctx.userId, { type: 'tasks', botId: taskBotFor(ctx.botId) });
       return { output: 'Updated.' };
     },
   },
