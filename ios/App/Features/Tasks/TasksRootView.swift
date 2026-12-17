@@ -64,7 +64,7 @@ struct TasksRootView: View {
         model.setClient(client)
         await model.reload()
         path = NavigationPath()
-        if model.task(id: id) != nil {
+        if model.task(id: id) != nil, session.pendingLink == PushLink(kind: .task, id: id) {
             linkedTask = LinkedTask(id: id)
         }
         if session.pendingLink == PushLink(kind: .task, id: id) {
