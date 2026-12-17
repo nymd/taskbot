@@ -4,7 +4,7 @@ import { BotAvatar, BotAvatarFor } from '../avatar/BotAvatar';
 import { clock, dividerLabel } from '../lib/time';
 import { useStore } from '../store';
 import { ActivityLine } from './ActivityLine';
-import { CardRow } from './cards/Cards';
+import { CardRow, CardSeries } from './cards/Cards';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 
@@ -12,23 +12,62 @@ type Item =
   | { kind: 'divider'; key: string; ts: number }
   | { kind: 'group'; key: string; side: 'left' | 'right'; from?: MessageBody['from']; rows: Row[] }
   | { kind: 'steps'; key: string; rows: Row[] }
+  | { kind: 'checks'; key: string; rows: Row[] }
+  | { kind: 'cards'; key: string; rows: Row[] }
   | { kind: 'row'; key: string; row: Row };
 
-const DIVIDER_GAP = 60 * 60 * 1000;
+/** Same calendar day in the viewer's time zone. */
+const sameDay = (a: number, b: number) => {
+  const da = new Date(a); const db = new Date(b);
+  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
+};
+/** A long stretch of unattended checks is one line, not a wall of steps and notices. */
+const CHECK_GROUP_GAP = 60 * 60 * 1000;
 const GROUP_GAP = 5 * 60 * 1000;
 
-/** Turns rows into render items: date dividers, grouped bubbles, collapsed tool-call steps, cards, events. */
+/** Self-origin tools that do work, not checks: they stay visible, never folded. */
+const WRITING_TOOLS = new Set(['create_task', 'update_task', 'send_to_bot', 'complete_objective', 'save_deliverable', 'file_finding']);
+/** Built-ins a check-in may run that only read: recall, search, list. */
+const READ_ONLY_CHECK_TOOLS = new Set([
+  'recall', 'recall_shared', 'search_history', 'read_history', 'search_meetings', 'read_meeting',
+  'search_web', 'read_webpage', 'read_pages', 'list_routines', 'list_subagents', 'list_event_triggers',
+  'list_objectives', 'list_commitments', 'list_deliverables', 'read_deliverable',
+]);
+/** The server's read-only pattern for app tool slugs (GMAIL_LIST_EMAILS and the like). */
+const READ_ONLY_SLUG_RE = /_(GET|LIST|SEARCH|FETCH|FIND|READ|RETRIEVE|QUERY|LOOKUP|CHECK|DESCRIBE|VIEW|COUNT)(_|$)/;
+
+/** True only for a finished self-origin check that only reads: stay_silent or a read-only check.
+ *  Denied, errored, running, awaiting-approval and writing tools are not quiet. Info notices are
+ *  never folded either: they render as their own row. */
+function isQuietCheck(row: Row): boolean {
+  const b = row.body;
+  if (b.type !== 'tool-call') return false;
+  if (b.origin !== 'self' || b.status !== 'done') return false;
+  if (WRITING_TOOLS.has(b.name)) return false;
+  return b.name === 'stay_silent' || READ_ONLY_CHECK_TOOLS.has(b.name) || READ_ONLY_SLUG_RE.test(b.name.toUpperCase());
+}
+
+/** Turns rows into render items: one date divider per day, grouped bubbles, collapsed tool-call
+ *  steps, quiet-check runs, cards, events. */
 function buildItems(rows: Row[]): Item[] {
   const items: Item[] = [];
   let prevTs = 0;
   for (const row of rows) {
-    if (!prevTs || row.createdAt - prevTs > DIVIDER_GAP) items.push({ kind: 'divider', key: `d${row.seq}`, ts: row.createdAt });
+    if (!prevTs || !sameDay(prevTs, row.createdAt)) {
+      items.push({ kind: 'divider', key: `d${row.seq}`, ts: row.createdAt });
+    }
     prevTs = row.createdAt;
     const last = items[items.length - 1];
     const b = row.body;
     if (b.type === 'tool-call') {
-      if (last?.kind === 'steps') last.rows.push(row);
-      else items.push({ kind: 'steps', key: `s${row.seq}`, rows: [row] });
+      const isQuiet = isQuietCheck(row);
+      if (isQuiet && last?.kind === 'checks' && row.createdAt - last.rows[last.rows.length - 1].createdAt < CHECK_GROUP_GAP) {
+        last.rows.push(row);
+      } else if (last?.kind === 'steps') {
+        last.rows.push(row);
+      } else {
+        items.push(isQuiet ? { kind: 'checks', key: `c${row.seq}`, rows: [row] } : { kind: 'steps', key: `s${row.seq}`, rows: [row] });
+      }
       continue;
     }
     if (b.type === 'message') {
@@ -40,6 +79,12 @@ function buildItems(rows: Row[]): Item[] {
       const lastSender = lastBody ? (lastBody.from ? `${lastBody.from.kind}:${lastBody.from.id}` : lastBody.role) : null;
       if (last?.kind === 'group' && lastSender === sender && row.createdAt - lastRow!.createdAt < GROUP_GAP) last.rows.push(row);
       else items.push({ kind: 'group', key: `g${row.seq}`, side, from: b.from, rows: [row] });
+      continue;
+    }
+    if (b.type === 'card') {
+      // A run of cards without a message between them is one series: it gets a short heading.
+      if (last?.kind === 'cards') last.rows.push(row);
+      else items.push({ kind: 'cards', key: `k${row.seq}`, rows: [row] });
       continue;
     }
     items.push({ kind: 'row', key: `r${row.seq}`, row });
@@ -108,11 +153,43 @@ function Steps({ rows, hideRunning }: { rows: Row[]; hideRunning: boolean }) {
   );
 }
 
-function SystemRow({ row }: { row: Row }) {
+/** Consecutive unattended checks folded into one expandable line: "6 checks since 9 am ·
+ *  Nothing needs attention". Only finished, read-only self checks reach here; decisions, failures
+ *  and completed work are never folded. The count is runs of checks, one per tool-call row. */
+function CheckRun({ rows }: { rows: Row[] }) {
+  const [open, setOpen] = useState(false);
+  const calls = rows.filter((r) => r.body.type === 'tool-call').map((r) => r.body as ToolCallBody);
+  const n = calls.length;
+  const since = clock(rows[0].createdAt);
+  const label = `${n} ${n === 1 ? 'check' : 'checks'} since ${since} · Nothing needs attention`;
+  return (
+    <div className={`check-run${open ? ' is-open' : ''}`}>
+      <button type="button" className="check-run__toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="check-run__dot" />
+        {label}
+        <Icon name="chev_down" size={10} opacity={0.66} className="check-run__chev" />
+      </button>
+      {open && (
+        <ul className="check-run__list">
+          {calls.map((c) => (
+            <li key={c.callId} className={`step is-${c.status}`}>
+              <span className="step__dot" />
+              <span className="step__label">{c.label}</span>
+              {c.summary && <span className="step__summary">{c.summary}</span>}
+              {c.screenshot && <img className="step__shot" src={c.screenshot} alt="" />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function SystemRow({ row, noComposer }: { row: Row; noComposer?: boolean }) {
   const b = row.body;
   if (b.type === 'event') return <div className="system-event">{b.text}</div>;
   if (b.type === 'notice') return <div className={`notice is-${b.tone ?? 'info'}`}>{b.text}</div>;
-  if (b.type === 'card') return <CardRow row={row} />;
+  if (b.type === 'card') return <CardRow row={row} noComposer={noComposer} />;
   return null;
 }
 
@@ -138,12 +215,16 @@ export function TranscriptBody({ bot, items, running, live, rows, collapseBefore
     return -1;
   }, [items, collapseBeforeLastAssistant]);
 
+  // The task detail thread (collapseBeforeLastAssistant) has its own reply box, not the shared
+  // Composer: a card's "fill the composer" button has nothing to fill there, so it is hidden.
+  const noComposer = !!collapseBeforeLastAssistant;
+
   // Only tool-call steps and activity (event/notice) rows may fold; message groups and cards
   // (including pending question/approval cards) always render.
   const foldable = (it: Item): boolean =>
-    it.kind === 'steps' || (it.kind === 'row' && (it.row.body.type === 'event' || it.row.body.type === 'notice'));
+    it.kind === 'steps' || it.kind === 'checks' || (it.kind === 'row' && (it.row.body.type === 'event' || it.row.body.type === 'notice'));
   const pre = collapse >= 0 ? items.slice(0, collapse) : [];
-  const foldCount = pre.filter(foldable).reduce((n, it) => n + (it.kind === 'steps' ? it.rows.length : 1), 0);
+  const foldCount = pre.filter(foldable).reduce((n, it) => n + ((it.kind === 'steps' || it.kind === 'checks') ? it.rows.length : 1), 0);
   const [foldOpen, setFoldOpen] = useState(false);
 
   const renderItem = (it: Item) => {
@@ -152,8 +233,14 @@ export function TranscriptBody({ bot, items, running, live, rows, collapseBefore
         return <div key={it.key} className="divider">{dividerLabel(it.ts)}</div>;
       case 'steps':
         return <Steps key={it.key} rows={it.rows} hideRunning={running} />;
+      case 'checks':
+        return <CheckRun key={it.key} rows={it.rows} />;
+      case 'cards':
+        // Always through CardSeries (heading only when there are two or more): the component type
+        // stays the same when a second card joins, so a card's own state survives the series.
+        return <CardSeries key={it.key} rows={it.rows} bot={bot} noComposer={noComposer} />;
       case 'row':
-        return <SystemRow key={it.key} row={it.row} />;
+        return <SystemRow key={it.key} row={it.row} noComposer={noComposer} />;
       case 'group':
         return (
           <div key={it.key} className={`group is-${it.side}${it.from && it.side === 'left' ? ' is-from' : ''}`}>

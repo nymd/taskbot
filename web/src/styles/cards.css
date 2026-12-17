@@ -14,8 +14,21 @@
 .card__error { padding: 0 16px 12px; font-size: 13px; line-height: 18px; color: var(--color-danger-text); }
 .card.is-resolved .card__head { padding-bottom: 0; }
 
+/* a series of cards: one short heading over the group */
+.card-series { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; width: 100%; }
+.card-series__head { padding: 0 2px; font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-secondary); }
+
 /* approval card: a self ask shows the complete arguments, scrollable so a long action still fits */
 .approval-card__self { padding: 6px 16px 0; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); }
+/* the "Always allow…" confirmation: what the standing rule grants, below the buttons so a
+   double-click on "Always allow…" cannot reach the confirm button */
+.approval-card__always { padding: 0 16px 16px; }
+.approval-card__always-summary {
+  padding: 10px 12px; border-radius: 8px; background: var(--color-bg-tertiary);
+  font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary);
+}
+.approval-card__always-actions { display: flex; gap: 8px; margin-top: 10px; }
+.approval-card__always-actions .btn { flex: 1 1 0; padding: 8px 10px; }
 .approval-card__truncated { padding: 8px 16px 0; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-danger-text); }
 .approval-card__detail {
   margin: 8px 16px 0; padding: 10px 12px; max-height: 260px; overflow: auto;

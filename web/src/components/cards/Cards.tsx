@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react';
-import type { CardBody, Row } from '@shared/types';
+import type { Bot, CardBody, Row } from '@shared/types';
 import { api, openPopup } from '../../lib/api';
 import { useStore } from '../../store';
+import { prefillComposer } from '../Composer';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
 
 type Card<K extends CardBody['card']> = Extract<CardBody, { card: K }>;
+
+/** The approval card's batch key list, declared optionally here because the shared type does not carry
+ *  it. When the server reports it, it holds every policy key an "always" grant would store, which is
+ *  more than one for a batch: a single tool's summary would misdescribe that grant. */
+type ApprovalCardBody = Card<'approval'> & { keys?: string[] };
 
 function useBusy() {
   const [busy, setBusy] = useState<string | null>(null);
@@ -18,6 +24,19 @@ function useBusy() {
 }
 
 const prettyTool = (s: string) => s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+
+/** The exact tool a policy key names, without the "@account" part: "GMAIL_SEND_EMAIL" → "Gmail send email". */
+const describeToolKey = (key: string) => key.toLowerCase().split('_').map((p, i) => (i === 0 ? p.charAt(0).toUpperCase() + p.slice(1) : p)).join(' ');
+
+/** A resolved or expired card's way back: fills the composer with a request for a fresh action.
+ *  It never sends by itself; the user reviews and presses send. */
+function RefillButton({ botId, text, label }: { botId: string; text: string; label: string }) {
+  return (
+    <div className="card__actions">
+      <button type="button" className="btn btn--secondary btn--grow" onClick={() => prefillComposer(botId, text)}>{label}</button>
+    </div>
+  );
+}
 const KNOWN: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', hubspot: 'HubSpot', linkedin: 'LinkedIn', youtube: 'YouTube', clickup: 'ClickUp', googledocs: 'Google Docs', googledrive: 'Google Drive', googlesheets: 'Google Sheets', googlecalendar: 'Google Calendar', googletasks: 'Google Tasks', googlemeet: 'Google Meet' };
 /** "googlecalendar" → "Google Calendar", "slack" → "Slack". */
 export const humanizeToolkit = (slug: string) => KNOWN[slug.toLowerCase()] ?? slug.replace(/^(google|microsoft)(?=\w)/i, '$1 ').replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -26,13 +45,22 @@ export const humanizeToolkit = (slug: string) => KNOWN[slug.toLowerCase()] ?? sl
 
 const APPROVAL_OUTCOME: Record<string, string> = { allowed: 'Allowed once', always: 'Always allowed', denied: 'Not allowed', expired: 'Expired' };
 
-export function ApprovalCard({ body }: { body: Card<'approval'> }) {
+export function ApprovalCard({ row, body, noComposer }: { row: Row; body: ApprovalCardBody; noComposer?: boolean }) {
   const { busy, error, run } = useBusy();
+  const [confirmingAlways, setConfirmingAlways] = useState(false);
   const pending = body.status === 'pending';
   const decide = (d: 'allow' | 'always' | 'deny') => run(d, () => api.approve(body.approvalId, d));
   const name = body.toolkit ? humanizeToolkit(body.toolkit) : prettyTool(body.tool);
   // A self ask shows the complete arguments and never grants a permanent permission.
   const self = body.origin === 'self';
+  // An "always" grant stores every key of the approval, not only the named tool, so a batch that
+  // covers more than one key offers no "Always allow": one tool's summary would misdescribe it.
+  const batched = (body.keys?.length ?? 1) > 1;
+  // In a task thread the server downgrades "always" to a one-off allow, so the card does not offer it.
+  const canAlways = !self && !batched && !body.truncated && body.tool !== 'delegate_coding_task' && !noComposer;
+  // The policy key names the exact tool, and may name the account it is granted on: "SLUG@account".
+  const [toolSlug, toolAccount] = String(body.tool ?? '').split('@');
+  const exactTool = describeToolKey(toolSlug || body.tool);
   return (
     <div className={`card approval-card${pending ? '' : ' is-resolved'}`}>
       <div className="card__head">
@@ -49,16 +77,35 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
           {body.truncated && <div className="approval-card__truncated">This request is too long to show in full. Only allow it if you know what it does.</div>}
           <div className="card__actions">
             <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('deny')}>Don't allow</button>
-            {!self && !body.truncated && body.tool !== 'delegate_coding_task' && <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('always')}>Always allow</button>}
-            <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('allow')}>Allow</button>
+            {canAlways && <button type="button" className="btn btn--secondary" disabled={!!busy} aria-expanded={confirmingAlways} onClick={() => setConfirmingAlways(!confirmingAlways)}>Always allow…</button>}
+            <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('allow')}>Allow once</button>
           </div>
+          {/* The confirmation sits below the buttons, never under the first click: a double-click on
+              "Always allow…" only opens and closes it; granting needs a click on the named control. */}
+          {confirmingAlways && canAlways && (
+            <div className="approval-card__always">
+              <div className="approval-card__always-summary">
+                This adds a standing rule for {exactTool}{toolAccount ? ` on the ${toolAccount} account` : ''}: every time Taskbot uses it, it acts without asking again — on all your bots, in chat, in routines and in other conversations. It does not apply to work Taskbot starts on its own; those still ask. You can review or remove it under Settings → Permissions.
+              </div>
+              <div className="approval-card__always-actions">
+                <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => setConfirmingAlways(false)}>Cancel</button>
+                <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('always')}>Always allow {name}</button>
+              </div>
+            </div>
+          )}
           {error && <div className="card__error">{error}</div>}
         </>
       ) : (
-        <div className={`card__outcome is-${body.status}`}>
-          <Icon name={body.status === 'denied' || body.status === 'expired' ? 'close' : 'check'} size={12} opacity={0.7} />
-          {APPROVAL_OUTCOME[body.status] ?? body.status}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`}>
+            <Icon name={body.status === 'denied' || body.status === 'expired' ? 'close' : 'check'} size={12} opacity={0.7} />
+            {APPROVAL_OUTCOME[body.status] ?? body.status}
+          </div>
+          {/* An allowed approval already ran: asking again would ask for the same thing twice. */}
+          {(body.status === 'denied' || body.status === 'expired') && !noComposer && (
+            <RefillButton botId={row.botId} text={`Ask again: ${body.title}`} label="Ask again" />
+          )}
+        </>
       )}
     </div>
   );
@@ -66,7 +113,7 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
 
 // ---------------- question ----------------
 
-export function QuestionCard({ row, body }: { row: Row; body: Card<'question'> }) {
+export function QuestionCard({ row, body, noComposer }: { row: Row; body: Card<'question'>; noComposer?: boolean }) {
   const { busy, error, run } = useBusy();
   const pending = body.status === 'pending';
   const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -99,6 +146,7 @@ export function QuestionCard({ row, body }: { row: Row; body: Card<'question'> }
           <button type="button" className="link-btn" disabled={!!busy} onClick={() => run('dismiss', () => api.dismiss(row.botId, row.seq))}>Skip</button>
         </div>
       )}
+      {!pending && !noComposer && <RefillButton botId={row.botId} text={`Ask again: ${body.question}`} label="Ask again" />}
       {error && <div className="card__error">{error}</div>}
     </div>
   );
@@ -106,7 +154,7 @@ export function QuestionCard({ row, body }: { row: Row; body: Card<'question'> }
 
 // ---------------- connect ----------------
 
-export function ConnectCard({ row, body }: { row: Row; body: Card<'connect'> }) {
+export function ConnectCard({ row, body, noComposer }: { row: Row; body: Card<'connect'>; noComposer?: boolean }) {
   const { busy, error, run } = useBusy();
   const [waiting, setWaiting] = useState(false);
   const connectionsVersion = useStore((s) => s.connectionsVersion);
@@ -142,10 +190,13 @@ export function ConnectCard({ row, body }: { row: Row; body: Card<'connect'> }) 
           {error && <div className="card__error">{error}</div>}
         </>
       ) : (
-        <div className={`card__outcome is-${body.status}`}>
-          <Icon name={body.status === 'connected' ? 'check' : 'close'} size={12} opacity={0.7} />
-          {body.status === 'connected' ? `${body.toolkitName} connected` : 'Skipped'}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`}>
+            <Icon name={body.status === 'connected' ? 'check' : 'close'} size={12} opacity={0.7} />
+            {body.status === 'connected' ? `${body.toolkitName} connected` : 'Skipped'}
+          </div>
+          {body.status !== 'connected' && !noComposer && <RefillButton botId={row.botId} text={`Let's try connecting ${body.toolkitName} again.`} label="Reconnect" />}
+        </>
       )}
     </div>
   );
@@ -155,7 +206,7 @@ export function ConnectCard({ row, body }: { row: Row; body: Card<'connect'> }) 
 
 const CHANNEL_LABEL: Record<string, string> = { email: 'Email', slack: 'Slack', message: 'Chat' };
 
-export function DraftCard({ body }: { body: Card<'draft'> }) {
+export function DraftCard({ row, body, noComposer }: { row: Row; body: Card<'draft'>; noComposer?: boolean }) {
   const { busy, error, run } = useBusy();
   const user = useStore((s) => s.user);
   const pending = body.status === 'pending';
@@ -189,10 +240,13 @@ export function DraftCard({ body }: { body: Card<'draft'> }) {
           <button type="button" className="btn btn--primary btn--grow" disabled={!!busy} onClick={() => run('send', () => api.approve(body.approvalId, 'allow'))}>Send</button>
         </div>
       ) : (
-        <div className={`card__outcome is-${body.status}`} style={{ padding: '0 16px 16px' }}>
-          <Icon name={body.status === 'sent' ? 'check' : 'close'} size={12} opacity={0.7} />
-          {body.status === 'sent' ? 'Sent' : 'Discarded'}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`} style={{ padding: '0 16px 16px' }}>
+            <Icon name={body.status === 'sent' ? 'check' : 'close'} size={12} opacity={0.7} />
+            {body.status === 'sent' ? 'Sent' : 'Discarded'}
+          </div>
+          {body.status === 'discarded' && !noComposer && <RefillButton botId={row.botId} text={`Let's draft another message to ${body.to}.`} label="Draft again" />}
+        </>
       )}
       {error && <div className="card__error" style={{ padding: '0 16px 12px' }}>{error}</div>}
     </div>
@@ -201,7 +255,7 @@ export function DraftCard({ body }: { body: Card<'draft'> }) {
 
 // ---------------- login ----------------
 
-export function LoginCard({ row, body }: { row: Row; body: Card<'login'> }) {
+export function LoginCard({ row, body, noComposer }: { row: Row; body: Card<'login'>; noComposer?: boolean }) {
   const { busy, error, run } = useBusy();
   const open = body.status === 'open';
   const finish = (kind: 'done' | 'cancel') => run(kind, () => (kind === 'done' ? api.loginDone(body.waitId) : api.loginCancel(body.waitId)));
@@ -225,24 +279,40 @@ export function LoginCard({ row, body }: { row: Row; body: Card<'login'> }) {
           {error && <div className="card__error">{error}</div>}
         </>
       ) : (
-        <div className={`card__outcome is-${body.status}`}>
-          <Icon name={body.status === 'done' ? 'check' : 'close'} size={12} opacity={0.7} />
-          {body.status === 'done' ? 'Signed in' : 'Cancelled'}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`}>
+            <Icon name={body.status === 'done' ? 'check' : 'close'} size={12} opacity={0.7} />
+            {body.status === 'done' ? 'Signed in' : 'Cancelled'}
+          </div>
+          {body.status === 'cancelled' && !noComposer && <RefillButton botId={row.botId} text={`Let's try signing in to ${body.site} again.`} label="Sign in again" />}
+        </>
       )}
     </div>
   );
 }
 
-export function CardRow({ row }: { row: Row }) {
+/** A run of cards with no message between them: one short heading naming whose work they serve,
+ *  then the cards themselves. The server does not attach a job name to cards, so the heading falls
+ *  back to the bot the conversation is with. A single card gets no heading; rendering it through
+ *  this component keeps its state when a second card turns it into a series. */
+export function CardSeries({ rows, bot, noComposer }: { rows: Row[]; bot?: Bot; noComposer?: boolean }) {
+  return (
+    <div className="card-series">
+      {rows.length >= 2 && <div className="card-series__head">{bot ? `${bot.name} needs your input` : 'Needs your input'}</div>}
+      {rows.map((r) => <CardRow key={r.seq} row={r} noComposer={noComposer} />)}
+    </div>
+  );
+}
+
+export function CardRow({ row, noComposer }: { row: Row; noComposer?: boolean }) {
   const b = row.body;
   if (b.type !== 'card') return null;
   switch (b.card) {
-    case 'approval': return <ApprovalCard body={b} />;
-    case 'question': return <QuestionCard row={row} body={b} />;
-    case 'connect': return <ConnectCard row={row} body={b} />;
-    case 'draft': return <DraftCard body={b} />;
-    case 'login': return <LoginCard row={row} body={b} />;
+    case 'approval': return <ApprovalCard row={row} body={b} noComposer={noComposer} />;
+    case 'question': return <QuestionCard row={row} body={b} noComposer={noComposer} />;
+    case 'connect': return <ConnectCard row={row} body={b} noComposer={noComposer} />;
+    case 'draft': return <DraftCard row={row} body={b} noComposer={noComposer} />;
+    case 'login': return <LoginCard row={row} body={b} noComposer={noComposer} />;
     default: return null;
   }
 }
