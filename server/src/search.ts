@@ -325,6 +325,7 @@ function meetingHits(userId: string, q: string): SearchHit[] {
   try {
     found = searchMeetings(userId, { query: q, limit: PER_KIND });
   } catch {
+    console.warn('[search] meeting search failed');
     return [];
   }
   const out: SearchHit[] = [];

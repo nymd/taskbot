@@ -1,4 +1,4 @@
-import { test, afterEach } from 'node:test';
+import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { db, now } from '../src/db.js';
@@ -423,6 +423,31 @@ test('settings match whole words only, from the start, with at least 3 character
   // A longer query still works word by word: one whole word is enough.
   const mixed = await hits(a.cookie, { q: 'in permissions', kinds: 'setting' });
   assert.deepEqual(mixed.map((h) => h.target.section), ['permissions']);
+});
+
+test('a meeting-search failure is logged without the query and other kinds still come back', async () => {
+  const a = seed('a');
+  task(a.userId, a.botId, 't_ok', { description: 'quokka plan' });
+  const warn = mock.method(console, 'warn', () => {});
+  try {
+    // Drop the meeting index table: the meeting search then fails inside searchMeetings.
+    db.prepare('DROP TABLE meeting_text_fts').run();
+    const res = await get(a.cookie, `/api/search?q=${encodeURIComponent('quokka')}&kinds=task,meeting`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { hits: any[] };
+    assert.deepEqual(body.hits.map((h) => h.kind), ['task'], 'the other kinds still come back');
+    assert.ok(warn.mock.calls.length >= 1, 'the failure is logged');
+    for (const call of warn.mock.calls) {
+      const logged = call.arguments.map(String).join(' ');
+      assert.ok(!logged.includes('quokka'), 'the log carries no query text');
+    }
+  } finally {
+    mock.restoreAll();
+    db.prepare(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS meeting_text_fts USING fts5(text, content='meeting_text', content_rowid='id', tokenize='porter unicode61')`,
+    ).run();
+    db.prepare(`INSERT INTO meeting_text_fts(rowid, text) SELECT id, text FROM meeting_text`).run();
+  }
 });
 
 test('an unknown kind is a 400 and every kind at once is the default', async () => {
