@@ -761,6 +761,10 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Wrapping up a helper',
     impl: async (a, ctx) => {
+      // Only the Bot that started a helper may stop it: checking ownership first keeps another Bot
+      // from interrupting (or reporting on) a turn it does not own.
+      const owned = db.prepare('SELECT id FROM bots WHERE id=? AND parent_bot_id=?').get(String(a.subagent_id), ctx.botId);
+      if (!owned) return { output: 'No such subagent.' };
       const { interrupt } = await import('./loop.js');
       interrupt(String(a.subagent_id));
       const removed = deleteSubagent(ctx.botId, String(a.subagent_id));
