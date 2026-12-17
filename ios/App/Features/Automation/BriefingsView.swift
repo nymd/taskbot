@@ -7,6 +7,10 @@ struct BriefingsView: View {
     @Environment(AppSession.self) private var session
     let model: AutomationModel
 
+    @State private var prepLeadText = ""
+    @State private var didSeed = false
+    @State private var lastSeededText = ""
+
     var body: some View {
         List {
             switch model.briefingsState {
@@ -27,7 +31,9 @@ struct BriefingsView: View {
                         time: settings.morningTime,
                         enabled: isReady
                     ) { picked in
-                        Task { await model.updateBriefings(morningTime: picked) }
+                        model.commitTimeLater(key: "morningTime", value: picked) { value in
+                            await model.updateBriefings(morningTime: value)
+                        }
                     }
                     AutomationRow(title: "End-of-day summary", subtitle: settings.eveningTime, enabled: isReady) {
                         Toggle("", isOn: eveningBinding)
@@ -39,7 +45,9 @@ struct BriefingsView: View {
                         time: settings.eveningTime,
                         enabled: isReady
                     ) { picked in
-                        Task { await model.updateBriefings(eveningTime: picked) }
+                        model.commitTimeLater(key: "eveningTime", value: picked) { value in
+                            await model.updateBriefings(eveningTime: value)
+                        }
                     }
                 }
                 Section("Weekly") {
@@ -63,7 +71,9 @@ struct BriefingsView: View {
                         time: settings.weeklyTime,
                         enabled: isReady
                     ) { picked in
-                        Task { await model.updateBriefings(weeklyTime: picked) }
+                        model.commitTimeLater(key: "weeklyTime", value: picked) { value in
+                            await model.updateBriefings(weeklyTime: value)
+                        }
                     }
                 }
                 Section("Other briefings") {
@@ -80,6 +90,20 @@ struct BriefingsView: View {
                         Toggle("", isOn: conflictsBinding)
                             .labelsHidden()
                             .disabled(!isReady)
+                    }
+                    AutomationRow(
+                        title: "Meeting prep lead time",
+                        subtitle: "Minutes before the meeting, 5 to 240.",
+                        enabled: isReady
+                    ) {
+                        AutomationNumberField(
+                            title: "",
+                            placeholder: "5–240",
+                            text: prepLeadTextBinding,
+                            enabled: isReady
+                        ) { value in
+                            Task { await model.updateBriefings(prepLeadMin: value) }
+                        }
                     }
                     AutomationRow(title: "Follow up after recorded meetings", subtitle: nil, enabled: isReady) {
                         Toggle("", isOn: followupBinding)
@@ -112,12 +136,29 @@ struct BriefingsView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
+            seed()
+        }
+        .onChange(of: model.briefings?.prepLeadMin) { _, _ in
+            seed()
         }
     }
 
     private var isReady: Bool {
         if case .loaded = model.briefingsState { return true }
         return false
+    }
+
+    /// Seeded from the loaded value; a new server value reseeds the field unless the text
+    /// differs from the last seeded value (the user is editing).
+    private func seed() {
+        guard let settings = model.briefings else { return }
+        let seeded = String(settings.prepLeadMin)
+        if !didSeed || prepLeadText == lastSeededText {
+            didSeed = true
+            lastSeededText = seeded
+            prepLeadText = seeded
+        }
     }
 
     private func weekdayLabel(_ day: Int) -> String {
@@ -184,6 +225,15 @@ struct BriefingsView: View {
             get: { model.briefings?.weeklyDay ?? 0 },
             set: { newValue in
                 Task { await model.updateBriefings(weeklyDay: newValue) }
+            }
+        )
+    }
+
+    private var prepLeadTextBinding: Binding<String> {
+        Binding(
+            get: { prepLeadText },
+            set: { newValue in
+                prepLeadText = newValue
             }
         )
     }

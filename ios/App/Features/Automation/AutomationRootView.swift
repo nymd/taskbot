@@ -85,8 +85,8 @@ struct AutomationRootView: View {
         .task {
             if case .signedIn(let client) = session.state {
                 model.setClient(client)
-                await model.reload()
             }
+            model.startLoad()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, session.isSignedIn {
@@ -97,6 +97,7 @@ struct AutomationRootView: View {
             if signedIn {
                 Task { await model.reload() }
             } else {
+                model.cancelLoad()
                 model.setClient(nil)
             }
         }

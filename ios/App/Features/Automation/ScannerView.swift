@@ -9,6 +9,7 @@ struct ScannerView: View {
 
     @State private var intervalText = ""
     @State private var didSeed = false
+    @State private var lastSeededText = ""
 
     var body: some View {
         List {
@@ -48,6 +49,7 @@ struct ScannerView: View {
                     }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.link)
+                    .buttonStyle(.borderless)
                     .disabled(!isReady || model.isActing)
                 }
             }
@@ -64,6 +66,10 @@ struct ScannerView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
+            seed()
+        }
+        .onChange(of: model.scanner?.intervalMin) { _, _ in
             seed()
         }
     }
@@ -84,11 +90,16 @@ struct ScannerView: View {
         }
     }
 
-    /// Seeded from the loaded value, never from what the user typed.
+    /// Seeded from the loaded value, never from what the user typed; a new server value reseeds
+    /// the field unless the text differs from the last seeded value (the user is editing).
     private func seed() {
-        guard !didSeed, let settings = model.scanner else { return }
-        didSeed = true
-        intervalText = String(settings.intervalMin)
+        guard let settings = model.scanner else { return }
+        let seeded = String(settings.intervalMin)
+        if !didSeed || intervalText == lastSeededText {
+            didSeed = true
+            lastSeededText = seeded
+            intervalText = seeded
+        }
     }
 
     /// The switch writes: `set` sends `PUT /api/scanner` with `enabled` only.

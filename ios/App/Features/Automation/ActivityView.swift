@@ -41,6 +41,7 @@ struct ActivityView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
         }
     }
 }
@@ -75,7 +76,7 @@ struct AutomationActivityRow: View {
         case .allow: return "Allowed"
         case .ask: return "Asked first"
         case .block: return "Blocked"
-        case .unknown: return "Allowed"
+        case .unknown: return "Unknown"
         }
     }
 }

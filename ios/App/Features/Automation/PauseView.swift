@@ -33,6 +33,7 @@ struct PauseView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
         }
     }
 

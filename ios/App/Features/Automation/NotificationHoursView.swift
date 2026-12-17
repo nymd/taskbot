@@ -28,14 +28,18 @@ struct NotificationHoursView: View {
                         time: hours.workStart,
                         enabled: isReady
                     ) { picked in
-                        Task { await model.setNotificationHours(workStart: picked) }
+                        model.commitTimeLater(key: "workStart", value: picked) { value in
+                            await model.setNotificationHours(workStart: value)
+                        }
                     }
                     AutomationTimeField(
                         title: "End",
                         time: hours.workEnd,
                         enabled: isReady
                     ) { picked in
-                        Task { await model.setNotificationHours(workEnd: picked) }
+                        model.commitTimeLater(key: "workEnd", value: picked) { value in
+                            await model.setNotificationHours(workEnd: value)
+                        }
                     }
                 }
                 Section("Timezone") {
@@ -63,6 +67,7 @@ struct NotificationHoursView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
         }
     }
 

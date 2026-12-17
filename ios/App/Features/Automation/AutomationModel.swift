@@ -53,9 +53,38 @@ final class AutomationModel {
     var onUnauthorized: (@MainActor () -> Void)?
 
     private var client: TaskbotClient?
+    private var loadTask: Task<Void, Never>?
+
+    /// Pending time-picker commits, one per field key. A wheel change stores the latest value and
+    /// restarts a short timer, so one PUT goes out per burst of wheel turns; writes are
+    /// serialized so two PUTs never overlap.
+    private var pendingTimeCommits: [String: (value: String, apply: @MainActor (String) async -> Void)] = [:]
+    private var timeCommitTask: Task<Void, Never>?
+    private var writeQueue: Task<Void, Never>?
 
     func setClient(_ client: TaskbotClient?) {
         self.client = client
+    }
+
+    /// Cancels the in-flight load and clears the error, so no cancellation is ever shown as one.
+    func cancelLoad() {
+        loadTask?.cancel()
+        loadTask = nil
+        actionError = nil
+    }
+
+    /// Starts the load once: a second call while one runs is ignored, so pushing a subscreen
+    /// never cancels the root's load and popping it never starts a second one.
+    func startLoad() {
+        guard client != nil, loadTask == nil else { return }
+        let task = Task { [weak self] in
+            await self?.reload()
+        }
+        loadTask = task
+        Task { [weak self] in
+            _ = await task.result
+            if let self, self.loadTask == task { self.loadTask = nil }
+        }
     }
 
     // MARK: - convenience accessors for the views
@@ -111,6 +140,7 @@ final class AutomationModel {
     /// subscreen never writes while it loads, so opening the screen sends no PUT.
     func reload() async {
         guard let client else { return }
+        guard !Task.isCancelled else { return }
         pauseState = .loading
         activityState = .loading
         budgetState = .loading
@@ -135,7 +165,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             pauseState = .loaded(try await client.autonomy().paused)
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             pauseState = .failed(Self.errorText(from: error, fallback: "Could not load the pause switch."))
             reportUnauthorized(error)
         }
@@ -145,7 +178,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             activityState = .loaded(try await client.autonomyActivity())
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             activityState = .failed(Self.errorText(from: error, fallback: "Could not load the activity."))
             reportUnauthorized(error)
         }
@@ -155,7 +191,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             budgetState = .loaded(try await client.autonomyBudget())
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             budgetState = .failed(Self.errorText(from: error, fallback: "Could not load the background budget."))
             reportUnauthorized(error)
         }
@@ -165,7 +204,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             scannerState = .loaded(try await client.scanner())
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             scannerState = .failed(Self.errorText(from: error, fallback: "Could not load the scan settings."))
             reportUnauthorized(error)
         }
@@ -175,7 +217,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             briefingsState = .loaded(try await client.briefings())
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             briefingsState = .failed(Self.errorText(from: error, fallback: "Could not load the briefings."))
             reportUnauthorized(error)
         }
@@ -185,7 +230,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             checkinsState = .loaded(try await client.checkins())
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             checkinsState = .failed(Self.errorText(from: error, fallback: "Could not load the check-ins."))
             reportUnauthorized(error)
         }
@@ -195,7 +243,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             hoursState = .loaded(try await client.notificationHours())
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             hoursState = .failed(Self.errorText(from: error, fallback: "Could not load the notification hours."))
             reportUnauthorized(error)
         }
@@ -205,7 +256,10 @@ final class AutomationModel {
         guard let client else { return }
         do {
             permissionsState = .loaded(try await client.permissions())
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             permissionsState = .failed(Self.errorText(from: error, fallback: "Could not load the permissions."))
             reportUnauthorized(error)
         }
@@ -223,7 +277,10 @@ final class AutomationModel {
                 rows.append(contentsOf: found.map { AutomationRoutineRow(botId: bot.id, botName: bot.name, routine: $0) })
             }
             routinesState = .loaded(rows)
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             routinesState = .failed(Self.errorText(from: error, fallback: "Could not load the routines."))
             reportUnauthorized(error)
         }
@@ -234,6 +291,36 @@ final class AutomationModel {
         if case TaskbotError.unauthorized = error {
             onUnauthorized?()
         }
+    }
+
+    /// Schedules a time-picker commit: the latest value for `key` wins, and the call goes out
+    /// once the wheel has been still for a moment. Writes are serialized.
+    func commitTimeLater(key: String, value: String, apply: @escaping @MainActor (String) async -> Void) {
+        pendingTimeCommits[key] = (value, apply)
+        timeCommitTask?.cancel()
+        timeCommitTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, let self else { return }
+            let pending = self.pendingTimeCommits
+            self.pendingTimeCommits = [:]
+            await self.serialized {
+                for (key, item) in pending.sorted(by: { $0.key < $1.key }) {
+                    guard !Task.isCancelled else { return }
+                    await item.apply(item.value)
+                }
+            }
+        }
+    }
+
+    /// Runs one write after any earlier one finished, so two PUTs never overlap.
+    private func serialized(_ body: @escaping @MainActor () async -> Void) async {
+        let previous = writeQueue
+        let task = Task { [weak self] in
+            _ = await previous?.value
+            await body()
+        }
+        writeQueue = task
+        await task.value
     }
 
     // MARK: - autonomy
@@ -494,6 +581,7 @@ final class AutomationModel {
 
     /// A `TaskbotError` becomes a sentence: 404 has no message, so the caller's fallback stands.
     static func errorText(from error: Error, fallback: String) -> String {
+        if error is CancellationError { return fallback }
         guard let error = error as? TaskbotError else { return fallback }
         switch error {
         case .conflict(let message), .server(_, let message), .decoding(let message), .transport(let message):

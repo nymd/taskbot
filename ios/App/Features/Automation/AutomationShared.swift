@@ -48,7 +48,7 @@ struct AutomationRow<Control: View>: View {
         }
         .padding(.vertical, Spacing.xs)
         .opacity(enabled ? 1 : 0.4)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -154,6 +154,7 @@ struct AutomationNumberField: View {
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(Theme.link)
+            .buttonStyle(.borderless)
             .disabled(!isValid)
         }
     }

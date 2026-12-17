@@ -43,6 +43,7 @@ struct PermissionsView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
         }
     }
 }

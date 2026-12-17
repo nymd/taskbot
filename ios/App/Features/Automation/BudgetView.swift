@@ -10,6 +10,7 @@ struct BudgetView: View {
 
     @State private var perDayText = ""
     @State private var didSeed = false
+    @State private var lastSeededText = ""
 
     var body: some View {
         List {
@@ -42,6 +43,10 @@ struct BudgetView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
+            seed()
+        }
+        .onChange(of: model.budget?.perDay) { _, _ in
             seed()
         }
     }
@@ -60,11 +65,16 @@ struct BudgetView: View {
         }
     }
 
-    /// Seeded from the loaded value, never from what the user typed.
+    /// Seeded from the loaded value, never from what the user typed; a new server value reseeds
+    /// the field unless the text differs from the last loaded value (the user is editing).
     private func seed() {
-        guard !didSeed, let budget = model.budget else { return }
-        didSeed = true
-        perDayText = String(budget.perDay)
+        guard let budget = model.budget else { return }
+        let seeded = String(budget.perDay)
+        if !didSeed || perDayText == lastSeededText {
+            didSeed = true
+            lastSeededText = seeded
+            perDayText = seeded
+        }
     }
 
     /// The typed text; the server only ever sees the value the Save button hands over.

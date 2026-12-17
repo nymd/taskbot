@@ -68,6 +68,7 @@ struct RoutinesView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
         }
     }
 }
@@ -83,6 +84,9 @@ struct AutomationRoutineRowView: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             HStack(alignment: .center, spacing: Spacing.m) {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(row.botName)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
                     Text(row.routine.name)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.textPrimary)

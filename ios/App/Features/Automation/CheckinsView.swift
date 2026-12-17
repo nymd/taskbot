@@ -40,6 +40,7 @@ struct CheckinsView: View {
                         }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.link)
+                        .buttonStyle(.borderless)
                         .disabled(!isReady || model.isActing)
                     }
                 }
@@ -62,7 +63,7 @@ struct CheckinsView: View {
                                         .font(.footnote)
                                         .foregroundStyle(Theme.danger)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.borderless)
                                 .disabled(!isReady)
                                 .accessibilityLabel("Remove \(time)")
                             }
@@ -79,6 +80,7 @@ struct CheckinsView: View {
                         }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.link)
+                        .buttonStyle(.borderless)
                         .disabled(!isReady || checkins.times.count >= 6)
                     }
                 }
@@ -107,6 +109,7 @@ struct CheckinsView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
+            model.actionError = nil
         }
     }
 
