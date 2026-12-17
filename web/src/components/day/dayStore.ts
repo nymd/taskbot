@@ -17,7 +17,6 @@ interface DayStore {
   askError: string | null;
   refresh(date?: string): void;
   move(id: string, when: string): void;
-  clearAskError(): void;
 }
 
 export const useDay = create<DayStore>((set, get) => ({
@@ -40,5 +39,4 @@ export const useDay = create<DayStore>((set, get) => ({
       .then(() => { if (get().moving?.id === id) set({ moving: null, moveAsked: id }); })
       .catch((e: unknown) => { if (get().moving?.id === id) set({ moving: null, askError: e instanceof Error ? e.message : String(e) }); });
   },
-  clearAskError: () => set({ askError: null }),
 }));
