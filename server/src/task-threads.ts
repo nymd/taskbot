@@ -4,6 +4,7 @@ import { hub } from './lib/hub.js';
 import { appendRow, toTask, getLive } from './store.js';
 import { resolveByKey } from './inbox.js';
 import { approvalKey, enqueue, interrupt, isBotBusy } from './agent/loop.js';
+import { channelRootOf } from './channels.js';
 
 /**
  * Task threads: every task the user starts or replies to runs on its own hidden Bot ("thread"), a
@@ -109,8 +110,16 @@ export function taskBotFor(botId: string): string {
 
 /** Create (or re-attach) the hidden thread Bot for a task. Returns the thread's Bot id. */
 export function ensureTaskThread(taskId: string): string {
-  const t = db.prepare('SELECT id, bot_id, title, thread_bot_id FROM tasks WHERE id=?').get(taskId) as any;
+  const t = db.prepare('SELECT id, bot_id, title, thread_bot_id, channel_bot_id FROM tasks WHERE id=?').get(taskId) as any;
   if (!t) throw new Error('task not found');
+  // A task created from a Bot inside a channel stays in that channel: the task's Bot is the creating
+  // Bot (the task-source/home-bot code puts it there), so record its channel thread here, the first
+  // time the thread is made or re-attached. The thread and its helpers then keep the channel's scope
+  // instead of the main chat's. Idempotent: the column is only ever filled, never overwritten.
+  if (!t.channel_bot_id) {
+    const ch = channelRootOf(t.bot_id);
+    if (ch) db.prepare('UPDATE tasks SET channel_bot_id=? WHERE id=?').run(ch, t.id);
+  }
   if (t.thread_bot_id && db.prepare('SELECT 1 FROM bots WHERE id=?').get(t.thread_bot_id)) return t.thread_bot_id as string;
   const owner = db.prepare('SELECT * FROM bots WHERE id=?').get(t.bot_id) as any;
   const id = newId('bot');
