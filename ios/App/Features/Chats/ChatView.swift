@@ -25,6 +25,9 @@ struct ChatView: View {
     @State private var isAnsweringGreeting = false
     @State private var isAnswering = false
     @State private var isOnScreen = false
+    /// Whether the live state has been refreshed for the current appearance, so `onAppear` and
+    /// `setUp` on the same appearance do not fetch it twice.
+    @State private var hasRefreshedLive = false
 
     var body: some View {
         Group {
@@ -55,6 +58,7 @@ struct ChatView: View {
         .onDisappear {
             isOnScreen = false
             chat?.isVisible = false
+            hasRefreshedLive = false
         }
         .onChange(of: scenePhase) { _, phase in
             guard let chat else { return }
@@ -527,12 +531,13 @@ struct ChatView: View {
         }
         newChat.isVisible = isOnScreen
         newChat.isSceneActive = scenePhase == .active
+        // Subscribe before refreshing and loading: the stream buffers, so a `live` event
+        // that arrives meanwhile is kept and applied after the refresh and load finish,
+        // never missed and never overwritten by the refresh's seed.
+        let events = session.events()
         if existing != nil {
             await refreshLive(newChat)
         }
-        // Subscribe before loading: events yielded during the load are buffered by the
-        // stream and applied below, so nothing between the two is missed.
-        let events = session.events()
         await newChat.load(client: client)
         for await event in events {
             await newChat.apply(event, client: client)
@@ -541,15 +546,23 @@ struct ChatView: View {
 
     /// Re-fetches the current live state from the server, so a bot that finished while this
     /// chat was off screen no longer shows "Working…", and one that started does. The list
-    /// data can be stale; only the fresh response is authoritative.
+    /// data can be stale; only the fresh response is authoritative. Called at most once per
+    /// appearance: `onAppear` and `setUp` can both ask for it on the same appearance.
     private func refreshLive(_ chat: ChatModel) async {
+        guard !hasRefreshedLive else { return }
+        hasRefreshedLive = true
         guard let client = currentClient() else { return }
+        // A `live` event applied after the request started is newer than the list data, so
+        // the slow response must not overwrite it with a seed.
+        let liveEventsBefore = chat.liveEventCount
         do {
             if target.channelId != nil {
                 let channels = try await client.channels()
+                guard chat.liveEventCount == liveEventsBefore else { return }
                 chat.seed(live: channels.first { $0.thread.id == botId }?.thread.live)
             } else {
                 let response = try await client.bots()
+                guard chat.liveEventCount == liveEventsBefore else { return }
                 chat.seed(live: response.live.first { $0.botId == botId })
             }
         } catch is CancellationError {
