@@ -3,6 +3,8 @@ import { env } from '../env.js';
 import { llmClient } from '../llm.js';
 
 export interface Transcription { text: string; unclear: boolean }
+export type TranscribeFailure = 'too-large' | 'timed-out' | 'no-backend';
+export interface TranscribeOutcome { transcription: Transcription | null; failure: TranscribeFailure | null }
 
 const VISION_SYSTEM = [
   'You transcribe the text in one image for a task assistant.',
@@ -24,7 +26,15 @@ let testFn: TestFn | null = null;
 export function setVisionForTests(fn: TestFn | null): void { testFn = fn; }
 
 let noVisionUntil = 0;
+let requestTimeoutMs = REQUEST_TIMEOUT_MS;
 export function resetVisionCacheForTests(): void { noVisionUntil = 0; }
+export function setRequestTimeoutForTests(ms?: number): void { requestTimeoutMs = ms ?? REQUEST_TIMEOUT_MS; }
+
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: string; message?: string };
+  return e.name === 'APIConnectionTimeoutError' || e.code === 'ETIMEDOUT' || /timed?\s?out/i.test(e.message ?? '');
+}
 
 function abortError(signal: AbortSignal | undefined): Error {
   return (signal?.reason as Error | undefined) ?? new Error('The operation was aborted.');
@@ -76,7 +86,7 @@ function visionBody(model: string, image: Buffer, mime: string): any {
 function parseVisionResponse(resp: { choices?: Array<{ message?: { content?: string | null }; finish_reason?: string | null }> }): Transcription {
   const choice = resp.choices?.[0];
   const content = choice?.message?.content ?? '';
-  if (!content.trim()) throw new Error('empty reply');
+  // An empty reply is a blank page, not a missing backend.
   return { text: content, unclear: content.includes('[unclear]') || choice?.finish_reason === 'length' };
 }
 
@@ -84,8 +94,13 @@ function parseVisionResponse(resp: { choices?: Array<{ message?: { content?: str
  *  Any probe or request failure falls through to the next backend; never throws
  *  except when signal is aborted. */
 export async function transcribe(image: Buffer, mime: 'image/png' | 'image/jpeg', signal?: AbortSignal): Promise<Transcription | null> {
-  if (testFn) return testFn(image, mime);
-  if (image.byteLength > MAX_IMAGE_BYTES) return null;
+  return (await transcribeOutcome(image, mime, signal)).transcription;
+}
+
+/** Like transcribe, but also reports why it failed so callers can say so. */
+export async function transcribeOutcome(image: Buffer, mime: 'image/png' | 'image/jpeg', signal?: AbortSignal): Promise<TranscribeOutcome> {
+  if (image.byteLength > MAX_IMAGE_BYTES) return { transcription: null, failure: 'too-large' };
+  if (testFn) return { transcription: await testFn(image, mime), failure: null };
   const backends: Array<'main' | 'reader'> = [];
   if (env.llmIsXai) {
     backends.push('main');
@@ -93,28 +108,31 @@ export async function transcribe(image: Buffer, mime: 'image/png' | 'image/jpeg'
     backends.push('main');
   }
   if (env.readerBaseUrl && env.readerVision) backends.push('reader');
+  let timedOut = false;
   for (const backend of backends) {
     try {
+      const timeoutMs = requestTimeoutMs;
       if (backend === 'main') {
-        const client = llmClient(REQUEST_TIMEOUT_MS);
+        const client = llmClient(timeoutMs);
         const resp = await client.chat.completions.create(visionBody(env.llmModel, image, mime), {
-          timeout: REQUEST_TIMEOUT_MS,
+          timeout: timeoutMs,
           maxRetries: 0,
           signal,
         });
-        return parseVisionResponse(resp);
+        return { transcription: parseVisionResponse(resp), failure: null };
       }
-      const client = new OpenAI({ apiKey: env.readerKey || 'not-needed', baseURL: env.readerBaseUrl, timeout: REQUEST_TIMEOUT_MS });
+      const client = new OpenAI({ apiKey: env.readerKey || 'not-needed', baseURL: env.readerBaseUrl, timeout: timeoutMs });
       const resp = await client.chat.completions.create(visionBody(env.readerModel, image, mime), {
-        timeout: REQUEST_TIMEOUT_MS,
+        timeout: timeoutMs,
         maxRetries: 0,
         signal,
       });
-      return parseVisionResponse(resp);
+      return { transcription: parseVisionResponse(resp), failure: null };
     } catch (err) {
       if (signal?.aborted) throw abortError(signal);
+      if (isTimeoutError(err)) timedOut = true;
       // Fall through to the next backend.
     }
   }
-  return null;
+  return { transcription: null, failure: timedOut ? 'timed-out' : 'no-backend' };
 }

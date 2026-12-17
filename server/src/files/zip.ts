@@ -48,5 +48,8 @@ export async function zipEntries(path: string): Promise<ZipEntry[] | null> {
     entries.push({ name: buf.toString('utf8', p + 46, p + 46 + nameLen), compressedSize, uncompressedSize });
     p = recordEnd;
   }
+  // The records must fill the declared directory exactly, and the directory must
+  // end exactly where the end-of-central-directory record begins.
+  if (p !== end || end !== eocd || entries.length !== count) return null;
   return entries;
 }

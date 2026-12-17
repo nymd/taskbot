@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { FilePart } from '../types.js';
 import { extractOffice } from './office.js';
-import { transcribe } from './vision.js';
+import { transcribeOutcome, type TranscribeFailure } from './vision.js';
 import { zipEntries } from './zip.js';
 
 export interface Extraction { status: 'ready' | 'partial' | 'unreadable'; parts: FilePart[] }
@@ -26,14 +26,23 @@ function abortError(signal: AbortSignal | undefined): Error {
   return (signal?.reason as Error | undefined) ?? new Error('The operation was aborted.');
 }
 
+function isMissingBinary(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+}
+
 /** Runs one poppler tool under prlimit. Never goes through a shell: the file name is an argument. */
 async function poppler(cmd: string, args: string[], signal?: AbortSignal): Promise<string> {
-  const { stdout } = await execFileAsync(
-    'prlimit',
-    ['--as=1073741824', '--fsize=52428800', '--cpu=60', '--', cmd, ...args],
-    { timeout: 60_000, killSignal: 'SIGKILL', maxBuffer: 10 * 1024 * 1024, signal },
-  );
-  return stdout;
+  try {
+    const { stdout } = await execFileAsync(
+      'prlimit',
+      ['--as=1073741824', '--fsize=52428800', '--cpu=60', '--', cmd, ...args],
+      { timeout: 60_000, killSignal: 'SIGKILL', maxBuffer: 10 * 1024 * 1024, signal },
+    );
+    return stdout;
+  } catch (err) {
+    if (isMissingBinary(err)) console.error(`files/extract: ${cmd} was not found on PATH; is poppler-utils installed?`);
+    throw err;
+  }
 }
 
 function utf8Valid(buf: Buffer): boolean {
@@ -94,91 +103,121 @@ function fmtRanges(nums: number[]): string {
   return out.join(', ');
 }
 
+function visionNote(failure: TranscribeFailure | null): string {
+  if (failure === 'too-large') return 'The image is too large.';
+  if (failure === 'timed-out') return 'The image transcription timed out.';
+  return 'The current model cannot read images.';
+}
+
 async function extractPdf(path: string, signal?: AbortSignal): Promise<Extraction> {
   const parts: FilePart[] = [];
   let totalChars = 0;
   let transcribes = 0;
   let charCapHit = false;
-  const omittedByPageLimit: number[] = [];
-  const omittedByImageLimit: number[] = [];
-  const omittedByCharLimit: number[] = [];
+  const imageOmitted: number[] = [];
+  let charCutPage = 0;
+  let charOmittedFrom = 0;
+  let charOmittedTo = 0;
 
-  const addPageText = (text: string, label: string, status: 'ok' | 'unclear', page: number) => {
+  /** Adds page text under the character cap. Returns true when the page was left out entirely. */
+  const addPageText = (text: string, label: string, status: 'ok' | 'unclear', page: number): boolean => {
     const room = MAX_TOTAL_CHARS - totalChars;
     if (text.length <= room) {
       parts.push({ ord: parts.length, label, kind: 'page', text, status, note: '' });
       totalChars += text.length;
-      return;
+      return false;
     }
     charCapHit = true;
+    if (!charCutPage) charCutPage = page;
     const cut = text.slice(0, cutAt(text, Math.max(0, room)));
     if (cut) {
       parts.push({ ord: parts.length, label, kind: 'page', text: cut, status, note: '' });
       totalChars += cut.length;
-    } else {
-      omittedByCharLimit.push(page);
+      charOmittedFrom = page + 1;
+      return false;
     }
+    charOmittedFrom = page;
+    return true;
   };
 
   let pageCount = 0;
   try {
     const info = await poppler('pdfinfo', [path], signal);
-    const m = /(^|\n)Pages:\s+(\d+)/.exec(info);
-    if (m) pageCount = Number(m[2]);
-  } catch {
-    // A broken or password-protected PDF: pdfinfo fails and we report one skipped part.
+    // Metadata values can contain their own "Pages:" lines; the real one is the last on its own line.
+    const lines = info.match(/^Pages:\s+(\d+)\s*$/gm);
+    if (lines && lines.length) pageCount = Number(lines[lines.length - 1].replace(/^Pages:\s+/, '').replace(/\s*$/, ''));
+  } catch (err) {
+    if (signal?.aborted) throw abortError(signal);
+    // A missing poppler binary is a server problem, not a broken file; say which it is.
+    const note = isMissingBinary(err) ? 'Poppler is not installed on this server.' : 'The PDF could not be opened.';
+    parts.push({ ord: 0, label: 'document', kind: 'text', text: '', status: 'skipped', note });
+    return { status: statusOf(parts), parts };
   }
   if (!pageCount) {
     parts.push({ ord: 0, label: 'document', kind: 'text', text: '', status: 'skipped', note: 'The PDF could not be opened.' });
     return { status: statusOf(parts), parts };
   }
 
-  for (let n = 1; n <= pageCount; n++) {
+  // Never loop or allocate beyond the page limit, even if the declared count is huge.
+  const lastPage = Math.min(pageCount, MAX_PAGES);
+  for (let n = 1; n <= lastPage; n++) {
     if (signal?.aborted) throw abortError(signal);
-    if (n > MAX_PAGES) { omittedByPageLimit.push(n); continue; }
-    if (charCapHit) { omittedByCharLimit.push(n); continue; }
+    if (charCapHit) {
+      charOmittedTo = n;
+      continue;
+    }
     let text = '';
     try {
       text = await poppler('pdftotext', ['-f', String(n), '-l', String(n), '-layout', '-enc', 'UTF-8', path, '-'], signal);
-    } catch {
+    } catch (err) {
       if (signal?.aborted) throw abortError(signal);
-      parts.push({ ord: parts.length, label: `p.${n}`, kind: 'page', text: '', status: 'skipped', note: `Page ${n} could not be read.` });
+      const note = isMissingBinary(err) ? 'Poppler is not installed on this server.' : `Page ${n} could not be read.`;
+      parts.push({ ord: parts.length, label: `p.${n}`, kind: 'page', text: '', status: 'skipped', note });
       continue;
     }
     const trimmed = text.trim();
     if (trimmed.length >= SCAN_MIN_CHARS) {
-      addPageText(trimmed, `p.${n}`, 'ok', n);
+      const omitted = addPageText(trimmed, `p.${n}`, 'ok', n);
+      if (omitted) charOmittedTo = n;
       continue;
     }
     // A scan: render the page and read it with vision.
-    if (transcribes >= MAX_TRANSCRIBES) { omittedByImageLimit.push(n); continue; }
+    if (transcribes >= MAX_TRANSCRIBES) { imageOmitted.push(n); continue; }
     const dir = await mkdtemp(join(tmpdir(), 'taskbot-page-'));
     try {
       await poppler('pdftoppm', ['-f', String(n), '-l', String(n), '-r', '150', '-scale-to', '1600', '-png', '-singlefile', path, join(dir, 'page')], signal);
       const image = await readFile(join(dir, 'page.png'));
-      transcribes++;
-      const t = await transcribe(image, 'image/png', signal);
-      if (!t) {
-        parts.push({ ord: parts.length, label: `p.${n}`, kind: 'page', text: '', status: 'skipped', note: 'The current model cannot read images.' });
-      } else {
-        addPageText(t.text, `p.${n}`, t.unclear ? 'unclear' : 'ok', n);
-      }
-    } catch {
       if (signal?.aborted) throw abortError(signal);
-      parts.push({ ord: parts.length, label: `p.${n}`, kind: 'page', text: '', status: 'skipped', note: `Page ${n} could not be read.` });
+      transcribes++;
+      const outcome = await transcribeOutcome(image, 'image/png', signal);
+      if (signal?.aborted) throw abortError(signal);
+      if (!outcome.transcription) {
+        parts.push({ ord: parts.length, label: `p.${n}`, kind: 'page', text: '', status: 'skipped', note: visionNote(outcome.failure) });
+      } else {
+        const omitted = addPageText(outcome.transcription.text, `p.${n}`, outcome.transcription.unclear ? 'unclear' : 'ok', n);
+        if (omitted) charOmittedTo = n;
+      }
+    } catch (err) {
+      if (signal?.aborted) throw abortError(signal);
+      const note = isMissingBinary(err) ? 'Poppler is not installed on this server.' : `Page ${n} could not be read.`;
+      parts.push({ ord: parts.length, label: `p.${n}`, kind: 'page', text: '', status: 'skipped', note });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   }
+  if (signal?.aborted) throw abortError(signal);
 
-  if (omittedByPageLimit.length) {
-    parts.push({ ord: parts.length, label: 'document', kind: 'page', text: '', status: 'skipped', note: `Over the 50-page limit: pages ${fmtRanges(omittedByPageLimit)} left out.` });
+  if (pageCount > MAX_PAGES) {
+    parts.push({ ord: parts.length, label: 'document', kind: 'page', text: '', status: 'skipped', note: `Over the 50-page limit: pages ${MAX_PAGES + 1}-${pageCount} left out.` });
   }
-  if (omittedByImageLimit.length) {
-    parts.push({ ord: parts.length, label: 'document', kind: 'page', text: '', status: 'skipped', note: `Over the 20-image limit: pages ${fmtRanges(omittedByImageLimit)} left out.` });
+  if (imageOmitted.length) {
+    parts.push({ ord: parts.length, label: 'document', kind: 'page', text: '', status: 'skipped', note: `Over the 20-image limit: pages ${fmtRanges(imageOmitted)} left out.` });
   }
-  if (omittedByCharLimit.length) {
-    parts.push({ ord: parts.length, label: 'document', kind: 'page', text: '', status: 'skipped', note: `Over the 200000-character limit: pages ${fmtRanges(omittedByCharLimit)} left out.` });
+  if (charCapHit) {
+    const note = charOmittedFrom && charOmittedFrom <= charOmittedTo
+      ? `Over the 200000-character limit: pages ${charOmittedFrom === charOmittedTo ? `${charOmittedFrom}` : `${charOmittedFrom}-${charOmittedTo}`} left out.`
+      : `Over the 200000-character limit: page ${charCutPage} was cut short.`;
+    parts.push({ ord: parts.length, label: 'document', kind: 'page', text: '', status: 'skipped', note });
   }
   return { status: statusOf(parts), parts };
 }
@@ -186,10 +225,13 @@ async function extractPdf(path: string, signal?: AbortSignal): Promise<Extractio
 async function extractImage(path: string, mime: 'image/png' | 'image/jpeg', signal?: AbortSignal): Promise<Extraction> {
   if (signal?.aborted) throw abortError(signal);
   const buf = await readFile(path);
-  const t = await transcribe(buf, mime, signal);
+  if (signal?.aborted) throw abortError(signal);
+  const outcome = await transcribeOutcome(buf, mime, signal);
+  if (signal?.aborted) throw abortError(signal);
   const parts: FilePart[] = [];
+  const t = outcome.transcription;
   if (!t) {
-    parts.push({ ord: 0, label: 'image', kind: 'image', text: '', status: 'skipped', note: 'The current model cannot read images.' });
+    parts.push({ ord: 0, label: 'image', kind: 'image', text: '', status: 'skipped', note: visionNote(outcome.failure) });
     return { status: statusOf(parts), parts };
   }
   if (t.text.length > MAX_TOTAL_CHARS) {
@@ -203,6 +245,7 @@ async function extractImage(path: string, mime: 'image/png' | 'image/jpeg', sign
 
 async function extractTextFile(path: string, signal?: AbortSignal): Promise<Extraction> {
   const buf = await readFile(path);
+  if (signal?.aborted) throw abortError(signal);
   const text = buf.toString('utf8');
   const chunks: string[] = [];
   let start = 0;
@@ -236,10 +279,13 @@ async function extractTextFile(path: string, signal?: AbortSignal): Promise<Extr
       firstOmitted = n;
     }
   }
+  if (signal?.aborted) throw abortError(signal);
   if (charCapHit) {
     const last = chunks.length;
-    const range = firstOmitted === last ? `${firstOmitted}` : `${firstOmitted}-${last}`;
-    parts.push({ ord: parts.length, label: 'document', kind: 'text', text: '', status: 'skipped', note: `Over the 200000-character limit: text ${range} left out.` });
+    const note = firstOmitted <= last
+      ? `Over the 200000-character limit: text ${firstOmitted === last ? `${last}` : `${firstOmitted}-${last}`} left out.`
+      : 'Over the 200000-character limit: the last chunk was cut short.';
+    parts.push({ ord: parts.length, label: 'document', kind: 'text', text: '', status: 'skipped', note });
   }
   return { status: statusOf(parts), parts };
 }
