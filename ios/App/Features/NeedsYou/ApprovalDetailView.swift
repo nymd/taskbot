@@ -15,6 +15,7 @@ struct ApprovalDetailContainerView: View {
                     client: client,
                     approvalId: approvalId,
                     onInboxChanged: { await session.inbox.reload() },
+                    onUnauthorized: { session.handleUnauthorized() },
                     onDecline: {
                         try? await session.inbox.update(item.id, status: .dismissed)
                     }
@@ -33,16 +34,18 @@ struct ApprovalDetailView: View {
     let client: GrokbotClient
     let approvalId: String
     let onInboxChanged: @MainActor () async -> Void
+    let onUnauthorized: @MainActor () -> Void
     let onDecline: @MainActor () async -> Void
 
     @State private var model: ApprovalModel
 
-    init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onDecline: @escaping @MainActor () async -> Void) {
+    init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onUnauthorized: @escaping @MainActor () -> Void, onDecline: @escaping @MainActor () async -> Void) {
         self.client = client
         self.approvalId = approvalId
         self.onInboxChanged = onInboxChanged
+        self.onUnauthorized = onUnauthorized
         self.onDecline = onDecline
-        _model = State(initialValue: ApprovalModel(client: client, approvalId: approvalId, onInboxChanged: onInboxChanged))
+        _model = State(initialValue: ApprovalModel(client: client, approvalId: approvalId, onInboxChanged: onInboxChanged, onUnauthorized: onUnauthorized))
     }
 
     var body: some View {

@@ -56,13 +56,27 @@ final class InboxStore {
     /// Marks an item done, dismissed or snoozed and refreshes the list.
     func update(_ id: String, status: InboxStatus, snoozedUntil: Int? = nil) async throws {
         guard let client else { return }
-        _ = try await client.updateInboxItem(id: id, status: status, snoozedUntil: snoozedUntil)
+        do {
+            _ = try await client.updateInboxItem(id: id, status: status, snoozedUntil: snoozedUntil)
+        } catch let error as GrokbotError {
+            if case .unauthorized = error {
+                onUnauthorized?()
+            }
+            throw error
+        }
         await reload()
     }
 
     func setArea(_ id: String, area: Area?) async throws {
         guard let client else { return }
-        try await client.setInboxItemArea(id: id, area: area)
+        do {
+            try await client.setInboxItemArea(id: id, area: area)
+        } catch let error as GrokbotError {
+            if case .unauthorized = error {
+                onUnauthorized?()
+            }
+            throw error
+        }
         await reload()
     }
 }

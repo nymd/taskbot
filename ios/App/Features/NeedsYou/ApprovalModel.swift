@@ -20,11 +20,18 @@ final class ApprovalModel {
     private let client: GrokbotClient
     private let approvalId: String
     private let onInboxChanged: @MainActor () async -> Void
+    private let onUnauthorized: @MainActor () -> Void
 
-    init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void) {
+    init(
+        client: GrokbotClient,
+        approvalId: String,
+        onInboxChanged: @escaping @MainActor () async -> Void,
+        onUnauthorized: @escaping @MainActor () -> Void
+    ) {
         self.client = client
         self.approvalId = approvalId
         self.onInboxChanged = onInboxChanged
+        self.onUnauthorized = onUnauthorized
     }
 
     func load() async {
@@ -34,6 +41,12 @@ final class ApprovalModel {
             state = .loaded(approval)
         } catch GrokbotError.notFound {
             state = .notFound
+        } catch let error as GrokbotError {
+            if case .unauthorized = error {
+                onUnauthorized()
+                return
+            }
+            state = .failed("Could not load this approval.")
         } catch {
             state = .failed("Could not load this approval.")
         }
@@ -47,6 +60,9 @@ final class ApprovalModel {
         do {
             try await client.decideApproval(id: approvalId, decision: decision)
         } catch {
+            if let error = error as? GrokbotError, case .unauthorized = error {
+                onUnauthorized()
+            }
             // Any error (including .notFound when the approval was answered elsewhere): reload and
             // show its current status. No success line.
         }

@@ -5,8 +5,21 @@ import GrokbotKit
 struct NeedsYouView: View {
     @Environment(AppSession.self) private var session
 
+    @State private var actionError: String?
+
     var body: some View {
         List {
+            if let actionError {
+                Section {
+                    HStack {
+                        Text(actionError)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.danger)
+                        Spacer()
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
             if let error = session.inbox.loadError {
                 Section {
                     HStack {
@@ -64,7 +77,7 @@ struct NeedsYouView: View {
     private func rowSwipeActions(for item: InboxItem) -> some View {
         if InboxActions.isApproval(source: item.source) {
             Button {
-                Task { try? await session.inbox.update(item.id, status: .dismissed) }
+                update(item.id, status: .dismissed)
             } label: {
                 Label("Decline", systemImage: "xmark")
             }
@@ -72,18 +85,29 @@ struct NeedsYouView: View {
         } else {
             Group {
                 Button {
-                    Task { try? await session.inbox.update(item.id, status: .done) }
+                    update(item.id, status: .done)
                 } label: {
                     Label("Done", systemImage: "checkmark")
                 }
                 .tint(Theme.ready)
 
                 Button {
-                    Task { try? await session.inbox.update(item.id, status: .dismissed) }
+                    update(item.id, status: .dismissed)
                 } label: {
                     Label("Dismiss", systemImage: "xmark")
                 }
                 .tint(Theme.textSecondary)
+            }
+        }
+    }
+
+    private func update(_ id: String, status: InboxStatus) {
+        Task {
+            do {
+                try await session.inbox.update(id, status: status)
+                actionError = nil
+            } catch {
+                actionError = "Could not update this item."
             }
         }
     }
