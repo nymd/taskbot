@@ -1,12 +1,13 @@
 import SwiftUI
 import UserNotifications
 
-/// Settings: the paired devices list, notification status, and sign out.
+/// Settings: notification status and sign out; paired devices are managed on the web.
 struct MoreRootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var isSigningOut = false
+    @State private var showSignOutConfirmation = false
 
     var body: some View {
         List {
@@ -62,14 +63,20 @@ struct MoreRootView: View {
             }
             Section {
                 Button("Sign out", role: .destructive) {
-                    isSigningOut = true
-                    Task {
-                        await session.signOutFromMore()
-                        isSigningOut = false
-                    }
+                    showSignOutConfirmation = true
                 }
                 .disabled(isSigningOut)
             }
+        }
+        .confirmationDialog("Sign out of taskbot?", isPresented: $showSignOutConfirmation, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) {
+                isSigningOut = true
+                Task {
+                    await session.signOutFromMore()
+                    isSigningOut = false
+                }
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .scrollContentBackground(.hidden)
         .background(Theme.background)

@@ -51,10 +51,11 @@ public struct EventStream: Sendable {
     private func run(continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation) async {
         var delay = Self.initialDelay
         while !Task.isCancelled {
+            // Set by `connect` the moment the connection delivers a `hello`, so a connection
+            // that fails after a healthy start still resets the backoff.
+            var helloSeen = false
             do {
-                try await connect(continuation: continuation)
-                // A stream that ended without error was healthy: reset the backoff.
-                delay = Self.initialDelay
+                try await connect(continuation: continuation, helloSeen: &helloSeen)
             } catch is CancellationError {
                 break
             } catch {
@@ -72,6 +73,12 @@ public struct EventStream: Sendable {
                     continuation.finish(throwing: error)
                     return
                 }
+            }
+            // A connection that delivered a `hello` was healthy: reset the backoff and reconnect
+            // at once. Anything else backs off first, even when the connection ended cleanly.
+            if helloSeen {
+                delay = Self.initialDelay
+            } else {
                 try? await Task.sleep(for: delay)
                 if Task.isCancelled { break }
                 delay = min(delay * 2, Self.maxDelay)
@@ -80,7 +87,12 @@ public struct EventStream: Sendable {
         continuation.finish()
     }
 
-    private func connect(continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation) async throws {
+    /// Connects once and relays events until the server closes the stream. Sets `helloSeen` as
+    /// soon as the connection delivers a `hello`, even if the connection then fails.
+    private func connect(
+        continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation,
+        helloSeen: inout Bool
+    ) async throws {
         let request = makeRequest()
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -103,6 +115,9 @@ public struct EventStream: Sendable {
                 guard let json = message.json else { continue }
                 guard case .object = json else { continue }
                 guard let event = try? JSONDecoder().decode(ServerEvent.self, from: Data(message.data.utf8)) else { continue }
+                if case .hello = event {
+                    helloSeen = true
+                }
                 continuation.yield(event)
             }
         }

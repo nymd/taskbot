@@ -28,6 +28,10 @@ final class AppSession {
     /// Set when APNs registration fails; surfaced in More.
     var pushRegistrationError: String?
 
+    /// Set when a sign-out's APNs revocation failed or timed out; the app-level alert shows it
+    /// on the pairing screen.
+    var removeDeviceNotice: String?
+
     /// Screens subscribe to server events here. Each call returns a stream that receives every
     /// event; the continuation is removed when its consumer finishes or the session stops.
     @ObservationIgnored private var eventListeners: [UUID: AsyncStream<ServerEvent>.Continuation] = [:]
@@ -93,8 +97,16 @@ final class AppSession {
     /// Validates the URL, pairs with the code and becomes `.signedIn`. Throws a `TaskbotError` on
     /// failure; the pairing screen maps it to a sentence.
     func pair(urlString: String, code: String) async throws {
-        guard let url = URL(string: urlString), url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
+        guard var url = URL(string: urlString), url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
             throw TaskbotError.transport("Enter the full https address from the QR code.")
+        }
+        // A QR code may carry a query or fragment; only the address belongs in the Keychain and
+        // the live client, so strip them before saving and signing in.
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.query = nil
+        components?.fragment = nil
+        if let stripped = components?.url {
+            url = stripped
         }
         let token = try await TaskbotClient.pair(baseURL: url, code: code, name: UIDevice.current.name, session: .shared)
         guard KeychainStore.save(token: token, baseURL: url.absoluteString) else {
@@ -120,18 +132,39 @@ final class AppSession {
         Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
     }
 
-    /// Signs out after revoking the APNs token on the server (best effort, 5 s cap).
-    func signOutFromMore() async {
-        guard case .signedIn(let client) = state else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { try? await client.revokeSelf() }
-            group.addTask { try? await Task.sleep(for: .seconds(5)) }
-            _ = await group.next()
+    /// Revokes this phone's APNs token on the server (best effort, 5 s cap) and signs out either
+    /// way. Returns whether the revocation is complete — a 401 or 404 means the server no longer
+    /// knows this device, which counts as such; when it is not, `removeDeviceNotice` holds the
+    /// message telling the user to remove this phone under Settings, iPhone on the web.
+    @discardableResult
+    func signOutFromMore() async -> Bool {
+        guard case .signedIn(let client) = state else { return true }
+        let revoked = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                do {
+                    try await client.revokeSelf()
+                    return true
+                } catch TaskbotError.unauthorized, TaskbotError.notFound {
+                    return true
+                } catch {
+                    return false
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(5))
+                return false
+            }
+            let outcome = await group.next() ?? false
             group.cancelAll()
+            return outcome
         }
+        removeDeviceNotice = revoked
+            ? nil
+            : "The server did not confirm removing this phone. Under Settings, iPhone on the web, remove this device from the list."
         if case .signedIn(let currentClient) = state, currentClient === client {
             signOut()
         }
+        return revoked
     }
 
     /// Called when `RootView` sees `scenePhase == .active`.

@@ -16,6 +16,40 @@ struct StubbedTests {
     }
 }
 
+/// Answers the first request with a `hello` frame and then fails the connection, so a test can
+/// exercise a connection that received a `hello` and still threw; later requests succeed.
+fileprivate final class HelloThenFailProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var requests: [URLRequest] = []
+
+    static func reset() {
+        requests = []
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let protocolSelf = self
+        Self.requests.append(request)
+        let response = HTTPURLResponse(
+            url: request.url ?? URL(string: "https://example.invalid")!,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "text/event-stream"]
+        )!
+        client?.urlProtocol(protocolSelf, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if Self.requests.count == 1 {
+            client?.urlProtocol(protocolSelf, didLoad: Data("data: {\"type\":\"hello\",\"serverTime\":1}\n\n".utf8))
+            client?.urlProtocol(protocolSelf, didFailWithError: URLError(.networkConnectionLost))
+        } else {
+            client?.urlProtocol(protocolSelf, didLoad: Data("data: {\"type\":\"ping\"}\n\n".utf8))
+            client?.urlProtocolDidFinishLoading(protocolSelf)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
 /// The event stream turns data-only SSE frames into typed events, sends the bearer header and
 /// surfaces permanent failures.
 extension StubbedTests {
@@ -66,5 +100,73 @@ extension StubbedTests {
             _ = try? await task.value
             #expect(StubURLProtocol.requests.count >= 1)
         }
+    }
+
+    /// Waits until the stub has seen two connection attempts, then returns how long that took.
+    private func waitSecondsUntilSecondRequest() async throws -> TimeInterval {
+        let start = Date()
+        let deadline = Date().addingTimeInterval(10)
+        while StubURLProtocol.requests.count < 2, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return Date().timeIntervalSince(start)
+    }
+
+    @Test func reconnectAfterHelloHappensAtOnce() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"hello\",\"serverTime\":1}\n\ndata: {\"type\":\"ping\"}\n\n")
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"ping\"}\n\n")
+            let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
+            let consumer = Task {
+                for try await _ in stream.events() {
+                    if StubURLProtocol.requests.count >= 2 { break }
+                }
+            }
+            let elapsed = try await waitSecondsUntilSecondRequest()
+            consumer.cancel()
+            _ = try? await consumer.value
+            #expect(StubURLProtocol.requests.count >= 2)
+            #expect(elapsed < 0.9, "A connection that delivered a hello must reconnect without a delay")
+        }
+    }
+
+    @Test func cleanEndWithoutHelloBacksOffBeforeReconnecting() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"ping\"}\n\n")
+            StubURLProtocol.enqueue(json: "data: {\"type\":\"ping\"}\n\n")
+            let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
+            let consumer = Task {
+                for try await _ in stream.events() {
+                    if StubURLProtocol.requests.count >= 2 { break }
+                }
+            }
+            let elapsed = try await waitSecondsUntilSecondRequest()
+            consumer.cancel()
+            _ = try? await consumer.value
+            #expect(StubURLProtocol.requests.count >= 2)
+            #expect(elapsed >= 0.9, "A clean end without a hello must back off before reconnecting")
+        }
+    }
+
+    @Test func helloThenAnErrorResetsTheBackoff() async throws {
+        HelloThenFailProtocol.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HelloThenFailProtocol.self]
+        let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: URLSession(configuration: configuration))
+        let consumer = Task {
+            for try await _ in stream.events() {
+                if HelloThenFailProtocol.requests.count >= 2 { break }
+            }
+        }
+        let start = Date()
+        let deadline = Date().addingTimeInterval(10)
+        while HelloThenFailProtocol.requests.count < 2, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        consumer.cancel()
+        _ = try? await consumer.value
+        #expect(HelloThenFailProtocol.requests.count >= 2)
+        #expect(elapsed < 0.9, "A connection that delivered a hello must reset the backoff even when it then fails")
     }
 }
