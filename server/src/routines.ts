@@ -192,7 +192,6 @@ function flushRoutine(routineId: string) {
     scheduleFlush(routineId, res.reason === 'already running' ? FLUSH_FLOOR_MS : APPROVAL_RETRY_FLOOR_MS);
   }
 }
-}
 
 function flushPrompt(r: any, payloads: string[]): string {
   const slug = isEventSchedule(r.schedule) ? r.schedule.slice(6) : r.schedule;
