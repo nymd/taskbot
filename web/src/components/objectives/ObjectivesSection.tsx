@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { InboxItem, Objective } from '@shared/types';
+import type { InboxItem, Objective, ObjectiveStep } from '@shared/types';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useStore } from '../../store';
 import { objectivesApi } from './api';
@@ -102,6 +102,24 @@ function openInbox() {
   useConfigUI.getState().setView('inbox');
 }
 
+/** The next meaningful action beside progress: what happens once the user answers the blocker, or the next planned check for an active objective. */
+function nextActionLabel(o: Objective, blockerItem: InboxItem | null): string | null {
+  if (o.status === 'blocked') {
+    return blockerItem
+      ? 'Review the linked request — taskbot resumes once you decide'
+      : `Waiting on you: ${o.blocker || 'a decision'} — resume from the menu when ready`;
+  }
+  if (o.status === 'waiting' || o.status === 'verifying') return o.nextCheckAt != null ? `Next check ${nextRunLabel(o.nextCheckAt).toLowerCase().replace(/^next /, '')}` : 'Waiting — the bot checks back once you reply';
+  if (o.status === 'active') {
+    const nextStep = o.steps.find((s: ObjectiveStep) => !s.done);
+    const step = nextStep ? `Next step: ${nextStep.text}` : null;
+    const check = o.nextCheckAt != null ? `Next check ${nextRunLabel(o.nextCheckAt).toLowerCase().replace(/^next /, '')}` : null;
+    const parts = [step, check].filter((p): p is string => p !== null);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }
+  return null;
+}
+
 function ObjectiveRow({ o, blockerItem, onChanged }: { o: Objective; blockerItem: InboxItem | null; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -119,6 +137,7 @@ function ObjectiveRow({ o, blockerItem, onChanged }: { o: Objective; blockerItem
   }, [menuOpen]);
   const act = (fn: () => Promise<unknown>) => { setErr(null); setMenuOpen(false); fn().then(onChanged).catch((e: Error) => setErr(e.message)); };
   const blocked = o.status === 'blocked';
+  const nextAction = nextActionLabel(o, blockerItem);
   return (
     <div className={`obj-row is-${o.status}`}>
       <button type="button" className="obj-row__open" onClick={() => hasDetail && setOpen((v) => !v)} aria-expanded={open} disabled={!hasDetail}>
@@ -130,6 +149,7 @@ function ObjectiveRow({ o, blockerItem, onChanged }: { o: Objective; blockerItem
             {blocked && o.blocker && <>{o.steps.length > 0 && <span aria-hidden>·</span>}<span className="obj-row__blocker">Blocked: {o.blocker}</span></>}
             {o.nextCheckAt != null && <>{(o.steps.length > 0 || (blocked && o.blocker)) && <span aria-hidden>·</span>}<span>{nextRunLabel(o.nextCheckAt)}</span></>}
           </span>
+          {nextAction && <span className="obj-row__next">{nextAction}</span>}
         </span>
       </button>
       <span className="obj-row__group">

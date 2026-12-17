@@ -23,6 +23,7 @@
 .obj-row__path { overflow-wrap: anywhere; min-width: 0; }
 .obj-row__group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .obj-row__blocker { color: var(--color-danger-text); }
+.obj-row__next { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .obj-row__act { height: 26px; padding: 0 10px; font-size: 12px; }
 .obj-row__err { flex: 1 1 100%; }
 .obj-row__menu { position: relative; display: inline-flex; }
