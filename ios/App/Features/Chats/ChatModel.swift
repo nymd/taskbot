@@ -19,8 +19,6 @@ final class ChatModel {
     private(set) var isLoadingEarlier = false
     var error: String?
     var onUnauthorized: (@MainActor () -> Void)?
-    /// Called when a reset dropped the rows, so the view clears its per-row state with them.
-    var onReset: (@MainActor () -> Void)?
     private(set) var isLoading = false
 
     /// Whether the chat is on screen; read marks only fire while it is.
@@ -34,6 +32,9 @@ final class ChatModel {
     /// Counts every `load` call, so a fetch issued after a reset always wins over one already
     /// in flight: the older load's answer is dropped instead of restoring the old conversation.
     private var loadCount = 0
+    /// True once a "Load earlier" page has been fetched, so a later reload of the newest
+    /// rows no longer reverts `hasEarlier` for the older pages already on screen.
+    private var hasPagedEarlier = false
 
     init(botId: String, channel: Channel? = nil) {
         self.botId = botId
@@ -86,13 +87,30 @@ final class ChatModel {
             let response = try await client.rows(botId: botId, limit: Self.pageSize)
             guard myLoad == loadCount else { return }
             if let current = generation, current == response.generation {
-                // Same conversation: merge by seq so a newer streamed row is not dropped.
-                merge(response.rows)
+                // Same conversation: merge by seq so a newer streamed row is not dropped. A
+                // fetched page that neither overlaps nor adjoins the held rows would leave a
+                // permanent hole, so it replaces them instead.
+                if let oldest = rows.map(\.seq).min() {
+                    let newest = response.rows.map(\.seq).max()
+                    let overlaps = newest.map { $0 >= oldest } ?? false
+                    let adjoins = newest.map { $0 == oldest - 1 } ?? false
+                    if overlaps || adjoins {
+                        merge(response.rows)
+                    } else {
+                        rows = response.rows
+                        clearPerGenerationState()
+                    }
+                } else {
+                    rows = response.rows
+                    clearPerGenerationState()
+                }
+                hasEarlier = response.rows.count >= Self.pageSize && !hasPagedEarlier
             } else {
                 rows = response.rows
                 generation = response.generation
+                clearPerGenerationState()
+                hasEarlier = response.rows.count >= Self.pageSize
             }
-            hasEarlier = response.rows.count >= Self.pageSize
             error = nil
             await markReadIfNeeded(client: client)
         } catch is CancellationError {
@@ -122,6 +140,7 @@ final class ChatModel {
             let response = try await client.rows(botId: botId, beforeSeq: oldest, limit: Self.pageSize)
             guard generation == response.generation else { return }
             hasEarlier = response.rows.count >= Self.pageSize
+            hasPagedEarlier = true
             merge(response.rows)
             error = nil
         } catch is CancellationError {
@@ -147,8 +166,27 @@ final class ChatModel {
         rows = []
         generation = nil
         hasEarlier = false
-        onReset?()
+        clearPerGenerationState()
         await load(client: client)
+    }
+
+    /// The answers typed into question cards, keyed by the card's seq. Cleared with the rows
+    /// on every generation change, so nothing leaks from one conversation into the next.
+    private(set) var answerTexts: [Int: String] = [:]
+
+    func answerBinding(for seq: Int) -> Binding<String> {
+        Binding(
+            get: { self.answerTexts[seq] ?? "" },
+            set: { self.answerTexts[seq] = $0 }
+        )
+    }
+
+    /// Drops every per-row piece of state (answers typed into question cards, the read
+    /// marker, the paged-earlier flag) so nothing from one generation leaks into the next.
+    private func clearPerGenerationState() {
+        answerTexts = [:]
+        lastReadSeq = nil
+        hasPagedEarlier = false
     }
 
     /// Applies a `rows` event for this bot, honouring generation boundaries.
@@ -161,6 +199,7 @@ final class ChatModel {
                 if eventGeneration > current {
                     rows = []
                     generation = eventGeneration
+                    clearPerGenerationState()
                 }
             } else {
                 generation = eventGeneration
@@ -232,6 +271,7 @@ final class ChatModel {
             if row.generation > current {
                 rows = []
                 generation = row.generation
+                clearPerGenerationState()
             }
         } else {
             generation = row.generation

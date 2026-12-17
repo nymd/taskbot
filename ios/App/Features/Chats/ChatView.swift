@@ -15,7 +15,6 @@ struct ChatView: View {
     @State private var isSending = false
     /// Counts send taps so the composer can give a light haptic on send.
     @State private var sendTapCount = 0
-    @State private var answerTexts: [Int: String] = [:]
     @State private var showsChannelEdit = false
     @State private var showsDeleteConfirmation = false
     @State private var showsConversations = false
@@ -202,7 +201,7 @@ struct ChatView: View {
                                 row: row,
                                 chat: chat,
                                 session: session,
-                                answerText: answerBinding(for: row),
+                                answerText: chat.answerBinding(for: row.seq),
                                 isAnswering: $isAnswering,
                                 channel: chat.channel
                             )
@@ -248,14 +247,6 @@ struct ChatView: View {
 
     private var visible: [Row] {
         chat?.visibleRows ?? []
-    }
-
-    /// One answer field per question card, keyed by the row's seq.
-    private func answerBinding(for row: Row) -> Binding<String> {
-        Binding(
-            get: { answerTexts[row.seq] ?? "" },
-            set: { answerTexts[row.seq] = $0 }
-        )
     }
 
     private var lastRowIdentity: ([Row]) -> String {
@@ -523,7 +514,6 @@ struct ChatView: View {
         } else {
             let created = ChatModel(botId: botId, channel: resolvedChannel)
             created.onUnauthorized = { session.handleUnauthorized() }
-            created.onReset = { answerTexts = [:] }
             if let channelId = target.channelId {
                 created.seed(live: resolvedChannel?.thread.live)
             } else {
