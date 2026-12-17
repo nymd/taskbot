@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import TaskbotKit
 
 /// Tab identifiers for the root `TabView`.
@@ -37,22 +38,18 @@ struct RootView: View {
 
     private var signedInShell: some View {
         TabView(selection: $selectedTab) {
-            NavigationStack {
-                NeedsYouRootView(selectedTab: $selectedTab)
-            }
-            .tabItem {
-                Label("Needs you", systemImage: "tray")
-            }
-            .badge(session.inbox.badge)
-            .tag(Tab.needsYou)
+            NeedsYouRootView(selectedTab: $selectedTab)
+                .tabItem {
+                    Label("Needs you", systemImage: "tray")
+                }
+                .badge(session.inbox.badge)
+                .tag(Tab.needsYou)
 
-            NavigationStack {
-                TasksRootView(selectedTab: $selectedTab)
-            }
-            .tabItem {
-                Label("Tasks", systemImage: "checklist")
-            }
-            .tag(Tab.tasks)
+            TasksRootView(selectedTab: $selectedTab)
+                .tabItem {
+                    Label("Tasks", systemImage: "checklist")
+                }
+                .tag(Tab.tasks)
 
             NavigationStack {
                 ChatsRootView()
@@ -74,6 +71,11 @@ struct RootView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if session.isOffline {
                 OfflineBanner()
+            }
+        }
+        .onChange(of: session.state, initial: true) { _, state in
+            if case .signedIn = state {
+                UIApplication.shared.registerForRemoteNotifications()
             }
         }
         .onChange(of: session.pendingLink, initial: true) { _, link in

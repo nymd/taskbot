@@ -18,7 +18,18 @@ struct PushLink: Equatable {
 
 /// Handles APNs registration, notification delivery and deep-link routing.
 final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNUserNotificationCenterDelegate {
-    weak var session: AppSession?
+    weak var session: AppSession? {
+        didSet {
+            guard let session else { return }
+            if let heldLink {
+                session.pendingLink = heldLink
+                heldLink = nil
+            }
+        }
+    }
+
+    /// A link that arrived before `session` was assigned, held until it is.
+    private var heldLink: PushLink?
 
     // MARK: - UIApplicationDelegate
 
@@ -85,7 +96,11 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
 
         let link = PushLink(kind: kind, id: idStr)
         Task { @MainActor in
-            session?.handlePushLink(link)
+            if let session {
+                session.pendingLink = link
+            } else {
+                heldLink = link
+            }
         }
     }
 }

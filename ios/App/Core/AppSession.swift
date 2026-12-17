@@ -85,7 +85,7 @@ final class AppSession {
         inbox.clear()
         pendingLink = nil
         state = .signedOut
-        UNUserNotificationCenter.current().setBadgeCount(0)
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
     }
 
     /// Signs out after revoking the APNs token on the server (best effort, 5 s cap).
@@ -151,7 +151,7 @@ final class AppSession {
         inboxReloadTask = Task { @MainActor [weak self] in
             await self?.inbox.reload()
             guard let self, self.inbox.loadError == nil else { return }
-            UNUserNotificationCenter.current().setBadgeCount(self.inbox.badge)
+            try? await UNUserNotificationCenter.current().setBadgeCount(self.inbox.badge)
         }
     }
 
