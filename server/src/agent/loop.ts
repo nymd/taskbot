@@ -829,16 +829,21 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       const title = origin === 'self' ? `Allow ${who} to ${pol.title}?` : `Allow ${who} to ${pol.title.split(': ')[1] ?? pol.title}?`;
       // The card names exactly what "Always allow" would store: a card covering more than one key never
       // names a single one of them (the UI hides "Always allow" for such a card), so the stored tool is
-      // empty there and every key lives in the card's keys list. A single key is named as the tool.
-      const grantKeys = pol.keys.length === 1 ? pol.keys : [];
+      // empty there and every key lives in the card's keys list. A card with no key list at all (a
+      // delegation, a coding-agent shell, a rule ask) keeps the one key it names, so the grant stores
+      // exactly what the card names and never offers a grant that stores nothing.
+      const cardTool = pol.keys.length > 1 ? '' : pol.key;
       const cardBody: any = {
         type: 'card', card: 'approval', approvalId, title,
-        detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: grantKeys[0] ?? '', toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
+        detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: cardTool, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
       };
       if (pol.keys.length > 1) cardBody.keys = pol.keys;
       const card = appendRow(botId, 'card', cardBody);
       // The origin lives on the approvals row, not on the card: a cleared conversation takes the card with it.
-      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' || pol.keys.length > 1 ? '' : pol.keys.join(','), 'pending', now(), origin);
+      // The row stores what an "always" answer would write: a card without a key list keeps its single
+      // named key, so the grant stores exactly what the card names; a multi-key card and a self approval
+      // keep their empty rows here.
+      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' || pol.keys.length > 1 ? '' : pol.keys.length > 0 ? pol.keys.join(',') : pol.key, 'pending', now(), origin);
       updateRow(botId, c.rowSeq, { ...body, status: 'awaiting-approval' });
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));

@@ -217,6 +217,58 @@ test('a rule ask over a batch stores its keys and names no single tool, so a lat
   db.prepare('DELETE FROM permission_rules WHERE id=?').run(rid);
 });
 
+test('a coding-agent shell ask names the one tool it asks about, and its "always" stores exactly that key', async () => {
+  seed('b_ac_shell');
+  const ap = await askTool('b_ac_shell', 'user', 'shell', { command: 'claude -p "fix the tests"' });
+  const card = approvalCards('b_ac_shell').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.tool, 'shell', 'the gate has no key list: the card names the one tool it asks about');
+  assert.equal(card.keys, undefined, 'one tool needs no key list');
+  assert.equal(ap.tool, 'shell', 'the approval row stores the key the grant would write');
+  resolveApproval('u_b_ac_shell', ap.id, 'always');
+  assert.deepEqual(policyRowsWritten('u_b_ac_shell'), ['shell'], 'the standing permission covers exactly what the card named');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'always');
+});
+
+test('a coding delegation ask names the one tool it asks about', async () => {
+  seed('b_ac_delegate');
+  const ap = await askTool('b_ac_delegate', 'user', 'delegate_coding_task', { executor: 'codex' });
+  const card = approvalCards('b_ac_delegate').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.tool, 'delegate_coding_task', 'the card names the delegation the gate asks about');
+  assert.equal(card.keys, undefined, 'the delegation is one tool: no key list');
+  assert.equal(ap.tool, 'delegate_coding_task', 'the approval row stores the key the grant would write');
+});
+
+test('a self ask names the tool it asks about while its row stays empty', async () => {
+  seed('b_ac_self');
+  const before = new Set(approvalsOf('b_ac_self').map((r) => r.id));
+  script([call('remember', { text: 'a' }, 'c1')], [done]);
+  await botQueue('b_ac_self');
+  const turn = enqueue('b_ac_self', { type: 'system', text: 'go', origin: 'self' });
+  await waitFor(() => approvalsOf('b_ac_self').some((r) => !before.has(r.id)));
+  await turn.catch(() => undefined);
+  const ap = approvalsOf('b_ac_self').find((r) => !before.has(r.id))!;
+  const card = approvalCards('b_ac_self').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.tool, 'remember', 'a self ask names the tool it asks about');
+  assert.equal(ap.tool, '', 'a self approval never grants, so its row stays empty as it always was');
+});
+
+test('a rule ask over a read-only slug names the slug, and its "always" stores exactly it', async () => {
+  seed('b_ac_rule_ro');
+  // A needs_approval rule over a read-only slug: the base policy has no key list, so the rule ask has
+  // none either; the card still names the one slug the rule is over.
+  const rid = `pr_ux22ro_${Math.random().toString(36).slice(2)}`;
+  db.prepare('INSERT INTO permission_rules(id,user_id,slug,account,recipient,mode,unattended,created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run(rid, 'u_b_ac_rule_ro', 'GMAIL_FETCH_EMAILS', '*', '*', 'needs_approval', 0, now());
+  const ap = await askTool('b_ac_rule_ro', 'user', 'GMAIL_FETCH_EMAILS', {});
+  const card = approvalCards('b_ac_rule_ro').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.tool, 'GMAIL_FETCH_EMAILS', 'the rule ask names the one slug the rule is over');
+  assert.equal(card.keys, undefined, 'one slug needs no key list');
+  assert.equal(ap.tool, 'GMAIL_FETCH_EMAILS', 'the approval row stores the key the grant would write');
+  resolveApproval('u_b_ac_rule_ro', ap.id, 'always');
+  assert.deepEqual(policyRowsWritten('u_b_ac_rule_ro'), ['GMAIL_FETCH_EMAILS'], 'the standing permission covers exactly what the card named');
+  db.prepare('DELETE FROM permission_rules WHERE id=?').run(rid);
+});
+
 for (const origin of ['user', 'routine'] as const) {
   test(`an over-limit ${origin} ask answered with "always" writes no policy row`, async () => {
     seed(`b_ac_always_${origin}`);
