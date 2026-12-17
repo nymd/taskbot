@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import qrcode from 'qrcode-generator';
 import { ApiError, req } from '../../lib/api';
 import { ConfirmButton, shortDate } from './ui';
 import { PageHead } from './AppSettings';
@@ -17,6 +18,31 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 function countdown(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+const QUIET_ZONE = 4;
+
+function PairingQR({ pair }: { pair: PairCode }) {
+  const qr = useMemo(() => {
+    const q = qrcode(0, 'M');
+    q.addData(JSON.stringify({ url: pair.url, code: pair.code }));
+    q.make();
+    return q;
+  }, [pair.url, pair.code]);
+  const count = qr.getModuleCount();
+  const size = count + QUIET_ZONE * 2;
+  const cells = [];
+  for (let row = 0; row < count; row++) {
+    for (let col = 0; col < count; col++) {
+      if (qr.isDark(row, col)) cells.push(<rect key={`${row}-${col}`} x={col + QUIET_ZONE} y={row + QUIET_ZONE} width={1} height={1} fill="#000000" />);
+    }
+  }
+  return (
+    <svg className="cfg-qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Pairing QR code" shapeRendering="crispEdges">
+      <rect x={0} y={0} width={size} height={size} fill="#FFFFFF" />
+      {cells}
+    </svg>
+  );
 }
 
 export function IPhoneSection() {
@@ -65,12 +91,13 @@ export function IPhoneSection() {
             <div className="cfg-row">
               <div className="cfg-row__text">
                 <div className="cfg-row__title">Connect iPhone</div>
-                <div className="cfg-row__sub">Enter a pairing code on your iPhone to link it.</div>
+                <div className="cfg-row__sub">Scan a QR code with the taskbot iPhone app to link it.</div>
               </div>
               <button type="button" className="cfg-btn cfg-btn--primary" disabled={pairing} onClick={connect}>{pairing ? 'Working…' : 'Connect iPhone'}</button>
             </div>
           ) : (
             <>
+              <PairingQR pair={pair} />
               <div className="cfg-row">
                 <div className="cfg-row__text">
                   <div className="cfg-row__sub">Server URL</div>
