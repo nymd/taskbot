@@ -151,12 +151,18 @@ struct PairingView: View {
     }
 
     private func pair() {
+        let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmedURL), url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
+            errorMessage = "Enter the full https address from the QR code."
+            return
+        }
         isPairing = true
         errorMessage = nil
         Task {
             defer { isPairing = false }
             do {
-                try await session.pair(urlString: urlString.trimmingCharacters(in: .whitespacesAndNewlines), code: code.trimmingCharacters(in: .whitespacesAndNewlines))
+                try await session.pair(urlString: trimmedURL, code: trimmedCode)
             } catch {
                 errorMessage = pairingErrorMessage(error)
             }

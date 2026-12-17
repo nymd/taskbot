@@ -56,7 +56,7 @@ final class AppSession {
     /// Validates the URL, pairs with the code and becomes `.signedIn`. Throws a `GrokbotError` on
     /// failure; the pairing screen maps it to a sentence.
     func pair(urlString: String, code: String) async throws {
-        guard let url = URL(string: urlString), url.scheme == "https", url.host != nil else {
+        guard let url = URL(string: urlString), url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
             throw GrokbotError.transport("Enter the full https address from the QR code.")
         }
         let token = try await GrokbotClient.pair(baseURL: url, code: code, name: UIDevice.current.name, session: .shared)
