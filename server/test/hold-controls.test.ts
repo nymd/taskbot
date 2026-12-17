@@ -489,3 +489,20 @@ test("interruptForPause interrupts only the running bot and keeps an idle bot's 
     clearCaptchaWait('hc_t10i');
   }
 });
+
+test('a held resume whose approval was denied reads declined, not approved', async () => {
+  seed('hc_t11');
+  const botId = 'hc_t11';
+  const userId = 'u_hc_t11';
+  try {
+    const approvalId = await parkShellAsk(botId);
+    setFullPause(userId, true);
+    resolveApproval(userId, approvalId, 'deny');
+    await botQueue(botId);
+    const held = listHeld(userId);
+    assert.equal(held.length, 1, 'the resume is held');
+    assert.ok(held[0].summary.startsWith('declined: '), `summary reads declined, got: ${held[0].summary}`);
+  } finally {
+    setFullPause(userId, false);
+  }
+});

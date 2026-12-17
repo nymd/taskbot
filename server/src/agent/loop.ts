@@ -989,7 +989,10 @@ function heldSummary(t: Trigger, botId: string): string {
   switch (t.type) {
     case 'user': return oneLine(t.text);
     case 'routine': return t.name;
-    case 'resume': return `approved: ${resumeTitle(botId)}`;
+    case 'resume': {
+      const { title, status } = resumeApproval(botId);
+      return `${status === 'denied' ? 'declined' : 'approved'}: ${title}`;
+    }
     case 'bot': return `${t.fromName}: ${oneLine(t.text)}`;
     case 'system': return oneLine(t.text);
   }
@@ -1003,17 +1006,21 @@ function approvalTitle(botId: string, approvalId: string): string {
   return title || `Approval ${approvalId}`;
 }
 
-/** The card title of the approval a held resume is about: its bot's parked batch, or its newest approval card. */
-function resumeTitle(botId: string): string {
+/** The card title and decision of the approval a held resume is about: its bot's parked batch, or its
+ *  newest approval card. A denied approval makes the summary read `declined`, not `approved`. */
+function resumeApproval(botId: string): { title: string; status: string } {
   const state = (db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any)?.state;
   if (state) {
     try {
       const st = JSON.parse(state) as PendingState;
-      if (st.approvalId) return approvalTitle(botId, st.approvalId);
+      if (st.approvalId) {
+        const ap = db.prepare('SELECT status FROM approvals WHERE id=?').get(st.approvalId) as any;
+        return { title: approvalTitle(botId, st.approvalId), status: ap?.status ?? 'approved' };
+      }
     } catch { /* unreadable state: fall through to the newest approval */ }
   }
-  const ap = db.prepare('SELECT id FROM approvals WHERE bot_id=? ORDER BY created_at DESC, id DESC LIMIT 1').get(botId) as any;
-  return ap ? approvalTitle(botId, ap.id) : 'an approved action';
+  const ap = db.prepare('SELECT id, status FROM approvals WHERE bot_id=? ORDER BY created_at DESC, id DESC LIMIT 1').get(botId) as any;
+  return ap ? { title: approvalTitle(botId, ap.id), status: ap.status } : { title: 'an approved action', status: 'approved' };
 }
 
 /** Every pending approval of the user's bots, oldest first. Read only: nothing is closed or changed. */
