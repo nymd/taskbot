@@ -27,6 +27,7 @@ final class TaskDetailModel {
     private weak var tasksModel: TasksModel?
     private var isTaskWorking = false
     private var pollTask: Task<Void, Never>?
+    private var pollGeneration = 0
 
     var liveDrafts: [TaskDraft] {
         drafts.filter { $0.status != .discarded }
@@ -158,6 +159,8 @@ final class TaskDetailModel {
 
     /// Polls every 3 s while the task is working or any draft is sending; stops when it settles.
     private func updatePolling() {
+        pollGeneration += 1
+        let generation = pollGeneration
         pollTask?.cancel()
         pollTask = nil
         guard needsPolling else { return }
@@ -169,7 +172,9 @@ final class TaskDetailModel {
                 await self.loadRows()
                 await self.loadDrafts()
                 if !self.needsPolling {
-                    self.pollTask = nil
+                    if self.pollGeneration == generation {
+                        self.pollTask = nil
+                    }
                     return
                 }
             }

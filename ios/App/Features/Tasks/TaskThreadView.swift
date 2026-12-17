@@ -135,7 +135,7 @@ struct TaskThreadView: View {
     /// The first message of a task thread is the machine-written brief: it opens with
     /// "Work on this task." and carries a fenced "Task details" block.
     private func isTaskBrief(_ row: Row) -> Bool {
-        guard case .message(let body) = row.body else { return false }
+        guard case .message(let body) = row.body, body.role == .user else { return false }
         return body.text.hasPrefix("Work on this task.")
             && body.text.range(of: "(?m)^Task details[^\n]*\n```", options: .regularExpression) != nil
     }
@@ -224,6 +224,8 @@ private struct ThreadMessageRow: View {
                 .font(.body)
                 .foregroundStyle(Theme.textPrimary)
                 .textSelection(.enabled)
+                .padding(Spacing.m)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
             citations
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -235,7 +237,7 @@ private struct ThreadMessageRow: View {
     private var citations: some View {
         if let citations = message.citations, !citations.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(citations, id: \.url) { citation in
+                ForEach(Array(citations.enumerated()), id: \.offset) { _, citation in
                     if let destination = URL(string: citation.url) {
                         Link(citation.title ?? citation.url, destination: destination)
                             .font(.caption)
@@ -369,7 +371,7 @@ private struct ThreadQuestionCardRow: View {
 
     var body: some View {
         ThreadCardRow(title: card.question, detail: nil, status: statusText) {
-            ForEach(card.options, id: \.self) { option in
+            ForEach(Array(card.options.enumerated()), id: \.offset) { _, option in
                 Text(option)
                     .font(.footnote)
                     .foregroundStyle(Theme.textSecondary)

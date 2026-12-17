@@ -4,8 +4,11 @@ import TaskbotKit
 /// The Needs you list: open items grouped by priority, decisions first within a group.
 struct NeedsYouView: View {
     @Environment(AppSession.self) private var session
+    @Binding var notFoundMessage: String?
 
     @State private var actionError: String?
+    @State private var declineTarget: InboxItem?
+    @State private var snoozeTarget: InboxItem?
 
     var body: some View {
         List {
@@ -15,6 +18,17 @@ struct NeedsYouView: View {
                         Text(actionError)
                             .font(.subheadline)
                             .foregroundStyle(Theme.danger)
+                        Spacer()
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+            if let notFoundMessage {
+                Section {
+                    HStack {
+                        Text(notFoundMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textSecondary)
                         Spacer()
                     }
                     .listRowBackground(Color.clear)
@@ -68,6 +82,46 @@ struct NeedsYouView: View {
         .navigationDestination(for: InboxItem.self) { item in
             InboxItemDetailView(itemID: item.id)
         }
+        .confirmationDialog(
+            "Decline this request?",
+            isPresented: Binding(get: { declineTarget != nil }, set: { if !$0 { declineTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Decline", role: .destructive) {
+                if let item = declineTarget {
+                    declineTarget = nil
+                    update(item.id, status: .dismissed)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                declineTarget = nil
+            }
+        } message: {
+            if let item = declineTarget {
+                Text(item.title)
+            }
+        }
+        .confirmationDialog(
+            "Snooze until when?",
+            isPresented: Binding(get: { snoozeTarget != nil }, set: { if !$0 { snoozeTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            ForEach(InboxActions.snoozeTargets(), id: \.label) { target in
+                Button(target.label) {
+                    if let item = snoozeTarget {
+                        snoozeTarget = nil
+                        update(item.id, status: .snoozed, snoozedUntil: target.at)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                snoozeTarget = nil
+            }
+        } message: {
+            if let item = snoozeTarget {
+                Text(item.title)
+            }
+        }
         .task {
             await session.inbox.reload()
         }
@@ -77,11 +131,13 @@ struct NeedsYouView: View {
     private func rowSwipeActions(for item: InboxItem) -> some View {
         if InboxActions.isApproval(source: item.source) {
             Button {
-                update(item.id, status: .dismissed)
+                declineTarget = item
             } label: {
                 Label("Decline", systemImage: "xmark")
             }
             .tint(Theme.danger)
+
+            snoozeActions(for: item)
         } else {
             Group {
                 Button {
@@ -97,14 +153,25 @@ struct NeedsYouView: View {
                     Label("Dismiss", systemImage: "xmark")
                 }
                 .tint(Theme.textSecondary)
+
+                snoozeActions(for: item)
             }
         }
     }
 
-    private func update(_ id: String, status: InboxStatus) {
+    private func snoozeActions(for item: InboxItem) -> some View {
+        Button {
+            snoozeTarget = item
+        } label: {
+            Label("Snooze", systemImage: "clock")
+        }
+        .tint(Theme.textSecondary)
+    }
+
+    private func update(_ id: String, status: InboxStatus, snoozedUntil: Int? = nil) {
         Task {
             do {
-                try await session.inbox.update(id, status: status)
+                try await session.inbox.update(id, status: status, snoozedUntil: snoozedUntil)
                 actionError = nil
             } catch {
                 actionError = "Could not update this item."
@@ -186,7 +253,7 @@ struct InboxItemRow: View {
 
 #Preview {
     NavigationStack {
-        NeedsYouView()
+        NeedsYouView(notFoundMessage: .constant(nil))
             .environment(AppSession())
     }
 }

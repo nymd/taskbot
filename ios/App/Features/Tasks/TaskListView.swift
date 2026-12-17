@@ -4,7 +4,6 @@ import TaskbotKit
 /// The task list: segmented control, area filter, search, sections and rows.
 struct TaskListView: View {
     @Environment(AppSession.self) private var session
-    @Environment(\.scenePhase) private var scenePhase
 
     let model: TasksModel
 
@@ -39,7 +38,7 @@ struct TaskListView: View {
             .padding(.top, Spacing.s)
             .padding(.bottom, Spacing.xs)
 
-            if let error = actionError ?? model.loadError {
+            if let error = actionError ?? model.loadError ?? model.linkMessage {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)
@@ -95,11 +94,6 @@ struct TaskListView: View {
             model.onUnauthorized = { session.handleUnauthorized() }
             if case .signedIn(let client) = session.state {
                 model.setClient(client)
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                Task { await model.reload() }
             }
         }
     }

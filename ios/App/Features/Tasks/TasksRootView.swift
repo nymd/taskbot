@@ -7,14 +7,13 @@ struct LinkedTask: Hashable, Identifiable {
 }
 
 /// The Tasks tab: the task list, with the detail pushed through `navigationDestination`.
-/// The shell wraps this in a `NavigationStack`, so no stack is added here.
 struct TasksRootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
+    @Binding var selectedTab: Tab
     @State private var model = TasksModel()
     @State private var linkedTask: LinkedTask?
     @State private var path = NavigationPath()
-    @Binding var selectedTab: Tab
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -46,6 +45,17 @@ struct TasksRootView: View {
                     guard let link, link.kind == .task else { return }
                     Task { await openLinkedTask(link.id) }
                 }
+                .onChange(of: model.isLoading) { _, loading in
+                    if !loading {
+                        retryPendingLink()
+                    }
+                }
+        }
+        .onAppear {
+            model.setTabVisible(true)
+        }
+        .onDisappear {
+            model.setTabVisible(false)
         }
     }
 
@@ -62,14 +72,29 @@ struct TasksRootView: View {
     private func openLinkedTask(_ id: String) async {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
-        await model.reload()
+        model.linkMessage = nil
+        let loaded = await model.reload()
         path = NavigationPath()
-        if model.task(id: id) != nil, session.pendingLink == PushLink(kind: .task, id: id) {
+        guard session.pendingLink == PushLink(kind: .task, id: id), loaded else { return }
+        finishLinkedTask(id)
+    }
+
+    private func finishLinkedTask(_ id: String) {
+        guard session.pendingLink == PushLink(kind: .task, id: id) else { return }
+        if model.task(id: id) != nil {
             linkedTask = LinkedTask(id: id)
+        } else {
+            model.linkMessage = "Could not find that item."
         }
-        if session.pendingLink == PushLink(kind: .task, id: id) {
-            session.pendingLink = nil
-        }
+        session.pendingLink = nil
+    }
+
+    /// Re-runs a kept task link after a later successful load (foreground or pull-to-refresh).
+    private func retryPendingLink() {
+        guard let link = session.pendingLink, link.kind == .task else { return }
+        guard model.loadError == nil else { return }
+        path = NavigationPath()
+        finishLinkedTask(link.id)
     }
 }
 

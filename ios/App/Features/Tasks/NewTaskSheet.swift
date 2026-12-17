@@ -69,6 +69,7 @@ struct NewTaskSheet: View {
             } catch is CancellationError {
             } catch {
                 self.error = TasksModel.errorMessage(from: error, fallback: "Could not create the task.")
+                model.handleUnauthorizedIfNeeded(error)
             }
             isCreating = false
         }

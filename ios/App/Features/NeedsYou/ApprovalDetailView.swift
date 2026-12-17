@@ -162,7 +162,7 @@ struct ApprovalDetailView: View {
                         .foregroundStyle(Theme.danger)
                 }
                 if approval.paused {
-                    Text("taskbot is paused: resume it on the web")
+                    Text("taskbot is paused: resume it under More › Automation")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                 }

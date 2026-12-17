@@ -18,12 +18,17 @@ final class TasksModel {
     private(set) var tasks: [TaskItem] = []
     private(set) var isLoading = false
     var loadError: String?
+    /// Shown when a push link's task is missing after a successful load; kept apart from `loadError`
+    /// so a failed load never re-triggers link resolution.
+    var linkMessage: String?
 
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
 
     private var client: TaskbotClient?
     private var pollTask: Task<Void, Never>?
+    private var pollGeneration = 0
+    private var tabVisible = false
 
     // MARK: - classification (the web's rule)
 
@@ -100,19 +105,23 @@ final class TasksModel {
 
     // MARK: - loading and polling
 
-    func reload() async {
-        guard let client else { return }
+    @discardableResult
+    func reload() async -> Bool {
+        guard let client else { return false }
         isLoading = true
         defer { isLoading = false }
+        var loaded = false
         do {
             tasks = try await client.tasks()
             loadError = nil
+            loaded = true
         } catch is CancellationError {
         } catch {
             loadError = Self.errorMessage(from: error, fallback: "Could not load tasks.")
             handleUnauthorizedIfNeeded(error)
         }
         startPollingIfNeeded()
+        return loaded
     }
 
     /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
@@ -122,9 +131,11 @@ final class TasksModel {
         }
     }
 
-    /// Polls every 5 s while any task is `.working`; stops itself when the state settles.
+    /// Polls every 5 s while the Tasks tab is visible and any task is `.working`; stops when the state settles.
     private func startPollingIfNeeded() {
-        guard pollTask == nil, tasks.contains(where: { $0.state == .working }) else { return }
+        guard tabVisible, pollTask == nil, tasks.contains(where: { $0.state == .working }) else { return }
+        pollGeneration += 1
+        let generation = pollGeneration
         pollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
@@ -132,10 +143,21 @@ final class TasksModel {
                 guard let self else { return }
                 await self.reload()
                 if !self.tasks.contains(where: { $0.state == .working }) {
-                    self.pollTask = nil
+                    if self.pollGeneration == generation {
+                        self.pollTask = nil
+                    }
                     return
                 }
             }
+        }
+    }
+
+    func setTabVisible(_ visible: Bool) {
+        tabVisible = visible
+        if visible {
+            startPollingIfNeeded()
+        } else {
+            stopPolling()
         }
     }
 
