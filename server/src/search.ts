@@ -24,10 +24,6 @@ const Q_MIN = 2;
 const Q_MAX = 200;
 const CONTEXT_EACH = 10;
 const CONTEXT_TEXT = 4000;
-/** FTS rows read per batch while filtering out of scope, so a channel with older matches does not
- *  hide newer in-scope ones behind the limit. */
-const FTS_BATCH = 200;
-const FTS_BATCHES = 10;
 
 /** The settings sections a query can point at: static, so search matches on title and keywords. */
 const SECTIONS: { section: string; title: string; keywords: string }[] = [
@@ -41,16 +37,11 @@ const SECTIONS: { section: string; title: string; keywords: string }[] = [
   { section: 'iphone', title: 'iPhone', keywords: 'iphone ios phone device pair push apns mobile' },
 ];
 
-/** `%`, `_` and the escape character itself, escaped for `LIKE ? ESCAPE '\'`. */
+/** `%`, `_` and the escape character itself, escaped for `LIKE ? ESCAPE '\'`. The query itself is the
+ *  pattern's content: every character is literal, so "follow-up", an email address or "C++" match
+ *  whole and the metacharacters never widen the match. */
 function likePattern(text: string): string {
   return `%${String(text).replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-}
-
-/** The query words as a LIKE pattern, or null when the query has no word left to match on. */
-function likeOf(q: string): string | null {
-  const tokens = q.match(/[\p{L}\p{N}]+/gu);
-  if (!tokens) return null;
-  return likePattern(tokens.join(' '));
 }
 
 function oneLine(text: string): string {
@@ -117,15 +108,14 @@ export function messageHits(userId: string, q: string, scope: string | null | un
   }
   const sql = `SELECT r.bot_id AS bot_id, r.generation AS generation, r.seq AS seq, r.created_at AS created_at,
               json_extract(r.body,'$.role') AS role, json_extract(r.body,'$.text') AS text,
-              coalesce(b.name,'') AS bot_name, bm25(rows_fts) AS rank
+              json_extract(r.body,'$.from') AS from_json, coalesce(b.name,'') AS bot_name
        FROM rows_fts
        JOIN rows r ON r.bot_id = rows_fts.bot_id AND r.generation = rows_fts.generation AND r.seq = rows_fts.seq
        JOIN bots b ON b.id = r.bot_id
        WHERE ${where.join(' AND ')}
-       ORDER BY rank, r.created_at DESC, r.seq DESC
+       ORDER BY r.created_at DESC, r.seq DESC
        LIMIT ?`;
-  const rows = db.prepare(sql).all(...params, PER_KIND * FTS_BATCHES) as any[];
-  const needle = (q.match(/[\p{L}\p{N}]+/gu) ?? [])[0] ?? null;
+  const rows = db.prepare(sql).all(...params, PER_KIND) as any[];
   const taskOfThread = new Map<string, string | null>();
   const taskIdFor = (botId: string): string | null => {
     if (!taskOfThread.has(botId)) {
@@ -137,7 +127,6 @@ export function messageHits(userId: string, q: string, scope: string | null | un
   const out: SearchHit[] = [];
   const seen = new Set<string>();
   for (const r of rows) {
-    if (out.length >= PER_KIND) break;
     // The row's own scope decides; a broken chain (undefined) matches no scope, only `all=1` shows it.
     const own = scopeOfBot(String(r.bot_id));
     const inScope = all ? true : own === (scope ?? null);
@@ -152,43 +141,62 @@ export function messageHits(userId: string, q: string, scope: string | null | un
     out.push(
       hit(
         'message',
-        r.role === 'user' ? 'You' : String(r.bot_name || 'Bot'),
+        messageTitle(r.role, r.from_json, String(r.bot_name || 'Bot'), String(r.text ?? '')),
         text,
         Number(r.created_at),
         own ?? null,
         target,
-        needle,
+        q,
       ),
     );
   }
   return out;
 }
 
+/** The title of a message hit: the sender's name for a bot-to-bot or routine message, 'Task brief'
+ *  for the brief a started task posts, otherwise 'You' for the user's own words and the Bot's name. */
+function messageTitle(role: unknown, fromJson: unknown, botName: string, text: string): string {
+  if (fromJson) {
+    try {
+      const from = typeof fromJson === 'string' ? JSON.parse(fromJson) : fromJson;
+      const name = String((from as any)?.name ?? '').trim();
+      if (name) return name;
+    } catch { /* not JSON after all: fall through */ }
+  }
+  if (role === 'user' && text.startsWith('Work on this task.')) return 'Task brief';
+  return role === 'user' ? 'You' : botName;
+}
+
 // ---------- tasks ----------
 
-/** Tasks of the user, matching on title, description, summary, note, step titles and constraints. */
-export function taskHits(userId: string, like: string | null, scope: string | null, all: boolean): SearchHit[] {
-  if (like === null) return [];
+/** Tasks of the user, matching on title, description, summary, note, step titles and constraints —
+ *  one ordered query over every source, newest first, scoped and deduplicated before the limit. */
+export function taskHits(userId: string, q: string, scope: string | null, all: boolean): SearchHit[] {
+  const like = likePattern(q);
+  const rows = db
+    .prepare(
+      `SELECT t.id AS id, t.bot_id AS bot_id, t.channel_bot_id AS channel_bot_id, t.title AS title,
+              t.description AS description, t.summary AS summary, t.note AS note, t.updated_at AS updated_at
+       FROM tasks t JOIN bots b ON b.id=t.bot_id
+       WHERE b.user_id=?
+         AND (t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\' OR t.summary LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\'
+              OR EXISTS (SELECT 1 FROM task_steps s WHERE s.task_id=t.id AND s.title LIKE ? ESCAPE '\\')
+              OR EXISTS (SELECT 1 FROM task_constraints k WHERE k.task_id=t.id AND k.text LIKE ? ESCAPE '\\'))
+       ORDER BY t.updated_at DESC, t.id ASC`,
+    )
+    .all(userId, like, like, like, like, like, like) as any[];
   const out: SearchHit[] = [];
   const seen = new Set<string>();
-  const add = (r: any) => {
-    const taskScope = taskScopeOf(r);
-    if (!all && taskScope !== scope) return;
-    if (seen.has(r.id) || out.length >= PER_KIND) return;
-    seen.add(r.id);
+  for (const r of rows) {
+    if (out.length >= PER_KIND) break;
+    const own = taskScopeOf(r);
+    if (!all && own !== scope) continue;
+    if (seen.has(String(r.id))) continue;
+    seen.add(String(r.id));
     const text = [r.title, r.description, r.summary, r.note].filter(Boolean).join(' ');
-    out.push(hit('task', String(r.title), text, Number(r.updated_at), taskScope, { taskId: String(r.id), botId: String(r.bot_id) }, likeWord(text)));
-  };
-  const base =
-    'SELECT t.id AS id, t.bot_id AS bot_id, t.channel_bot_id AS channel_bot_id, t.title AS title, t.description AS description, t.summary AS summary, t.note AS note, t.updated_at AS updated_at ' +
-    'FROM tasks t JOIN bots b ON b.id=t.bot_id';
-  const byField = (sql: string, n: number) => {
-    for (const r of db.prepare(`${base} WHERE b.user_id=? AND ${sql} ORDER BY t.updated_at DESC, t.id ASC LIMIT ?`).all(userId, ...Array(n).fill(like), PER_KIND * 3) as any[]) add(r);
-  };
-  byField("(t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\' OR t.summary LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\')", 4);
-  byField("EXISTS (SELECT 1 FROM task_steps s WHERE s.task_id=t.id AND s.title LIKE ? ESCAPE '\\')", 1);
-  byField("EXISTS (SELECT 1 FROM task_constraints k WHERE k.task_id=t.id AND k.text LIKE ? ESCAPE '\\')", 1);
-  return out.slice(0, PER_KIND);
+    out.push(hit('task', String(r.title), text, Number(r.updated_at), own, { taskId: String(r.id), botId: String(r.bot_id) }, q));
+  }
+  return out;
 }
 
 /** A task's scope: its own channel column, else the channel of the Bot it belongs to — a task thread
@@ -202,9 +210,10 @@ export function taskScopeOf(t: any): string | null {
 // ---------- drafts ----------
 
 /** Email drafts on the user's tasks: subject and body, discarded ones hidden. A draft is searched in
- *  the scope of its task, and every hit carries that scope — including under `all=1`. */
-function draftHits(userId: string, like: string | null, scope: string | null, all: boolean): SearchHit[] {
-  if (like === null) return [];
+ *  the scope of its task, and every hit carries that scope — including under `all=1`. The snippet
+ *  covers the match: the subject when the query is in it, otherwise the body. */
+function draftHits(userId: string, q: string, scope: string | null, all: boolean): SearchHit[] {
+  const like = likePattern(q);
   const rows = db
     .prepare(
       `SELECT d.id AS id, d.subject AS subject, d.body AS body, d.updated_at AS updated_at, d.task_id AS task_id,
@@ -220,20 +229,19 @@ function draftHits(userId: string, like: string | null, scope: string | null, al
     if (out.length >= PER_KIND) break;
     const own = taskScopeOf(r);
     if (!all && own !== scope) continue;
-    out.push(hit('draft', String(r.title || r.subject), String(r.subject), Number(r.updated_at), own, { taskId: String(r.task_id), botId: String(r.bot_id) }, likeWord(String(r.subject))));
+    const subject = String(r.subject ?? '');
+    const body = String(r.body ?? '');
+    const source = subject.toLowerCase().includes(q.toLowerCase()) ? subject : body;
+    out.push(hit('draft', String(r.title || r.subject), source, Number(r.updated_at), own, { taskId: String(r.task_id), botId: String(r.bot_id) }, q));
   }
   return out;
-}
-
-function likeWord(text: string): string | null {
-  return (text.match(/[\p{L}\p{N}]+/gu) ?? [])[0] ?? null;
 }
 
 // ---------- documents ----------
 
 /** Documents (deliverables) of the user: the newest version's title and text. */
-function documentHits(userId: string, like: string | null, scope: string | null, all: boolean): SearchHit[] {
-  if (like === null) return [];
+function documentHits(userId: string, q: string, scope: string | null, all: boolean): SearchHit[] {
+  const like = likePattern(q);
   const rows = db
     .prepare(
       `SELECT v.deliverable_id AS id, v.title AS title, v.text AS text, v.version AS version, v.created_at AS created_at,
@@ -241,43 +249,57 @@ function documentHits(userId: string, like: string | null, scope: string | null,
        FROM deliverables d JOIN deliverable_versions v ON v.deliverable_id=d.id
        WHERE d.user_id=? AND v.version=(SELECT MAX(v2.version) FROM deliverable_versions v2 WHERE v2.deliverable_id=d.id)
          AND (v.title LIKE ? ESCAPE '\\' OR v.text LIKE ? ESCAPE '\\')
-       ORDER BY v.created_at DESC LIMIT ?`,
+       ORDER BY v.created_at DESC`,
     )
-    .all(userId, like, like, PER_KIND * 3) as any[];
+    .all(userId, like, like) as any[];
   const out: SearchHit[] = [];
   for (const r of rows) {
+    if (out.length >= PER_KIND) break;
     const own = r.channel_bot_id == null ? null : String(r.channel_bot_id);
     if (!all && own !== scope) continue;
-    if (out.length >= PER_KIND) break;
-    out.push(hit('document', String(r.title), String(r.text), Number(r.created_at), own, { documentId: String(r.id) }, likeWord(`${String(r.title)} ${String(r.text)}`)));
+    out.push(hit('document', String(r.title), String(r.text), Number(r.created_at), own, { documentId: String(r.id) }, q));
   }
   return out;
 }
 
 // ---------- files ----------
 
-/** Assigned files of the user: their name or any part's text. Unassigned files stay hidden. */
-function fileHits(userId: string, like: string | null, scope: string | null, all: boolean): SearchHit[] {
-  if (like === null) return [];
+/** Assigned files of the user: their name or any part's text; a file without parts is found by its
+ *  name. Unassigned files stay hidden. Rows are grouped per file first, so the scope filter and the
+ *  dedupe run before the limit and one hit comes back per file. */
+function fileHits(userId: string, q: string, scope: string | null, all: boolean): SearchHit[] {
+  const like = likePattern(q);
   const rows = db
     .prepare(
       `SELECT f.id AS id, f.name AS name, f.created_at AS created_at, f.channel_bot_id AS channel_bot_id,
-              p.ord AS ord, p.label AS label, p.text AS text
-       FROM files f JOIN file_parts p ON p.file_id=f.id
+              p.ord AS ord, p.text AS text
+       FROM files f LEFT JOIN file_parts p ON p.file_id=f.id
        WHERE f.user_id=? AND f.assigned_at IS NOT NULL
          AND (f.name LIKE ? ESCAPE '\\' OR p.text LIKE ? ESCAPE '\\')
-       ORDER BY f.created_at DESC LIMIT ?`,
+       ORDER BY f.created_at DESC, f.id ASC, p.ord ASC`,
     )
-    .all(userId, like, like, PER_KIND * 5) as any[];
-  const out: SearchHit[] = [];
-  const seen = new Set<string>();
+    .all(userId, like, like) as any[];
+  const files = new Map<string, { name: string; at: number; own: string | null; parts: { ord: number; text: string }[] }>();
   for (const r of rows) {
+    const id = String(r.id);
+    if (!files.has(id)) {
+      files.set(id, { name: String(r.name), at: Number(r.created_at), own: r.channel_bot_id == null ? null : String(r.channel_bot_id), parts: [] });
+    }
+    const file = files.get(id)!;
+    if (r.ord != null) file.parts.push({ ord: Number(r.ord), text: String(r.text ?? '') });
+  }
+  const out: SearchHit[] = [];
+  const needle = q.toLowerCase();
+  for (const [id, file] of files) {
     if (out.length >= PER_KIND) break;
-    if (seen.has(r.id)) continue;
-    const own = r.channel_bot_id == null ? null : String(r.channel_bot_id);
-    if (!all && own !== scope) continue;
-    seen.add(r.id);
-    out.push(hit('file', String(r.name), `${String(r.name)} ${String(r.label ?? '')} ${String(r.text)}`, Number(r.created_at), own, { fileId: String(r.id), part: Number(r.ord) }, likeWord(`${String(r.name)} ${String(r.text)}`)));
+    if (!all && file.own !== scope) continue;
+    // The matching part decides the target and the snippet; a name-only match falls back to the
+    // file's first part, or to no part at all when the file has none.
+    const matchPart = file.parts.find((p) => p.text.toLowerCase().includes(needle));
+    const target: SearchTarget = { fileId: id };
+    const part = matchPart ? matchPart.ord : file.parts.length ? file.parts[0].ord : undefined;
+    if (part !== undefined) target.part = part;
+    out.push(hit('file', file.name, matchPart ? matchPart.text : file.name, file.at, file.own, target, q));
   }
   return out;
 }
@@ -362,19 +384,18 @@ searchApi.get('/', (c) => {
     scope = channelId;
   }
   const match = ftsQuery(q, 'and');
-  const like = likeOf(q);
   const want: Kind[] = kinds ?? KINDS;
   const hits: SearchHit[] = [];
   for (const kind of KINDS) {
     if (!want.includes(kind)) continue;
     if (kind === 'message') hits.push(...messageHits(user.id, q, scope, all));
-    else if (kind === 'task') hits.push(...taskHits(user.id, like, scope, all));
-    else if (kind === 'draft') hits.push(...draftHits(user.id, like, scope, all));
-    else if (kind === 'document') hits.push(...documentHits(user.id, like, scope, all));
-    else if (kind === 'file') hits.push(...fileHits(user.id, like, scope, all));
+    else if (kind === 'task') hits.push(...taskHits(user.id, q, scope, all));
+    else if (kind === 'draft') hits.push(...draftHits(user.id, q, scope, all));
+    else if (kind === 'document') hits.push(...documentHits(user.id, q, scope, all));
+    else if (kind === 'file') hits.push(...fileHits(user.id, q, scope, all));
     // Meetings and settings belong to the main chat: they answer a main-scope search or `all=1` only.
     else if (kind === 'setting' && (all || scope === null)) hits.push(...settingHits(q));
-    else if (kind === 'meeting' && like !== null && match !== null && (all || scope === null)) hits.push(...meetingHits(user.id, q));
+    else if (kind === 'meeting' && match !== null && (all || scope === null)) hits.push(...meetingHits(user.id, q));
   }
   return c.json({ hits });
 });
@@ -387,14 +408,15 @@ searchApi.get('/context', (c) => {
   if (!Number.isInteger(gen) || !Number.isInteger(seq)) return c.json({ error: 'generation and seq must be integers' }, 400);
   const bot = db.prepare('SELECT id, user_id, generation FROM bots WHERE id=?').get(botId) as any;
   if (!bot || bot.user_id !== user.id) return c.json({ error: 'not found' }, 404);
-  const found = db
+  // Ten rows before and ten after by seq number: a gapped conversation returns the rows inside the
+  // window, never twenty rows from anywhere.
+  const rows = db
     .prepare(
       `SELECT seq, created_at, json_extract(body,'$.role') AS role, json_extract(body,'$.text') AS text
-       FROM rows WHERE bot_id=? AND generation=? AND kind='message' AND seq>=? ORDER BY seq ASC LIMIT ?`,
+       FROM rows WHERE bot_id=? AND generation=? AND kind='message' AND seq>=? AND seq<=?
+       ORDER BY seq ASC LIMIT ?`,
     )
-    .all(bot.id, gen, seq - CONTEXT_EACH, CONTEXT_EACH * 2 + 1) as any[];
-  // The message itself plus 10 before and 10 after: at most 21 rows, never more.
-  const rows = found.slice(0, CONTEXT_EACH * 2 + 1);
+    .all(bot.id, gen, seq - CONTEXT_EACH, seq + CONTEXT_EACH, CONTEXT_EACH * 2 + 1) as any[];
   return c.json({
     rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: oneLine(r.text).slice(0, CONTEXT_TEXT) })),
   });

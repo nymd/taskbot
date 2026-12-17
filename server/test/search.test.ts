@@ -406,8 +406,9 @@ test('quotes, %, _, * and NEAR cause no error and no widening', async () => {
     const res = await get(a.cookie, `/api/search?q=${encodeURIComponent(q)}`);
     assert.equal(res.status, 200, q);
   }
-  // The words of a query reach LIKE as plain text: the metacharacters are escaped, never wildcards.
-  task(a.userId, a.botId, 't_pct', { description: 'a literal percent sign here' });
+  // The query reaches LIKE as plain text, every character literal: the metacharacters are escaped,
+  // never wildcards, and a query with no FTS word still matches.
+  task(a.userId, a.botId, 't_pct', { description: 'a literal %sign% and percent sign here' });
   task(a.userId, a.botId, 't_plain', { description: 'an underscore word here' });
   task(a.userId, a.botId, 't_other', { description: 'something else entirely' });
   assert.deepEqual((await hits(a.cookie, { q: '%sign%', kinds: 'task' })).map((h) => h.target.taskId), ['t_pct'], 'a literal % matches a literal %');
@@ -430,4 +431,101 @@ test('at most 20 hits per kind, newest first, with one-line snippets', async () 
     assert.ok(h.snippet.length <= 200);
     assert.ok(!h.snippet.includes('\n'));
   }
+});
+
+test('LIKE matches the whole query, not just its words', async () => {
+  const a = seed('a');
+  task(a.userId, a.botId, 't_fu', { description: 'a follow-up plan for the team' });
+  task(a.userId, a.botId, 't_mail', { description: 'ping me@example.com about it' });
+  task(a.userId, a.botId, 't_cpp', { title: 'C++ language notes', description: 'compiler flags' });
+  assert.deepEqual((await hits(a.cookie, { q: 'follow-up', kinds: 'task' })).map((h) => h.target.taskId), ['t_fu'], 'a hyphen is part of the query');
+  assert.deepEqual((await hits(a.cookie, { q: 'me@example.com', kinds: 'task' })).map((h) => h.target.taskId), ['t_mail'], 'an email address matches whole');
+  assert.deepEqual((await hits(a.cookie, { q: 'C++ language notes', kinds: 'task' })).map((h) => h.target.taskId), ['t_cpp'], 'the plus signs are literal');
+});
+
+test('message hits are newest first, not by relevance', async () => {
+  const a = seed('a');
+  message(a.botId, 1, 'otter', T + 1);
+  message(a.botId, 2, 'otter and the rest of the long routine update message text here', T + 2);
+  message(a.botId, 3, 'otter and the rest of the long routine update message text here too', T + 3);
+  const found = await hits(a.cookie, { q: 'otter', kinds: 'message' });
+  assert.deepEqual(found.map((h) => h.at), [T + 3, T + 2, T + 1], 'the short, rarer old message does not jump the queue');
+});
+
+test('task hits are newest first across their step and note matches', async () => {
+  const a = seed('a');
+  task(a.userId, a.botId, 't_old', { note: 'quokka permit note', updated_at: T + 1 });
+  task(a.userId, a.botId, 't_new', { updated_at: T + 2 });
+  db.prepare('INSERT INTO task_steps(task_id,id,ord,title,status) VALUES (?,?,?,?,?)').run('t_new', 's_new', 0, 'quokka permit step', 'todo');
+  const found = await hits(a.cookie, { q: 'quokka permit', kinds: 'task' });
+  assert.deepEqual(found.map((h) => h.target.taskId), ['t_new', 't_old'], 'one ordered list over every source');
+});
+
+test('the limit never hides an in-scope result behind out-of-scope rows', async () => {
+  const a = seed('a');
+  const ch = channel(a.userId, 'lim');
+  for (let i = 0; i < 60; i++) {
+    task(a.userId, a.botId, `t_m${i}`, { updated_at: T + 1000 + i });
+    db.prepare('INSERT INTO task_steps(task_id,id,ord,title,status) VALUES (?,?,?,?,?)').run(`t_m${i}`, `s_m${i}`, 0, 'quokka permit march', 'todo');
+  }
+  task(a.userId, ch, 't_ch', { updated_at: T });
+  db.prepare('INSERT INTO task_steps(task_id,id,ord,title,status) VALUES (?,?,?,?,?)').run('t_ch', 's_ch', 0, 'quokka permit channel', 'todo');
+  const found = await hits(a.cookie, { q: 'quokka permit', kinds: 'task', channelId: ch });
+  assert.deepEqual(found.map((h) => h.target.taskId), ['t_ch'], 'the older channel task survives the limit');
+});
+
+test('a file without parts is found by its name', async () => {
+  const a = seed('a');
+  db.prepare('INSERT INTO files(id,user_id,channel_bot_id,assigned_at,name,mime,size,sha256,kind,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run('f_np', a.userId, null, T + 1, 'wombat census', 'text/plain', 10, 'x', 'upload', 'ready', T + 1);
+  const found = await hits(a.cookie, { q: 'wombat census', kinds: 'file' });
+  assert.equal(found.length, 1);
+  assert.deepEqual(found[0].target, { fileId: 'f_np' });
+});
+
+test('snippets centre on the query, and a draft snippet covers the body match', async () => {
+  const a = seed('a');
+  const fill = 'filler '.repeat(60);
+  task(a.userId, a.botId, 't_snip', { description: `${fill} the secret quokka phrase ${fill}` });
+  const found = await hits(a.cookie, { q: 'quokka phrase', kinds: 'task' });
+  assert.equal(found.length, 1);
+  assert.ok(found[0].snippet.includes('quokka phrase'), 'the task snippet centres on the query');
+  task(a.userId, a.botId, 't_dsnip');
+  db.prepare(
+    `INSERT INTO task_drafts(id,task_id,user_id,account,to_json,cc_json,bcc_json,subject,body,thread_id,rev,status,error,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,1,?,NULL,?,?)`,
+  ).run('d_snip', 't_dsnip', a.userId, null, '[]', '[]', '[]', 'Wombat invite', 'join the quokka gathering soon', null, 'draft', T, T + 5);
+  const d = await hits(a.cookie, { q: 'quokka gathering', kinds: 'draft' });
+  assert.equal(d.length, 1);
+  assert.ok(d[0].snippet.includes('quokka gathering'), 'the draft snippet covers the body match');
+});
+
+test('context uses seq numbers, not row counts', async () => {
+  const a = seed('a');
+  for (let i = 0; i < 10; i++) message(a.botId, 100 + i, `early line ${i}`, T + 100 + i);
+  for (let i = 0; i < 10; i++) message(a.botId, 130 + i, `line ${i}`, T + 200 + i);
+  message(a.botId, 145, 'far line', T + 300);
+  const res = await get(a.cookie, `/api/search/context?botId=${a.botId}&generation=1&seq=130`);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { rows: any[] };
+  const seqs = body.rows.map((r) => r.seq);
+  assert.ok(seqs.includes(130), 'the message itself');
+  assert.ok(!seqs.some((s) => s <= 109), 'rows ten seqs further back stay out');
+  assert.ok(!seqs.includes(145), 'a row fifteen seqs on stays out');
+  assert.deepEqual(seqs, seqs.filter((s) => s >= 120 && s <= 140), 'the window is ten seqs each side');
+});
+
+test('bot-to-bot messages and task briefs are not titled You', async () => {
+  const a = seed('a');
+  const raw = (seq: number, body: Record<string, unknown>) =>
+    db.prepare('INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(a.botId, 1, seq, seq, 'message', JSON.stringify(body), T + seq);
+  raw(1, { type: 'message', role: 'user', text: 'ferret ping from a helper bot', from: { kind: 'bot', id: 'b_helper_x', name: 'Helper Bot' } });
+  raw(2, { type: 'message', role: 'user', text: 'Work on this task.\n\nTask details follow.' });
+  const ping = await hits(a.cookie, { q: 'ferret ping', kinds: 'message' });
+  assert.equal(ping.length, 1);
+  assert.equal(ping[0].title, 'Helper Bot');
+  const brief = await hits(a.cookie, { q: 'Work on this task', kinds: 'message' });
+  assert.equal(brief.length, 1);
+  assert.equal(brief[0].title, 'Task brief');
 });
