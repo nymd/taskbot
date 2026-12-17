@@ -82,8 +82,24 @@ struct DraftCardView: View {
     }
 
     private func sendConfirmMessage(_ snapshot: DraftSendSnapshot) -> String {
-        if snapshot.recipients.isEmpty { return "No recipients." }
-        return snapshot.recipients.map { draftSafeText($0) }.joined(separator: "\n")
+        var lines: [String] = []
+        if snapshot.checkedSent {
+            lines.append("This may send the email twice.")
+        }
+        if snapshot.recipients.isEmpty {
+            lines.append("No recipients.")
+        } else {
+            if !draft.to.isEmpty {
+                lines.append("To: \(draft.to.map { draftSafeText($0) }.joined(separator: ", "))")
+            }
+            if !draft.cc.isEmpty {
+                lines.append("Cc: \(draft.cc.map { draftSafeText($0) }.joined(separator: ", "))")
+            }
+            if !draft.bcc.isEmpty {
+                lines.append("Bcc: \(draft.bcc.map { draftSafeText($0) }.joined(separator: ", "))")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - card
