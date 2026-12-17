@@ -42,17 +42,32 @@ function notOlder(next: DayPlan | null, shown: DayPlan | null): boolean {
 }
 
 /**
- * A plan is genuinely new when a plan was already shown and this one's date changed or its generation moved
- * past what is shown and past the rev the user's own PATCH in flight is expected to produce. The FIRST load
- * after a mount is not new, even when nothing is shown: a move answer or an error that arrived while the
- * user was away must survive. It only clears when a plan appears after an earlier load returned plan:null.
+ * Whether a plan reply is a genuinely new plan, and so clears the "asked the Bot" notes. Four cases:
+ *
+ * 1. First load of a mount: nothing has been seen yet — no plan, and no earlier plan:null answer — so there
+ *    is nothing to compare with and the answer is false. A move answer or an error that arrived while the
+ *    user was away must survive this load.
+ * 2. A plan arrives after an earlier load completed and said plan:null: the Bot built the plan. True.
+ * 3. A plan is shown and this one's date changed, or its generation moved past what is shown and past the
+ *    rev the user's own PATCH in flight is expected to produce. True.
+ * 4. Anything else — an ordinary poll of the same date with an equal or older rev, or the rev bump of the
+ *    user's own PATCH. False.
+ *
+ * Cases 1 and 2 both have no plan shown, so "a load has completed" (loadDone) is tracked separately from
+ * "a plan was seen" (shown): it is what tells the two apart.
  */
-function isNewPlan(next: DayPlan, shown: DayPlan | null, hadPlan: boolean, ownRev: number | null): boolean {
-  if (!hadPlan) return true;
-  if (!shown) return false;
+function isNewPlan(next: DayPlan, shown: DayPlan | null, loadDone: boolean, ownRev: number | null): boolean {
+  // Case 1: no load has completed this mount, so nothing has been seen yet, not even a plan:null answer.
+  if (!loadDone) return false;
+  // Case 2: an earlier load completed with plan:null, and now a plan arrives. New.
+  if (!shown) return true;
+  // Case 3: the shown plan's date changed. New.
   if (next.date !== shown.date) return true;
-  if (next.rev <= shown.rev) return false;
-  return ownRev === null || next.rev !== ownRev;
+  // Case 3: the shown plan's generation moved. New — unless the rev is exactly the one the user's own
+  // PATCH in flight is expected to produce, which is case 4.
+  if (next.rev > shown.rev) return ownRev === null || next.rev !== ownRev;
+  // Case 4: same date, equal or older rev. Not new.
+  return false;
 }
 
 /**
@@ -73,8 +88,9 @@ export function DayView() {
 
   const planRef = useRef<DayPlan | null>(null);
   planRef.current = plan;
-  /** Whether a plan has ever been shown this mount, so the first load is not read as a new plan. */
-  const hadPlan = useRef(false);
+  /** Whether a load has completed this mount, tracked separately from whether a plan was shown, so the
+   *  first load after a mount is never read as a new plan, even after an earlier answer said plan:null. */
+  const loadDone = useRef(false);
   /** Bumped by every load, so an answer that a newer load or an unmount superseded changes nothing. */
   const seq = useRef(0);
   const alive = useRef(true);
@@ -108,9 +124,11 @@ export function DayView() {
       setLoadError(null);
       setLoaded(true);
       // Only a genuinely new plan clears the "asked the Bot" notes; an ordinary poll and the rev bump of
-      // the user's own PATCH leave them alone.
-      if (r.plan && isNewPlan(r.plan, planRef.current, hadPlan.current, ownRev.current)) clearAskedRef.current();
-      hadPlan.current = hadPlan.current || r.plan !== null;
+      // the user's own PATCH leave them alone. isNewPlan reads loadDone before it is set, so the first
+      // load after a mount is case 1 and never clears them; a completed load with plan:null still marks
+      // loadDone, so the plan that follows it is case 2.
+      if (r.plan && isNewPlan(r.plan, planRef.current, loadDone.current, ownRev.current)) clearAskedRef.current();
+      loadDone.current = true;
     })
       .catch((e: unknown) => { done(); if (alive.current && id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
   }, []);
