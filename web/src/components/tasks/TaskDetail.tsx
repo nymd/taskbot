@@ -128,7 +128,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const send = async () => {
     const list = useAttachments.getState().byTarget[target] ?? [];
     const t = reply.trim();
-    if (list.some((c) => c.sending) || chipsBlock(list) || (!t && list.length === 0)) return;
+    if (sending || list.some((c) => c.sending) || chipsBlock(list) || (!t && list.length === 0)) return;
     const sentId = task.id;
     const keys = list.map((c) => c.key);
     const ids = sendIds(list);

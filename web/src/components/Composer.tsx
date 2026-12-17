@@ -77,7 +77,7 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   const send = async () => {
     const list = useAttachments.getState().byTarget[target] ?? [];
     const t = text.trim();
-    if (list.some((c) => c.sending) || chipsBlock(list) || (!t && list.length === 0)) return;
+    if (sending || list.some((c) => c.sending) || chipsBlock(list) || (!t && list.length === 0)) return;
     const sentId = bot.id;
     const keys = list.map((c) => c.key);
     const ids = sendIds(list);
