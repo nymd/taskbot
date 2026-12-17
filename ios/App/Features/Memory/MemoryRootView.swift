@@ -135,7 +135,23 @@ struct MemoryRootView: View {
             }
         }
         .task {
+            model.onUnauthorized = { session.handleUnauthorized() }
             await model.reload()
+        }
+        .task(id: session.isSignedIn) {
+            await listenToEvents()
+        }
+    }
+
+    /// A `memories` event means another surface changed the memories: reload the list.
+    private func listenToEvents() async {
+        guard case .signedIn = session.state else { return }
+        for await event in session.events() {
+            if case .memories = event {
+                guard case .signedIn(let client) = session.state else { continue }
+                model.setClient(client)
+                await model.reload()
+            }
         }
     }
 
@@ -289,6 +305,7 @@ private struct MemoryRowView: View {
 private struct AddMemorySheetButton: View {
     let onAdd: (MemoryKind, String, String) async -> Bool
     @State private var showing = false
+    @State private var isAdding = false
 
     var body: some View {
         Button {
@@ -299,14 +316,17 @@ private struct AddMemorySheetButton: View {
         .accessibilityLabel("Add a memory")
         .sheet(isPresented: $showing) {
             AddMemorySheet { kind, subject, text in
-                await onAdd(kind, subject, text)
+                guard !isAdding else { return false }
+                isAdding = true
+                defer { isAdding = false }
+                return await onAdd(kind, subject, text)
             }
         }
     }
 }
 
 /// The add form: kind, optional subject and the text. The sheet stays open with the typed text
-/// until the memory was actually added.
+/// until the memory was actually added, and shows its own failure inside the sheet.
 private struct AddMemorySheet: View {
     let onAdd: (MemoryKind, String, String) async -> Bool
     @Environment(\.dismiss) private var dismiss
@@ -314,6 +334,8 @@ private struct AddMemorySheet: View {
     @State private var kind: MemoryKind = .fact
     @State private var subject = ""
     @State private var text = ""
+    @State private var isSubmitting = false
+    @State private var submitError: String?
 
     private static let textMax = 1000
     private static let subjectMax = 120
@@ -341,12 +363,24 @@ private struct AddMemorySheet: View {
                     .padding(Spacing.xs)
                     .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
 
-                PrimaryButton(title: "Add", enabled: isValid) {
+                if let submitError {
+                    Text(submitError)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.danger)
+                }
+
+                PrimaryButton(title: isSubmitting ? "Adding…" : "Add", enabled: isValid && !isSubmitting) {
                     let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
                     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !isSubmitting else { return }
+                    isSubmitting = true
                     Task {
-                        if await onAdd(kind, trimmedSubject, trimmedText) {
+                        defer { isSubmitting = false }
+                        let ok = await onAdd(kind, trimmedSubject, trimmedText)
+                        if ok {
                             dismiss()
+                        } else {
+                            submitError = "Could not add the memory. Please try again."
                         }
                     }
                 }

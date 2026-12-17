@@ -62,18 +62,27 @@ final class MemoryModel {
 
     // MARK: - loading
 
+    /// Bumped on every reload so a superseded or stale response never writes its result.
+    private var reloadGeneration = 0
+
     func reload() async {
         guard let client else { return }
+        reloadGeneration += 1
+        let generation = reloadGeneration
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if generation == reloadGeneration { isLoading = false }
+        }
         do {
             let result = try await client.memories()
-            if Task.isCancelled { return }
+            guard generation == reloadGeneration, !Task.isCancelled else { return }
             memories = result
             hasLoaded = true
             loadError = nil
+        } catch is CancellationError {
+            // A cancelled request leaves the state alone.
         } catch {
-            if Task.isCancelled { return }
+            guard generation == reloadGeneration, !Task.isCancelled else { return }
             loadError = Self.errorMessage(from: error, fallback: "Could not load memories.")
             handleUnauthorizedIfNeeded(error)
         }
@@ -111,8 +120,11 @@ final class MemoryModel {
     /// it succeeded so the edit form can close on success and keep the typed text on failure.
     @discardableResult
     func edit(_ memory: SharedMemory, kind: MemoryKind, subject: String, text: String) async -> Bool {
+        // A memory whose kind arrived unknown keeps it out of the patch: sending
+        // `kind: "unknown"` would pin it to unknown on the server.
+        let kindWasKnown = memory.kind != .unknown
         var changes = SharedMemoryPatch()
-        if kind != memory.kind && kind != .unknown {
+        if kindWasKnown && kind != memory.kind {
             changes.kind = kind
         }
         if subject != memory.subject {
@@ -121,6 +133,7 @@ final class MemoryModel {
         if text != memory.text {
             changes.text = text
         }
+        guard changes.kind != nil || changes.subject != nil || changes.text != nil else { return true }
         return await patch(memory.id, patch: changes, fallback: "Could not save this.")
     }
 
