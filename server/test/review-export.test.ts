@@ -1,24 +1,10 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import module from 'node:module';
 
-// exceljs is CommonJS; tsx mangles some of its dependency shims, so point those entries at their
-// CommonJS index.js (the same fix files/office.test.ts uses).
-const Module = module as unknown as {
-  _resolveFilename(request: string, parent: unknown, isMain: boolean, options?: unknown): string;
-};
-const tsxResolve = Module._resolveFilename;
-Module._resolveFilename = function (request: string, ...rest: unknown[]): string {
-  const resolved = tsxResolve.call(this, request, ...(rest as []));
-  if (resolved.endsWith('/require.mjs')) {
-    const cjs = resolved.slice(0, -'require.mjs'.length) + 'index.js';
-    if (existsSync(cjs)) return cjs;
-  }
-  return resolved;
-};
-const { Workbook } = createRequire(import.meta.url)('exceljs') as { Workbook: new () => any };
+// exceljs is CommonJS and tsx mangles some of its dependency shims, so both the route and this
+// test load the self-contained CommonJS bundle the package publishes, the same way the route does.
+const exceljs = (await import('exceljs/dist/exceljs.bare.js')) as any;
+const Workbook: new () => any = exceljs.default?.Workbook ?? exceljs.Workbook;
 
 import { createApp } from '../src/app.js';
 import { db, now } from '../src/db.js';
@@ -94,6 +80,13 @@ test('a csv document exports as a spreadsheet with quoting, numbers and formula 
   assert.deepEqual(cells[1], ['quoted "inner"', 'two\nlines', -50, '007']);
   assert.deepEqual(cells[2], ["'=1+1", "'+x", "'@y", "'-abc", '1234567890123456']);
 
+  // XML-invalid control characters are dropped before the formula guard, so a value that only
+  // looks like a formula after stripping is guarded like any other formula.
+  seedDoc('re_d1c', { versions: [{ version: 1, title: 'X', text: 'a\n\u0007=1+1\n\u0000plain\n' }] });
+  const ctrl = await exportDoc('re_d1c');
+  assert.equal(ctrl[1][0], "'=1+1");
+  assert.equal(ctrl[2][0], 'plain');
+
   // A 16-digit number is text, not a number.
   seedDoc('re_d2', { versions: [{ version: 1, title: 'N', text: 'a\n123456789012345\n1234567890123456\n-0.5\n' }] });
   const digits = await exportDoc('re_d2');
@@ -119,6 +112,11 @@ test('a trailing newline adds no row and an unterminated quote takes the rest', 
   assert.deepEqual(await exportDoc('re_d4'), [['a', 'b'], [1, 2]]);
   seedDoc('re_d5', { versions: [{ version: 1, title: 'X', text: 'a,"un\nfinished' }] });
   assert.deepEqual(await exportDoc('re_d5'), [['a', 'un\nfinished']]);
+  // A final quoted empty record with no trailing newline is a real empty field, not dropped.
+  seedDoc('re_d5b', { versions: [{ version: 1, title: 'X', text: 'a,""' }] });
+  assert.deepEqual(await exportDoc('re_d5b'), [['a', '']]);
+  seedDoc('re_d5c', { versions: [{ version: 1, title: 'X', text: 'a,' }] });
+  assert.deepEqual(await exportDoc('re_d5c'), [['a', '']]);
 });
 
 test('the row, column and cell caps are 413', async () => {
@@ -139,6 +137,8 @@ test('the row, column and cell caps are 413', async () => {
   // The formula prefix counts towards the cell.
   seedDoc('re_d10', { versions: [{ version: 1, title: 'X', text: `a\n=${'x'.repeat(32_767)}\n` }] });
   assert.equal((await req(USER, '/documents/re_d10/export.xlsx')).status, 413);
+  seedDoc('re_d10b', { versions: [{ version: 1, title: 'X', text: `a\n${'x'.repeat(32_768)}\n` }] });
+  assert.equal((await req(USER, '/documents/re_d10b/export.xlsx')).status, 413);
 });
 
 test('a non-csv document is 400, a bad or unknown version is 400 or 404', async () => {

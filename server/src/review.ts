@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireUser, type AuthVars } from './lib/auth.js';
@@ -12,7 +11,6 @@ import { isFullyPaused } from './agent/origin.js';
 import { isTaskThreadRow, taskTurnResumed } from './task-threads.js';
 import { channelRootOf, isChannelThreadRow } from './channels.js';
 import type { CollectionItem, DocComment } from './types.js';
-import type ExcelJS from 'exceljs';
 import './p2-schema.js';
 import './files/store.js';
 
@@ -252,11 +250,15 @@ const FORMULA_START = /^[=+\-@\t\r]/;
 const QUERY_MAX = 200;
 const COLLECTION_MAX = 200;
 
-/** exceljs is CommonJS, and it is only loaded when a document is exported. */
+/** exceljs is CommonJS and tsx mangles some of its dependency shims, so load the self-contained
+ *  CommonJS bundle the package publishes; a dynamic import of it works under tsx (dev) and under
+ *  the built dist, and it is only loaded when a document is exported. */
 let workbookOf: (() => any) | null = null;
-function newWorkbook(): any {
+async function newWorkbook(): Promise<any> {
   if (!workbookOf) {
-    const { Workbook } = createRequire(import.meta.url)('exceljs') as { Workbook: new () => any };
+    // @ts-ignore — the bundle has no type declarations; it is the same library as 'exceljs'.
+    const mod = await import('exceljs/dist/exceljs.bare.js');
+    const Workbook: new () => any = mod.default?.Workbook ?? mod.Workbook;
     workbookOf = () => new Workbook();
   }
   return workbookOf();
@@ -350,7 +352,8 @@ function parseCsv(text: string): string[][] {
     field += ch;
     i += 1;
   }
-  // A trailing newline ends the last row; anything else still open is a final field.
+  // A trailing newline ends the last row. What is left over is a final field — including an
+  // unterminated quote, and a final empty record such as a trailing comma with nothing after it.
   if (quoted || field !== '' || row.length) {
     row.push(field);
     rows.push(row);
@@ -358,11 +361,17 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
+/** XML 1.0 forbids most control characters in a string; they are dropped before the cell is
+ *  written, so the formula guard sees what the spreadsheet will actually hold. */
+const XML_INVALID_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const cleanCell = (value: string): string => value.replace(XML_INVALID_RE, '');
+
 /** One CSV value as a cell value: a number when it is a plain decimal with at most 15 digits, else
  *  a string, with a leading `'` in front of anything that would otherwise read as a formula. */
 function cellOf(value: string): string | number {
-  if (NUMBER_RE.test(value) && (value.match(/\d/g) ?? []).length <= NUMBER_DIGITS_MAX) return Number(value);
-  return FORMULA_START.test(value) ? `'${value}` : value;
+  const clean = cleanCell(value);
+  if (NUMBER_RE.test(clean) && (clean.match(/\d/g) ?? []).length <= NUMBER_DIGITS_MAX) return Number(clean);
+  return FORMULA_START.test(clean) ? `'${clean}` : clean;
 }
 
 /** GET /documents/:id/export.xlsx — one version of a csv document as a spreadsheet the owner downloads. */
@@ -383,7 +392,7 @@ reviewApi.get('/documents/:id/export.xlsx', async (c) => {
   const rows = parseCsv(vRow.text);
   if (rows.length > EXPORT_ROWS_MAX) return c.json({ error: `at most ${EXPORT_ROWS_MAX} rows` }, 413);
   if (rows.some((r) => r.length > EXPORT_COLS_MAX)) return c.json({ error: `at most ${EXPORT_COLS_MAX} columns` }, 413);
-  const workbook = newWorkbook();
+  const workbook = await newWorkbook();
   const sheet = workbook.addWorksheet('Sheet1');
   for (const row of rows) {
     const cells = row.map(cellOf);
@@ -415,7 +424,8 @@ reviewApi.get('/collection', (c) => {
     FROM deliverables d JOIN deliverable_versions v ON v.deliverable_id=d.id
     WHERE d.user_id=? AND v.version=(SELECT MAX(version) FROM deliverable_versions WHERE deliverable_id=d.id)
       ${pattern === null ? '' : "AND v.title LIKE ? ESCAPE '\\'"}
-    ORDER BY d.updated_at DESC, d.id DESC`).all(...(pattern === null ? [userId] : [userId, pattern])) as any[]);
+    ORDER BY d.updated_at DESC, d.id DESC
+    LIMIT ?`).all(...(pattern === null ? [userId, COLLECTION_MAX] : [userId, pattern, COLLECTION_MAX])) as any[]);
   for (const r of docs) {
     items.push({ type: 'document', id: r.id, title: String(r.title), updatedAt: r.updated_at, taskId: r.task_id ?? null, status: String(r.status) });
   }
@@ -424,7 +434,8 @@ reviewApi.get('/collection', (c) => {
     FROM files
     WHERE user_id=? AND assigned_at IS NOT NULL
       ${pattern === null ? '' : "AND name LIKE ? ESCAPE '\\'"}
-    ORDER BY created_at DESC, id DESC`).all(...(pattern === null ? [userId] : [userId, pattern])) as any[]);
+    ORDER BY created_at DESC, id DESC
+    LIMIT ?`).all(...(pattern === null ? [userId, COLLECTION_MAX] : [userId, pattern, COLLECTION_MAX])) as any[]);
   for (const r of files) {
     items.push({ type: 'file', id: r.id, title: String(r.title), updatedAt: r.updated_at, taskId: r.task_id ?? null, status: String(r.status) });
   }
