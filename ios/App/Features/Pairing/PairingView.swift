@@ -233,7 +233,7 @@ final class ScannerViewController: UIViewController {
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else { return }
         session.addOutput(output)
-        output.setMetadataObjectsDelegate(coordinator, queue: .main)
+        output.setMetadataObjectsDelegate(self, queue: .main)
         output.metadataObjectTypes = [.qr]
         startIfNeeded()
     }
