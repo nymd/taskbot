@@ -63,6 +63,25 @@ To get notifications, open **Needs you** and turn on **Notify me on this device*
 - **Approve from Needs you.** Approval cards — for work you asked for, for routines, and for a Bot's own work — file a Needs you item so you can review the full arguments and allow or decline them without opening chat. You never approve a truncated view: Allow appears only next to the complete arguments. Self requests and `delegate_coding_task` calls too large to show in full are denied rather than approved blind; a large request from a chat turn or a routine is not denied — Needs you offers no Allow for it and says to answer it in the chat.
 - **Background turns per day.** Under **Objectives → Autonomy**, cap how many turns grokbot runs on its own in a rolling 24-hour window (default 100, 0–10000; 0 stops background turns entirely). Turns you trigger yourself are not counted.
 
+## Channels
+
+Channels are topic-focused work streams under one user. Each channel owns a hidden Bot that copies the owner's primary Bot's look, effort and instructions. When you start or reply to a task inside a channel, it runs on a separate hidden thread Bot labeled 'Task', which is restricted: writes, delegations, and browser actions ask on every call, and "Always allow" is a one-off. The task itself always lives on the owner's Bot. A channel's documents, commitments and memories are its own; a channel never shows in the main bot list, team lists, or group chats. All bots share one computer, so files on disk and browser state are NOT separated between channels.
+
+## Tasks and email drafts
+
+When you start a task or reply to one, the work happens on a dedicated task thread. While working on a task, a Bot can propose an email draft with `propose_email_draft`; the draft appears as a card on the task. The Bot never sends email. You review the draft and press **Send** to send it yourself. Set `ALLOW_EMAIL_SEND=1` in `.env` to turn this rule off.
+
+## iPhone pairing and push
+
+Pair an iPhone to receive push notifications:
+
+1. Set `GROKBOT_DEVICE_URL` in `.env` to your server's HTTPS URL.
+2. Set `ALLOWED_EMAILS` to restrict sign-in to your email addresses.
+3. Configure APNs by setting `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, and `APNS_TOPIC`. Push is off until all four are set.
+4. Open grokbot on your iPhone and pair the device.
+
+The server must not be exposed beyond localhost with dev login enabled. Keep `HOST=127.0.0.1`, or set `ALLOWED_EMAILS` and turn `DEV_LOGIN` off before hosting the server where others can reach it.
+
 ## Quick start
 
 ### 1. Get the project
