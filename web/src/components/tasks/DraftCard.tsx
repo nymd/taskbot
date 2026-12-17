@@ -27,6 +27,7 @@ function splitRecipients(s: string): string[] {
 
 export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
   const [to, setTo] = useState(draft.to.join(', '));
   const [cc, setCc] = useState(draft.cc.join(', '));
   const [bcc, setBcc] = useState(draft.bcc.join(', '));
@@ -86,7 +87,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   };
 
   const discard = async () => {
-    if (!confirm('Discard this draft?')) return;
+    if (!confirm('Discard this draft? It cannot be undone.')) return;
     setBusy(true);
     setErr(null);
     try {
@@ -98,6 +99,22 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       setBusy(false);
     }
   };
+
+  // "Hide" only works for a plain draft: hiding it away is reversible, and the collapsed card can
+  // bring it back. A failed or unknown draft has a possible send outcome, so it stays put.
+  const hideable = draft.status === 'draft';
+
+  if (dismissed && draft.status === 'draft' && !editing) {
+    return (
+      <div className="draft-card draft-card--dismissed">
+        <div className="draft-card__top">
+          <div className="draft-card__title">Email — hidden</div>
+          <button type="button" className="link-btn link-btn--small" onClick={() => setDismissed(false)}>Show draft</button>
+        </div>
+        <div className="draft-card__thread">Hidden for now. It is still here — nothing was sent or discarded.</div>
+      </div>
+    );
+  }
 
   const save = async () => {
     setBusy(true);
@@ -166,11 +183,18 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   return (
     <div className="draft-card">
       <div className="draft-card__top">
-        <div className="draft-card__title">Email</div>
+        <div className="draft-card__title">{draft.status === 'sent' ? 'Email — sent' : 'Email'}</div>
         {!editing && draft.status !== 'sent' && (
-          <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard" title="Discard">
-            <Icon name="close" size={14} opacity={0.66} />
-          </button>
+          <span className="draft-card__top-actions">
+            {hideable && (
+              <button type="button" className="link-btn link-btn--small draft-card__hide" onClick={() => setDismissed(true)} aria-label="Hide this draft" title="Hide it from the task for now — nothing is deleted">
+                Hide
+              </button>
+            )}
+            <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard draft" title="Discard this draft for good">
+              <Icon name="close" size={14} opacity={0.66} />
+            </button>
+          </span>
         )}
       </div>
 
@@ -178,6 +202,10 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
 
       {editing ? (
         <div className="draft-card__edit">
+          <div className="draft-card__row">
+            <span className="draft-card__label">From</span>
+            <span className="draft-card__value">{escapeCf(from)}</span>
+          </div>
           <label className="draft-card__field">
             <span className="draft-card__label">To</span>
             <input type="text" className="text-input" value={to} onChange={(e) => setTo(e.target.value)} disabled={busy} />

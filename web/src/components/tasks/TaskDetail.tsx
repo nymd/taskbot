@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Row } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
-import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { sortedRows, useStore } from '../../store';
 import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
@@ -10,6 +9,7 @@ import { Icon } from '../Icon';
 import { TranscriptBody } from '../Transcript';
 import { tasksApi, type WorkspaceTask, type TaskDraft } from './tasksApi';
 import { DraftCard } from './DraftCard';
+import { updatedLabel } from '../config/TasksView';
 
 /** Turns rows into grouped items for TranscriptBody. Copied from Transcript.tsx buildItems. */
 type Item =
@@ -82,6 +82,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const [replyErr, setReplyErr] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [failed, setFailed] = useState<{ label: string; message: string; retry: () => void } | null>(null);
   const [drafts, setDrafts] = useState<TaskDraft[] | null>(null);
   const [draftsErr, setDraftsErr] = useState<string | null>(null);
   const [draftsRev, setDraftsRev] = useState(0);
@@ -128,23 +129,24 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
     }
   };
 
-  const dismiss = () => {
-    if (!confirm('Dismiss this task?')) return;
-    api.deleteTask(task.id).then(() => {
-      // On success the parent list will refetch via the tasks version.
-    }).catch((e) => {
-      setReplyErr(errorMessage(e, 'Could not dismiss the task.'));
-    });
-  };
-
+  // "Mark done" only moves the task to the Resolved group; the server has no undo for it, so the
+  // UI says it stays in the list. "Delete" removes it for good, after confirmation.
   const complete = () => {
+    setFailed(null);
     api.completeTask(task.id).then(() => {
-      // On success the parent list will refetch via the tasks version.
+      // The list refetches via the tasks version; the task moves to Resolved.
     }).catch((e) => {
-      setReplyErr(errorMessage(e, 'Could not mark the task resolved.'));
+      setFailed({ label: 'Mark done', message: errorMessage(e, 'Could not mark the task resolved.'), retry: complete });
     });
   };
 
+  const remove = () => {
+    if (!confirm('Delete this task? It is removed for good and cannot be recovered.')) return;
+    setFailed(null);
+    api.deleteTask(task.id).catch((e) => {
+      setFailed({ label: 'Delete task', message: errorMessage(e, 'Could not delete the task.'), retry: remove });
+    });
+  };
   const start = async () => {
     try {
       await tasksApi.start(task.id);
@@ -162,19 +164,22 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const area = areaOf(task as RowWithArea);
   const desc = task.description || task.note || '';
 
+  const activeDrafts = (drafts ?? []).filter((d) => d.status !== 'discarded' && d.status !== 'sent');
+  const hasReadyDraft = task.state === 'todo' && activeDrafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown');
+
   const statusLine = useMemo(() => {
     if (task.state === 'ready') return { text: 'Ready for review', cls: 'is-ready' };
     if (task.state === 'needs_input') return { text: 'Waiting on you', cls: 'is-needs' };
     if (task.state === 'working') return { text: 'Working', cls: 'is-working' };
-    if (task.state === 'todo') return { text: 'Not started', cls: '' };
+    if (task.state === 'todo') return hasReadyDraft ? { text: 'Draft ready to review', cls: 'is-ready' } : { text: 'Not started', cls: '' };
     if (task.state === 'done') return { text: 'Resolved', cls: '' };
     return { text: task.state, cls: '' };
-  }, [task.state]);
+  }, [task.state, hasReadyDraft]);
 
   const meta = useMemo(() => {
     const parts: string[] = [];
     if (task.dueAt) parts.push(`Due ${new Date(task.dueAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`);
-    parts.push(`Updated ${relativeShort(task.updatedAt)} ago`);
+    parts.push(updatedLabel(task.updatedAt));
     return parts;
   }, [task.dueAt, task.updatedAt]);
 
@@ -196,19 +201,37 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           <button type="button" className="task-detail__menu-btn icon-btn icon-btn--plain" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
             <Icon name="more" size={18} opacity={0.66} />
           </button>
-          {menu && <Menu align="right" onClose={() => setMenu(false)} items={[{ label: 'Dismiss task', danger: true, onSelect: dismiss }]} />}
+          {menu && <Menu align="right" onClose={() => setMenu(false)} items={
+            task.state === 'done'
+              ? [{ label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove }]
+              : [
+                  { label: 'Mark done', hint: 'Not reversible — it stays in the list under Resolved', onSelect: complete },
+                  { label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove },
+                ]
+          } />}
         </span>
         <div className="task-detail__nav">
           {count > 0 && <span className="task-detail__pos">{index >= 0 ? index + 1 : 1} of {count}</span>}
           <button type="button" className="task-detail__navbtn" onClick={onPrev} disabled={index <= 0} aria-label="Previous task">‹</button>
           <button type="button" className="task-detail__navbtn" onClick={onNext} disabled={index < 0 || index >= count - 1} aria-label="Next task">›</button>
         </div>
-        <button type="button" className="task-detail__check icon-btn icon-btn--plain" onClick={complete} aria-label="Mark resolved" title="Mark resolved">
-          <Icon name="check" size={18} opacity={0.66} />
-        </button>
+        {task.state !== 'done' && (
+          <button type="button" className="task-detail__check icon-btn icon-btn--plain" onClick={complete} aria-label="Mark done" title="Mark done — it stays in the list under Resolved">
+            <Icon name="check" size={18} opacity={0.66} />
+          </button>
+        )}
       </header>
 
       <div className="task-detail__body">
+        {failed && (
+          <div className="task-detail__error task-detail__failed" role="alert">
+            <span>{failed.label} failed — {failed.message}</span>
+            <span className="task-detail__failed-actions">
+              <button type="button" className="link-btn link-btn--small" onClick={failed.retry}>Retry</button>
+              <button type="button" className="link-btn link-btn--small" onClick={() => setFailed(null)}>Dismiss</button>
+            </span>
+          </div>
+        )}
         <h1 className="task-detail__title">{task.title}</h1>
         {desc && <p className="task-detail__desc">{desc}</p>}
         <div className="task-detail__meta">
@@ -228,10 +251,20 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           )}
         </div>
 
+        {hasReadyDraft && (
+          <div className="task-detail__lead task-detail__lead--draft">
+            <span className="task-detail__lead-title">Review draft</span>
+            <p className="task-detail__lead-text">The email below is written and ready. Review it below, then send it from the draft card. Starting this task now would hand it to the bot for more work while the draft waits.</p>
+          </div>
+        )}
+
         {task.state === 'todo' && !task.threadBotId && (
-          <button type="button" className="btn btn--primary task-detail__start" onClick={start}>
-            Start
-          </button>
+          <div className="task-detail__lead">
+            <button type="button" className="btn btn--primary task-detail__start" onClick={start}>
+              Start
+            </button>
+            <p className="task-detail__lead-text">Starting hands this to the bot and it begins working right away.{hasReadyDraft ? ' The draft below stays untouched until you send it.' : ''}</p>
+          </div>
         )}
 
         {task.threadBotId && (

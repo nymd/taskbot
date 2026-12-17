@@ -4,7 +4,9 @@
 .chat.tasks-screen { flex-direction: row; min-width: 0; background: var(--color-bg-pane); }
 .tasks-screen__list { width: 400px; flex-shrink: 0; min-width: 0; display: flex; flex-direction: column; border-right: 0.5px solid var(--color-border-tertiary); }
 .tasks-screen__detail { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--color-bg-chrome); }
-.tasks-screen__empty { margin: auto; padding: 24px; font-size: 14px; line-height: 20px; color: var(--color-text-tertiary); text-align: center; }
+.tasks-screen__empty { margin: auto; padding: 24px; font-size: 14px; line-height: 20px; color: var(--color-text-tertiary); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 360px; }
+.tasks-screen__empty-title { font-size: 15px; font-weight: 500; line-height: 22px; color: var(--color-text-primary); }
+.tasks-screen__empty-sub { margin: 0 0 4px; font-size: 13px; line-height: 19px; color: var(--color-text-tertiary); }
 
 .ws-list { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; padding: 0 10px; }
 .ws-head { display: flex; align-items: center; gap: 8px; height: 60px; flex-shrink: 0; }
@@ -83,6 +85,13 @@
   box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset;
 }
 .ws-row__start:hover { background: var(--color-bg-secondary-hover); }
+/* Same chip, success tint: a draft is the action to lead with on a to-do that has one. */
+.ws-row__review {
+  flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary); color: var(--color-success-text); font-size: 12px; line-height: 16px;
+  box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset;
+}
+.ws-row__review:hover { background: var(--color-bg-secondary-hover); }
 .ws-row .area-tag-wrap { flex-shrink: 0; margin-right: 4px; }
 /* the tag sits at the row's right edge: open its menu leftward so it is never clipped */
 .ws-row .area-menu { left: auto; right: 0; }
@@ -130,6 +139,11 @@
 
 .task-detail__start { align-self: flex-start; }
 
+.task-detail__lead { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-card); }
+.task-detail__lead-title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-primary); }
+.task-detail__lead-text { margin: 0; font-size: 13px; line-height: 18px; color: var(--color-text-secondary); }
+.task-detail__lead--draft { border-left: 3px solid var(--color-success); }
+
 .task-detail__thread { display: flex; flex-direction: column; gap: 16px; }
 /* assistant messages render as rounded bubbles inside the task detail */
 .task-detail__thread .bubble.is-agent { border-radius: 18px; padding: 12px 16px; background: var(--color-bg-elevated); }
@@ -137,6 +151,9 @@
 .earlier-steps:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
 
 .task-detail__error { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-danger-bg); color: var(--color-danger-text); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.task-detail__failed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.task-detail__failed-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.task-detail__failed-actions .link-btn { min-height: 32px; display: inline-flex; align-items: center; }
 
 .task-detail__composer { flex-shrink: 0; padding: 12px 16px 16px; border-top: 0.5px solid var(--color-border-tertiary); background: var(--color-bg-pane); }
 .task-detail__composer-err { margin: 0 0 8px; padding: 6px 12px; border-radius: 12px; background: var(--color-danger-bg); color: var(--color-danger-text); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
@@ -163,6 +180,8 @@
   padding: 16px; border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-card);
 }
 .draft-card__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.draft-card__top-actions { display: inline-flex; align-items: center; gap: 2px; }
+.draft-card--dismissed { opacity: 0.85; }
 .draft-card__title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-primary); }
 .draft-card__close { flex-shrink: 0; }
 
@@ -194,7 +213,7 @@
   .tasks-screen__list { width: 100%; border-right: 0; }
   .tasks-screen__detail { width: 100%; }
   .ws-search-toggle, .ws-section__head, .ws-more, .task-detail__navbtn { min-height: 32px; }
-  .ws-row__start { min-height: 32px; }
+  .ws-row__start, .ws-row__review { min-height: 32px; }
   .ws-row .area-tag--btn { min-height: 32px; }
   .task-detail__check, .task-detail__menu-btn, .task-detail__open-chat { min-width: 32px; min-height: 32px; }
   .task-detail .btn, .task-detail .area-tag--btn { min-height: 32px; }

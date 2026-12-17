@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Bot, Routine } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
@@ -91,11 +91,13 @@ function errorMessage(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
-function TaskRow({ t, selected, onSelect, onStart }: {
+function TaskRow({ t, selected, onSelect, onStart, hasReadyDraft }: {
   t: WorkspaceTask;
   selected: boolean;
   onSelect: (id: string) => void;
   onStart: (t: WorkspaceTask) => void;
+  /** The task has an email draft waiting to be sent or reviewed. */
+  hasReadyDraft: boolean;
 }) {
   const area = areaOf(t as RowWithArea);
   const sub = subLine(t);
@@ -116,8 +118,11 @@ function TaskRow({ t, selected, onSelect, onStart }: {
           )}
         </span>
       </button>
-      {t.state === 'todo' && (
+      {t.state === 'todo' && !hasReadyDraft && (
         <button type="button" className="ws-row__start" onClick={() => onStart(t)} title="Start this task">Start</button>
+      )}
+      {t.state === 'todo' && hasReadyDraft && (
+        <button type="button" className="ws-row__review" onClick={() => onSelect(t.id)} title="Open the task to review the draft">Review draft</button>
       )}
       {area !== null && <AreaTag row={t as RowWithArea} target={{ kind: 'task', id: t.id }} value={area} size="sm" />}
     </div>
@@ -136,7 +141,7 @@ function RoutineRow({ r, bot }: { r: Routine; bot: Bot }) {
   );
 }
 
-export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea, search, onSearch, selectedId, onSelect, onAdded, onPatched }: {
+export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea, search, onSearch, selectedId, onSelect,   onAdded, onPatched, addRef, onRetry }: {
   tasks: WorkspaceTask[] | null;
   loadError: string | null;
   sections: TaskSection[];
@@ -150,6 +155,9 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
   onSelect: (id: string) => void;
   onAdded: (t: WorkspaceTask) => void;
   onPatched: (t: WorkspaceTask) => void;
+  /** Ref to the add-a-task form; the empty detail pane focuses it via "Add a task". */
+  addRef?: React.MutableRefObject<HTMLFormElement | null>;
+  onRetry?: () => void;
 }) {
   const formFactor = useFormFactor();
   const bots = useStore((s) => s.bots);
@@ -208,6 +216,24 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
     }
   };
 
+  // Which to-dos have an email draft waiting. Fetched for the visible to-do rows; the row that has
+  // one leads with "Review draft" instead of "Start". Refetches when the tasks array itself is
+  // reloaded, because a draft change does not bump the task's updated_at.
+  const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
+  const todoTasks = useMemo(() => (tasks ?? []).filter((t) => t.state === 'todo'), [tasks]);
+  useEffect(() => {
+    if (todoTasks.length === 0) { setDraftIds(new Set()); return; }
+    let alive = true;
+    Promise.all(todoTasks.map(async (t) => {
+      try {
+        const { drafts } = await tasksApi.drafts(t.id);
+        return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown') ? t.id : null;
+      } catch { return null; }
+    }))
+      .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });
+    return () => { alive = false; };
+  }, [todoTasks]);
+
   // An active search overrides a user-collapsed section and expands everything.
   const isCollapsed = (s: TaskSection): boolean => searching ? false : collapsed[s.key] ?? (s.key === 'resolved' && s.items.length > 4);
   const empty = tasks !== null && sections.every((s) => s.items.length === 0);
@@ -261,7 +287,7 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
           onChange={(e) => onSearch(e.target.value)}
         />
       )}
-      <form className="ws-add" onSubmit={submitAdd}>
+      <form className="ws-add" onSubmit={submitAdd} ref={addRef}>
         <span className="ws-add__plus" aria-hidden>+</span>
         <input
           type="text"
@@ -276,10 +302,15 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
         </button>
       </form>
       {addErr && <div className="ws-error" role="alert">{addErr}</div>}
-      {loadError && <div className="ws-error" role="alert">{loadError}</div>}
+      {loadError && (
+        <div className="ws-error" role="alert">
+          <span>{loadError}</span>
+          {onRetry && <button type="button" className="link-btn link-btn--small" onClick={onRetry}>Retry</button>}
+        </div>
+      )}
       <div className="ws-scroll">
         {tasks === null ? (
-          <div className="cfg-empty cfg-empty--flat">Loading…</div>
+          loadError ? null : <div className="cfg-empty cfg-empty--flat">Loading…</div>
         ) : tab === 'scheduled' ? (
           routineErr ? (
             <div className="ws-error" role="alert">{routineErr}</div>
@@ -316,7 +347,7 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
                   <div className="ws-section__rows">
                     {shown.map((t) => (
                       <div key={t.id} className="ws-section__item">
-                        <TaskRow t={t} selected={selectedId === t.id} onSelect={onSelect} onStart={start} />
+                        <TaskRow t={t} selected={selectedId === t.id} onSelect={onSelect} onStart={start} hasReadyDraft={draftIds.has(t.id)} />
                         {startErr && startErr.id === t.id && <div className="ws-error ws-error--row" role="alert">{startErr.message}</div>}
                       </div>
                     ))}

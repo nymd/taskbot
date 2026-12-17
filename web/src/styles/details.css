@@ -68,6 +68,70 @@
 
 .mini-select { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 2px 4px 2px 6px; border-radius: 8px; border: 1px solid var(--color-border-tertiary); font-size: 13px; line-height: 18px; letter-spacing: -0.08px; color: var(--color-ink); }
 
+/* The collapsed voice preferences render inside the call card's panel; strip VoiceSettings'
+   own nested card and duplicate call button so there is one card and one call button. */
+.details-voice-inline .panel-card { display: contents; }
+.details-voice-inline .panel-row--call { display: none; }
+
+/* ---------- compact task rows (Tasks tab of the details panel) ---------- */
+.task-list--panel { padding: 4px; gap: 2px; }
+.task-list--panel .task-list__row-anchor { min-width: 0; }
+.task-list--panel .task-row {
+  display: flex; flex-direction: column; align-items: stretch; gap: 1px; width: 100%; padding: 7px 8px 7px 10px; text-align: left;
+  border: 0; border-radius: 8px; background: transparent; transition: background-color 120ms; position: relative;
+}
+.task-list--panel .task-row:hover { background: var(--color-bg-hover); }
+.task-list--panel .task-row::before {
+  content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border-radius: 0 3px 3px 0; background: transparent;
+}
+.task-list--panel .task-row.is-work::before { background: var(--area-work); }
+.task-list--panel .task-row.is-personal::before { background: var(--area-personal); }
+.task-list--panel .task-row.is-done::before { background: var(--color-success); }
+.task-row__line1 { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.task-row__titlebtn {
+  flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.task-row__titlebtn:disabled { cursor: default; }
+.task-list--panel .task-row__title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.task-list--panel .task-row.is-done .task-row__title { color: var(--color-text-secondary); }
+.task-list--panel .task-row.is-working .task-row__title { color: var(--color-text-primary); }
+.task-row__menu-anchor { position: relative; display: inline-flex; flex-shrink: 0; }
+.task-row__menu { width: 32px; height: 32px; margin: -6px -6px 0 0; }
+/* The popover anchors to the whole row (position: static pushes it to the row's box), so it opens
+   inside the panel instead of off its right edge. */
+.task-list--panel .task-row__menu-anchor { position: static; }
+.task-list--panel .task-row__menu-anchor .menu { left: auto; right: 4px; top: calc(100% + 6px); z-index: 60; }
+.task-row__line2 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.task-list--panel .task-row__meta {
+  flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.task-list--panel .task-row.is-ready .task-row__meta { color: var(--color-success-text); }
+.task-list--panel .task-row.is-needs_input .task-row__meta { color: var(--color-bot-yellow); }
+.task-list--panel .task-row.is-working .task-row__meta { color: var(--color-text-secondary); }
+.task-row__complete {
+  display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -8px 0 -8px -6px;
+  flex-shrink: 0; border-radius: var(--radius-full); color: var(--color-text-quaternary); cursor: pointer;
+}
+.task-row__complete:hover:not(:disabled) { background: var(--color-bg-tertiary); color: var(--color-success-text); }
+.task-row__complete:hover:not(:disabled) .task-row__complete-ring { border-color: var(--color-success-text); }
+.task-row__complete:disabled { cursor: default; }
+.task-row__complete.is-done { color: var(--color-success); cursor: default; }
+/* An empty circle, so it reads as a completion control and not as "already done". */
+.task-row__complete-ring {
+  display: block; width: 16px; height: 16px; border-radius: 50%;
+  border: 1.5px solid currentColor; box-sizing: border-box;
+}
+.task-list--panel .task-row__note { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.task-row__error { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: var(--color-danger-text); overflow-wrap: anywhere; }
+
+/* ---------- Activity: now card ---------- */
+.details-now { padding: 8px 12px; gap: 2px; }
+.details-now__line { font-size: 13px; line-height: 18px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.details-now__line.is-blocked { color: var(--color-bot-yellow); }
+.details-now__line.is-working { color: var(--color-text-primary); }
+
 /* group chat members */
 .members__row { gap: 8px; height: 40px; }
 .members__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
