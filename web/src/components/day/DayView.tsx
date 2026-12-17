@@ -59,7 +59,9 @@ export function DayView() {
 
   const planRef = useRef<DayPlan | null>(null);
   planRef.current = plan;
+  /** Bumped by every load, so an answer that a newer load or an unmount superseded changes nothing. */
   const seq = useRef(0);
+  const alive = useRef(true);
 
   const refreshing = useDay((s) => s.refreshing);
   const moving = useDay((s) => s.moving);
@@ -72,17 +74,18 @@ export function DayView() {
     const id = ++seq.current;
     getPlan()
       .then((r) => {
-        // A load a newer one superseded, or that unmount started, answers nothing.
-        if (id !== seq.current) return;
+        // An aborted or superseded load answers nothing, quietly.
+        if (!alive.current || id !== seq.current) return;
         if (!notOlder(r.plan, planRef.current)) return;
         setPlan(r.plan);
         setLoadError(null);
         setLoaded(true);
       })
-      .catch((e: unknown) => { if (id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
+      .catch((e: unknown) => { if (alive.current && id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
   }, []);
 
   useEffect(() => {
+    alive.current = true;
     let timer: number | null = null;
     const tick = () => {
       load();
@@ -96,6 +99,7 @@ export function DayView() {
     tick();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      alive.current = false;
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -116,12 +120,16 @@ export function DayView() {
     if (!before || patching !== null) return;
     setPatching(item.id);
     setPatchError(null);
-    // The control acts on the item right away; a failed PATCH puts the shown plan back.
+    // The control acts on that item right away; a failed PATCH puts the shown plan back.
     setPlan({ ...before, items: before.items.map((i) => (i.id === item.id ? { ...i, ...change } : i)) });
     patchItem(item.id, change)
-      .then((r) => { if (notOlder(r.plan, planRef.current)) setPlan(r.plan); })
-      .catch((e: unknown) => { setPlan(before); setPatchError(e instanceof Error ? e.message : String(e)); })
-      .finally(() => setPatching(null));
+      .then((r) => { if (alive.current && notOlder(r.plan, planRef.current)) setPlan(r.plan); })
+      .catch((e: unknown) => {
+        if (!alive.current) return;
+        setPlan(before);
+        setPatchError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => { if (alive.current) setPatching(null); });
   };
 
   return (
