@@ -63,7 +63,7 @@ test('the three tools are registered with the shape the model needs', async () =
     assert.ok(!toolMap.get(n)!.description.includes('not available yet'), n);
   }
   const save = (toolMap.get('save_deliverable')!.parameters as any).properties;
-  assert.deepEqual(Object.keys(save).sort(), ['base_version', 'id', 'text', 'title']);
+  assert.deepEqual(Object.keys(save).sort(), ['base_version', 'format', 'id', 'sources', 'text', 'title']);
   assert.deepEqual((toolMap.get('save_deliverable')!.parameters as any).required, ['title', 'text']);
   assert.deepEqual((toolMap.get('read_deliverable')!.parameters as any).required, ['id']);
   const d = toolMap.get('read_deliverable')!.description;
@@ -216,12 +216,12 @@ test('the router lists newest first, shows every version and accepts one', async
   await saveDeliverable('u_dlv_a', { id: b.id, baseVersion: 1, title: 'newer draft', text: 'three' }, 'self');
   const list = await json(await req('u_dlv_a', 'GET', '/'));
   assert.deepEqual(list.items.map((i: any) => i.id), [b.id, a.id]);
-  assert.deepEqual(list.items[0], { id: b.id, title: 'newer draft', latestVersion: 2, latestStatus: 'proposed', updatedAt: t });
+  assert.deepEqual(list.items[0], { id: b.id, taskId: null, title: 'newer draft', latestVersion: 2, latestStatus: 'proposed', updatedAt: t });
 
   const detail = await json(await req('u_dlv_a', 'GET', `/${b.id}`));
   assert.deepEqual(detail.versions.map((v: any) => v.version), [2, 1]);
-  assert.deepEqual(Object.keys(detail.versions[1]).sort(), ['createdAt', 'origin', 'status', 'text', 'title', 'version']);
-  assert.deepEqual(detail.versions[1], { version: 1, title: 'newer', text: 'two', origin: 'user', status: 'accepted', createdAt: t });
+  assert.deepEqual(Object.keys(detail.versions[1]).sort(), ['createdAt', 'format', 'origin', 'sources', 'status', 'text', 'title', 'version']);
+  assert.deepEqual(detail.versions[1], { version: 1, title: 'newer', text: 'two', origin: 'user', status: 'accepted', format: 'markdown', sources: [], createdAt: t });
 
   assert.deepEqual(await json(await req('u_dlv_a', 'POST', `/${b.id}/versions/2/accept`)), { ok: true });
   assert.equal((await json(await req('u_dlv_a', 'GET', `/${b.id}`))).versions[0].status, 'accepted');
