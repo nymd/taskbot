@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import '../p2-schema.js';
 import { db } from '../db.js';
-import { assignFile, createFile, replaceParts } from './store.js';
+import { assignFile, createFile, replaceParts, filePath } from './store.js';
 import type { Attachment, FilePart, FileStatus } from '../types.js';
 
 /**
@@ -187,30 +188,61 @@ function buildBlock(sections: Section[], nonce: string): string {
 
 function commitAttachments(userId: string, fileIds: string[], documentIds: string[], to: AttachTarget): { attachments: Attachment[]; block: string } {
   const nonce = crypto.randomBytes(8).toString('hex');
-  const attachments: Attachment[] = [];
-  const sections: Section[] = [];
-  for (const id of fileIds) {
-    const assigned = assignFile(userId, id, to);
-    if (!assigned) continue;
-    const row = db.prepare('SELECT name, mime, size, status FROM files WHERE id=?').get(assigned) as any;
-    const parts = db.prepare('SELECT ord, label, kind, text, status, note FROM file_parts WHERE file_id=? ORDER BY ord').all(assigned) as FilePart[];
-    const status = row.status as FileStatus;
-    attachments.push({ id: assigned, name: row.name, mime: row.mime, size: row.size, status, summary: summarize(status, parts) });
-    sections.push({ id: assigned, name: row.name, status, parts });
+  /** Undo for what this commit wrote: restore a first-assignment, delete a copy or a document
+   *  row, remove a byte file. A failure mid-commit runs every undo so the message writes nothing. */
+  const undo: Array<() => void> = [];
+  const undoAssign = (id: string, before: { assignedAt: number | null; botId: string | null; taskId: string | null }) => {
+    undo.push(() => db.prepare('UPDATE files SET assigned_at=?, bot_id=?, task_id=? WHERE id=?').run(before.assignedAt, before.botId, before.taskId, id));
+  };
+  const undoInsert = (id: string, bytesPath?: string) => {
+    undo.push(() => {
+      db.prepare('DELETE FROM files WHERE id=?').run(id);
+      if (bytesPath) {
+        try {
+          fs.unlinkSync(bytesPath);
+        } catch {}
+      }
+    });
+  };
+  try {
+    const attachments: Attachment[] = [];
+    const sections: Section[] = [];
+    for (const id of fileIds) {
+      const before = db.prepare('SELECT assigned_at, bot_id, task_id FROM files WHERE id=?').get(id) as { assigned_at: number | null; bot_id: string | null; task_id: string | null };
+      const assigned = assignFile(userId, id, to);
+      if (!assigned) continue;
+      const r = db.prepare('SELECT * FROM files WHERE id=?').get(assigned) as any;
+      if (before.assigned_at == null) undoAssign(id, { assignedAt: before.assigned_at, botId: before.bot_id, taskId: before.task_id });
+      else if (r.channel_bot_id === to.channelBotId) undoAssign(assigned, { assignedAt: r.assigned_at, botId: r.bot_id, taskId: r.task_id });
+      else undoInsert(assigned, filePath(assigned));
+      const row = db.prepare('SELECT name, mime, size, status FROM files WHERE id=?').get(assigned) as any;
+      const parts = db.prepare('SELECT ord, label, kind, text, status, note FROM file_parts WHERE file_id=? ORDER BY ord').all(assigned) as FilePart[];
+      const status = row.status as FileStatus;
+      attachments.push({ id: assigned, name: row.name, mime: row.mime, size: row.size, status, summary: summarize(status, parts) });
+      sections.push({ id: assigned, name: row.name, status, parts });
+    }
+    for (const id of documentIds) {
+      const v = db.prepare("SELECT title, text, format FROM deliverable_versions WHERE deliverable_id=? AND status='accepted' ORDER BY version DESC LIMIT 1").get(id) as any;
+      const csv = v.format === 'csv';
+      const name = docName(v.title, nonce, csv ? '.csv' : '.md');
+      const mime = csv ? 'text/csv' : 'text/markdown';
+      const bytes = Buffer.from(String(v.text ?? ''), 'utf8');
+      const created = createFile({ userId, name, mime, bytes, kind: 'result', assign: to });
+      undoInsert(created.id, filePath(created.id));
+      const parts = docParts(String(v.text ?? ''));
+      replaceParts(created.id, 'ready', parts);
+      attachments.push({ id: created.id, name, mime, size: bytes.length, status: 'ready', summary: summarize('ready', parts) });
+      sections.push({ id: created.id, name, status: 'ready', parts });
+    }
+    return { attachments, block: sections.length ? buildBlock(sections, nonce) : '' };
+  } catch (err) {
+    for (const fn of undo.reverse()) {
+      try {
+        fn();
+      } catch {}
+    }
+    throw err;
   }
-  for (const id of documentIds) {
-    const v = db.prepare("SELECT title, text, format FROM deliverable_versions WHERE deliverable_id=? AND status='accepted' ORDER BY version DESC LIMIT 1").get(id) as any;
-    const csv = v.format === 'csv';
-    const name = docName(v.title, nonce, csv ? '.csv' : '.md');
-    const mime = csv ? 'text/csv' : 'text/markdown';
-    const bytes = Buffer.from(String(v.text ?? ''), 'utf8');
-    const created = createFile({ userId, name, mime, bytes, kind: 'result', assign: to });
-    const parts = docParts(String(v.text ?? ''));
-    replaceParts(created.id, 'ready', parts);
-    attachments.push({ id: created.id, name, mime, size: bytes.length, status: 'ready', summary: summarize('ready', parts) });
-    sections.push({ id: created.id, name, status: 'ready', parts });
-  }
-  return { attachments, block: sections.length ? buildBlock(sections, nonce) : '' };
 }
 
 /**
