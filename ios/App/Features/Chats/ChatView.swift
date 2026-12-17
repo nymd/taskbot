@@ -6,6 +6,7 @@ import TaskbotKit
 struct ChatView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     let target: ChatTarget
     let model: ChatsModel
 
@@ -40,6 +41,12 @@ struct ChatView: View {
         }
         .task {
             await setUp()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, let chat, let client = currentClient() else { return }
+            Task {
+                await chat.load(client: client)
+            }
         }
         .onChange(of: resolvedChannel) { _, channel in
             chat?.channel = channel
