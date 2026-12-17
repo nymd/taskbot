@@ -319,6 +319,30 @@ test('detection merges into the user’s pending paused row', () => {
   }
 });
 
+test('a fire already recorded as paused is not counted again by the next gap', () => {
+  seedUser('u_dc'); seedBot('b_dc', 'u_dc'); seedRoutine('r_dc', 'b_dc', '*/5 * * * *');
+  const calls: any[] = [];
+  initRoutines((botId, t) => { calls.push(t); return Promise.resolve(); });
+  unscheduleRoutine('r_dc');
+  setCatchUpMode('r_dc', 'once');
+  // A paused cron fire at T0+30min recorded its paused row without moving last_run_at.
+  recordPausedMissed({ id: 'r_dc', user_id: 'u_dc', name: 'Routine r_dc' }, T0 + 30 * MIN);
+  resetHeartbeat();
+  beat(T0);
+  beat(T0 + HOUR); // the user is back: only the fires after T0+30min may be counted
+  const rows = missedRows('u_dc');
+  assert.equal(rows.length, 2);
+  const paused = rows.find((r) => r.reason === 'paused')!;
+  const offline = rows.find((r) => r.reason === 'offline')!;
+  assert.equal(paused.count, 1);
+  assert.equal(paused.status, 'pending'); // a paused row is never auto-run
+  assert.equal(offline.count, 5); // T0+35min .. T0+55min; the 7 fires up to T0+30min are already recorded
+  assert.equal(offline.first_at, T0 + 35 * MIN);
+  assert.equal(offline.last_at, T0 + 55 * MIN);
+  assert.equal(offline.status, 'ran'); // once mode ran the routine once
+  assert.equal(calls.filter((t) => t.routineId === 'r_dc').length, 1);
+});
+
 test('listPausedMissed returns the user’s pending paused rows only', () => {
   seedUser('u_lp'); seedBot('b_lp', 'u_lp'); seedRoutine('r_lp', 'b_lp', '0 9 * * *');
   insertMissed('msr_lp1', 'u_lp', 'r_lp', { reason: 'paused' });

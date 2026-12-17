@@ -67,14 +67,14 @@ export function listPausedMissed(userId: string): MissedRun[] {
   return rows.map(toMissed);
 }
 
-/** Cron fires in (from, to], skipping fires at or before `lastRunAt` (the routine already ran them); capped. */
-function firesBetween(schedule: string, timezone: string, from: number, to: number, lastRunAt: number | null): number[] {
+/** Cron fires in (from, to], skipping fires at or before `coveredAt` (already run or already recorded as missed); capped. */
+function firesBetween(schedule: string, timezone: string, from: number, to: number, coveredAt: number | null): number[] {
   const job = new Cron(schedule, { paused: true, timezone: timezone || 'UTC' });
   const out: number[] = [];
   for (const d of job.nextRuns(MAX_FIRES + 1, new Date(from))) {
     const t = d.getTime();
     if (t > to) break;
-    if (lastRunAt != null && t <= lastRunAt) continue;
+    if (coveredAt != null && t <= coveredAt) continue;
     out.push(t);
     if (out.length >= MAX_FIRES) break;
   }
@@ -120,7 +120,14 @@ function detectMissed(prevAt: number, at: number): OfflineRow[] {
         if (!paused && !isAllowedUser(userId)) continue;
         const from = Math.max(prevAt - CRON_LATE_MS, at - MISSED_LOOKBACK_MS);
         const to = at - CRON_LATE_MS;
-        const fires = firesBetween(r.schedule, r.timezone, from, to, r.last_run_at ?? null);
+        // Fires already accounted for: everything up to last_run_at, plus whatever this routine's
+        // missed rows already cover. A paused cron fire records a paused row without moving
+        // last_run_at, so without this the next detection would count it again — possibly as an
+        // offline row that `once` then runs.
+        const recordedAt = (db.prepare('SELECT MAX(last_at) AS m FROM missed_runs WHERE ref_id=?').get(r.id) as any)?.m ?? null;
+        let coveredAt: number | null = r.last_run_at ?? null;
+        if (recordedAt != null && (coveredAt == null || recordedAt > coveredAt)) coveredAt = recordedAt;
+        const fires = firesBetween(r.schedule, r.timezone, from, to, coveredAt);
         if (!fires.length) continue;
         const firstAt = fires[0];
         const lastAt = fires[fires.length - 1];
