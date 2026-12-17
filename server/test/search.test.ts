@@ -220,6 +220,28 @@ test('a broken Bot chain shows only with all=1', async () => {
   assert.deepEqual(all.map((h) => h.target.botId).sort(), [broken, orphan].sort());
 });
 
+test('a task or draft under a broken Bot chain shows only with all=1', async () => {
+  const a = seed('a');
+  const broken = 'bot_broken_2';
+  db.prepare(`INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)`).run(broken, a.userId, 'broken', 'bot_ghost', T, T);
+  task(a.userId, broken, 't_broken', { description: 'wombat survey' });
+  task(a.userId, a.botId, 't_main', { description: 'wombat survey' });
+  const draft = (id: string, taskId: string) =>
+    db.prepare(
+      `INSERT INTO task_drafts(id,task_id,user_id,account,to_json,cc_json,bcc_json,subject,body,thread_id,rev,status,error,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,1,?,NULL,?,?)`,
+    ).run(id, taskId, a.userId, null, '[]', '[]', '[]', `Wombat invite ${id}`, 'join the wombat walk', null, 'draft', T, T + 5);
+  draft('d_broken', 't_broken');
+  draft('d_main', 't_main');
+  const main = await hits(a.cookie, { q: 'wombat', kinds: 'task,draft' });
+  assert.deepEqual(main.filter((h) => h.kind === 'task').map((h) => h.target.taskId), ['t_main'], 'the broken-chain task stays out of the main chat');
+  assert.deepEqual(main.filter((h) => h.kind === 'draft').map((h) => h.target.taskId), ['t_main'], 'nor does its draft');
+  const all = await hits(a.cookie, { q: 'wombat', kinds: 'task,draft', all: '1' });
+  assert.deepEqual(all.filter((h) => h.kind === 'task').map((h) => h.target.taskId).sort(), ['t_broken', 't_main']);
+  assert.deepEqual(all.filter((h) => h.kind === 'draft').map((h) => h.target.taskId).sort(), ['t_broken', 't_main']);
+  assert.equal(all.find((h) => h.kind === 'task' && h.target.taskId === 't_broken')?.channelId, null, 'a broken chain carries no channel');
+});
+
 test('drafts take the scope of their task, from its channel column or its task Bot', async () => {
   const a = seed('a');
   const ch = channel(a.userId, 'dd');

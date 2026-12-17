@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { db } from './db.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
-import { channelOfThread, channelRootOf, channelScopeOrBroken } from './channels.js';
+import { channelOfThread, channelScopeOrBroken } from './channels.js';
 import { ftsQuery } from './agent/history-search.js';
 import { searchMeetings, type MeetingHit } from './meetings/search.js';
 import type { SearchHit, SearchTarget } from './types.js';
@@ -194,17 +194,17 @@ export function taskHits(userId: string, q: string, scope: string | null, all: b
     if (seen.has(String(r.id))) continue;
     seen.add(String(r.id));
     const text = [r.title, r.description, r.summary, r.note].filter(Boolean).join(' ');
-    out.push(hit('task', String(r.title), text, Number(r.updated_at), own, { taskId: String(r.id), botId: String(r.bot_id) }, q));
+    out.push(hit('task', String(r.title), text, Number(r.updated_at), own ?? null, { taskId: String(r.id), botId: String(r.bot_id) }, q));
   }
   return out;
 }
 
 /** A task's scope: its own channel column, else the channel of the Bot it belongs to — a task thread
  *  carries its task's channel, a helper below a channel thread carries the channel. Null = the main
- *  chat, including for a task whose Bot chain is broken. */
-export function taskScopeOf(t: any): string | null {
+ *  chat; undefined = the Bot chain is broken, so the task shows only with `all=1`, like its messages. */
+export function taskScopeOf(t: any): string | null | undefined {
   if (t.channel_bot_id != null) return String(t.channel_bot_id);
-  return channelRootOf(t.bot_id == null ? null : String(t.bot_id));
+  return channelScopeOrBroken(t.bot_id == null ? null : String(t.bot_id));
 }
 
 // ---------- drafts ----------
@@ -232,7 +232,7 @@ function draftHits(userId: string, q: string, scope: string | null, all: boolean
     const subject = String(r.subject ?? '');
     const body = String(r.body ?? '');
     const source = subject.toLowerCase().includes(q.toLowerCase()) ? subject : body;
-    out.push(hit('draft', String(r.title || r.subject), source, Number(r.updated_at), own, { taskId: String(r.task_id), botId: String(r.bot_id) }, q));
+    out.push(hit('draft', String(r.title || r.subject), source, Number(r.updated_at), own ?? null, { taskId: String(r.task_id), botId: String(r.bot_id) }, q));
   }
   return out;
 }
