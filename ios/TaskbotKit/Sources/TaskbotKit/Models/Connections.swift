@@ -87,7 +87,8 @@ public struct ConnectionsAccount: Codable, Sendable, Hashable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(toolkit, forKey: .toolkit)
-        try c.encodeIfPresent(alias, forKey: .alias)
+        // The server reads `alias: null` as "never labelled", so a missing label is sent as null.
+        if let alias { try c.encode(alias, forKey: .alias) } else { try c.encodeNil(forKey: .alias) }
         try c.encode(status, forKey: .status)
         try c.encodeIfPresent(displayName, forKey: .displayName)
         try c.encodeIfPresent(createdAt, forKey: .createdAt)
@@ -100,7 +101,7 @@ public struct ConnectionsApp: Codable, Sendable, Hashable, Equatable {
     public let name: String
     public let logo: String?
     public let description: String?
-    public let accounts: [ConnectionsAccount]
+    public var accounts: [ConnectionsAccount]
 
     public init(
         slug: String,
