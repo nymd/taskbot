@@ -63,13 +63,13 @@ extension StubbedTests {
 
     @Test func attachmentRowDecodesInsideMessageRow() async throws {
         let attachments = #"[{"id":"fil_1","name":"photo.jpg","mime":"image/jpeg","size":1234,"status":"processing","summary":null}]"#
-        let row = try decodeFixture(messageRowJSON(attachments: attachments), as: Row.self)
+        let row = try decodeFixture(Self.messageRowJSON(attachments: attachments), as: Row.self)
         guard case .message(let body) = row.body else {
             Issue.record("Expected a message row")
             return
         }
         #expect(body.attachments?.first?.id == "fil_1")
-        #expect(body.attachments?.first?.status == .processing)
+        #expect(body.attachments?.first?.status == TaskbotKit.FileStatus.processing)
     }
 
     @Test func fileStatusFallsBackToUnknown() async throws {
