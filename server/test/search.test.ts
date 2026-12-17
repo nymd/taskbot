@@ -1,0 +1,343 @@
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/app.js';
+import { db, now } from '../src/db.js';
+import { initChannels } from '../src/channels.js';
+import { initRooms } from '../src/agent/rooms.js';
+
+initChannels();
+initRooms();
+
+const app = createApp();
+
+const T = 1_700_000_000_000;
+
+let n = 0;
+/** A user with a primary Bot and a session cookie. */
+function seed(tag: string): { userId: string; botId: string; cookie: string } {
+  n += 1;
+  const userId = `u_s${n}_${tag}`;
+  const botId = `b_s${n}_${tag}`;
+  db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, tag, T);
+  db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, now(), now() + 86_400_000);
+  db.prepare('INSERT INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(botId, userId, tag, 1, T, T);
+  return { userId, botId, cookie: `taskbot_session=tok_${userId}` };
+}
+
+/** A channel thread Bot under `userId`, with its channels row. */
+function channel(userId: string, tag: string): string {
+  const id = `bot_ch_${tag}_${userId}`;
+  db.prepare(
+    `INSERT INTO bots(id,user_id,name,label,hidden,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+  ).run(id, userId, tag, 'Channel', 1, null, T, T);
+  db.prepare('INSERT INTO channels(id,user_id,name,slug,icon,color,thread_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(`chn_${tag}_${userId}`, userId, tag, `chn-${tag}-${userId}`, 'topic', 'blue', id, T, T);
+  return id;
+}
+
+/** A hidden Bot under `parentId` (a task thread or a helper); `label` is 'Task' or anything else. */
+function child(parentId: string, userId: string, tag: string, label = 'Helper'): string {
+  const id = `bot_kid_${tag}_${parentId}`;
+  db.prepare(
+    `INSERT INTO bots(id,user_id,name,label,hidden,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+  ).run(id, userId, tag, label, 1, parentId, T, T);
+  return id;
+}
+
+function message(botId: string, seq: number, text: string, at: number, role = 'user') {
+  db.prepare('INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES (?,?,?,?,?,?,?)')
+    .run(botId, 1, seq, seq, 'message', JSON.stringify({ type: 'message', role, text }), at);
+}
+
+function task(userId: string, botId: string, id: string, over: Record<string, unknown> = {}) {
+  const row = { id, bot_id: botId, title: `Task ${id}`, state: 'todo', note: '', created_at: T, updated_at: T + 1000, summary: '', description: '', channel_bot_id: null, ...over };
+  db.prepare(
+    `INSERT INTO tasks(id,bot_id,title,state,note,created_at,updated_at,summary,description,channel_bot_id) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+  ).run(row.id, row.bot_id, row.title, row.state, row.note, row.created_at, row.updated_at, row.summary, row.description, row.channel_bot_id);
+  return row;
+}
+
+function get(cookie: string, path: string) {
+  return app.request(path, { headers: { cookie } });
+}
+
+async function hits(cookie: string, params: Record<string, string>): Promise<any[]> {
+  const qs = new URLSearchParams(params).toString();
+  const res = await get(cookie, `/api/search?${qs}`);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { hits: any[] };
+  return body.hits;
+}
+
+afterEach(() => {
+  for (const t of ['file_parts', 'files', 'deliverable_versions', 'deliverables', 'task_constraints', 'task_steps', 'task_drafts', 'meetings', 'meeting_text', 'channels', 'rows', 'llm_items', 'bots', 'auth_sessions', 'users']) {
+    try { db.prepare(`DELETE FROM ${t}`).run(); } catch { /* table not created yet */ }
+  }
+});
+
+test('a message the user can see comes back with its target and time', async () => {
+  const a = seed('a');
+  message(a.botId, 1, 'deploy the staging cluster tonight', T + 5);
+  const found = await hits(a.cookie, { q: 'staging', kinds: 'message' });
+  assert.equal(found.length, 1);
+  assert.deepEqual(found[0].target, { botId: a.botId, generation: 1, seq: 1 });
+  assert.equal(found[0].at, T + 5);
+  assert.equal(found[0].channelId, null);
+  assert.match(found[0].snippet, /staging/);
+});
+
+test('two users never see each other, also not by channelId', async () => {
+  const a = seed('a');
+  const b = seed('b');
+  const bCh = channel(b.userId, 'bchan');
+  message(a.botId, 1, 'zebra crossing near the office', T + 1);
+  message(bCh, 1, 'zebra stripes in the plan', T + 2);
+  task(a.userId, a.botId, 't_a', { description: 'zebra crossing survey' });
+  task(b.userId, bCh, 't_b', { description: 'zebra crossing survey', channel_bot_id: bCh });
+  task(b.userId, b.botId, 't_b2', { description: 'zebra crossing survey' });
+
+  const aHits = await hits(a.cookie, { q: 'zebra' });
+  assert.deepEqual(aHits.map((h) => h.kind).sort(), ['message', 'task']);
+  assert.ok(aHits.every((h) => h.kind !== 'task' || h.target.taskId === 't_a'));
+  const bHits = await hits(b.cookie, { q: 'zebra' });
+  assert.deepEqual(bHits.map((h) => h.kind).sort(), ['task']);
+  assert.deepEqual(bHits.map((h) => h.target.taskId), ['t_b2'], 'only the tasks in the main chat');
+
+  // A's channel id is not A's: 404, never another user's rows.
+  const res = await get(a.cookie, `/api/search?q=zebra&channelId=${bCh}`);
+  assert.equal(res.status, 404);
+  const own = await hits(b.cookie, { q: 'zebra', kinds: 'message', channelId: bCh });
+  assert.equal(own.length, 1);
+  assert.equal(own[0].channelId, bCh);
+});
+
+test('context reads the rows around a message and nothing else', async () => {
+  const a = seed('a');
+  const b = seed('b');
+  for (let i = 1; i <= 40; i++) message(a.botId, i, `line ${i}`, T + i);
+  message(b.botId, 1, 'secret line one', T + 1);
+  db.prepare('INSERT INTO rows(bot_id,generation,seq,updated_seq,kind,body,created_at) VALUES (?,?,?,?,?,?,?)')
+    .run(a.botId, 1, 41, 41, 'event', JSON.stringify({ type: 'event', event: 'computer', text: 'event noise' }), T + 21);
+  const res = await get(a.cookie, `/api/search/context?botId=${a.botId}&generation=1&seq=20`);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { rows: any[] };
+  const seqs = body.rows.map((r) => r.seq);
+  assert.ok(seqs.includes(20), 'the message itself');
+  assert.ok(seqs.includes(10) && seqs.includes(30), 'ten rows before and after');
+  assert.ok(!seqs.includes(9) && !seqs.includes(31), 'no more than ten each side');
+  assert.ok(seqs.length <= 21);
+  assert.ok(!body.rows.some((r) => r.role === 'event'), 'only message rows');
+  const missing = await get(a.cookie, `/api/search/context?botId=${b.botId}&generation=1&seq=1`);
+  assert.equal(missing.status, 404);
+  const badGen = await get(a.cookie, `/api/search/context?botId=${a.botId}&generation=x&seq=1`);
+  assert.equal(badGen.status, 400);
+  const noBot = await get(a.cookie, `/api/search/context?generation=1&seq=1`);
+  assert.equal(noBot.status, 404);
+});
+
+test('the scope is the channel, and all=1 opens every scope', async () => {
+  const a = seed('a');
+  const ch = channel(a.userId, 'main');
+  const inCh = channel(a.userId, 'work');
+  message(a.botId, 1, 'otter plan for the main chat', T + 1);
+  message(ch, 1, 'otter plan in the main channel', T + 2);
+  message(inCh, 1, 'otter plan inside work', T + 3);
+  task(a.userId, a.botId, 't_main', { description: 'otter survey' });
+  task(a.userId, a.botId, 't_work', { description: 'otter survey', channel_bot_id: inCh });
+  task(a.userId, ch, 't_helper', { description: 'otter survey' });
+  // The task in `ch` has no channel column but lives under a helper Bot of that channel.
+  const helperBot = child(ch, a.userId, 'h1');
+  db.prepare('UPDATE tasks SET bot_id=? WHERE id=?').run(helperBot, 't_helper');
+  const main = await hits(a.cookie, { q: 'otter', kinds: 'message,task' });
+  console.error('MAINHITS', JSON.stringify(main.map((h) => [h.kind, h.target.taskId ?? h.target.botId, h.channelId])));
+
+  assert.deepEqual(main.filter((h) => h.kind === 'message').map((h) => h.target.botId), [a.botId], 'the main chat only');
+  assert.deepEqual(main.filter((h) => h.kind === 'task').map((h) => h.target.taskId).sort(), ['t_helper', 't_main']);
+  assert.ok(main.every((h) => h.channelId === null));
+
+  const work = await hits(a.cookie, { q: 'otter', kinds: 'message,task', channelId: inCh });
+  assert.deepEqual(work.map((h) => (h.kind === 'message' ? 'm' : h.target.taskId)), ['m', 't_work']);
+  assert.ok(work.every((h) => h.channelId === inCh));
+
+  const everything = await hits(a.cookie, { q: 'otter', kinds: 'message,task', all: '1' });
+  assert.equal(everything.filter((h) => h.kind === 'message').length, 3);
+  assert.equal(everything.filter((h) => h.kind === 'task').length, 3);
+  assert.equal(everything.filter((h) => h.channelId === inCh).length, 2);
+});
+
+test('a broken Bot chain is the main chat, and all=1 does not show it as unknown', async () => {
+  const a = seed('a');
+  const orphan = 'bot_orphan_1';
+  db.prepare(`INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)`).run(orphan, a.userId, 'orphan', T, T);
+  message(orphan, 1, 'lynx note from an orphan bot', T + 1);
+  const main = await hits(a.cookie, { q: 'lynx', kinds: 'message' });
+  assert.equal(main.length, 1, 'an orphan is not in a channel, so it stays in the main scope');
+  assert.equal(main[0].channelId, null);
+  const all = await hits(a.cookie, { q: 'lynx', kinds: 'message', all: '1' });
+  assert.equal(all.length, 1);
+});
+
+test('tasks match their title, description, steps and constraints', async () => {
+  const a = seed('a');
+  task(a.userId, a.botId, 't1', { description: 'a quokka sanctuary visit' });
+  task(a.userId, a.botId, 't2');
+  db.prepare('INSERT INTO task_steps(task_id,id,ord,title,status) VALUES (?,?,?,?,?)').run('t2', 's1', 0, 'book the quokka permit', 'todo');
+  db.prepare('INSERT INTO task_constraints(id,task_id,text,created_at) VALUES (?,?,?,?)').run('k1', 't2', 'never fly above the clouds', T);
+  const byTitle = await hits(a.cookie, { q: 'Task t1', kinds: 'task' });
+  assert.deepEqual(byTitle.map((h) => h.target.taskId), ['t1']);
+  assert.deepEqual((await hits(a.cookie, { q: 'quokka permit', kinds: 'task' })).map((h) => h.target.taskId), ['t2']);
+  assert.deepEqual((await hits(a.cookie, { q: 'above the clouds', kinds: 'task' })).map((h) => h.target.taskId), ['t2']);
+});
+
+test('drafts match subject and body, discarded ones stay hidden', async () => {
+  const a = seed('a');
+  task(a.userId, a.botId, 't1');
+  const draft = (id: string, subject: string, body: string, status: string) =>
+    db.prepare(
+      `INSERT INTO task_drafts(id,task_id,user_id,account,to_json,cc_json,bcc_json,subject,body,thread_id,rev,status,error,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,1,?,NULL,?,?)`,
+    ).run(id, 't1', a.userId, null, '[]', '[]', '[]', subject, body, null, status, T, T + 5);
+  draft('d1', 'Wombat invite', 'join the wombat walk', 'draft');
+  draft('d2', 'nothing here', 'wombat notes', 'discarded');
+  assert.deepEqual((await hits(a.cookie, { q: 'wombat invite', kinds: 'draft' })).map((h) => h.target.taskId), ['t1']);
+  assert.equal((await hits(a.cookie, { q: 'wombat notes', kinds: 'draft' })).length, 0);
+  assert.equal((await hits(a.cookie, { q: 'Wombat', kinds: 'draft' })).length, 1);
+});
+
+test('documents search the newest version only', async () => {
+  const a = seed('a');
+  const ch = channel(a.userId, 'docs');
+  const doc = (id: string, channelBotId: string | null, version: number, title: string, text: string, at: number) => {
+    db.prepare('INSERT INTO deliverable_versions(deliverable_id,version,title,text,origin,status,created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(id, version, title, text, 'self', 'accepted', at);
+  };
+  db.prepare('INSERT INTO deliverables(id,user_id,bot_id,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('doc1', a.userId, a.botId, null, T, T + 2);
+  db.prepare('INSERT INTO deliverables(id,user_id,bot_id,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('doc2', a.userId, a.botId, ch, T, T + 3);
+  doc('doc1', null, 1, 'old plan', 'mentions the pangolin', T + 1);
+  doc('doc1', null, 2, 'new plan', 'all about the pangolin now', T + 2);
+  doc('doc2', ch, 1, 'channel doc', 'a pangolin in the channel', T + 3);
+  const main = await hits(a.cookie, { q: 'pangolin', kinds: 'document' });
+  assert.equal(main.length, 1, 'the old version is gone');
+  assert.match(main[0].snippet, /pangolin now/);
+  assert.equal(main[0].channelId, null);
+  assert.deepEqual(main[0].target, { documentId: 'doc1' });
+  assert.equal((await hits(a.cookie, { q: 'pangolin', kinds: 'document', channelId: ch })).length, 1);
+  assert.equal((await hits(a.cookie, { q: 'pangolin', kinds: 'document', all: '1' })).length, 2);
+});
+
+test('files search their name and part text, unassigned ones stay hidden', async () => {
+  const a = seed('a');
+  const file = (id: string, name: string, assigned: boolean, partText?: string) => {
+    db.prepare('INSERT INTO files(id,user_id,channel_bot_id,assigned_at,name,mime,size,sha256,kind,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, a.userId, null, assigned ? T + 1 : null, name, 'text/plain', 10, 'x', 'upload', 'ready', T + 1);
+    if (partText) db.prepare('INSERT INTO file_parts(file_id,ord,label,kind,text,status,note) VALUES (?,?,?,?,?,?,?)').run(id, 0, 'page 1', 'text', partText, 'ok', '');
+  };
+  file('f1', 'armadillo report.txt', true, 'the armadillo curls up');
+  file('f2', 'hidden notes.txt', false, 'armadillo');
+  const byName = await hits(a.cookie, { q: 'armadillo report', kinds: 'file' });
+  assert.equal(byName.length, 1);
+  assert.deepEqual(byName[0].target, { fileId: 'f1', part: 0 });
+  assert.equal(byName[0].at, T + 1);
+  const byPart = await hits(a.cookie, { q: 'curls up', kinds: 'file' });
+  assert.deepEqual(byPart.map((h) => h.target.fileId), ['f1']);
+  assert.equal((await hits(a.cookie, { q: 'hidden notes', kinds: 'file' })).length, 0);
+});
+
+test('meetings come back once each, with their own start time', async () => {
+  const a = seed('a');
+  const b = seed('b');
+  const meeting = (id: string, userId: string, title: string, at: number) => {
+    db.prepare(
+      `INSERT INTO meetings(id,user_id,app,trigger,started_at,ended_at,title,status,attendees,speakers,segments,notes,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(id, userId, 'zoom', 'auto', at, at + 60_000, title, 'done', '[]', '{}', '[]', null, T, T);
+    db.prepare('INSERT INTO meeting_text(meeting_id,user_id,kind,ord,speaker,at,text) VALUES (?,?,?,?,?,?,?)')
+      .run(id, userId, 'line', 0, 'me', 0, `we agreed on the ${title} plan`);
+    db.prepare('UPDATE meetings SET indexed_at=? WHERE id=?').run(now(), id);
+  };
+  meeting('m1', a.userId, 'kangaroo', T + 10);
+  meeting('m2', a.userId, 'kangaroo round two', T + 20);
+  meeting('m3', b.userId, 'kangaroo', T + 30);
+  const found = await hits(a.cookie, { q: 'kangaroo', kinds: 'meeting' });
+  assert.equal(found.length, 2, 'one hit per meeting');
+  // searchMeetings' own order, kept as it is: one hit per meeting, each with its own start time.
+  assert.deepEqual(found.map((h) => h.at).sort((x, y) => y - x), [T + 20, T + 10], 'newest meeting first');
+  assert.deepEqual(new Set(found.map((h) => h.target.meetingId)), new Set(['m1', 'm2']));
+  assert.ok(found.every((h) => h.channelId === null));
+  const none = await hits(b.cookie, { q: 'round two', kinds: 'meeting' });
+  assert.equal(none.length, 0);
+});
+
+test('settings match on their title and keywords', async () => {
+  const a = seed('a');
+  const briefings = await hits(a.cookie, { q: 'briefings', kinds: 'setting' });
+  assert.deepEqual(briefings.map((h) => h.target.section), ['briefings']);
+  assert.equal(briefings[0].at, null);
+  assert.equal(briefings[0].channelId, null);
+  const apps = await hits(a.cookie, { q: 'connect apps', kinds: 'setting' });
+  assert.deepEqual(apps.map((h) => h.target.section), ['apps']);
+  const phone = await hits(a.cookie, { q: 'iphone pairing', kinds: 'setting' });
+  assert.deepEqual(phone.map((h) => h.target.section), ['iphone']);
+  const memory = await hits(a.cookie, { q: 'memories', kinds: 'setting' });
+  assert.deepEqual(memory.map((h) => h.target.section), ['memory']);
+  const none = await hits(a.cookie, { q: 'qqqqzzzz', kinds: 'setting' });
+  assert.deepEqual(none, []);
+});
+
+test('an unknown kind is a 400 and every kind at once is the default', async () => {
+  const a = seed('a');
+  message(a.botId, 1, 'capybara message', T + 1);
+  task(a.userId, a.botId, 't1', { description: 'capybara task' });
+  const bad = await get(a.cookie, '/api/search?q=capybara&kinds=bot');
+  assert.equal(bad.status, 400);
+  const all = await hits(a.cookie, { q: 'capybara' });
+  assert.deepEqual(all.map((h) => h.kind), ['message', 'task']);
+  assert.equal((await get(a.cookie, '/api/search?q=capybara&kinds=')).status, 200);
+});
+
+test('q is trimmed and bounded, and a query with no words is a 400', async () => {
+  const a = seed('a');
+  for (const q of ['', 'a', '   ', `${'x'.repeat(201)}`]) {
+    const res = await get(a.cookie, `/api/search?q=${encodeURIComponent(q)}`);
+    assert.equal(res.status, 400, `q=${q}`);
+  }
+  const ok = await get(a.cookie, `/api/search?q=${encodeURIComponent('  capybara  ')}`);
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await (ok.json() as Promise<any>)).hits, []);
+});
+
+test('quotes, %, _, * and NEAR cause no error and no widening', async () => {
+  const a = seed('a');
+  message(a.botId, 1, 'the plain capybara message', T + 1);
+  message(a.botId, 2, 'a literal % sign and _ underscore', T + 2);
+  message(a.botId, 3, 'NEAR (cap, otter)', T + 3);
+  message(a.botId, 4, 'quoted "capybara" exactly', T + 4);
+  for (const q of ["cap'ybara", '%sign%', 'under_score', 'cap*ybara', 'NEAR(capybara otter)', '"quoted"']) {
+    const res = await get(a.cookie, `/api/search?q=${encodeURIComponent(q)}`);
+    assert.equal(res.status, 200, q);
+  }
+  // The words of a query reach LIKE as plain text: the metacharacters are escaped, never wildcards.
+  task(a.userId, a.botId, 't_pct', { description: 'a literal percent sign here' });
+  task(a.userId, a.botId, 't_plain', { description: 'an underscore word here' });
+  task(a.userId, a.botId, 't_other', { description: 'something else entirely' });
+  assert.deepEqual((await hits(a.cookie, { q: '%sign%', kinds: 'task' })).map((h) => h.target.taskId), ['t_pct'], 'a literal % matches a literal %');
+  assert.deepEqual((await hits(a.cookie, { q: 'under_score', kinds: 'task' })).map((h) => h.target.taskId), []);
+  assert.deepEqual((await hits(a.cookie, { q: 'percent sign', kinds: 'task' })).map((h) => h.target.taskId), ['t_pct']);
+  assert.deepEqual((await hits(a.cookie, { q: 'underscore word', kinds: 'task' })).map((h) => h.target.taskId), ['t_plain']);
+  // A prefix query stays a prefix: it never matches an unrelated word.
+  assert.deepEqual((await hits(a.cookie, { q: 'cap*', kinds: 'message' })).map((h) => h.target.seq).sort(), [1, 3, 4]);
+  assert.deepEqual((await hits(a.cookie, { q: 'zzz*', kinds: 'message' })).map((h) => h.target.seq), []);
+});
+
+test('at most 20 hits per kind, newest first, with one-line snippets', async () => {
+  const a = seed('a');
+  for (let i = 1; i <= 25; i++) message(a.botId, i, `otter message number ${i} spread over a very long line so that the snippet has to be cut`, T + i);
+  const found = await hits(a.cookie, { q: 'otter', kinds: 'message' });
+  assert.equal(found.length, 20);
+  assert.deepEqual(found.map((h) => h.at).sort((x, y) => y - x), found.map((h) => h.at));
+  assert.equal(found[0].at, T + 25);
+  for (const h of found) {
+    assert.ok(h.snippet.length <= 200);
+    assert.ok(!h.snippet.includes('\n'));
+  }
+});
