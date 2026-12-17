@@ -50,11 +50,21 @@ function message(botId: string, seq: number, text: string, at: number, role = 'u
 }
 
 function task(userId: string, botId: string, id: string, over: Record<string, unknown> = {}) {
-  const row = { id, bot_id: botId, title: `Task ${id}`, state: 'todo', note: '', created_at: T, updated_at: T + 1000, summary: '', description: '', channel_bot_id: null, ...over };
+  const row = { id, bot_id: botId, title: `Task ${id}`, state: 'todo', note: '', created_at: T, updated_at: T + 1000, summary: '', description: '', channel_bot_id: null, thread_bot_id: null, ...over };
   db.prepare(
-    `INSERT INTO tasks(id,bot_id,title,state,note,created_at,updated_at,summary,description,channel_bot_id) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-  ).run(row.id, row.bot_id, row.title, row.state, row.note, row.created_at, row.updated_at, row.summary, row.description, row.channel_bot_id);
+    `INSERT INTO tasks(id,bot_id,title,state,note,created_at,updated_at,summary,description,channel_bot_id,thread_bot_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(row.id, row.bot_id, row.title, row.state, row.note, row.created_at, row.updated_at, row.summary, row.description, row.channel_bot_id, row.thread_bot_id);
   return row;
+}
+
+/** A parentless hidden 'Task' Bot, like the thread a started task gets, linked via tasks.thread_bot_id. */
+function taskThread(userId: string, tag: string, taskId: string): string {
+  const id = `bot_tt_${tag}_${userId}`;
+  db.prepare(
+    `INSERT INTO bots(id,user_id,name,label,hidden,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+  ).run(id, userId, tag, 'Task', 1, null, T, T);
+  db.prepare('UPDATE tasks SET thread_bot_id=? WHERE id=?').run(id, taskId);
+  return id;
 }
 
 function get(cookie: string, path: string) {
@@ -163,16 +173,98 @@ test('the scope is the channel, and all=1 opens every scope', async () => {
   assert.equal(everything.filter((h) => h.channelId === inCh).length, 2);
 });
 
-test('a broken Bot chain is the main chat, and all=1 does not show it as unknown', async () => {
+test('a task thread in a channel keeps the channel scope for its messages', async () => {
+  const a = seed('a');
+  const ch = channel(a.userId, 'tt');
+  task(a.userId, a.botId, 't_tt', { channel_bot_id: ch });
+  const thread = taskThread(a.userId, 'tt', 't_tt');
+  message(thread, 1, 'waddle the plan inside the task thread', T + 1);
+  message(a.botId, 1, 'waddle the plan in the main chat', T + 2);
+  const inCh = await hits(a.cookie, { q: 'waddle', kinds: 'message', channelId: ch });
+  assert.deepEqual(inCh.map((h) => h.target.botId), [thread], 'the task thread belongs to the channel');
+  assert.equal(inCh[0].channelId, ch);
+  assert.equal(inCh[0].target.taskId, 't_tt', 'a message in a task thread points at its task');
+  const main = await hits(a.cookie, { q: 'waddle', kinds: 'message' });
+  assert.deepEqual(main.map((h) => h.target.botId), [a.botId], 'the thread message is not in the main chat');
+  const all = await hits(a.cookie, { q: 'waddle', kinds: 'message', all: '1' });
+  assert.equal(all.length, 2);
+});
+
+test('a channel search finds the helpers and subagents of the channel', async () => {
+  const a = seed('a');
+  const ch = channel(a.userId, 'hh');
+  const helper = child(ch, a.userId, 'h');
+  const sub = child(helper, a.userId, 's');
+  message(helper, 1, 'ferret report from a helper bot', T + 1);
+  message(sub, 1, 'ferret note from a subagent bot', T + 2);
+  message(a.botId, 1, 'ferret in the main chat', T + 3);
+  const found = await hits(a.cookie, { q: 'ferret', kinds: 'message', channelId: ch });
+  assert.deepEqual(found.map((h) => h.target.botId).sort(), [helper, sub].sort());
+  assert.ok(found.every((h) => h.channelId === ch));
+  const main = await hits(a.cookie, { q: 'ferret', kinds: 'message' });
+  assert.deepEqual(main.map((h) => h.target.botId), [a.botId], 'helper messages stay out of the main chat');
+});
+
+test('a broken Bot chain shows only with all=1', async () => {
   const a = seed('a');
   const orphan = 'bot_orphan_1';
   db.prepare(`INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)`).run(orphan, a.userId, 'orphan', T, T);
   message(orphan, 1, 'lynx note from an orphan bot', T + 1);
+  const broken = 'bot_broken_1';
+  db.prepare(`INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)`).run(broken, a.userId, 'broken', 'bot_ghost', T, T);
+  message(broken, 1, 'lynx note from a broken chain', T + 2);
   const main = await hits(a.cookie, { q: 'lynx', kinds: 'message' });
-  assert.equal(main.length, 1, 'an orphan is not in a channel, so it stays in the main scope');
+  assert.deepEqual(main.map((h) => h.target.botId), [orphan], 'an orphan is the main chat, a broken chain is not');
   assert.equal(main[0].channelId, null);
   const all = await hits(a.cookie, { q: 'lynx', kinds: 'message', all: '1' });
-  assert.equal(all.length, 1);
+  assert.deepEqual(all.map((h) => h.target.botId).sort(), [broken, orphan].sort());
+});
+
+test('drafts take the scope of their task, from its channel column or its task Bot', async () => {
+  const a = seed('a');
+  const ch = channel(a.userId, 'dd');
+  task(a.userId, a.botId, 't_dmain');
+  task(a.userId, a.botId, 't_dcol', { channel_bot_id: ch });
+  task(a.userId, ch, 't_dchain');
+  const draft = (id: string, taskId: string, subject: string) =>
+    db.prepare(
+      `INSERT INTO task_drafts(id,task_id,user_id,account,to_json,cc_json,bcc_json,subject,body,thread_id,rev,status,error,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,1,?,NULL,?,?)`,
+    ).run(id, taskId, a.userId, null, '[]', '[]', '[]', subject, 'the waddle invite body', null, 'draft', T, T + 5);
+  draft('d_main', 't_dmain', 'Waddle invite main');
+  draft('d_col', 't_dcol', 'Waddle invite column');
+  draft('d_chain', 't_dchain', 'Waddle invite chain');
+  const main = await hits(a.cookie, { q: 'waddle invite', kinds: 'draft' });
+  assert.deepEqual(main.map((h) => h.target.taskId), ['t_dmain']);
+  assert.equal(main[0].channelId, null);
+  const inCh = await hits(a.cookie, { q: 'waddle invite', kinds: 'draft', channelId: ch });
+  assert.deepEqual(inCh.map((h) => h.target.taskId).sort(), ['t_dchain', 't_dcol'], 'a task in the channel keeps its drafts there');
+  assert.ok(inCh.every((h) => h.channelId === ch));
+  const all = await hits(a.cookie, { q: 'waddle invite', kinds: 'draft', all: '1' });
+  assert.equal(all.length, 3);
+  const own = Object.fromEntries(all.map((h) => [h.target.taskId, h.channelId]));
+  assert.deepEqual(own, { t_dmain: null, t_dcol: ch, t_dchain: ch }, 'every hit carries its own scope, also under all=1');
+});
+
+test('meetings and settings stay out of a channel scope', async () => {
+  const a = seed('a');
+  const ch = channel(a.userId, 'mm');
+  db.prepare(
+    `INSERT INTO meetings(id,user_id,app,trigger,started_at,ended_at,title,status,attendees,speakers,segments,notes,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run('m_kang', a.userId, 'zoom', 'auto', T + 10, T + 20, 'kangaroo', 'done', '[]', '{}', '[]', null, T, T);
+  db.prepare('INSERT INTO meeting_text(meeting_id,user_id,kind,ord,speaker,at,text) VALUES (?,?,?,?,?,?,?)')
+    .run('m_kang', a.userId, 'line', 0, 'me', 0, 'we agreed on the kangaroo plan and the briefings digest');
+  db.prepare('UPDATE meetings SET indexed_at=? WHERE id=?').run(now(), 'm_kang');
+  const inCh = await hits(a.cookie, { q: 'kangaroo briefings', channelId: ch });
+  assert.ok(!inCh.some((h) => h.kind === 'meeting'), 'a meeting belongs to the main chat');
+  assert.ok(!inCh.some((h) => h.kind === 'setting'), 'a setting belongs to the main chat');
+  const main = await hits(a.cookie, { q: 'kangaroo briefings' });
+  assert.ok(main.some((h) => h.kind === 'meeting'));
+  assert.ok(main.some((h) => h.kind === 'setting'));
+  const all = await hits(a.cookie, { q: 'kangaroo briefings', all: '1' });
+  assert.ok(all.some((h) => h.kind === 'meeting'));
+  assert.ok(all.some((h) => h.kind === 'setting'));
 });
 
 test('tasks match their title, description, steps and constraints', async () => {

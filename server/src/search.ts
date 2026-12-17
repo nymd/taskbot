@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { db } from './db.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
-import { channelOfThread, channelScopeOrBroken, isChannelThreadRow } from './channels.js';
+import { channelOfThread, channelRootOf, channelScopeOrBroken } from './channels.js';
 import { ftsQuery } from './agent/history-search.js';
 import { searchMeetings, type MeetingHit } from './meetings/search.js';
 import type { SearchHit, SearchTarget } from './types.js';
@@ -79,27 +79,23 @@ const hit = (kind: Kind, title: string, text: string, at: number | null, channel
   target,
 });
 
-/** The ids of the user's Bots that are in the main chat: no channel thread above them in the parent
- *  chain. A Bot whose chain is broken (a row above it is missing) belongs to no scope. */
-function mainScopeBots(userId: string): string[] {
+/** The ids of the user's Bots that are in `scope` (null = the main chat, a channel id = that channel):
+ *  the channel thread itself, every helper below it, and a task thread whose task belongs to the
+ *  channel. A Bot whose chain is broken (a row above it is missing) belongs to no scope. */
+function botIdsInScope(userId: string, scope: string | null): string[] {
   const out: string[] = [];
   for (const r of db.prepare('SELECT id FROM bots WHERE user_id=?').all(userId) as any[]) {
-    const sc = scopeOfBot(String(r.id));
-    if (sc === null) out.push(String(r.id));
+    if (scopeOfBot(String(r.id)) === scope) out.push(String(r.id));
   }
   return out;
 }
 
 /**
  * The scope of a Bot: its channel thread, null for the main chat, undefined when a Bot row is missing
- * above it (a broken chain). A Bot with no parent chain at all — the usual case, every Bot of a user
- * who never opened a channel — is the main chat, not broken.
+ * above it (a broken chain). A task thread in a channel belongs to that channel through its task, and
+ * every helper below a channel thread belongs to the channel too.
  */
 export function scopeOfBot(botId: string): string | null | undefined {
-  const row = db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(botId) as any;
-  if (!row) return undefined;
-  if (isChannelThreadRow(row)) return String(botId);
-  if (row.parent_bot_id == null) return null;
   return channelScopeOrBroken(botId);
 }
 
@@ -113,14 +109,11 @@ export function messageHits(userId: string, q: string, scope: string | null | un
   const where = ['b.user_id=?', "r.kind='message'", 'rows_fts MATCH ?'];
   const params: any[] = [userId, match];
   if (!all) {
-    // The asked scope: the channel thread itself, or the main chat. Only `all=1` reaches a Bot whose
-    // parent chain is broken, so its rows carry no scope of their own here.
-    if (scope === null) {
-      const ids = mainScopeBots(userId);
-      where.push(ids.length ? `r.bot_id IN (${ids.map(() => '?').join(',')})` : '0');
-      params.push(...ids);
-    }
-    else { where.push('r.bot_id=?'); params.push(scope); }
+    // The asked scope as a Bot id list, so a channel search also reaches the helpers, subagents and
+    // task threads below the channel. Only `all=1` reaches a Bot whose chain is broken.
+    const ids = botIdsInScope(userId, scope ?? null);
+    where.push(ids.length ? `r.bot_id IN (${ids.map(() => '?').join(',')})` : '0');
+    params.push(...ids);
   }
   const sql = `SELECT r.bot_id AS bot_id, r.generation AS generation, r.seq AS seq, r.created_at AS created_at,
               json_extract(r.body,'$.role') AS role, json_extract(r.body,'$.text') AS text,
@@ -133,18 +126,29 @@ export function messageHits(userId: string, q: string, scope: string | null | un
        LIMIT ?`;
   const rows = db.prepare(sql).all(...params, PER_KIND * FTS_BATCHES) as any[];
   const needle = (q.match(/[\p{L}\p{N}]+/gu) ?? [])[0] ?? null;
+  const taskOfThread = new Map<string, string | null>();
+  const taskIdFor = (botId: string): string | null => {
+    if (!taskOfThread.has(botId)) {
+      const t = db.prepare('SELECT id FROM tasks WHERE thread_bot_id=?').get(botId) as any;
+      taskOfThread.set(botId, t ? String(t.id) : null);
+    }
+    return taskOfThread.get(botId) ?? null;
+  };
   const out: SearchHit[] = [];
   const seen = new Set<string>();
   for (const r of rows) {
     if (out.length >= PER_KIND) break;
-    // Outside the asked scope the row's own scope decides; a broken chain counts as the main scope here.
+    // The row's own scope decides; a broken chain (undefined) matches no scope, only `all=1` shows it.
     const own = scopeOfBot(String(r.bot_id));
-    const inScope = all ? true : (own ?? null) === (scope ?? null);
+    const inScope = all ? true : own === (scope ?? null);
     if (!inScope) continue;
     const key = `${r.bot_id}:${r.generation}:${r.seq}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const text = oneLine(r.text);
+    const target: SearchTarget = { botId: String(r.bot_id), generation: Number(r.generation), seq: Number(r.seq) };
+    const taskId = taskIdFor(String(r.bot_id));
+    if (taskId) target.taskId = taskId;
     out.push(
       hit(
         'message',
@@ -152,7 +156,7 @@ export function messageHits(userId: string, q: string, scope: string | null | un
         text,
         Number(r.created_at),
         own ?? null,
-        { botId: String(r.bot_id), generation: Number(r.generation), seq: Number(r.seq) },
+        target,
         needle,
       ),
     );
@@ -187,15 +191,18 @@ export function taskHits(userId: string, like: string | null, scope: string | nu
   return out.slice(0, PER_KIND);
 }
 
-/** A task's scope: its own channel column, else the scope of the Bot it belongs to. */
+/** A task's scope: its own channel column, else the channel of the Bot it belongs to — a task thread
+ *  carries its task's channel, a helper below a channel thread carries the channel. Null = the main
+ *  chat, including for a task whose Bot chain is broken. */
 export function taskScopeOf(t: any): string | null {
   if (t.channel_bot_id != null) return String(t.channel_bot_id);
-  return scopeOfBot(String(t.bot_id)) ?? null;
+  return channelRootOf(t.bot_id == null ? null : String(t.bot_id));
 }
 
 // ---------- drafts ----------
 
-/** Email drafts on the user's tasks: subject and body, discarded ones hidden. */
+/** Email drafts on the user's tasks: subject and body, discarded ones hidden. A draft is searched in
+ *  the scope of its task, and every hit carries that scope — including under `all=1`. */
 function draftHits(userId: string, like: string | null, scope: string | null, all: boolean): SearchHit[] {
   if (like === null) return [];
   const rows = db
@@ -204,15 +211,16 @@ function draftHits(userId: string, like: string | null, scope: string | null, al
               t.title AS title, t.bot_id AS bot_id, t.channel_bot_id AS channel_bot_id
        FROM task_drafts d JOIN tasks t ON t.id=d.task_id JOIN bots b ON b.id=t.bot_id
        WHERE d.user_id=? AND b.user_id=? AND d.status<>'discarded'
-         AND (? OR t.channel_bot_id IS ?)
          AND (d.subject LIKE ? ESCAPE '\\' OR d.body LIKE ? ESCAPE '\\')
-       ORDER BY d.updated_at DESC, d.id ASC LIMIT ?`,
+       ORDER BY d.updated_at DESC, d.id ASC`,
     )
-    .all(userId, userId, all ? 1 : 0, scope, like, like, PER_KIND * 3) as any[];
+    .all(userId, userId, like, like) as any[];
   const out: SearchHit[] = [];
   for (const r of rows) {
     if (out.length >= PER_KIND) break;
-    out.push(hit('draft', String(r.title || r.subject), String(r.subject), Number(r.updated_at), scope, { taskId: String(r.task_id), botId: String(r.bot_id) }, likeWord(String(r.subject))));
+    const own = taskScopeOf(r);
+    if (!all && own !== scope) continue;
+    out.push(hit('draft', String(r.title || r.subject), String(r.subject), Number(r.updated_at), own, { taskId: String(r.task_id), botId: String(r.bot_id) }, likeWord(String(r.subject))));
   }
   return out;
 }
@@ -364,8 +372,9 @@ searchApi.get('/', (c) => {
     else if (kind === 'draft') hits.push(...draftHits(user.id, like, scope, all));
     else if (kind === 'document') hits.push(...documentHits(user.id, like, scope, all));
     else if (kind === 'file') hits.push(...fileHits(user.id, like, scope, all));
-    else if (kind === 'setting') hits.push(...settingHits(q));
-    else if (kind === 'meeting' && like !== null && match !== null) hits.push(...meetingHits(user.id, q));
+    // Meetings and settings belong to the main chat: they answer a main-scope search or `all=1` only.
+    else if (kind === 'setting' && (all || scope === null)) hits.push(...settingHits(q));
+    else if (kind === 'meeting' && like !== null && match !== null && (all || scope === null)) hits.push(...meetingHits(user.id, q));
   }
   return c.json({ hits });
 });
