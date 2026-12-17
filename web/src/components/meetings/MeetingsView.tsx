@@ -219,30 +219,16 @@ function Notes({ notes }: { notes: MeetingNotes }) {
       <div className="meeting-notes">
         {notes.headline && <p className="meeting-notes__headline">{notes.headline}</p>}
         {notes.summary && <p className="meeting-notes__summary">{notes.summary}</p>}
-        {notes.decisions.length > 0 && (
-          <div>
-            <div className="meeting-notes__subhead">Decisions</div>
-            <ul className="meeting-list">{notes.decisions.map((d, i) => <li key={i}>{d}</li>)}</ul>
-          </div>
-        )}
-        {notes.actionItems.length > 0 && (
-          <div>
-            <div className="meeting-notes__subhead">Action items</div>
-            <ul className="meeting-list">
-              {notes.actionItems.map((a, i) => (
-                <li key={i}>
-                  <span className="meeting-item__owner">{a.mine ? 'You' : a.owner}</span>
-                  <span>{a.task}</span>
-                  {a.due && <span className="meeting-item__due">due {a.due}</span>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
         {notes.facts.length > 0 && (
           <div>
             <div className="meeting-notes__subhead">Facts</div>
             <ul className="meeting-list">{notes.facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
+          </div>
+        )}
+        {notes.decisions.length > 0 && (
+          <div>
+            <div className="meeting-notes__subhead">Decisions</div>
+            <ul className="meeting-list">{notes.decisions.map((d, i) => <li key={i}>{d}</li>)}</ul>
           </div>
         )}
         {(notes.mentions?.length ?? 0) > 0 && (
@@ -265,12 +251,45 @@ function Notes({ notes }: { notes: MeetingNotes }) {
   );
 }
 
+function ActionItems({ notes }: { notes: MeetingNotes }) {
+  if (notes.decisions.length === 0 && notes.actionItems.length === 0) return null;
+  return (
+    <section className="meeting-section">
+      {notes.decisions.length > 0 && (
+        <>
+          <div className="section-label">Decisions</div>
+          <div className="meeting-notes">
+            <ul className="meeting-list">
+              {notes.decisions.map((d, i) => <li key={i}>{d}</li>)}
+            </ul>
+          </div>
+        </>
+      )}
+      {notes.actionItems.length > 0 && (
+        <>
+          <div className="section-label">Actions</div>
+          <div className="meeting-notes">
+            <ul className="meeting-list">
+              {notes.actionItems.map((a, i) => (
+                <li key={i}>
+                  <span className="meeting-item__owner">{a.mine ? 'You' : a.owner}</span>
+                  <span>{a.task}</span>
+                  {a.due && <span className="meeting-item__due">due {a.due}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Transcript({ meeting }: { meeting: MeetingDetail }) {
   const names = useMemo(() => new Map(meeting.speakers.map((s) => [s.label, speakerName(s)])), [meeting.speakers]);
   return (
     <section className="meeting-section">
-      <details className="meeting-transcript">
-        <summary>Transcript</summary>
+      <div className="meeting-transcript">
         <div className="meeting-transcript__lines">
           {meeting.segments.map((seg, i) => (
             <div key={i} className="meeting-transcript__line">
@@ -280,7 +299,7 @@ function Transcript({ meeting }: { meeting: MeetingDetail }) {
             </div>
           ))}
         </div>
-      </details>
+      </div>
     </section>
   );
 }
@@ -333,8 +352,13 @@ function DeleteControl({ meetingId, onDeleted }: { meetingId: string; onDeleted:
   );
 }
 
+type MeetingTab = 'notes' | 'actions' | 'transcript';
+
 function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; onBack?: () => void; onNotFound: () => void; onDeleted: () => void }) {
   const { meeting, error, notFound, refetch } = useMeeting(id);
+  const [tab, setTab] = useState<MeetingTab>('notes');
+  const [picked, setPicked] = useState(false);
+  useEffect(() => { setPicked(false); }, [id]);
   if (!meeting) {
     if (notFound) return (
       <div className="meeting-detail__empty">
@@ -350,6 +374,13 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
     );
     return <div className="meeting-detail__empty">Loading…</div>;
   }
+  const hasNotes = !!meeting.notes;
+  const active: MeetingTab = picked ? tab : hasNotes ? 'notes' : 'transcript';
+  const tabs: { id: MeetingTab; label: string }[] = [
+    { id: 'notes', label: 'Notes' },
+    { id: 'actions', label: `Actions${meeting.notes?.actionItems.length ? ` (${meeting.notes.actionItems.length})` : ''}` },
+    { id: 'transcript', label: 'Transcript' },
+  ];
   return (
     <div className="meeting-detail">
       <div className="meeting-detail__head">
@@ -370,12 +401,40 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
           <DeleteControl meetingId={meeting.id} onDeleted={onDeleted} />
         </div>
       </div>
+      <div className="meeting-tabs" role="tablist" aria-label="Meeting detail sections">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`meeting-tab-${t.id}`}
+            aria-selected={active === t.id}
+            aria-controls={`meeting-panel-${t.id}`}
+            className={`meeting-tabs__item${active === t.id ? ' is-active' : ''}`}
+            onClick={() => { setTab(t.id); setPicked(true); }}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
       <div className="meeting-detail__scroll">
         <div className="meeting-detail__inner">
+          <div
+            role="tabpanel"
+            id={`meeting-panel-${active}`}
+            aria-labelledby={`meeting-tab-${active}`}
+            className="meeting-tabpanel"
+          >
+            {active === 'transcript' ? <Transcript meeting={meeting} /> : active === 'notes' ? (
+              hasNotes ? <Notes notes={meeting.notes as MeetingNotes} /> : <div className="cfg-empty cfg-empty--flat">No notes were written for this meeting yet.</div>
+            ) : (
+              hasNotes && (meeting.notes as MeetingNotes).decisions.length + (meeting.notes as MeetingNotes).actionItems.length > 0
+                ? <ActionItems notes={meeting.notes as MeetingNotes} />
+                : <div className="cfg-empty cfg-empty--flat">No decisions or actions were noted for this meeting yet.</div>
+            )}
+          </div>
           {meeting.attendees.length > 0 && <Attendees attendees={meeting.attendees} />}
           <Speakers meeting={meeting} />
-          {meeting.notes && <Notes notes={meeting.notes} />}
-          <Transcript meeting={meeting} />
         </div>
       </div>
     </div>

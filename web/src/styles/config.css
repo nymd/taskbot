@@ -82,6 +82,7 @@
 .cfg-savebar.is-dirty { position: sticky; bottom: 0; z-index: 2; border-top-color: var(--color-border-tertiary); }
 .cfg-savebar__note { flex: 1 1 0; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 .cfg-savebar__note.is-error { color: var(--color-danger-text); }
+.cfg-savebar--in-editor { position: sticky; bottom: 0; z-index: 2; margin: 0 -12px -12px; padding: 10px 12px; background: var(--color-bg-pane); border-top: 0.5px solid var(--color-border-tertiary); border-radius: 0 0 12px 12px; }
 
 .cfg-card { display: flex; flex-direction: column; padding: 4px; border-radius: 12px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); }
 .cfg-qr { align-self: center; width: 220px; max-width: 100%; height: auto; margin: 12px 0 4px; }
@@ -119,7 +120,9 @@
 .cfg-item__actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .cfg-item--routine .toggle { margin-left: 6px; }
 .cfg-editor { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-secondary); box-shadow: var(--shadow-card); }
-.cfg-editor__actions { display: flex; justify-content: flex-end; gap: 8px; }
+.cfg-editor__actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.cfg-mode-hint { max-width: 72ch; }
+.cfg-page__sub { max-width: 72ch; }
 
 .cfg-meter { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
 .cfg-meter__label { display: flex; justify-content: space-between; font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
@@ -137,6 +140,7 @@
 .lib-row__icon { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; background: var(--color-bg-tertiary); color: var(--color-text-primary); flex-shrink: 0; }
 .lib-row.is-dir .lib-row__icon { color: var(--bot-action, var(--color-text-primary)); }
 .lib-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px 12px; text-align: center; font-size: 13px; line-height: 18px; color: var(--color-text-tertiary); }
+.lib-empty__why { max-width: 60ch; font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }
 .lib-err { display: block; margin-top: 4px; font-family: var(--font-mono-stack); font-size: 11px; overflow-wrap: anywhere; }
 
 .task-list { display: flex; flex-direction: column; gap: 6px; }

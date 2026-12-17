@@ -34,6 +34,12 @@ export function useSharedMemory() {
   return { memories, error, reload: bumpMemory };
 }
 
+function dateLabel(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+
+
 function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: SharedMemory | null; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState<SharedMemoryKind>(m.kind);
@@ -97,6 +103,7 @@ function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: 
             <textarea id={`mem-text-${m.id}`} className="text-input cfg-textarea" rows={3} value={text} maxLength={TEXT_MAX} required onChange={(e) => setText(e.target.value)} />
           </Field>
           <div className="cfg-editor__actions">
+            <span className="cfg-editor__scope">Every Bot can use this. Saving replaces the text they read from now on.</span>
             <button type="button" className="cfg-btn cfg-btn--primary" onClick={save} disabled={!valid}>Save</button>
           </div>
         </div>
@@ -107,11 +114,24 @@ function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: 
 
 function MemoryGroup({ title, items, byId, onChanged }: { title: string; items: SharedMemory[]; byId: Map<string, SharedMemory>; onChanged: () => void }) {
   if (items.length === 0) return null;
+  const sorted = items.slice().sort((a, b) => b.createdAt - a.createdAt);
+  const groups: { label: string; items: SharedMemory[] }[] = [];
+  for (const m of sorted) {
+    const label = dateLabel(m.createdAt);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.items.push(m);
+    else groups.push({ label, items: [m] });
+  }
   return (
     <section className="mem-section">
       <div className="section-label">{title}</div>
       <div className="mem-list">
-        {items.map((m) => <MemoryRow key={m.id} m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />)}
+        {groups.map((g) => (
+          <div key={g.label} className="mem-day">
+            <div className="mem-day__label">{g.label}</div>
+            {g.items.map((m) => <MemoryRow key={m.id} m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />)}
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -155,6 +175,7 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
       </Field>
       {err && <div className="cfg-error cfg-error--small">{err}</div>}
       <div className="cfg-editor__actions">
+        <span className="cfg-editor__scope">Every Bot can use this. Saved straight away, with nothing to review.</span>
         <button type="button" className="cfg-btn cfg-btn--primary" onClick={add} disabled={!valid}>Add</button>
       </div>
     </div>
@@ -184,10 +205,11 @@ export function MemoryView() {
             <Glyph name="arrow_left" size={18} opacity={0.8} />
           </button>
         )}
-        <div className="tasks-view__title">Memory</div>
+        <div className="tasks-view__title">Shared memory</div>
       </header>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner mem-view">
+          <p className="mem-view__intro">Entries here can be used by every Bot, so each one of them can rely on what is kept. Memories saved in a Bot’s “Only this bot” tab stay with that one Bot. Newer entries come first.</p>
           {memories === null && !error ? (
             <div className="cfg-empty cfg-empty--flat">Loading…</div>
           ) : error ? (
@@ -199,8 +221,8 @@ export function MemoryView() {
             <div className="cfg-empty cfg-empty--flat">Nothing remembered yet.</div>
           ) : (
             <>
-              <MemoryGroup title="Waiting for you" items={proposed} byId={byId} onChanged={reload} />
-              <MemoryGroup title="Check this" items={stale} byId={byId} onChanged={reload} />
+              <MemoryGroup title="Proposed by a Bot" items={proposed} byId={byId} onChanged={reload} />
+              <MemoryGroup title="Worth checking" items={stale} byId={byId} onChanged={reload} />
               <MemoryGroup title="Remembered" items={active} byId={byId} onChanged={reload} />
               <MemoryGroup title="Outdated" items={outdated} byId={byId} onChanged={reload} />
             </>

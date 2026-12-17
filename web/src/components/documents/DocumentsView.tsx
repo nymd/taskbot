@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useConfigUI, useVersion } from '../../configStore';
-import { useFormFactor, useStore } from '../../store';
+import { setDetailsOpen, useFormFactor, useStore } from '../../store';
 import { relativeShort } from '../../lib/time';
 import { Glyph } from '../config/glyphs';
 import { Icon } from '../Icon';
@@ -189,7 +189,13 @@ export function DocumentsView() {
               <button type="button" className="link-btn link-btn--small" onClick={reload}>Retry</button>
             </div>
           ) : list.length === 0 ? (
-            <div className="cfg-empty cfg-empty--flat">No documents yet.</div>
+            <div className="docs-empty">
+              <div className="tasks-empty__title">No documents yet</div>
+              <p className="docs-empty__text">Documents are finished work — reports, plans, notes — that a Bot writes for you to read. Ask for one in chat (“write me a plan for X”): the Bot drafts it here. Only work it starts on its own, like a routine, arrives as a proposal you review and accept; something you ask for is saved right away. Files the Bot keeps on its own computer, like data exports or code, live in the Library tab of the Bot’s details panel instead, and are not shown here.</p>
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => useConfigUI.getState().setView('chat')}>Ask for a document</button>
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => { const s = useStore.getState(); if (s.selectedBotId) { s.selectBot(s.selectedBotId); setDetailsOpen(true); useConfigUI.getState().setView('chat'); } }}>Browse saved files</button>
+              <div className="docs-empty__note">Documents are answers you read; saved files are things the Bot keeps on its computer, like data exports and code, opened from the Library tab of the Bot’s details panel. A Bot answers and saves documents even while its computer sleeps — only listing and downloading its saved files needs the computer awake.</div>
+            </div>
           ) : (
             <div className="docs-list">
               {list.map((d) => (

@@ -50,7 +50,7 @@ export function BotSettingsModal() {
   const tabs: { id: BotSettingsTab; label: string; count?: number }[] = [
     { id: 'general', label: 'General' },
     { id: 'skills', label: 'Skills', count: data?.skills.length },
-    { id: 'memories', label: 'Memories', count: data?.memories.length },
+    { id: 'memories', label: 'Only this bot', count: data?.memories.length },
     { id: 'routines', label: 'Routines', count: (routines ?? data?.routines)?.length },
   ];
 
@@ -155,11 +155,13 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         </Field>
         <Field label="Used as">
           <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Private' }, { value: 'teammate', label: 'Shared' }]} onChange={(v) => put('mode', v)} />
+          <div className="cfg-field__hint cfg-mode-hint">{draft.mode === 'personal'
+            ? 'Private: only the way this Bot is prompted. Every Bot works on the same computer, with the same files and browser, and approved shared memories reach every Bot. There is no team access to switch here.'
+            : 'Shared: only the way this Bot is prompted — it is told it is a shared Bot. Every Bot works on the same computer, with the same files and browser, and approved shared memories reach every Bot. There is no team access to switch here.'}</div>
         </Field>
       </section>
 
-      <div className={`cfg-savebar${dirty ? ' is-dirty' : ''}`}>
-        <span className={`cfg-savebar__note${note?.tone === 'error' ? ' is-error' : ''}`} role="status">{note?.text ?? (dirty ? 'Unsaved changes' : '')}</span>
+      <div className={`cfg-savebar${dirty ? ' is-dirty' : ''}`}>        <span className={`cfg-savebar__note${note?.tone === 'error' ? ' is-error' : ''}`} role="status">{note?.text ?? (dirty ? 'Unsaved changes' : '')}</span>
         <button type="button" className="cfg-btn cfg-btn--secondary" disabled={!dirty || saving} onClick={() => setDraft(draftOf(bot))}>Discard</button>
         <button type="button" className="cfg-btn cfg-btn--primary" disabled={!dirty || saving || !nameOk} onClick={save}>{saving ? 'Saving…' : 'Save changes'}</button>
       </div>
@@ -295,6 +297,7 @@ function SkillEditor({ botId, skill, onDone }: { botId: string; skill?: Skill; o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const can = name.trim() && body.trim() && !busy;
+  const dirty = name !== (skill?.name ?? '') || description !== (skill?.description ?? '') || body !== (skill?.body ?? '');
   const save = async () => {
     if (!can) return;
     setBusy(true); setError(null);
@@ -310,7 +313,8 @@ function SkillEditor({ botId, skill, onDone }: { botId: string; skill?: Skill; o
       <input className="text-input" placeholder="When to use it (optional)" value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} aria-label="Skill description" />
       <textarea className="text-input cfg-textarea cfg-textarea--tall" rows={8} placeholder={'Write the steps to follow:\n1. …\n2. …'} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Skill steps" />
       {error && <div className="cfg-error">{error}</div>}
-      <div className="cfg-editor__actions">
+      <div className="cfg-savebar cfg-savebar--in-editor">
+        <span className="cfg-savebar__note" role="status">{dirty ? 'Unsaved changes' : ''}</span>
         <button type="button" className="cfg-btn cfg-btn--secondary" onClick={onDone}>Cancel</button>
         <button type="submit" className="cfg-btn cfg-btn--primary" disabled={!can}>{busy ? 'Saving…' : skill ? 'Save skill' : 'Add skill'}</button>
       </div>
@@ -333,7 +337,7 @@ function MemoriesTab({ bot, data, onChange }: { bot: Bot; data: BotSettingsBundl
     <div className="cfg-page">
       <div className="cfg-page__head">
         <div>
-          <div className="cfg-page__title">Memories</div>
+          <div className="cfg-page__title">Only this bot</div>
           <div className="cfg-page__sub">What {bot.name} remembers about you. It saves things when you share them, and picks up more on its own once a chat goes quiet.</div>
         </div>
       </div>
