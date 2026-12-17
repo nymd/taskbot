@@ -22,6 +22,10 @@ import { DELIVERABLE_TOOLS } from './tools-deliverables.js';
 import { DELEGATION_TOOLS } from './tools-delegations.js';
 import { LOGIN_TOOLS } from './tools-login.js';
 import { TASK_DRAFT_TOOLS } from './tools-task-drafts.js';
+import { FILE_TOOLS } from './tools-files.js';
+import { DAY_PLAN_TOOLS } from './tools-dayplan.js';
+import { TASK_PLAN_TOOLS } from './tools-taskplan.js';
+import '../p2-schema.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
@@ -625,7 +629,7 @@ export const TOOLS: ToolDef[] = [
       }
       const id = newId('task');
       db.transaction(() => {
-        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,description,due_at,source,important,created_in_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, description, dueAt, source, important, createdIn, now(), now());
+        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,description,due_at,source,important,created_in_bot_id,origin_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, description, dueAt, source, important, createdIn, ctx.origin === 'user' ? (createdIn ?? ctx.botId) : null, now(), now());
         if (sourceKey !== '') {
           claim(sourceKey, id);
           // The base claim points at the new task even when it was claimed before (a legacy base
@@ -864,6 +868,9 @@ export const TOOLS: ToolDef[] = [
   ...DELEGATION_TOOLS,
   ...LOGIN_TOOLS,
   ...TASK_DRAFT_TOOLS,
+  ...FILE_TOOLS,
+  ...DAY_PLAN_TOOLS,
+  ...TASK_PLAN_TOOLS,
   ...WEB_TOOLS,
   ...(readPagesEnabled() ? [readPagesTool] : []),
 ];
@@ -886,6 +893,7 @@ const SELF_ALLOWED_TOOLS = new Set([
   'file_finding', 'list_objectives', 'update_objective', 'complete_objective', 'confirm_objective',
   'remember_shared', 'recall_shared', 'track_commitment', 'list_commitments',
   'save_deliverable', 'read_deliverable', 'list_deliverables',
+  'read_file', 'save_day_plan', 'set_task_plan', 'task_question',
 ]);
 
 const SELF_BLOCKED_TOOLS = new Set(['spawn_subagent', 'message_subagent', 'stop_subagent']);

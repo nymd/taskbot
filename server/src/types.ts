@@ -65,6 +65,7 @@ export interface MessageBody {
   citations?: { url: string; title?: string }[];
   /** Origin of the turn that wrote this message row; `self` marks taskbot's own work. */
   origin?: 'user' | 'routine' | 'self';
+  attachments?: Attachment[];
 }
 
 export interface ToolCallBody {
@@ -109,6 +110,8 @@ export type CardBody =
       answer?: string;
       /** Origin of the turn that created the card; an answer continues that origin. */
       origin?: 'user' | 'routine' | 'self';
+      /** Task step ids this question blocks; present means the card does not end the turn. */
+      blocks?: string[];
     }
   | {
       type: 'card';
@@ -270,3 +273,23 @@ export interface MeetingNotes { title: string; headline?: string; summary: strin
 export interface MeetingSummary { id: string; title: string; app: string; trigger: 'auto' | 'manual'; startedAt: number; endedAt: number; status: MeetingStatus; error: string | null; docUrl: string | null; todoCount: number; waiting: string | null }
 
 export interface MeetingDetail extends MeetingSummary { attendees: MeetingAttendee[]; speakers: MeetingSpeaker[]; segments: MeetingSegment[]; notes: MeetingNotes | null }
+
+export type FileStatus = 'processing' | 'ready' | 'partial' | 'unreadable';
+export interface Attachment { id: string; name: string; mime: string; size: number; status: FileStatus; summary: string }
+export interface FilePart { ord: number; label: string; kind: 'page' | 'sheet' | 'text' | 'image'; text: string; status: 'ok' | 'unclear' | 'skipped'; note: string }
+export interface FileInfo extends Attachment { kind: 'upload' | 'result'; botId: string | null; taskId: string | null; createdAt: number; parts: Omit<FilePart, 'text'>[] }
+export interface DocSource { fileId: string; label: string }
+export interface DocComment { id: string; documentId: string; version: number; quote: string; body: string; status: 'open' | 'sent'; createdAt: number }
+export interface CollectionItem { type: 'document' | 'file'; id: string; title: string; updatedAt: number; taskId: string | null; status: string }
+export interface HeldTurn { id: string; botId: string; botName: string; kind: 'message' | 'routine' | 'approved_action' | 'bot' | 'system' | 'interrupted'; summary: string; heldAt: number }
+export interface ExpiredApproval { id: string; botId: string; botName: string; title: string; createdAt: number }
+export interface MissedRun { id: string; kind: 'routine' | 'briefing' | 'checkin'; refId: string; name: string; firstAt: number; lastAt: number; count: number; status: 'pending' | 'ran' | 'skipped'; reason: 'offline' | 'paused' }
+export interface ResumePreview { held: HeldTurn[]; expired: ExpiredApproval[]; missed: MissedRun[] }
+export type CatchUpMode = 'skip' | 'once' | 'ask';
+export interface TaskStep { id: string; title: string; status: 'todo' | 'doing' | 'done' | 'blocked' | 'recheck'; blockedOn: string | null; resumesWhen: string | null; checkedAt: number | null }
+export interface TaskConstraint { id: string; text: string; createdAt: number; replacedAt: number | null }
+export interface TimelineEntry { at: number; kind: 'request' | 'plan' | 'delegated' | 'decision' | 'file' | 'draft' | 'outcome' | 'constraint'; title: string; detail: string; ref: { botId?: string; seq?: number; fileId?: string; documentId?: string; draftId?: string } }
+export interface DayPlanItem { id: string; kind: 'appointment' | 'promise' | 'deadline' | 'task' | 'focus'; title: string; startAt: number | null; endAt: number | null; effortMin: number | null; bucket: 'today' | 'focus' | 'later' | 'delegate' | 'move'; ref: string; reason: string; status: 'open' | 'done' }
+export interface DayPlan { date: string; rev: number; updatedAt: number; items: DayPlanItem[] }
+export interface SearchTarget { botId?: string; generation?: number; seq?: number; taskId?: string; meetingId?: string; documentId?: string; fileId?: string; part?: number; section?: string }
+export interface SearchHit { kind: 'message' | 'task' | 'meeting' | 'draft' | 'document' | 'file' | 'setting'; title: string; snippet: string; at: number | null; channelId: string | null; target: SearchTarget }
