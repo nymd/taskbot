@@ -1,47 +1,116 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Bot, Task } from '@shared/types';
-import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { api } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
-import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useStore } from '../../store';
-import { AreaTag, areaOf } from '../AreaTag';
 import { Glyph } from './glyphs';
+import { Menu } from '../Menu';
+import { Icon } from '../Icon';
 import './ui';
 
-const STATE_LABEL: Record<Task['state'], string> = { todo: 'Your to-do', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting on you', done: 'Done' };
+const STATE_LABEL: Record<Task['state'], string> = { todo: 'Not started', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting for you', done: 'Done' };
 
-function when(t: Task): string {
-  const r = relativeShort(t.updatedAt);
-  const ago = r === 'now' ? 'just now' : r === 'Yesterday' ? 'yesterday' : `${r} ago`;
-  return t.state === 'done' ? `Completed ${ago}` : t.state === 'needs_input' ? `Asked ${ago}` : t.state === 'todo' ? `Added ${ago}` : `Updated ${ago}`;
+/** "Updated just now", "Updated 12 minutes ago", "Updated yesterday" or an absolute date. */
+export function updatedLabel(ts: number, now = Date.now()): string {
+  const s = Math.floor((now - ts) / 1000);
+  let rel: string;
+  if (s < 90) rel = 'just now';
+  else if (s < 3600) rel = `${Math.max(1, Math.floor(s / 60))} minutes ago`;
+  else if (s < 86_400) rel = `${Math.floor(s / 3600)} ${Math.floor(s / 3600) === 1 ? 'hour' : 'hours'} ago`;
+  else if (s < 172_800) rel = 'yesterday';
+  else rel = new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: new Date(ts).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
+  return `Updated ${rel}`;
 }
 
-function TaskRow({ t, bot, showBot, compact = false }: { t: Task; bot?: Bot; showBot: boolean; compact?: boolean }) {
-  const open = () => { if (bot) { useStore.getState().selectBot(bot.id); useConfigUI.getState().setView('chat'); } };
-  const area = areaOf(t);
+/** "Due Friday", "Due today", "Due Nov 6". */
+export function dueLabel(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const dayKey = (t: number) => new Date(t).toLocaleDateString('en-US');
+  if (dayKey(ts) === dayKey(now)) return 'Due today';
+  if (dayKey(ts) === dayKey(now + 86_400_000)) return 'Due tomorrow';
+  if (ts < now && ts > now - 7 * 86_400_000) return 'Due yesterday';
+  const opts: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== new Date(now).getFullYear()) opts.year = 'numeric';
+  const label = d.toLocaleDateString('en-US', opts);
+  return ts < now ? `Was due ${label.replace(/^Due\s*/, '')}` : `Due ${label}`;
+}
+
+function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
+  const [menu, setMenu] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+
+  const openThread = () => {
+    if (!bot) return;
+    useStore.getState().selectBot(bot.id);
+    useConfigUI.getState().setView('chat');
+  };
+
+  const complete = async () => {
+    setErr(null); setBusy(true);
+    try { await api.completeTask(t.id); useConfigUI.getState().bump(`tasks:${bot?.id ?? ''}`); }
+    catch (e) { setErr(e instanceof Error && e.message ? e.message : 'Could not mark done.'); }
+    finally { setBusy(false); }
+  };
+
+  const dismiss = async () => {
+    setErr(null); setBusy(true);
+    try { await api.deleteTask(t.id); useConfigUI.getState().bump(`tasks:${bot?.id ?? ''}`); }
+    catch (e) { setErr(e instanceof Error && e.message ? e.message : 'Could not dismiss the task.'); }
+    finally { setBusy(false); }
+  };
+
+  const done = t.state === 'done';
+  const meta: string[] = [];
+  if (t.area === 'work' || t.area === 'personal') meta.push(t.area === 'work' ? 'Work' : 'Personal');
+  if (t.dueAt) meta.push(dueLabel(t.dueAt));
+  meta.push(STATE_LABEL[t.state]);
+
   return (
-    <div className={`task-row is-${t.state} area-stripe is-${area ?? 'none'}`}>
-      <button type="button" className="task-row__open" onClick={open} disabled={!bot} title={bot ? `Open ${bot.name}` : undefined}>
-        <span className={`task-row__check is-${t.state}`} aria-hidden>{t.state === 'done' ? <Glyph name="check_circle" size={18} /> : <span className="task-row__ring" />}</span>
-        <span className="task-row__text">
+    <div className={`task-row is-${t.state}`}>
+      <div className="task-row__line1">
+        <button type="button" className="task-row__titlebtn" onClick={openThread} disabled={!bot} title={bot ? `Open ${bot.name}'s chat about this` : undefined}>
           <span className="task-row__title">{t.title}</span>
-          {t.note && <span className="task-row__note">{t.note}</span>}
-          <span className="task-row__meta">
-            {showBot && bot && <><BotAvatarFor bot={bot} size={14} /><span>{bot.name}</span><span aria-hidden>·</span></>}
-            <span>{when(t)}</span>
-          </span>
+        </button>
+        <span className="task-row__menu-anchor" ref={anchor}>
+          <button type="button" className="task-row__menu icon-btn icon-btn--plain" onClick={() => setMenu((m) => !m)} aria-label={`More actions for ${t.title}`} aria-expanded={menu} disabled={busy}>
+            <Icon name="more" size={16} opacity={0.6} />
+          </button>
+          {menu && (
+            <Menu align="right" onClose={() => setMenu(false)} items={[
+              ...(done ? [] : [{ label: 'Mark done', hint: 'Moves to the Done group', onSelect: complete }]),
+              { label: 'Dismiss', hint: 'Deletes it — this cannot be undone', danger: true, onSelect: dismiss },
+            ]} />
+          )}
         </span>
-      </button>
-      <AreaTag row={t} target={{ kind: 'task', id: t.id }} value={area} size={compact ? 'sm' : 'md'} />
-      <span className={`task-chip is-${t.state}`}>{STATE_LABEL[t.state]}</span>
-      {t.state === 'todo' && (
-        <button type="button" className="cfg-btn cfg-btn--secondary task-row__dismiss" onClick={() => { api.completeTask(t.id).catch(() => {}); }} title="Mark done">Done</button>
-      )}
-      {t.state !== 'done' && (
-        <button type="button" className="cfg-btn cfg-btn--secondary task-row__dismiss" onClick={() => { api.deleteTask(t.id).catch(() => {}); }} title="Dismiss task">Dismiss</button>
-      )}
+      </div>
+      <div className="task-row__line2">
+        <span className="task-row__meta">{meta.join(' · ')}</span>
+        <span className="task-row__updated">{updatedLabel(t.updatedAt)}</span>
+        {!done && t.state !== 'working' && (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={false}
+            className="task-row__complete"
+            onClick={complete}
+            disabled={busy}
+            aria-label={`Mark ${t.title} done`}
+            title="Mark done"
+          >
+            <Glyph name="check_circle" size={18} />
+          </button>
+        )}
+        {done && (
+          <span className="task-row__complete is-done" role="img" aria-label="Done" title="Done">
+            <Glyph name="check_circle" size={18} />
+          </span>
+        )}
+      </div>
+      {t.note && <div className="task-row__note">{t.note}</div>}
+      {err && <div className="task-row__error" role="alert">{err}</div>}
     </div>
   );
 }
@@ -94,7 +163,7 @@ export function BotTasks({ bot }: { bot: Bot }) {
             </div>
           </div>
         ) : (
-          <div className="panel-card task-list task-list--compact">{sorted.map((t) => <TaskRow key={t.id} t={t} bot={bot} showBot={false} compact />)}</div>
+          <div className="panel-card task-list task-list--compact task-list--panel">{sorted.map((t) => <TaskRow key={t.id} t={t} bot={bot} />)}</div>
         )}
       </section>
     </div>
