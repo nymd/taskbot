@@ -55,6 +55,24 @@ CREATE TABLE IF NOT EXISTS self_turn_log (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS self_turn_log_user_at ON self_turn_log(user_id, at);
+CREATE TABLE IF NOT EXISTS task_steps (
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('todo','doing','done','blocked','recheck')),
+  blocked_on TEXT,
+  resumes_when TEXT,
+  checked_at INTEGER,
+  PRIMARY KEY (task_id, id)
+);
+CREATE TABLE IF NOT EXISTS task_constraints (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  replaced_at INTEGER
+);
 `);
 
 // Idempotent column migration for deliverables, which this module creates after db.ts has loaded.
@@ -63,4 +81,19 @@ CREATE INDEX IF NOT EXISTS self_turn_log_user_at ON self_turn_log(user_id, at);
 {
   const cols = db.prepare('PRAGMA table_info(deliverables)').all() as { name: string }[];
   if (!cols.some((c) => c.name === 'channel_bot_id')) db.exec('ALTER TABLE deliverables ADD COLUMN channel_bot_id TEXT');
+}
+
+// Idempotent columns for the wave-2 task planner and deliverable sources: added here so every
+// database has them, not only ones created after this change.
+{
+  const addColumn = (table: string, col: string, ddl: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+  };
+  addColumn('tasks', 'origin_bot_id', 'TEXT');
+  addColumn('tasks', 'reported_at', 'INTEGER');
+  addColumn('tasks', 'update_pending', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('deliverables', 'task_id', 'TEXT');
+  addColumn('deliverable_versions', 'format', "TEXT NOT NULL DEFAULT 'markdown'");
+  addColumn('deliverable_versions', 'sources', "TEXT NOT NULL DEFAULT '[]'");
 }

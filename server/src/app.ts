@@ -22,6 +22,12 @@ import { permissionsApi } from './permissions.js';
 import { autonomyApi } from './routes-autonomy.js';
 import { taskDraftsApi } from './task-drafts.js';
 import { channelsApi } from './channels.js';
+import { filesApi } from './files/api.js';
+import { missedApi } from './missed.js';
+import { dayPlanApi } from './day-plan.js';
+import { taskPlanApi } from './task-plan.js';
+import { reviewApi } from './review.js';
+import { searchApi } from './search.js';
 
 /** The API app: the health endpoint and every router, in the order index.ts serves them.
  *  Side-effect free (no serve, no schedulers) so tests can build it directly. */
@@ -48,6 +54,13 @@ export function createApp(): Hono {
   // Before the /api catch-all: routes.ts would otherwise 401 pairing requests behind its session guard.
   app.route('/api/devices', devicesApi);
   app.route('/api/channels', channelsApi);
+  // Wave 2 routers: before the /api catch-all below, which would otherwise answer them first.
+  app.route('/api/files', filesApi);
+  app.route('/api/missed', missedApi);
+  app.route('/api/day-plan', dayPlanApi);
+  app.route('/api/task-plan', taskPlanApi);
+  app.route('/api/review', reviewApi);
+  app.route('/api/search', searchApi);
   app.route('/api', api);
   app.route('/api', configApi);
   app.route('/api', meetingsApi);
