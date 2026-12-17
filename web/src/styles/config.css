@@ -84,6 +84,7 @@
 .cfg-savebar__note.is-error { color: var(--color-danger-text); }
 
 .cfg-card { display: flex; flex-direction: column; padding: 4px; border-radius: 12px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); }
+.cfg-qr { align-self: center; width: 220px; max-width: 100%; height: auto; margin: 12px 0 4px; }
 .cfg-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 10px; border-radius: 8px; }
 .cfg-row + .cfg-row { box-shadow: var(--color-border-tertiary) 0 -0.5px 0; border-radius: 0; }
 .cfg-row__text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: 1px; }
