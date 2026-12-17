@@ -8,7 +8,7 @@ import module from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type ExcelJS from 'exceljs';
-import { extractOffice, setOfficeLimitsForTests } from '../src/files/office.js';
+import { extractOffice, setOfficeLimitsForTests, workerExecArgvForTests } from '../src/files/office.js';
 
 // exceljs is CommonJS; require it directly because tsx mangles some of its dependency shims under ESM import.
 // tsx also rewrites their require.mjs entries through esbuild, which mis-compiles a string-named re-export.
@@ -268,4 +268,23 @@ test('no child is left running after extraction', async () => {
   const parts = await extractOffice(path, 'csv');
   assert.equal(parts[0].status, 'ok');
   assert.ok(!workerRunning());
+});
+
+test('the worker never inherits an --env-file flag that would reload the parent secrets', async () => {
+  const envFile = join(dir, 'fake.env');
+  await writeFile(envFile, 'OFFICE_TEST_SECRET=hunter2\n');
+  const argv = [
+    `--env-file=${envFile}`,
+    '--env-file', envFile,
+    '--import', 'tsx',
+    '--import=tsx',
+    '--max-old-space-size=4096',
+    '--test',
+  ];
+  const out = workerExecArgvForTests(argv);
+  assert.ok(!out.some((f) => f.startsWith('--env-file')), `env-file flag leaked: ${out.join(' ')}`);
+  assert.ok(!out.some((f) => f.startsWith('--test')), `test flag leaked: ${out.join(' ')}`);
+  assert.ok(!out.some((f) => f.startsWith('--import') || f.startsWith('--loader') || f.startsWith('--require')));
+  assert.ok(!out.some((f) => f.startsWith('--max-old-space-size=4096')));
+  assert.ok(out.includes('--max-old-space-size=512'));
 });

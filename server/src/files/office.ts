@@ -95,7 +95,11 @@ function workerPath(): string {
  * of the parent process into the child that parses untrusted files.
  */
 function workerExecArgv(): string[] {
-  const argv = process.execArgv;
+  return workerExecArgvForTests(process.execArgv);
+}
+
+/** Test hook: the flags the worker child is started with, filtered from the given argv. */
+export function workerExecArgvForTests(argv: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
