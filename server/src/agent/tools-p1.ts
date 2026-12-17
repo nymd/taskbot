@@ -6,6 +6,16 @@ import { saveShared, listShared } from '../shared-memory.js';
 import { createCommitment, listCommitments } from '../commitments.js';
 import { getBriefingSettings } from '../briefings.js';
 
+/**
+ * The Bot id of the channel thread a turn runs in, or null for the user's main chat. Imported on
+ * first use: a static import here would close channels -> agent/loop -> tools -> these tools.
+ */
+let scopeOf: ((botId: string | null | undefined) => string | null) | null = null;
+async function channelScopeOf(botId: string | null | undefined): Promise<string | null> {
+  if (!scopeOf) scopeOf = (await import('../channels.js')).channelScopeOf;
+  return scopeOf(botId);
+}
+
 const MAX_PROPOSED = 100;
 const RECALL_MAX = 30;
 const RECALL_MAX_CHARS = 20000;
@@ -123,7 +133,7 @@ const trackCommitment: ToolDef = {
       }
     }
     try {
-      createCommitment(
+      await createCommitment(
         ctx.userId,
         {
           direction: a.direction,
@@ -148,7 +158,7 @@ const listCommitmentsTool: ToolDef = {
   activity: 'working',
   label: 'Checking commitments',
   impl: async (_a, ctx) => {
-    const rows = listCommitments(ctx.userId, 'open').slice(0, LIST_MAX);
+    const rows = listCommitments(ctx.userId, 'open', await channelScopeOf(ctx.botId)).slice(0, LIST_MAX);
     return { output: JSON.stringify(rows.map((c) => ({ id: c.id, direction: c.direction, counterparty: c.counterparty, summary: c.summary, dueAt: c.dueAt, status: c.status }))) };
   },
 };
