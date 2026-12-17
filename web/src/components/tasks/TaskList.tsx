@@ -119,7 +119,7 @@ function TaskRow({ t, selected, onSelect, onStart }: {
       {t.state === 'todo' && (
         <button type="button" className="ws-row__start" onClick={() => onStart(t)} title="Start this task">Start</button>
       )}
-      <AreaTag row={t as RowWithArea} target={{ kind: 'task', id: t.id }} value={area} size="sm" />
+      {area !== null && <AreaTag row={t as RowWithArea} target={{ kind: 'task', id: t.id }} value={area} size="sm" />}
     </div>
   );
 }
