@@ -12,6 +12,12 @@ final class ChatsModel {
     var error: String?
 
     private var isLoading = false
+    private var reloadPending = false
+
+    /// True when the bot id is a channel thread, whose list row changes with activity.
+    func isChannelThread(_ botId: String) -> Bool {
+        channels.contains { $0.thread.id == botId }
+    }
 
     /// Bots pinned first, then by most recent activity.
     var sortedBots: [Bot] {
@@ -32,20 +38,27 @@ final class ChatsModel {
     }
 
     func reload(client: TaskbotClient) async {
-        guard !isLoading else { return }
+        guard !isLoading else {
+            // Coalesce: keep one reload in flight and remember that another is wanted.
+            reloadPending = true
+            return
+        }
         isLoading = true
         defer { isLoading = false }
-        do {
-            let response = try await client.bots()
-            bots = response.bots
-            live = response.live
-            channels = (try? await client.channels()) ?? []
-            error = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            self.error = ChatErrorText.describe(error)
-        }
+        repeat {
+            reloadPending = false
+            do {
+                let response = try await client.bots()
+                bots = response.bots
+                live = response.live
+                channels = (try? await client.channels()) ?? []
+                error = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                self.error = ChatErrorText.describe(error)
+            }
+        } while reloadPending
     }
 
     /// Merges one bot into the list, keeping the sort inputs intact.

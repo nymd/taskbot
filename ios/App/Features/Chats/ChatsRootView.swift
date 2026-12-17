@@ -38,13 +38,17 @@ struct ChatsRootView: View {
     }
 
     private func listenToEvents() async {
-        guard case .signedIn(let client) = session.state else { return }
+        guard case .signedIn = session.state else { return }
         for await event in session.events() {
             switch event {
-            case .roster, .bot:
-                await model.reload(client: client)
+            case .roster, .bot, .hello:
+                await reload()
+            case .live(let state):
+                model.apply(state)
+            case .rows(let botId, _, _) where model.isChannelThread(botId):
+                await reload()
             case .unknown(let type) where type == "channels":
-                await model.reload(client: client)
+                await reload()
             default:
                 break
             }
