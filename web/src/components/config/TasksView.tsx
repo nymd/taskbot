@@ -2,11 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Bot, Task } from '@shared/types';
 import { api } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
-<<<<<<< HEAD
 import { plainPreview } from '../../lib/plainPreview';
-import { relativeShort } from '../../lib/time';
-=======
->>>>>>> harness/ux-1
 import { useConfigUI, useVersion } from '../../configStore';
 import { Glyph } from './glyphs';
 import { Menu } from '../Menu';
@@ -110,13 +106,7 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
         )}
         <button type="button" className="task-row__titlebtn" onClick={openThread} title="Open this task">
           <span className="task-row__title">{t.title}</span>
-<<<<<<< HEAD
           {t.note && <span className="task-row__note">{plainPreview(t.note)}</span>}
-          <span className="task-row__meta">
-            {showBot && bot && <><BotAvatarFor bot={bot} size={14} /><span>{bot.name}</span><span aria-hidden>·</span></>}
-            <span>{when(t)}</span>
-          </span>
-=======
         </button>
         <span className="task-row__menu-anchor" ref={anchor}>
           <button type="button" className="task-row__menu icon-btn icon-btn--plain" onClick={() => setMenu((m) => !m)} aria-label={`More actions for ${t.title}`} aria-expanded={menu} disabled={busy}>
@@ -128,7 +118,6 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
               { label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove },
             ]} />
           )}
->>>>>>> harness/ux-1
         </span>
       </div>
       <div className="task-row__line2">
