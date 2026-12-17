@@ -322,4 +322,31 @@ try {
   console.warn('[grokbot] task area backfill failed:', err instanceof Error ? err.message : err);
 }
 
+/** Fill the task source of tasks that predate it: the key claimed in task_sources says gmail or gdrive
+ *  from its prefix; a note the meeting pipeline wrote starts with `From "`. Only fills NULL; never
+ *  overwrites a source a task already has. Idempotent: a second run finds nothing to do. */
+export function backfillTaskSources(): void {
+  const rows = db.prepare('SELECT id, note FROM tasks WHERE source IS NULL').all() as { id: string; note: string | null }[];
+  if (rows.length === 0) return;
+  // A task can claim several keys in one millisecond (the message key and its base), so order is not
+  // enough; prefer a gdrive: key, since a Drive comment's task is never a Gmail thread.
+  const keyFor = db.prepare("SELECT source_key FROM task_sources WHERE task_id=? ORDER BY CASE WHEN source_key LIKE 'gdrive:%' THEN 0 ELSE 1 END, created_at ASC LIMIT 1");
+  const set = db.prepare('UPDATE tasks SET source=? WHERE id=? AND source IS NULL');
+  for (const r of rows) {
+    let source: string | null = null;
+    if (typeof r.note === 'string' && r.note.startsWith('From "')) source = 'meeting';
+    else {
+      const k = keyFor.get(r.id) as { source_key: string } | undefined;
+      if (k && k.source_key.startsWith('gmail:')) source = 'gmail';
+      else if (k && k.source_key.startsWith('gdrive:')) source = 'gdrive';
+    }
+    if (source) set.run(source, r.id);
+  }
+}
+try {
+  backfillTaskSources();
+} catch (err) {
+  console.warn('[grokbot] task source backfill failed:', err instanceof Error ? err.message : err);
+}
+
 export const now = () => Date.now();

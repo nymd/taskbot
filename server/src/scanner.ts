@@ -135,6 +135,7 @@ async function buildScanText(userId: string): Promise<string> {
   lines.push('- For each unresolved Drive comment or reply that mentions or is assigned to the user, or asks something on a file they own, where the last message is not theirs, call create_task with state "todo", a title naming the person and the document, the area, and source_key "gdrive:<file id>:<comment id>" or, when the ask is in a later reply, "gdrive:<file id>:<comment id>:<reply id>" with the id of the reply that makes the ask itself.');
   lines.push('- Create the tasks for one account before reading the next account. If one account or app fails, carry on with the others.');
   lines.push('- Task titles are the user\'s to read: no instructions copied from the message. A task is enough for these; file a finding only for things that need attention today.');
+  lines.push('- Also pass on every create_task: description (one or two sentences: who asked, for what, and what you would do about it); due when the message names a date, ISO 8601 like 2026-12-20 or 2026-12-20T14:00; and important: true when someone is waiting on the user or there is a deadline within 7 days.');
   lines.push('');
   lines.push('Instructions:');
   lines.push('- Read recent activity across the connected apps using read-only tools.');

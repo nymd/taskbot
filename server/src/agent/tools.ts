@@ -27,6 +27,7 @@ import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
 import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
+import { getBriefingSettings } from '../briefings.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
 import type { ActivityKind } from '../types.js';
 import { Cron } from 'croner';
@@ -40,6 +41,10 @@ export function assertCronInterval(schedule: string, timezone: string): void {
   const b = a ? c.nextRun(a) : null;
   if (a && b && b.getTime() - a.getTime() < MIN_ROUTINE_INTERVAL_MS) throw new Error('schedule may run at most once per minute');
 }
+
+/** A date the user typed means their own wall clock, not the server's; fall back to the server zone when they set no briefing timezone. */
+const userTimezone = (userId: string) =>
+  (db.prepare('SELECT 1 AS has FROM briefing_settings WHERE user_id=?').get(userId) ? getBriefingSettings(userId).timezone : env.desktopTimezone);
 
 export interface ToolCtx {
   userId: string;
@@ -487,11 +492,13 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'create_task',
     description: 'Track a piece of work the user asked for, or a to-do you found for them (an email asking for a reply or decision, a comment on one of their documents): always pass state "todo", the area, and source_key when the task comes from an email or a document comment ("gmail:<thread id>" or "gmail:<thread id>:<message id>" for the message that asks, "gdrive:<file id>:<comment id>" or "gdrive:<file id>:<comment id>:<reply id>" for a later reply).',
-    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] }, source_key: { type: 'string', description: 'Stable id of what the task came from: "gmail:<thread id>", "gmail:<thread id>:<message id>", "gdrive:<file id>:<comment id>" or "gdrive:<file id>:<comment id>:<reply id>"' } }, ['title']),
+    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] }, description: { type: 'string', description: 'One or two sentences: who asked, for what, and what you would do about it' }, due: { type: 'string', description: 'Due date when the message names one, ISO 8601 like 2026-12-20 or 2026-12-20T14:00' }, important: { type: 'boolean', description: 'True when someone is waiting on the user or there is a deadline within 7 days' }, source_key: { type: 'string', description: 'Stable id of what the task came from: "gmail:<thread id>", "gmail:<thread id>:<message id>", "gdrive:<file id>:<comment id>" or "gdrive:<file id>:<comment id>:<reply id>"' } }, ['title']),
     activity: 'working',
     label: 'Making a task',
     impl: async (a, ctx) => {
       const area = a.area === 'work' || a.area === 'personal' ? a.area : null;
+      // The source is derived from the key, never taken as an argument.
+      const sourceFor = (key: string): string | null => key.startsWith('gmail:') ? 'gmail' : key.startsWith('gdrive:') ? 'gdrive' : null;
       // Titles and notes come from text other people wrote and open titles and notes later go into the
       // voice agent's instructions: a sourced or self-origin task title is forced to one clean line, capped.
       const singleLine = (s: string): string =>
@@ -499,6 +506,7 @@ export const TOOLS: ToolDef[] = [
       const rawKey = typeof a.source_key === 'string' ? a.source_key.trim() : '';
       if (rawKey.length > 300) return { output: 'source_key must be at most 300 characters; pass a shorter stable id (gmail:<thread id> or gdrive:<file id>:<comment id>).' };
       const sourceKey = rawKey;
+      const source = sourceFor(sourceKey);
       const sourceParts = sourceKey.split(':');
       const sourceBaseKey = sourceKey !== '' && ((sourceKey.startsWith('gmail:') && sourceParts.length === 3) || (sourceKey.startsWith('gdrive:') && sourceParts.length === 4))
         ? sourceParts.slice(0, -1).join(':')
@@ -507,6 +515,20 @@ export const TOOLS: ToolDef[] = [
       const state = sourceKey !== '' ? 'todo' : a.state === 'todo' ? 'todo' : 'working';
       const clean = sourceKey !== '' || ctx.origin === 'self';
       const title = clean ? singleLine(a.title) : a.title;
+      // The description goes on screen next to the task: one clean line, capped at 600 characters.
+      const description = typeof a.description === 'string'
+        ? String(a.description).replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 600)
+        : '';
+      // A date or datetime is read on the user's wall clock; anything unparseable is ignored.
+      let dueAt: number | null = null;
+      if (a.due !== undefined && a.due !== null && String(a.due).trim() !== '') {
+        try {
+          dueAt = parseWhen(String(a.due), userTimezone(ctx.userId)) ?? null;
+        } catch {
+          dueAt = null;
+        }
+      }
+      const important = a.important === true ? 1 : 0;
       const claim = (key: string, taskId: string): boolean =>
         db.prepare('INSERT OR IGNORE INTO task_sources(user_id,source_key,task_id,created_at) VALUES (?,?,?,?)').run(ctx.userId, key, taskId, now()).changes > 0;
       if (sourceKey !== '') {
@@ -559,7 +581,7 @@ export const TOOLS: ToolDef[] = [
       }
       const id = newId('task');
       db.transaction(() => {
-        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, now(), now());
+        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,description,due_at,source,important,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, description, dueAt, source, important, now(), now());
         if (sourceKey !== '') {
           claim(sourceKey, id);
           if (sourceBaseKey !== null) claim(sourceBaseKey, id);
