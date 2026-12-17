@@ -125,7 +125,7 @@ struct TaskListView: View {
                 ForEach(sections) { section in
                     Section {
                         if isOpen(section.key, count: section.items.count) {
-                            ForEach(visibleItems(section)) { task in
+                            ForEach(visibleItems(section), id: \.id) { task in
                                 NavigationLink(value: task.id) {
                                     TaskRow(task: task) { started in
                                         startTask(started)
