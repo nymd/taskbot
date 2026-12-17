@@ -12,6 +12,8 @@ struct BotFilesView: View {
     @State private var loadedPath: String?
     @State private var listing: BotFileListing?
     @State private var isLoading = false
+    @State private var isWaking = false
+    @State private var didLoadOnce = false
     @State private var loadError: String?
     @State private var downloadError: String?
     @State private var busyFileName: String?
@@ -19,19 +21,21 @@ struct BotFilesView: View {
 
     var body: some View {
         Group {
-            if isLoading && listing == nil {
+            if isLoading && !didLoadOnce {
                 ProgressView("Looking for files…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if listing == nil {
-                errorState("Couldn't load the files.")
             } else if let loadError {
-                errorState(loadError)
+                errorState(loadError, withCrumbs: true)
             } else if let listing, listing.status == .asleep {
                 asleepView
             } else if let listing, listing.status == .error {
-                errorState(listing.error ?? "Couldn't reach the computer.")
+                errorState(listing.error ?? "Couldn't reach the computer.", withCrumbs: true)
             } else if let listing, listing.files.isEmpty {
                 VStack(spacing: Spacing.l) {
+                    if !crumbs.isEmpty {
+                        BreadcrumbsBar(crumbs: crumbs, onNavigate: { newPath in path = newPath })
+                            .padding(.horizontal, Spacing.l)
+                    }
                     EmptyStateView(
                         symbol: "folder",
                         title: path.isEmpty ? "No files yet." : "This folder is empty.",
@@ -122,8 +126,12 @@ struct BotFilesView: View {
         .scrollContentBackground(.hidden)
     }
 
-    private func errorState(_ message: String) -> some View {
+    private func errorState(_ message: String, withCrumbs: Bool) -> some View {
         VStack(spacing: Spacing.l) {
+            if withCrumbs, !crumbs.isEmpty {
+                BreadcrumbsBar(crumbs: crumbs, onNavigate: { newPath in path = newPath })
+                    .padding(.horizontal, Spacing.l)
+            }
             EmptyStateView(
                 symbol: "exclamationmark.triangle",
                 title: "Couldn't reach the computer.",
@@ -140,12 +148,17 @@ struct BotFilesView: View {
 
     private var asleepView: some View {
         VStack(spacing: Spacing.l) {
+            if !crumbs.isEmpty {
+                BreadcrumbsBar(crumbs: crumbs, onNavigate: { newPath in path = newPath })
+                    .padding(.horizontal, Spacing.l)
+            }
             EmptyStateView(
                 symbol: "moon.zzz",
                 title: "\(bot.name)'s computer is asleep.",
                 message: "Wake it to see saved files."
             )
-            if isLoading {
+            // One spinner for both the wake and the reload that follows it.
+            if isWaking {
                 ProgressView("Waking…")
             } else {
                 Button("Wake and show files") {
@@ -167,7 +180,12 @@ struct BotFilesView: View {
         model.setClient(client)
         let requestPath = path
         isLoading = true
-        defer { isLoading = false }
+        if wake { isWaking = true }
+        defer {
+            isLoading = false
+            isWaking = false
+            didLoadOnce = true
+        }
         do {
             let result = try await client.botFiles(id: bot.id, path: requestPath, wake: wake)
             guard requestPath == path else { return }
@@ -281,7 +299,7 @@ struct BreadcrumbsBar: View {
                 Image(systemName: "chevron.right")
                     .font(.caption2)
                     .foregroundStyle(Theme.textTertiary)
-                Button(crumbs[0...index].joined(separator: "/")) {
+                Button(crumbs[index]) {
                     onNavigate(crumbs[0...index].joined(separator: "/"))
                 }
                 .font(.subheadline)
