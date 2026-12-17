@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 import TaskbotKit
 
 /// Where the session stands: signed out shows pairing, signed in owns a live client.
@@ -18,6 +19,20 @@ final class AppSession {
     var isOffline = false
     var lastEventAt: Date?
 
+    /// Set by `PushController` when a notification tap arrives.
+    var pendingLink: PushLink?
+
+    /// The tab the root `TabView` shows; reset to Needs you on sign-out.
+    var selectedTab: Tab = .needsYou
+
+    /// Set when APNs registration fails; surfaced in More.
+    var pushRegistrationError: String?
+
+    var isSignedIn: Bool {
+        if case .signedIn = state { return true }
+        return false
+    }
+
     /// Kept because `TaskbotClient.token` is private and `EventStream` needs both values.
     private var token: String?
     private var baseURL: URL?
@@ -26,6 +41,7 @@ final class AppSession {
     private var offlineTask: Task<Void, Never>?
     private var inboxReloadTask: Task<Void, Never>?
     private var didStart = false
+    private var didAskPushPermission = false
 
     private static let offlineAfter: TimeInterval = 45
 
@@ -75,7 +91,26 @@ final class AppSession {
         isOffline = false
         KeychainStore.clear()
         inbox.clear()
+        pendingLink = nil
+        selectedTab = .needsYou
         state = .signedOut
+        UIApplication.shared.unregisterForRemoteNotifications()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
+    }
+
+    /// Signs out after revoking the APNs token on the server (best effort, 5 s cap).
+    func signOutFromMore() async {
+        guard case .signedIn(let client) = state else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await client.revokeSelf() }
+            group.addTask { try? await Task.sleep(for: .seconds(5)) }
+            _ = await group.next()
+            group.cancelAll()
+        }
+        if case .signedIn(let currentClient) = state, currentClient === client {
+            signOut()
+        }
     }
 
     /// Called when `RootView` sees `scenePhase == .active`.
@@ -87,6 +122,11 @@ final class AppSession {
     /// Signs out after a `TaskbotError.unauthorized` from a call or the event stream.
     func handleUnauthorized() {
         signOut()
+    }
+
+    /// Called by `PushController` when a notification tap delivers a link.
+    func handlePushLink(_ link: PushLink) {
+        pendingLink = link
     }
 
     private func signIn(token: String, baseURLString: String) {
@@ -102,11 +142,27 @@ final class AppSession {
         startStream(token: token, baseURL: url)
         startOfflineWatch()
         reloadInbox()
+        requestPushPermissionIfNeeded()
+    }
+
+    private func requestPushPermissionIfNeeded() {
+        guard !didAskPushPermission else {
+            UIApplication.shared.registerForRemoteNotifications()
+            return
+        }
+        didAskPushPermission = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { @Sendable _, _ in
+            Task { @MainActor in
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
     }
 
     private func reloadInbox() {
         inboxReloadTask = Task { @MainActor [weak self] in
             await self?.inbox.reload()
+            guard let self, self.inbox.loadError == nil else { return }
+            try? await UNUserNotificationCenter.current().setBadgeCount(self.inbox.badge)
         }
     }
 

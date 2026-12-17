@@ -1,0 +1,46 @@
+import SwiftUI
+import TaskbotKit
+
+/// Wraps `NeedsYouView` and handles push-notification deep links into the Needs you tab.
+struct NeedsYouRootView: View {
+    @Environment(AppSession.self) private var session
+    @Binding var selectedTab: Tab
+    @State private var linkedItem: InboxItem?
+    @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            NeedsYouView()
+                .navigationDestination(item: $linkedItem) { item in
+                    InboxItemDetailView(item: item)
+                        .id(item.id)
+                }
+                .onChange(of: session.pendingLink, initial: true) { _, link in
+                    guard let link else { return }
+                    guard link.kind == .approval || link.kind == .inbox else { return }
+                    Task { await resolveInboxLink(link) }
+                }
+        }
+    }
+
+    private func resolveInboxLink(_ link: PushLink) async {
+        await session.inbox.reload()
+        await session.inbox.awaitInFlight()
+        path = NavigationPath()
+        if let item = session.inbox.items.first(where: { $0.id == link.id }) {
+            if session.pendingLink == link {
+                linkedItem = item
+            }
+        }
+        if session.pendingLink == link {
+            session.pendingLink = nil
+        }
+    }
+}
+
+#Preview {
+    NavigationStack {
+        NeedsYouRootView(selectedTab: .constant(.needsYou))
+            .environment(AppSession())
+    }
+}
