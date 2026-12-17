@@ -408,15 +408,14 @@ searchApi.get('/context', (c) => {
   if (!Number.isInteger(gen) || !Number.isInteger(seq)) return c.json({ error: 'generation and seq must be integers' }, 400);
   const bot = db.prepare('SELECT id, user_id, generation FROM bots WHERE id=?').get(botId) as any;
   if (!bot || bot.user_id !== user.id) return c.json({ error: 'not found' }, 404);
-  // Ten rows before and ten after by seq number: a gapped conversation returns the rows inside the
-  // window, never twenty rows from anywhere.
-  const rows = db
-    .prepare(
-      `SELECT seq, created_at, json_extract(body,'$.role') AS role, json_extract(body,'$.text') AS text
-       FROM rows WHERE bot_id=? AND generation=? AND kind='message' AND seq>=? AND seq<=?
-       ORDER BY seq ASC LIMIT ?`,
-    )
-    .all(bot.id, gen, seq - CONTEXT_EACH, seq + CONTEXT_EACH, CONTEXT_EACH * 2 + 1) as any[];
+  // Ten message rows before and ten after the given seq, counted in rows: a gapped conversation still
+  // gets ten rows each side, and the row at the given seq itself stays in the middle.
+  const contextSql = `SELECT seq, created_at, json_extract(body,'$.role') AS role, json_extract(body,'$.text') AS text
+       FROM rows WHERE bot_id=? AND generation=? AND kind='message'`;
+  const before = db.prepare(`${contextSql} AND seq<? ORDER BY seq DESC LIMIT ?`).all(bot.id, gen, seq, CONTEXT_EACH) as any[];
+  const anchor = db.prepare(`${contextSql} AND seq=?`).all(bot.id, gen, seq) as any[];
+  const after = db.prepare(`${contextSql} AND seq>? ORDER BY seq ASC LIMIT ?`).all(bot.id, gen, seq, CONTEXT_EACH) as any[];
+  const rows = [...before.reverse(), ...anchor, ...after];
   return c.json({
     rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: oneLine(r.text).slice(0, CONTEXT_TEXT) })),
   });

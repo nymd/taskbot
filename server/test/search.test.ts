@@ -500,19 +500,20 @@ test('snippets centre on the query, and a draft snippet covers the body match', 
   assert.ok(d[0].snippet.includes('quokka gathering'), 'the draft snippet covers the body match');
 });
 
-test('context uses seq numbers, not row counts', async () => {
+test('context counts rows, not seq numbers: ten rows each side across gaps', async () => {
   const a = seed('a');
+  for (let i = 0; i < 10; i++) message(a.botId, 90 + i, `far line ${i}`, T + 90 + i);
   for (let i = 0; i < 10; i++) message(a.botId, 100 + i, `early line ${i}`, T + 100 + i);
   for (let i = 0; i < 10; i++) message(a.botId, 130 + i, `line ${i}`, T + 200 + i);
-  message(a.botId, 145, 'far line', T + 300);
+  message(a.botId, 145, 'tenth row after', T + 300);
+  message(a.botId, 146, 'eleventh row after', T + 301);
   const res = await get(a.cookie, `/api/search/context?botId=${a.botId}&generation=1&seq=130`);
   assert.equal(res.status, 200);
   const body = (await res.json()) as { rows: any[] };
   const seqs = body.rows.map((r) => r.seq);
   assert.ok(seqs.includes(130), 'the message itself');
-  assert.ok(!seqs.some((s) => s <= 109), 'rows ten seqs further back stay out');
-  assert.ok(!seqs.includes(145), 'a row fifteen seqs on stays out');
-  assert.deepEqual(seqs, seqs.filter((s) => s >= 120 && s <= 140), 'the window is ten seqs each side');
+  const expected = [...Array.from({ length: 10 }, (_, i) => 100 + i), ...Array.from({ length: 10 }, (_, i) => 130 + i), 145];
+  assert.deepEqual(seqs, expected, 'ten rows before and ten rows after, in order, across the gap');
 });
 
 test('bot-to-bot messages and task briefs are not titled You', async () => {
