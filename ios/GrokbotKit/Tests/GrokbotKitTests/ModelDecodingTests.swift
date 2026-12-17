@@ -242,4 +242,117 @@ struct ModelDecodingTests {
         let event = try decodeFixture(json, as: ServerEvent.self)
         #expect(event == .unknown(type: "telepathy"))
     }
+
+    @Test func taskItemReadyStateAndNewFieldsDecode() throws {
+        let json = """
+        {"id":"tsk_3","botId":"bot_1","title":"Email the vendor","state":"ready",
+         "note":"","area":null,"updatedAt":1734500000000,
+         "summary":"Follow up on the quote","description":"Ask about lead time","dueAt":1734600000000,
+         "source":"gmail","important":true,"threadBotId":"bot_2","createdAt":1734400000000}
+        """
+        let task = try decodeFixture(json, as: TaskItem.self)
+        #expect(task.state == .ready)
+        #expect(task.summary == "Follow up on the quote")
+        #expect(task.description == "Ask about lead time")
+        #expect(task.dueAt == 1734600000000)
+        #expect(task.source == .gmail)
+        #expect(task.important == true)
+        #expect(task.threadBotId == "bot_2")
+        #expect(task.createdAt == 1734400000000)
+    }
+
+    @Test func taskItemOldServerJsonWithoutNewFields() throws {
+        let json = """
+        {"id":"tsk_old","botId":"bot_1","title":"Old task","state":"working","note":"","area":null,"updatedAt":1734500000000}
+        """
+        let task = try decodeFixture(json, as: TaskItem.self)
+        #expect(task.summary == "")
+        #expect(task.description == "")
+        #expect(task.dueAt == nil)
+        #expect(task.source == nil)
+        #expect(task.important == false)
+        #expect(task.threadBotId == nil)
+        #expect(task.createdAt == 1734500000000)
+    }
+
+    @Test func taskItemUnknownTaskStateAndSource() throws {
+        let json = """
+        {"id":"tsk_4","botId":"bot_1","title":"Future","state":"review","note":"","area":null,"updatedAt":1,
+         "source":"notion","createdAt":1}
+        """
+        let task = try decodeFixture(json, as: TaskItem.self)
+        #expect(task.state == .unknown)
+        #expect(task.source == .unknown)
+    }
+
+    @Test func taskDraftDecodes() throws {
+        let json = """
+        {"id":"dft_1","taskId":"tsk_1","account":"me@example.com","accountId":"acc_1","from":"me@example.com",
+         "to":["a@b.c"],"cc":["d@e.f"],"bcc":[],"subject":"Quote","body":"See attached","threadId":"th_1",
+         "rev":3,"attempt":1,"status":"sent","error":null,"updatedAt":1734500000000}
+        """
+        let draft = try decodeFixture(json, as: TaskDraft.self)
+        #expect(draft.id == "dft_1")
+        #expect(draft.taskId == "tsk_1")
+        #expect(draft.account == "me@example.com")
+        #expect(draft.accountId == "acc_1")
+        #expect(draft.from == "me@example.com")
+        #expect(draft.to == ["a@b.c"])
+        #expect(draft.cc == ["d@e.f"])
+        #expect(draft.bcc == [])
+        #expect(draft.subject == "Quote")
+        #expect(draft.body == "See attached")
+        #expect(draft.threadId == "th_1")
+        #expect(draft.rev == 3)
+        #expect(draft.attempt == 1)
+        #expect(draft.status == .sent)
+        #expect(draft.error == nil)
+        #expect(draft.updatedAt == 1734500000000)
+    }
+
+    @Test func taskDraftUnknownStatusBecomesOtherAndUnknownMapsToUnknownDelivery() throws {
+        let base = """
+        {"id":"dft_2","taskId":"tsk_1","account":null,"accountId":null,"from":null,
+         "to":[],"cc":[],"bcc":[],"subject":"","body":"","threadId":null,
+         "rev":1,"attempt":0,"status":"%STATUS%","error":null,"updatedAt":1}
+        """
+        let other = base.replacingOccurrences(of: "%STATUS%", with: "queued")
+        let otherDraft = try decodeFixture(other, as: TaskDraft.self)
+        #expect(otherDraft.status == .other)
+        let unknown = base.replacingOccurrences(of: "%STATUS%", with: "unknown")
+        let unknownDraft = try decodeFixture(unknown, as: TaskDraft.self)
+        #expect(unknownDraft.status == .unknownDelivery)
+    }
+
+    @Test func channelDecodesWithThreadLive() throws {
+        let json = """
+        {"id":"ch_1","name":"Team","slug":"team","icon":"star","color":"blue","purpose":"Team space",
+         "unread":true,"greetingPending":false,"createdAt":1734400000000,
+         "thread":{"id":"bot_1","name":"Grok","label":"","description":"","instructions":"",
+          "avatarShape":"blob","avatarColor":"black","mode":"personal","isPrimary":true,"kind":"room",
+          "pinned":false,"effort":"high","voice":"eve","voiceSpeed":1.0,"voiceLanguage":"en",
+          "generation":1,"unread":2,"lastPreview":"hi","lastActivityAt":1734500000000,"createdAt":1734400000000,
+          "live":{"botId":"bot_1","isRunning":true,"activity":{"kind":"working","detail":null,"since":1734500000000},
+           "awaiting":null,"startedAt":1734499000000}}}
+        """
+        let channel = try decodeFixture(json, as: Channel.self)
+        #expect(channel.id == "ch_1")
+        #expect(channel.name == "Team")
+        #expect(channel.slug == "team")
+        #expect(channel.icon == "star")
+        #expect(channel.color == "blue")
+        #expect(channel.purpose == "Team space")
+        #expect(channel.unread == true)
+        #expect(channel.greetingPending == false)
+        #expect(channel.createdAt == 1734400000000)
+        #expect(channel.thread.id == "bot_1")
+        #expect(channel.thread.kind == .room)
+        #expect(channel.thread.live?.isRunning == true)
+        #expect(channel.thread.live?.activity?.kind == .working)
+    }
+
+    @Test func botWithoutLiveDecodesNil() throws {
+        let bot = try decodeFixture(botJSON, as: Bot.self)
+        #expect(bot.live == nil)
+    }
 }

@@ -116,6 +116,8 @@ public struct Bot: Codable, Sendable, Hashable, Equatable {
     public let lastPreview: String?
     public let lastActivityAt: Int
     public let createdAt: Int
+    /// Only channel threads carry a live state; the `/bots` list omits it.
+    public let live: LiveState?
 
     public init(
         id: String,
@@ -137,7 +139,8 @@ public struct Bot: Codable, Sendable, Hashable, Equatable {
         unread: Int,
         lastPreview: String?,
         lastActivityAt: Int,
-        createdAt: Int
+        createdAt: Int,
+        live: LiveState? = nil
     ) {
         self.id = id
         self.name = name
@@ -159,6 +162,7 @@ public struct Bot: Codable, Sendable, Hashable, Equatable {
         self.lastPreview = lastPreview
         self.lastActivityAt = lastActivityAt
         self.createdAt = createdAt
+        self.live = live
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -182,6 +186,7 @@ public struct Bot: Codable, Sendable, Hashable, Equatable {
         case lastPreview
         case lastActivityAt
         case createdAt
+        case live
     }
 
     public init(from decoder: any Decoder) throws {
@@ -206,6 +211,7 @@ public struct Bot: Codable, Sendable, Hashable, Equatable {
         lastPreview = try c.decodeIfPresent(String.self, forKey: .lastPreview)
         lastActivityAt = try c.decode(Int.self, forKey: .lastActivityAt)
         createdAt = try c.decode(Int.self, forKey: .createdAt)
+        live = try c.decodeIfPresent(LiveState.self, forKey: .live)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -230,6 +236,7 @@ public struct Bot: Codable, Sendable, Hashable, Equatable {
         try c.encodeIfPresent(lastPreview, forKey: .lastPreview)
         try c.encode(lastActivityAt, forKey: .lastActivityAt)
         try c.encode(createdAt, forKey: .createdAt)
+        try c.encodeIfPresent(live, forKey: .live)
     }
 }
 
