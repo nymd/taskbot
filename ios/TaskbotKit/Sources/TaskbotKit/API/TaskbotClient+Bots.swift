@@ -116,42 +116,6 @@ extension TaskbotClient {
         return response.url
     }
 
-    /// Fetches the bytes of a downloaded file and returns them with a file name.
-    /// - The bearer token is sent only when the URL's scheme, host and port all equal `baseURL`'s
-    ///   (a relative URL qualifies); an absolute URL on another host gets a plain request.
-    /// - `wake=1`-backed links can still take a while, so the timeout is 200 s.
-    public func fetchBotFileBytes(from urlString: String) async throws -> (data: Data, fileName: String) {
-        // A URL without a scheme is relative to `baseURL`; `/api` is prepended, like every route.
-        let url: URL
-        if let absolute = URL(string: urlString), absolute.scheme != nil, absolute.host != nil {
-            url = absolute
-        } else {
-            url = url(for: urlString.hasPrefix("/") ? String(urlString.dropFirst()) : urlString)
-        }
-        let token = self.token
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 200
-        if Self.isSameServer(url, baseURL: baseURL), let token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw TaskbotError.transport(String(describing: error))
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw TaskbotError.transport("Not an HTTP response")
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw TaskbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
-        }
-        let fileName = Self.fileName(from: http.value(forHTTPHeaderField: "Content-Disposition")) ?? url.lastPathComponent
-        return (data, fileName.isEmpty ? "download" : fileName)
-    }
-
     // MARK: - download helpers
 
     /// True when the URL points at `baseURL`'s server: same scheme, host and port (defaulted).

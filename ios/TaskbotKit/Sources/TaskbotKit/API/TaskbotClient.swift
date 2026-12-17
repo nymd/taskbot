@@ -452,6 +452,43 @@ public actor TaskbotClient {
         }
     }
 
+    // MARK: - bot file download
+
+    /// Fetches the bytes of a downloaded bot file and returns them with a file name.
+    /// - The bearer token is sent only when the URL's scheme, host and port all equal `baseURL`'s
+    ///   (a relative URL qualifies); an absolute URL on another host gets a plain request.
+    /// - `wake=1`-backed links can still take a while, so the timeout is 200 s.
+    public func fetchBotFileBytes(from urlString: String) async throws -> (data: Data, fileName: String) {
+        // A URL without a scheme is relative to `baseURL`; `/api` is prepended, like every route.
+        let downloadURL: URL
+        if let absolute = URL(string: urlString), absolute.scheme != nil, absolute.host != nil {
+            downloadURL = absolute
+        } else {
+            downloadURL = url(for: urlString.hasPrefix("/") ? String(urlString.dropFirst()) : urlString)
+        }
+        var request = URLRequest(url: downloadURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 200
+        if Self.isSameServer(downloadURL, baseURL: baseURL) {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw TaskbotError.transport(String(describing: error))
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw TaskbotError.transport("Not an HTTP response")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw TaskbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+        }
+        let fileName = Self.fileName(from: http.value(forHTTPHeaderField: "Content-Disposition")) ?? downloadURL.lastPathComponent
+        return (data, fileName.isEmpty ? "download" : fileName)
+    }
+
     // MARK: - request building
 
     /// Builds the URLRequest for a route without sending it. The bearer token is attached.
