@@ -159,18 +159,19 @@ final class BotsModel {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         guard let bot = bot(id: id) else { return }
         guard !isPrimary(id: id) else { throw BotDeleteError.primary }
-        do {
-            let response = try await client.bots()
-            bots = response.bots
-            primaryOverrideID = nil
+            do {
+                let response = try await client.bots()
+                bots = response.bots
+                primaryOverrideID = nil
+            } catch let error as BotDeleteError {
+                throw error
+            } catch {
+                handleUnauthorizedIfNeeded(error)
+                throw error
+            }
             if isPrimary(id: id) {
                 throw BotDeleteError.primary
             }
-        } catch let error as BotDeleteError {
-            throw error
-        } catch {
-            handleUnauthorizedIfNeeded(error)
-        }
         try await client.deleteBot(id: id)
         bots.removeAll { $0.id == id }
     }
@@ -235,11 +236,13 @@ final class BotsModel {
                 continuation.resume()
             }
             MainActor.assumeIsolated {
-                defer { finish() }
                 guard let scene = UIApplication.shared.connectedScenes
                     .compactMap({ $0 as? UIWindowScene })
                     .first(where: { $0.activationState == .foregroundActive }),
                       let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+                    // Nothing to present on: clean up now instead of waiting for a completion
+                    // handler that will never fire.
+                    finish()
                     return
                 }
                 let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)

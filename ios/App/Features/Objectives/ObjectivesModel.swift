@@ -97,6 +97,8 @@ enum ObjectivesDisplay {
         var owed: [Commitment] = []
         for commitment in commitments {
             switch (commitment.direction, commitment.status) {
+            case (_, .unknown):
+                continue
             case (_, .proposed):
                 proposed.append(commitment)
             case (.byUser, .open):
@@ -193,6 +195,10 @@ final class ObjectivesModel {
     /// Bumped on every reload so overlapping reloads drop stale results.
     private var generation = 0
 
+    /// Bumped on every delegation-only poll; separate from `generation` so a poll never
+    /// discards a concurrent full reload.
+    private var delegationGeneration = 0
+
     // MARK: - client
 
     func setClient(_ client: TaskbotClient?) {
@@ -286,21 +292,25 @@ final class ObjectivesModel {
         }
     }
 
-    /// Refreshes the delegations list only, keeping the generation guard so a stale reply is
-    /// dropped; used by the poll so objectives and commitments are not re-fetched every 15 s.
+    /// Refreshes the delegations list only, guarded by its own counter so a stale reply is
+    /// dropped without discarding a concurrent full reload; used by the poll so objectives and
+    /// commitments are not re-fetched every 15 s.
     func reloadDelegations() async {
         guard let client else { return }
-        generation += 1
-        let myGeneration = generation
+        delegationGeneration += 1
+        let myGeneration = delegationGeneration
         do {
             let value = try await client.delegations()
-            if generation == myGeneration {
+            if delegationGeneration == myGeneration {
                 self.delegations = value
                 didLoadDelegations = true
                 delegationsError = nil
             }
         } catch {
-            reportLoadFailure(error, generation: myGeneration, fallback: "Could not load delegated work.", setter: { [weak self] message in self?.delegationsError = message })
+            if Task.isCancelled { return }
+            handleUnauthorizedIfNeeded(error)
+            guard delegationGeneration == myGeneration else { return }
+            delegationsError = Self.errorMessage(from: error, fallback: "Could not load delegated work.")
         }
     }
 
