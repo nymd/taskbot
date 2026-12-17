@@ -253,8 +253,9 @@ final class ScannerViewController: UIViewController {
     private func startIfNeeded() {
         guard !isConfigured else { return }
         isConfigured = true
-        Task.detached { [session] in
-            session.startRunning()
+        nonisolated(unsafe) let capture = session
+        DispatchQueue.global(qos: .userInitiated).async {
+            capture.startRunning()
         }
     }
 }
