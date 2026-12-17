@@ -307,11 +307,11 @@ function fileHits(userId: string, q: string, scope: string | null, all: boolean)
 // ---------- settings ----------
 
 function settingHits(q: string): SearchHit[] {
-  const words = (q.match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.toLowerCase());
+  const words = (q.match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => w.length >= 3);
   const out: SearchHit[] = [];
   for (const s of SECTIONS) {
     const haystack = `${s.title} ${s.keywords}`.toLowerCase();
-    if (!words.some((w) => haystack.includes(w))) continue;
+    if (!words.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}(\\s|$)`).test(haystack))) continue;
     out.push({ kind: 'setting', title: s.title, snippet: s.keywords, at: null, channelId: null, target: { section: s.section } });
   }
   return out.slice(0, PER_KIND);
