@@ -40,6 +40,9 @@ struct ChatView: View {
         .task {
             await setUp()
         }
+        .onChange(of: resolvedChannel) { _, channel in
+            chat?.channel = channel
+        }
     }
 
     private var title: String {
@@ -382,6 +385,7 @@ struct ChatView: View {
         guard let client = currentClient() else { return }
         do {
             let updated = try await client.channelGreeting(id: channel.id, choice: choice)
+            chat?.channel = updated
             if choice == .yes {
                 _ = try await client.sendMessage(botId: channel.thread.id, text: "Yes, suggest some tasks you can do in this channel")
             }

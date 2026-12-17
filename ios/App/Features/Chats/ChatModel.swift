@@ -7,7 +7,9 @@ import TaskbotKit
 @Observable
 final class ChatModel {
     let botId: String
-    let channel: Channel?
+    /// The channel this chat belongs to, when it is one. Updated from `channelGreeting`
+    /// answers and from channel reloads, so the greeting card never reads a stale copy.
+    var channel: Channel?
 
     private(set) var rows: [Row] = []
     private(set) var live: LiveState?
