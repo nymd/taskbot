@@ -110,6 +110,7 @@ private struct DataWidgetView: View {
                     Text(title)
                         .font(.caption)
                         .lineLimit(2)
+                        .privacySensitive()
                 }
             }
         }
@@ -167,7 +168,6 @@ private struct WidgetContent: View {
                 }
             }
         }
-        .privacySensitive()
     }
 }
 
@@ -189,6 +189,7 @@ private struct SmallView: View {
                         .font(.subheadline)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
+                        .privacySensitive()
                 }
             }
         }
