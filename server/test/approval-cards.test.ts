@@ -71,7 +71,9 @@ async function askUntil(botId: string, origin: 'user' | 'routine', args: any) {
   return askTool(botId, origin, 'GMAIL_SEND_EMAIL', args);
 }
 
-/** Run one turn of `origin` that asks for one `name` call, and return the approval it leaves pending. */
+/**
+ * Run one turn of `origin` that asks for one `name` call, and return the approval it leaves pending.
+ */
 async function askTool(botId: string, origin: 'user' | 'routine', name: string, args: any) {
   const before = new Set(approvalsOf(botId).map((r) => r.id));
   const fresh = () => approvalsOf(botId).find((r) => !before.has(r.id));
@@ -86,6 +88,16 @@ async function askTool(botId: string, origin: 'user' | 'routine', name: string, 
   } finally {
     globalThis.fetch = savedFetch;
   }
+}
+
+/** Run one user turn that asks for one call made up of a batch: every item asks, so no parallel head runs. */
+async function askBatch(botId: string, items: { tool_slug: string; account?: string }[]) {
+  return askTool(botId, 'user', 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: items });
+}
+
+/** What an "always" answer stores: the policy rows the approval's tool column writes, keyed by tool. */
+function policyRowsWritten(userId: string): string[] {
+  return (db.prepare('SELECT tool FROM policies WHERE user_id=?').all(userId) as any[]).map((p) => p.tool);
 }
 
 afterEach(async () => {
@@ -132,21 +144,77 @@ test('an over-limit user ask stays pending with a truncated card showing the fir
   assert.ok(item.body.includes('too large to show here'), 'the item body tells the user to open the chat');
 });
 
-test('an approval covering two tools carries every key an "always" grant would store on its card', async () => {
+test('an approval covering two tools names no single tool: its card carries every key an "always" grant would store', async () => {
   seed('b_ac_batch');
-  const ap = await askTool('b_ac_batch', 'user', 'COMPOSIO_MULTI_EXECUTE_TOOL', {
-    tools: [{ tool_slug: 'GMAIL_SEND_EMAIL' }, { tool_slug: 'SLACK_SEND_MESSAGE' }],
-  });
+  const ap = await askBatch('b_ac_batch', [{ tool_slug: 'GMAIL_SEND_EMAIL' }, { tool_slug: 'SLACK_SEND_MESSAGE' }]);
   const card = approvalCards('b_ac_batch').find((c) => c.approvalId === ap.id)!;
-  assert.equal(card.keys?.length, 2, `the card names both keys: ${JSON.stringify(card.keys)}`);
   assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL', 'SLACK_SEND_MESSAGE']);
+  assert.equal(card.tool, '', 'a card covering two tools names neither: one tool of the batch would misdescribe the grant');
+  assert.equal(ap.tool, '', 'the approval row stores no tool for a card that names none, so no single row is ever allowed');
 });
 
-test('a single-tool approval carries no keys list on its card', async () => {
+test('a single-tool approval carries its one key and no keys list on its card', async () => {
   seed('b_ac_single');
   const ap = await askUntil('b_ac_single', 'user', { to: 'a@b.test', subject: 'hi', body: 'x' });
   const card = approvalCards('b_ac_single').find((c) => c.approvalId === ap.id)!;
   assert.equal(card.keys, undefined, 'one tool needs no key list: the card already names the tool');
+  assert.equal(card.tool, 'GMAIL_SEND_EMAIL', 'the card names the single tool the grant would store');
+  assert.equal(ap.tool, 'GMAIL_SEND_EMAIL');
+});
+
+test('a card naming one tool and account stores exactly that key, so "Always allow" allows exactly the named call', async () => {
+  seed('b_ac_named');
+  // Both write items name the same tool and account: one policy key covers both, so the card can name it.
+  const ap = await askBatch('b_ac_named', [
+    { tool_slug: 'GMAIL_SEND_EMAIL', account: 'work' },
+    { tool_slug: 'GMAIL_SEND_EMAIL', account: 'work' },
+  ]);
+  const card = approvalCards('b_ac_named').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.tool, 'GMAIL_SEND_EMAIL@work', 'the card names the tool and the account');
+  assert.equal(card.keys, undefined, 'one key needs no key list');
+  assert.equal(ap.tool, 'GMAIL_SEND_EMAIL@work');
+  resolveApproval(`u_b_ac_named`, ap.id, 'always');
+  assert.deepEqual(policyRowsWritten('u_b_ac_named'), ['GMAIL_SEND_EMAIL@work'], 'the standing permission covers exactly what the card named');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'always');
+});
+
+test('a batch whose items name different tools and accounts never names a single tool under "Always allow"', async () => {
+  seed('b_ac_split');
+  const ap = await askBatch('b_ac_split', [
+    { tool_slug: 'GMAIL_SEND_EMAIL', account: 'work' },
+    { tool_slug: 'GMAIL_SEND_EMAIL', account: 'personal' },
+  ]);
+  const card = approvalCards('b_ac_split').find((c) => c.approvalId === ap.id)!;
+  assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL@work', 'GMAIL_SEND_EMAIL@personal'], 'both account rows are named');
+  assert.equal(card.tool, '', 'one account would misdescribe the grant: the card names neither alone');
+  assert.equal(ap.tool, '', 'the approval row stores no tool for a card that names none');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'pending', 'the multi-key card is still pending');
+});
+
+test('a batch of a read-only and a write item names the write item, the one the grant stores', async () => {
+  seed('b_ac_mixed');
+  const ap = await askBatch('b_ac_mixed', [{ tool_slug: 'GMAIL_FETCH_EMAILS' }, { tool_slug: 'GMAIL_SEND_EMAIL' }]);
+  const card = approvalCards('b_ac_mixed').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.keys, undefined, 'only the one write key is a grant key');
+  assert.equal(card.tool, 'GMAIL_SEND_EMAIL');
+  resolveApproval('u_b_ac_mixed', ap.id, 'always');
+  assert.deepEqual(policyRowsWritten('u_b_ac_mixed'), ['GMAIL_SEND_EMAIL'], 'the read item needs no permission and is never stored');
+  assert.ok(card.title.toLowerCase().includes('send'), `the card title names the write item: ${card.title}`);
+  assert.ok(!card.title.toLowerCase().includes('fetch'), `the card title must not name the read item as if it were the grant: ${card.title}`);
+});
+
+test('a rule ask over a batch stores its keys and names no single tool, so a later "always" stores every key', async () => {
+  seed('b_ac_rule');
+  // A needs_approval rule over one slug makes the card a rule ask whose base keys span both tools.
+  const rid = `pr_ux22_${Math.random().toString(36).slice(2)}`;
+  db.prepare('INSERT INTO permission_rules(id,user_id,slug,account,recipient,mode,unattended,created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run(rid, 'u_b_ac_rule', 'GMAIL_SEND_EMAIL', '*', '*', 'needs_approval', 0, now());
+  const ap = await askBatch('b_ac_rule', [{ tool_slug: 'GMAIL_SEND_EMAIL', account: 'work' }, { tool_slug: 'SLACK_SEND_MESSAGE' }]);
+  const card = approvalCards('b_ac_rule').find((c) => c.approvalId === ap.id)!;
+  assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL@work', 'SLACK_SEND_MESSAGE'], 'the card carries every key the grant would store');
+  assert.equal(card.tool, '', 'a multi-key card names no single tool');
+  assert.equal(ap.tool, '', 'the approval row stores no tool for a card that names none');
+  db.prepare('DELETE FROM permission_rules WHERE id=?').run(rid);
 });
 
 for (const origin of ['user', 'routine'] as const) {
