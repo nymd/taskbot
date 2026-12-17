@@ -214,12 +214,14 @@ test('with TASKBOT_DEVICE_URL unset a live device answers 503, a revoked token 4
   }
 });
 
-test('a bearer is refused with 401 while DEV_LOGIN is on', async () => {
+test('a bearer is refused with 503 while DEV_LOGIN is on', async () => {
   const token = await pair('dr_u1');
   env.devLogin = true;
   try {
     const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
-    assert.equal(res.status, 401);
+    assert.equal(res.status, 503);
+    const bogus = await makeApp().request('/api/bots', { headers: { authorization: 'Bearer nope' } });
+    assert.equal(bogus.status, 401);
   } finally {
     env.devLogin = false;
   }
