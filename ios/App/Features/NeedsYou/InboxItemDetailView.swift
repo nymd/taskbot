@@ -24,7 +24,8 @@ struct InboxItemDetailView: View {
     }
 
     var body: some View {
-        Group {
+        // A ZStack keeps one identity across the branches, so the `onChange` below still fires when the item leaves the list.
+        ZStack {
             if let item = item {
                 content(for: item)
             } else {
@@ -179,6 +180,7 @@ struct InboxItemDetailView: View {
             defer { busy = false }
             do {
                 try await work()
+                dismiss()
             } catch {
                 errorText = "Could not update this item."
             }
