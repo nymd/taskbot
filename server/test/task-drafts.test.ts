@@ -158,17 +158,28 @@ test('control characters are refused even inside a display name', async () => {
 test('account resolution: one account is used, several need a selector, a selector matches by id or label', async () => {
   accounts([gmail('acct_one', 'one'), gmail('acct_two', 'two')]);
   const taskId = mkTask('accounts');
-  const none = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
-  assert.equal((await draftsOf(taskId))[0].accountId, null, 'several accounts and no selector: unresolved');
+  const none = await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' });
+  assert.ok(String(none.output).includes('one, two'), String(none.output));
+  assert.ok(String(none.output).includes('account'), String(none.output));
+  assert.equal((await draftsOf(taskId)).length, 0, 'no unresolved draft is stored');
   const byLabel = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b', account: 'TWO' })).output));
-  assert.equal(byLabel.id, none.id);
+  assert.equal(byLabel.ok, true);
   const d = (await draftsOf(taskId))[0];
   assert.equal(d.accountId, 'acct_two');
   assert.equal(d.from, 'two');
   assert.equal(d.account, 'TWO', 'the selector the agent named is what is stored');
   const byId = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b', account: 'acct_one' })).output));
-  assert.equal(byId.id, none.id);
+  assert.equal(byId.id, byLabel.id);
   assert.equal((await draftsOf(taskId))[0].from, 'one');
+});
+
+test('a named account that does not resolve is refused with the available labels', async () => {
+  accounts([gmail('acct_one', 'one'), gmail('acct_two', 'two')]);
+  const taskId = mkTask('bad selector');
+  const bad = await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b', account: 'three' });
+  assert.ok(String(bad.output).includes('does not match'), String(bad.output));
+  assert.ok(String(bad.output).includes('one, two'), String(bad.output));
+  assert.equal((await draftsOf(taskId)).length, 0);
 });
 
 test('from falls back to displayName then id when there is no alias', async () => {
@@ -225,6 +236,22 @@ test('PATCH edits with the current rev, rejects a stale rev and cross-site reque
   assert.equal(bad.status, 400);
   const missing = await req('PATCH', `/task-drafts/${first.id}`, OTHER, {}, { rev: 5 });
   assert.equal(missing.status, 404);
+});
+
+test('PATCH accepts an account that resolves to a connected Gmail account, 400 otherwise', async () => {
+  accounts([gmail('acct_one', 'one'), gmail('acct_two', 'two')]);
+  const taskId = mkTask('patch account');
+  const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b', account: 'one' })).output));
+  const bad = await req('PATCH', `/task-drafts/${first.id}`, USER, {}, { rev: 1, account: 'three' });
+  assert.equal(bad.status, 400);
+  assert.equal(draftRow(first.id).account, 'one', 'a rejected account does not touch the row');
+  const ok = await req('PATCH', `/task-drafts/${first.id}`, USER, {}, { rev: 1, account: 'two' });
+  assert.equal(ok.status, 200);
+  const d = await json(ok);
+  assert.equal(d.draft.account, 'two');
+  assert.equal(d.draft.accountId, 'acct_two');
+  assert.equal(d.draft.from, 'two');
+  assert.equal(draftRow(first.id).account, 'two');
 });
 
 test('two concurrent PATCHes of the same rev: one wins, the loser gets 409', async () => {

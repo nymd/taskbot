@@ -161,6 +161,20 @@ const proposeEmailDraftImpl = async (a: any, ctx: { userId: string; botId: strin
   if (typeof a?.body !== 'string') return { output: 'propose_email_draft needs a body string', summary: 'Nothing proposed' };
   const account = typeof a?.account === 'string' && a.account.trim() ? a.account.trim() : null;
 
+  // With several Gmail accounts connected, an account must be named and resolvable: a draft with no
+  // sender could never be sent, so the proposal is refused and the model is asked to pass one.
+  const accounts = await gmailAccounts(ctx.userId);
+  const resolved = pickAccount(accounts, account);
+  if (accounts.length > 1 && !resolved) {
+    const labels = accounts.map(fromLabel).join(', ');
+    return {
+      output: account
+        ? `propose_email_draft: account "${account}" does not match a connected Gmail account. Connected accounts: ${labels}. Pass one as "account".`
+        : `propose_email_draft needs "account" when several Gmail accounts are connected. Connected accounts: ${labels}. Pass one as "account".`,
+      summary: 'Nothing proposed',
+    };
+  }
+
   const busy = rowsOfTask(t.id).some((r) => r.status === 'sending' || r.status === 'unknown');
   if (busy) return { output: 'The task already has an email being sent or awaiting confirmation. Wait for it to settle before proposing another.', summary: 'Nothing proposed' };
 
@@ -334,8 +348,15 @@ taskDraftsApi.patch('/task-drafts/:id', requireUser, async (c) => {
   if (r.thread_id && b.subject !== undefined && b.subject !== r.subject) {
     return c.json({ error: 'a threaded draft keeps its subject' }, 400);
   }
-  const patched = db.prepare("UPDATE task_drafts SET to_json=?, cc_json=?, bcc_json=?, subject=?, body=?, rev=?, updated_at=? WHERE id=? AND rev=? AND status IN ('draft','failed')")
-    .run(to, cc, bcc, subject, body, r.rev + 1, now(), r.id, r.rev);
+  let account = r.account;
+  if (b.account !== undefined) {
+    if (typeof b.account !== 'string' || !b.account.trim()) return c.json({ error: 'account must be a string' }, 400);
+    const accounts = await gmailAccounts(userId);
+    if (!pickAccount(accounts, b.account)) return c.json({ error: 'account does not match a connected Gmail account' }, 400);
+    account = b.account.trim();
+  }
+  const patched = db.prepare("UPDATE task_drafts SET account=?, to_json=?, cc_json=?, bcc_json=?, subject=?, body=?, rev=?, updated_at=? WHERE id=? AND rev=? AND status IN ('draft','failed')")
+    .run(account, to, cc, bcc, subject, body, r.rev + 1, now(), r.id, r.rev);
   if (!patched.changes) return c.json({ error: 'the draft changed while you were editing it' }, 409);
   emitTasks(userId, r.task_id);
   const accounts = await gmailAccounts(userId);
