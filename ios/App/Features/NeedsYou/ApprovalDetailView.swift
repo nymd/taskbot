@@ -35,7 +35,15 @@ struct ApprovalDetailView: View {
     let onInboxChanged: @MainActor () async -> Void
     let onDecline: @MainActor () async -> Void
 
-    @State private var model: ApprovalModel?
+    @State private var model: ApprovalModel
+
+    init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onDecline: @escaping @MainActor () async -> Void) {
+        self.client = client
+        self.approvalId = approvalId
+        self.onInboxChanged = onInboxChanged
+        self.onDecline = onDecline
+        _model = State(initialValue: ApprovalModel(client: client, approvalId: approvalId, onInboxChanged: onInboxChanged))
+    }
 
     var body: some View {
         ScrollView {
@@ -48,15 +56,13 @@ struct ApprovalDetailView: View {
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            let model = ApprovalModel(client: client, approvalId: approvalId, onInboxChanged: onInboxChanged)
-            self.model = model
             await model.load()
         }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch model?.state ?? .loading {
+        switch model.state {
         case .loading:
             VStack(spacing: Spacing.m) {
                 ProgressView()
@@ -100,7 +106,7 @@ struct ApprovalDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
                 HStack(spacing: Spacing.m) {
                     SecondaryButton(title: "Retry") {
-                        Task { await model?.load() }
+                        Task { await model.load() }
                     }
                     SecondaryButton(title: "Decline", role: .destructive) {
                         Task { await onDecline() }
@@ -114,7 +120,7 @@ struct ApprovalDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
                 SecondaryButton(title: "Retry") {
-                    Task { await model?.load() }
+                    Task { await model.load() }
                 }
             }
         }
@@ -127,26 +133,21 @@ struct ApprovalDetailView: View {
                 HStack(spacing: Spacing.m) {
                     SecondaryButton(
                         title: "Don't allow",
-                        enabled: !(model?.isDeciding ?? false)
+                        enabled: !model.isDeciding
                     ) {
-                        Task { await model?.decide(.deny) }
+                        Task { await model.decide(.deny) }
                     }
                     PrimaryButton(
                         title: "Allow once",
-                        enabled: !(model?.isDeciding ?? false) && !approval.paused
+                        enabled: !model.isDeciding && !approval.paused
                     ) {
-                        Task { await model?.decide(.allow) }
+                        Task { await model.decide(.allow) }
                     }
                 }
                 if approval.paused {
                     Text("grokbot is paused: resume it on the web")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
-                }
-                if model?.decidedSucceeded == true {
-                    Text("Done")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.ready)
                 }
             }
         } else {

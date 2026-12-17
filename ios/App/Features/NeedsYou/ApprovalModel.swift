@@ -16,7 +16,6 @@ enum ApprovalLoadState: Equatable {
 final class ApprovalModel {
     private(set) var state: ApprovalLoadState = .loading
     private(set) var isDeciding = false
-    private(set) var decidedSucceeded = false
 
     private let client: GrokbotClient
     private let approvalId: String
@@ -47,7 +46,6 @@ final class ApprovalModel {
         defer { isDeciding = false }
         do {
             try await client.decideApproval(id: approvalId, decision: decision)
-            decidedSucceeded = true
         } catch {
             // Any error (including .notFound when the approval was answered elsewhere): reload and
             // show its current status. No success line.
