@@ -102,23 +102,26 @@ export function setApnsOriginForTests(origin: string | null): void {
   originOverride = origin;
 }
 
-/** The real transport: one http2 session per request, both session and stream guarded, always closed. */
-export function defaultTransport(req: ApnsRequest): Promise<ApnsResponse> {
+/** The real transport: one http2 session per request, both session and stream guarded. A failure
+ *  cancels the stream and destroys the session, so a timed-out request leaks no socket. */
+export function defaultTransport(req: ApnsRequest, timeoutMs = 10_000): Promise<ApnsResponse> {
   return new Promise<ApnsResponse>((resolve, reject) => {
     const client = http2.connect(originOverride ?? `https://${req.host}`);
     let settled = false;
     let timer: ReturnType<typeof setTimeout>;
+    let stream: ReturnType<typeof client.request> | undefined;
     const fail = (e: Error): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      client.close();
+      try { stream?.close(); } catch { /* already gone */ }
+      client.destroy();
       reject(e);
     };
-    timer = setTimeout(() => fail(new Error('apns request timed out')), 10_000);
+    timer = setTimeout(() => fail(new Error('apns request timed out')), timeoutMs);
     timer.unref?.();
     client.on('error', fail);
-    const stream = client.request({ ':method': 'POST', ':path': req.path, ...req.headers });
+    stream = client.request({ ':method': 'POST', ':path': req.path, ...req.headers });
     stream.on('error', fail);
     stream.on('response', (headers) => {
       let body = '';

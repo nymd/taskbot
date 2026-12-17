@@ -338,6 +338,30 @@ test('the real transport puts POST and the device path on the wire, with the apn
   }
 });
 
+test('a timed-out request cancels the stream and destroys the session, leaving no socket behind', async () => {
+  let sessionClosed = false;
+  let acceptedStreams = 0;
+  const server = http2.createServer();
+  server.on('session', (session) => session.on('close', () => { sessionClosed = true; }));
+  server.on('stream', () => { acceptedStreams++; /* accepts the stream and never answers */ });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as any).port;
+  setApnsOriginForTests(`http://127.0.0.1:${port}`);
+  try {
+    await assert.rejects(
+      () => defaultTransport({ host: 'api.push.apple.com', path: '/3/device/x', headers: {}, body: '{}' }, 150),
+      /timed out/,
+      'the short injectable timeout rejects the request',
+    );
+    assert.equal(acceptedStreams, 1, 'the server did receive the stream');
+    await waitFor(() => sessionClosed, 2000);
+    assert.ok(sessionClosed, 'destroying the session on failure closes it, so no socket leaks');
+  } finally {
+    setApnsOriginForTests(null);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test('another user\'s devices get nothing', async () => {
   addUser('u_apns_x1');
   addUser('u_apns_x2');
