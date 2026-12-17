@@ -138,6 +138,39 @@ const NOT_SENDS = [
   'OUTLOOK_CREATE_FILTER', 'SLACK_CREATE_FILTER',
 ];
 
+// Per-kit blocked send slugs.
+const NEW_KIT_SENDS = [
+  'POSTMARK_SEND_EMAIL', 'POSTMARK_SEND_EMAIL_BATCH', 'POSTMARK_REPLY_TO_MESSAGE', 'POSTMARK_FORWARD_MESSAGE',
+  'MAILCHIMP_SEND_EMAIL', 'MAILCHIMP_TRANSACTIONAL_SEND_EMAIL', 'MAILCHIMP_SEND_CAMPAIGN', 'MAILCHIMP_REPLY_TO_MESSAGE',
+  'MANDRILL_SEND_EMAIL', 'MANDRILL_REPLY_TO_MESSAGE', 'MANDRILL_FORWARD_MESSAGE',
+  'FRONT_SEND_MESSAGE', 'FRONT_REPLY_TO_MESSAGE', 'FRONT_FORWARD_MESSAGE',
+];
+// Per-kit read-only and draft slugs that stay allowed.
+const NEW_KIT_READS = [
+  'POSTMARK_LIST_MESSAGES', 'POSTMARK_GET_MESSAGE', 'POSTMARK_SEARCH_MESSAGES', 'POSTMARK_CREATE_DRAFT',
+  'MAILCHIMP_LIST_TEMPLATES', 'MAILCHIMP_GET_TEMPLATE', 'MAILCHIMP_GET_CAMPAIGN_REPORT', 'MAILCHIMP_LIST_CAMPAIGNS',
+  'MAILCHIMP_CREATE_DRAFT',
+  'MANDRILL_LIST_MESSAGES', 'MANDRILL_GET_MESSAGE', 'MANDRILL_CREATE_DRAFT',
+  'FRONT_LIST_CONVERSATIONS', 'FRONT_GET_CONVERSATION', 'FRONT_CREATE_DRAFT',
+];
+
+test('send, reply, forward and campaign-send slugs of Postmark, Mailchimp, Mandrill and Front are blocked', () => {
+  for (const s of NEW_KIT_SENDS) assert.equal(emailSendBlocked(s, {}), true, `${s} should be blocked`);
+  for (const s of NEW_KIT_READS) assert.equal(emailSendBlocked(s, {}), false, `${s} should not be blocked`);
+});
+
+test('multi-execute batches with new-kit sends are blocked; read/draft items are not', () => {
+  assert.equal(
+    emailBlockKind(M, { tools: [{ tool_slug: 'POSTMARK_SEND_EMAIL', arguments: {} }, { tool_slug: 'FRONT_LIST_CONVERSATIONS', arguments: {} }] }),
+    'send',
+  );
+  assert.equal(emailBlockKind(M, { tools: [{ tool_slug: 'MAILCHIMP_SEND_CAMPAIGN', arguments: {} }] }), 'send');
+  assert.equal(
+    emailBlockKind(M, { tools: [{ tool_slug: 'POSTMARK_LIST_MESSAGES', arguments: {} }, { tool_slug: 'MANDRILL_CREATE_DRAFT', arguments: {} }] }),
+    null,
+  );
+});
+
 test('every send slug is blocked and every non-send slug is not, in any casing', () => {
   for (const s of SENDS) assert.equal(emailSendBlocked(s, {}), true, `${s} should be blocked`);
   for (const s of NOT_SENDS) assert.equal(emailSendBlocked(s, { recipient_email: 'a@b.test' }), false, `${s} should not be blocked`);

@@ -20,6 +20,8 @@ export const EMAIL_COMPOSIO_RUNNER_OUTPUT =
 const SEND_TOOLKITS = ['GMAIL', 'OUTLOOK', 'GOOGLESUPER', 'MAILGUN', 'SENDGRID', 'RESEND'];
 /** Toolkits whose name alone makes a send-or-reply slug a send. */
 const MAIL_TOOLKITS = ['GMAIL', 'OUTLOOK', 'GOOGLESUPER'];
+/** Toolkits whose send/reply/forward/campaign slugs are sends even when MAILGUN-style naming never appears. */
+const SEND_VERB_TOOLKITS = ['POSTMARK', 'MAILCHIMP', 'MANDRILL', 'FRONT'];
 /** Slugs that make the mailbox send by itself, blocked by exact name. */
 const EXACT_SENDS = new Set([
   'GMAIL_UPDATE_VACATION_SETTINGS',
@@ -46,7 +48,9 @@ export function sendSlug(slug: string): boolean {
   for (let i = 0; i + 1 < t.length; i++) if (t[i] === 'SEND' && t[i + 1] === 'AS') return false;
   const starts = SEND_TOOLKITS.includes(t[0]);
   const mailKit = MAIL_TOOLKITS.includes(t[0]);
+  const sendVerbKit = SEND_VERB_TOOLKITS.includes(t[0]);
   if (t.includes('SEND') && (starts || t.includes('EMAIL') || t.includes('EMAILS') || t.includes('MAIL'))) return true;
+  if (sendVerbKit && t.length > 1 && ['SEND', 'REPLY', 'FORWARD'].includes(t[1])) return true;
   if (mailKit && !t.includes('DRAFT') && (t.includes('REPLY') || t.includes('FORWARD'))) return true;
   return false;
 }
