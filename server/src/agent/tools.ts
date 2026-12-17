@@ -29,7 +29,7 @@ import { env } from '../env.js';
 import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
 import { notifyDevices } from '../apns.js';
 import { inWorkingHours } from '../inbox.js';
-import { isChannelThreadRow } from '../channels.js';
+import { channelRootOf, isChannelThreadRow } from '../channels.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { getBriefingSettings } from '../briefings.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
@@ -657,22 +657,10 @@ export const TOOLS: ToolDef[] = [
       // A task thread is not a team member: only a helper reporting back to the thread that started it may target one.
       if (isTaskThreadRow(target) && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       // A channel thread is not a team member either: the user talks to it from the channel, it does
-      // not message between Bots itself. A subagent spawned inside a channel walks its parent chain
-      // too: anywhere under a channel thread, the only allowed target is the sender's own parent, so
-      // channel content cannot leak into the main chat.
-      const channelAncestor = (() => {
-        let cur = ctx.botId;
-        const seen = new Set<string>();
-        while (cur && !seen.has(cur)) {
-          seen.add(cur);
-          const row = db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(cur) as any;
-          if (!row) return null;
-          if (isChannelThreadRow(row)) return cur;
-          cur = row.parent_bot_id ?? null;
-        }
-        return null;
-      })();
-      if (channelAncestor && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message from a channel.`, summary: 'Not allowed' };
+      // not message between Bots itself. Anywhere under a channel — the thread itself, a subagent, or
+      // a task thread made from the channel with every helper below it — the only allowed target is
+      // the sender's own parent, so channel content cannot leak into the main chat.
+      if (channelRootOf(ctx.botId) && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message from a channel.`, summary: 'Not allowed' };
       // A hidden bot cannot see a message nobody can read, so a self turn must not route work through one
       // (it would sidestep the message_subagent block). The Bot's own parent is the exception: a helper
       // reports back to the thread that started it.
@@ -1044,6 +1032,9 @@ function restrictedGate(userId: string, botId: string, toolName: string, args: a
     const parent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(botId) as any)?.parent_bot_id;
     const target = parent ? botByName(userId, String(args?.bot_name ?? '')) : null;
     if (target && target.id === parent) return null;
+    // Under a channel the tool itself refuses every target but the sender's own parent, so a card
+    // would only park a call that cannot be sent anyway: the refusal stands in without one.
+    if (channelRootOf(botId)) return null;
     return ask('send_to_bot', RESTRICTED_ASK_TOOLS.get('send_to_bot') ?? 'Message a Bot');
   }
   const builtIn = RESTRICTED_ASK_TOOLS.get(toolName);
