@@ -28,3 +28,7 @@
 
 .docs-error { display: flex; align-items: flex-start; gap: 8px; }
 .docs-error .cfg-error { flex: 1 1 0; }
+
+.docs-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 24px 0; }
+.docs-empty__text { margin: 0; max-width: 72ch; font-size: 13px; line-height: 19px; color: var(--color-text-secondary); }
+.docs-empty__note { max-width: 72ch; font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }

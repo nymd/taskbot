@@ -189,7 +189,13 @@ export function DocumentsView() {
               <button type="button" className="link-btn link-btn--small" onClick={reload}>Retry</button>
             </div>
           ) : list.length === 0 ? (
-            <div className="cfg-empty cfg-empty--flat">No documents yet.</div>
+            <div className="docs-empty">
+              <div className="tasks-empty__title">No documents yet</div>
+              <p className="docs-empty__text">Documents are finished work — reports, plans, notes — that a Bot writes for you to read. Ask for one in chat (“write me a plan for X”) and the Bot drafts it here; you review and accept before it counts as final. Files the Bot keeps on its own computer, like data exports or code, live under its Files tab instead, and are not shown here.</p>
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => useConfigUI.getState().setView('chat')}>Ask for a document in chat</button>
+              <div className="docs-empty__note">Browse saved files: files the Bot saved on its computer are not shown here. Open the Bot’s settings and use its Files tab instead.</div>
+              <div className="docs-empty__note">A document can only be written while the Bot’s computer is awake: a sleeping computer cannot work or save anything. If a document never appears, wake the computer first, then ask again.</div>
+            </div>
           ) : (
             <div className="docs-list">
               {list.map((d) => (
