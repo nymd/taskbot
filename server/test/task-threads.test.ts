@@ -318,6 +318,41 @@ test('update_task from a thread reaches the owning task, and an unknown id is re
   assert.equal(missing.output, 'No task with that id.');
 });
 
+test('a thread updates only its own task and the tasks created in it; a main-chat Bot keeps its scope', async () => {
+  seed('b_z7a', true);
+  const own = mkTask('u_b_z7a', 'The thread task');
+  const thread = ensureTaskThread(own.id);
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_z7a_child', 'u_b_z7a', 'H', thread, t, t);
+  const create = TOOLS.find((x) => x.name === 'create_task')!;
+  const update = TOOLS.find((x) => x.name === 'update_task')!;
+  const ctxOf = (botId: string) => ({ userId: 'u_b_z7a', botId, enqueueBotMessage: () => false, depth: 0, origin: 'user' as const });
+
+  // A task the user made from the main chat, a task another thread made on the same Bot, and a
+  // task this thread makes for itself.
+  const mainMade = JSON.parse(String((await create.impl({ title: 'Main-chat task', state: 'todo' }, ctxOf('b_z7a'))).output));
+  const otherTask = mkTask('u_b_z7a', 'Another thread task');
+  const otherThread = ensureTaskThread(otherTask.id);
+  const otherMade = JSON.parse(String((await create.impl({ title: 'Other thread task', state: 'todo' }, ctxOf(otherThread))).output));
+  const madeHere = JSON.parse(String((await create.impl({ title: 'Made in this thread', state: 'todo' }, ctxOf(thread))).output));
+  assert.equal((db.prepare('SELECT created_in_bot_id FROM tasks WHERE id=?').get(madeHere.task_id) as any).created_in_bot_id, thread);
+
+  // The thread, and a helper below it, may update only their own task and the task made in this
+  // thread; every other task on the owner's Bot answers "No task with that id."
+  for (const botId of [thread, 'b_z7a_child']) {
+    assert.equal((await update.impl({ task_id: own.id, state: 'done' }, ctxOf(botId))).output, 'Updated.', botId);
+    assert.equal((await update.impl({ task_id: madeHere.task_id, state: 'done' }, ctxOf(botId))).output, 'Updated.', botId);
+    assert.equal((await update.impl({ task_id: mainMade.task_id, state: 'done' }, ctxOf(botId))).output, 'No task with that id.', botId);
+    assert.equal((await update.impl({ task_id: otherTask.id, state: 'done' }, ctxOf(botId))).output, 'No task with that id.', botId);
+    assert.equal((await update.impl({ task_id: otherMade.task_id, state: 'done' }, ctxOf(botId))).output, 'No task with that id.', botId);
+    assert.equal((await update.impl({ task_id: 'task_nope', state: 'done' }, ctxOf(botId))).output, 'No task with that id.', botId);
+  }
+
+  // The main-chat Bot keeps today's behaviour: every task on its own Bot is updatable.
+  assert.equal((await update.impl({ task_id: mainMade.task_id, state: 'done' }, ctxOf('b_z7a'))).output, 'Updated.');
+  assert.equal((await update.impl({ task_id: otherTask.id, state: 'done' }, ctxOf('b_z7a'))).output, 'Updated.');
+});
+
 test('web reads and searches ask on a restricted bot', () => {
   seed('b_tt24', true);
   const task = mkTask('u_b_tt24', 'Web gate');
