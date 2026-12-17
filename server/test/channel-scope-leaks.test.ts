@@ -10,6 +10,7 @@ import { listRows } from '../src/store.js';
 import { toolMap } from '../src/agent/tools.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { fireCheckin, setSelfEnqueueForTests } from '../src/proactive.js';
+import { mainScopeItems } from '../src/scanner.js';
 
 initSubagents();
 initRooms();
@@ -134,4 +135,27 @@ test('a routine that ran in a channel is not the main chat news', () => {
   assert.equal(fireCheckin(userId, 0, true), 'sent');
   assert.ok(text.includes('Main digest'), text);
   assert.ok(!text.includes('Channel digest'), 'a channel routine run is left out of the main check-in');
+});
+
+test('the scan limit counts findings, not the approval cards that bury them', () => {
+  const t = now();
+  const userId = 'u_leak3';
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, 'leak3@example.test', 'L', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_leak3', userId, 'B', 1, t, t);
+  const insertItem = (id: string, key: string, kind: string, at: number) =>
+    db.prepare("INSERT OR REPLACE INTO inbox_items(id,user_id,bot_id,kind,priority,title,body,recommendation,source,dedupe_key,status,created_at,updated_at) VALUES (?,'u_leak3',?,?,'urgent',?,'','','',?,'open',?,?)")
+      .run(id, 'b_leak3', kind, `Item ${id}`, key, at, at);
+  // Thirty newer items a scan never lists, each dropped by one of the rules.
+  const buried: [string, string][] = [
+    ['decision', 'approval:a'], ['finding', 'approval:b'], ['finding', 'restart:c'],
+    ['finding', 'stall:d'], ['finding', 'account:e'], ['finding', 'objective:f'],
+  ];
+  for (let i = 0; i < 30; i++) {
+    const [kind, key] = buried[i % buried.length];
+    insertItem(`inb_leak3_${i}`, `${key}${i}`, kind, t + 100 + i);
+  }
+  // Five older findings, the only things worth listing.
+  for (let i = 0; i < 5; i++) insertItem(`inb_leak3_find_${i}`, `finding-${i}`, 'finding', t + i);
+
+  assert.deepEqual(mainScopeItems(userId).map((i) => i.dedupeKey), ['finding-4', 'finding-3', 'finding-2', 'finding-1', 'finding-0']);
 });
