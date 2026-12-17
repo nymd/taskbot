@@ -1160,6 +1160,7 @@ const RESTRICTED_ASK_TOOLS = new Map<string, string>([
   ['read_webpage', 'Read a web page'],
   ['read_pages', 'Read web pages'],
   ['search_web', 'Search the web'],
+  ['keep_file', 'Keep a file from your computer'],
 ]);
 
 /**

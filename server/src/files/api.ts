@@ -4,10 +4,17 @@ import fs from 'node:fs';
 import { requireUser, type AuthVars } from '../lib/auth.js';
 import { sameOriginOnly } from '../lib/same-origin.js';
 import { env } from '../env.js';
+import { db } from '../db.js';
 import { createFile, deleteFile, filePath, getFile } from './store.js';
+import { importLibrary } from './import.js';
+import { isFullyPaused } from '../agent/origin.js';
+import { openLoginWait } from '../login-waits.js';
 
 export const filesApi = new Hono<AuthVars>();
 filesApi.use('*', requireUser, sameOriginOnly);
+
+/** One import per user at a time, so a slow import cannot stack up behind a second request. */
+const importing = new Set<string>();
 
 /** RFC 6266/5987 attachment header: ASCII fallback plus UTF-8 percent-encoded name. */
 const contentDisposition = (name: string): string => {
@@ -73,4 +80,31 @@ filesApi.get('/:id/content', (c) => {
 filesApi.delete('/:id', (c) => {
   if (!deleteFile(c.get('user').id, c.req.param('id'))) return c.json({ error: 'not found' }, 404);
   return c.json({ ok: true });
+});
+
+/** Copy the files of one Bot's library directory on its computer into the Library. The computer is
+ *  never woken: a box that is not running, a paused user, an open sign-in wait and a second import
+ *  for this user all answer 409. */
+filesApi.post('/import-library', bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: 'request too large' }, 413) }), async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json().catch(() => ({}));
+  const botId = typeof body?.botId === 'string' ? body.botId : '';
+  const bot = db.prepare('SELECT id FROM bots WHERE id=? AND user_id=?').get(botId, user.id) as any;
+  if (!bot) return c.json({ error: 'not found' }, 404);
+  if (isFullyPaused(user.id)) return c.json({ error: 'The bot is paused.' }, 409);
+  if (openLoginWait(user.id)) return c.json({ error: 'The user is signing in on the computer.' }, 409);
+  if (importing.has(user.id)) return c.json({ error: 'An import is already running.' }, 409);
+  const comp = db.prepare('SELECT orgo_id,status FROM computers WHERE user_id=?').get(user.id) as any;
+  const computerId = comp?.status === 'running' ? comp.orgo_id : null;
+  if (!computerId) return c.json({ error: 'The computer is not running.' }, 409);
+  const scr = db.prepare('SELECT screen_id FROM screens WHERE bot_id=?').get(botId) as any;
+  importing.add(user.id);
+  try {
+    const result = await importLibrary(user.id, botId, { computerId, screenId: scr?.screen_id });
+    return c.json(result);
+  } catch {
+    return c.json({ error: 'the import could not be run' }, 502);
+  } finally {
+    importing.delete(user.id);
+  }
 });
