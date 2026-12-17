@@ -91,6 +91,7 @@ test('save, replace and merge behave as specified', () => {
   assert.equal(p2.rev, 2);
   assert.equal(p2.items.length, 3);
   for (const id of ids) assert.ok(p2.items.some((i) => i.id === id), 'the first two items keep their ids');
+  assert.deepEqual(p2.items.map((i) => i.ref), ['event:a', 'task:b', 'event:c'], 'merge appends after the current maximum and keeps existing positions');
 
   // Replace removes the unlisted ones.
   const p3 = saveDayPlan(userId, date, [item({ ref: 'task:b', kind: 'task', title: 'Write report' })], 'replace');
@@ -101,7 +102,7 @@ test('save, replace and merge behave as specified', () => {
 });
 
 test('a user_set item keeps its bucket and status through a replace', () => {
-  const { userId, botId } = seed('u_dp_us');
+  const { userId } = seed('u_dp_us');
   const date = '2026-03-02';
   saveDayPlan(userId, date, [item({ ref: 'event:a', title: 'Standup' })], 'replace');
   const id = getDayPlan(userId, date)!.items[0].id;
@@ -113,7 +114,6 @@ test('a user_set item keeps its bucket and status through a replace', () => {
   assert.equal(kept.bucket, 'later', 'the user bucket survives');
   assert.equal(kept.status, 'done', 'the user status survives');
   assert.equal(kept.title, 'Standup moved', 'the refreshed content is kept');
-  assert.ok(botId);
 });
 
 // ---------- validation ----------
@@ -122,9 +122,6 @@ test('saveDayPlan validates every rule and writes nothing on failure', () => {
   const { userId } = seed('u_dp_val');
   const date = '2026-03-02';
   const ok = item();
-  const bad: [NewItem[], string][] = [
-  ];
-  void bad;
   // date
   for (const d of ['2026-3-2', '2026-13-01', 'not-a-date', '2026-02-30', '']) {
     assert.throws(() => saveDayPlan(userId, d, [ok], 'replace'), /date/);
@@ -136,8 +133,12 @@ test('saveDayPlan validates every rule and writes nothing on failure', () => {
   assert.throws(() => saveDayPlan(userId, date, [item({ title: '' })], 'replace'), /title/);
   assert.throws(() => saveDayPlan(userId, date, [item({ title: 'x'.repeat(201) })], 'replace'), /title/);
   assert.throws(() => saveDayPlan(userId, date, [item({ title: 'a\nb' })], 'replace'), /title/);
-  // ref
+  // ref: the shape, not any text
   assert.throws(() => saveDayPlan(userId, date, [item({ ref: '' })], 'replace'), /ref/);
+  assert.throws(() => saveDayPlan(userId, date, [item({ ref: 'free text' })], 'replace'), /ref/);
+  assert.throws(() => saveDayPlan(userId, date, [item({ ref: 'event:' })], 'replace'), /ref/);
+  assert.throws(() => saveDayPlan(userId, date, [item({ ref: 'note:abc' })], 'replace'), /ref/);
+  assert.throws(() => saveDayPlan(userId, date, [item({ ref: 'event:a b' })], 'replace'), /ref/);
   assert.throws(() => saveDayPlan(userId, date, [item({ ref: 'x'.repeat(201) })], 'replace'), /ref/);
   assert.throws(() => saveDayPlan(userId, date, [item({ ref: 'event:a' }), item({ ref: 'event:a', title: 'Two' })], 'replace'), /more than once/);
   // reason
@@ -150,8 +151,12 @@ test('saveDayPlan validates every rule and writes nothing on failure', () => {
   assert.throws(() => saveDayPlan(userId, date, [item({ kind: 'errand' as any })], 'replace'), /kind/);
   assert.throws(() => saveDayPlan(userId, date, [item({ bucket: 'soon' as any })], 'replace'), /bucket/);
   assert.throws(() => saveDayPlan(userId, date, [ok], 'squash' as any), /mode/);
-  // nothing was written
+  // nothing was written by any failure above
   assert.equal(getDayPlan(userId, date), null);
+  // every ref shape is accepted
+  saveDayPlan(userId, date, [item({ ref: 'commitment:c1' }), item({ ref: 'focus:2026-11-03T14:00', kind: 'focus', startAt: null, endAt: null, effortMin: null })], 'replace');
+  const after = getDayPlan(userId, date)!;
+  assert.deepEqual(after.items.map((i) => i.ref), ['commitment:c1', 'focus:2026-11-03T14:00']);
 });
 
 // ---------- the tool ----------
@@ -179,6 +184,8 @@ test('save_day_plan saves with local times and reports errors as output', async 
   assert.match(String(badTime.output), /start/);
   const badBucket = await callTool(userId, botId, { date: '2026-03-02', items: [{ kind: 'task', title: 't', bucket: 'soon', ref: 'task:1' }] });
   assert.match(String(badBucket.output), /bucket/);
+  const badRef = await callTool(userId, botId, { date: '2026-03-02', items: [{ kind: 'task', title: 't', bucket: 'today', ref: 'free text' }] });
+  assert.match(String(badRef.output), /ref/);
 });
 
 test('save_day_plan is refused from a channel thread', async () => {
@@ -237,6 +244,7 @@ test('routes: auth, get, patch, not-found and cross-site', async () => {
 test('routes: refresh enqueues a deferred turn without the item title and pauses 409', async () => {
   const { userId, botId, cookie } = seed('u_dp_refresh');
   const date = '2026-03-02';
+  saveDayPlan(userId, date, [item({ ref: 'event:a', title: 'Standup' })], 'replace');
   const seen: string[] = [];
   setModelCallForTests(async (_ctx, _tools, _system, _signal, _nudge, prepared) => {
     seen.push(JSON.stringify(prepared?.input ?? []));
@@ -306,7 +314,7 @@ test('routes: move only for appointments with a start time, and the turn carries
   assert.equal(whenRes.status, 400);
 });
 
-test('the move turn names the ref and start time, not the title', async () => {
+test('the move turn names the ref and start time, quotes the user text and allows the calendar update', async () => {
   const { userId, botId, cookie } = seed('u_dp_movetext');
   const date = '2026-03-02';
   saveDayPlan(userId, date, [item({ ref: 'event:calX', title: 'Top secret sync' })], 'replace');
@@ -322,7 +330,8 @@ test('the move turn names the ref and start time, not the title', async () => {
   assert.equal(seen.length, 1);
   assert.ok(seen[0].includes('event:calX'), 'the turn gives the ref');
   assert.ok(seen[0].includes(iso(AT)), 'the turn gives the start time');
-  assert.ok(seen[0].includes('two hours later'), 'the turn carries the user text');
+  assert.ok(seen[0].includes('\\"two hours later\\"'), 'the user text is quoted');
+  assert.ok(seen[0].includes('approval card'), 'the turn allows the calendar update so its approval card appears');
   assert.ok(!seen[0].includes('Top secret sync'), 'the turn does not contain the title');
 });
 
@@ -333,17 +342,15 @@ test('the morning briefing text mentions save_day_plan; evening does not', () =>
   setSelfEnqueue((botId, text) => { wakes.push(text); return true; });
   const { userId } = seed('u_dp_brief');
   setBriefingSettings(userId, { morningEnabled: true, morningTime: '07:30', eveningEnabled: true, eveningTime: '18:00', timezone: 'UTC' });
-  const t = now();
   db.prepare('UPDATE bots SET is_primary=1 WHERE user_id=?').run(userId);
   briefingsTick(Date.parse('2026-03-02T07:35:00.000Z'));
   briefingsTick(Date.parse('2026-03-02T18:05:00.000Z'));
-  assert.ok(wakes.length >= 1);
+  assert.equal(wakes.length, 2, 'the morning and evening briefings both fired');
   const morning = wakes.find((w) => w.startsWith('[briefing: morning'))!;
   assert.ok(morning.includes('save_day_plan'), 'morning mentions save_day_plan');
   assert.ok(morning.includes('replace'));
-  const evening = wakes.find((w) => w.startsWith('[briefing: evening'));
-  if (evening) assert.ok(!evening.includes('save_day_plan'), 'evening does not');
-  void t;
+  const evening = wakes.find((w) => w.startsWith('[briefing: evening'))!;
+  assert.ok(!evening.includes('save_day_plan'), 'evening does not');
 });
 
 test('the conflict text mentions save_day_plan merge and the local dates', async () => {
