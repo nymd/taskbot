@@ -43,6 +43,16 @@
 
 .obj-activity { display: flex; flex-direction: column; gap: 8px; }
 .obj-activity__time { flex-shrink: 0; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.obj-activity__list { padding: 0; }
+.obj-activity__group { border-bottom: 0.5px solid var(--color-border-tertiary); }
+.obj-activity__group:last-child { border-bottom: 0; }
+.obj-activity__summary { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; font-size: 13px; line-height: 18px; color: var(--color-text-primary); list-style: none; }
+.obj-activity__summary::-webkit-details-marker { display: none; }
+.obj-activity__outcome { flex: 1 1 auto; min-width: 0; }
+.obj-activity__verdict { flex-shrink: 0; font-size: 12px; color: var(--color-text-tertiary); }
+.obj-activity__details { display: flex; flex-direction: column; gap: 4px; padding: 0 12px 10px 12px; }
+.obj-activity__detail-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-text-secondary); }
+.obj-settings-links { display: flex; flex-wrap: wrap; gap: 12px; }
 
 .obj-view .cfg-row { flex-wrap: wrap; }
 .obj-view .cfg-row__text { flex: 1 1 180px; }

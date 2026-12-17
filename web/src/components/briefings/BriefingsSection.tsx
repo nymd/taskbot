@@ -55,7 +55,7 @@ function toSettings(f: BriefingForm): BriefingSettings {
   };
 }
 
-export function BriefingsSection() {
+export function BriefingsSection({ embedded = false }: { embedded?: boolean }) {
   const [form, setForm] = useState<BriefingForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -83,8 +83,8 @@ export function BriefingsSection() {
       .catch((e: Error) => setError(e.message));
   };
   const useMyTimezone = () => set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone);
-  return (
-    <Section title="Briefings" error={error} onRetry={load}>
+  const body = (
+    <>
       {form === null ? <div className="cfg-empty cfg-empty--flat">Loading…</div> : (
         <div className="cfg-card obj-scan">
           <div className="cfg-row">
@@ -146,6 +146,14 @@ export function BriefingsSection() {
           <button type="button" className="cfg-btn cfg-btn--primary" onClick={save} disabled={!minutesValid}>{saved ? 'Saved' : 'Save'}</button>
         </div>
       )}
-    </Section>
+      {error && <div className="cfg-error cfg-error--small">{error}</div>}
+    </>
   );
+  if (embedded) return (
+    <section className="cfg-section">
+      <div className="cfg-section__label">Briefings</div>
+      {body}
+    </section>
+  );
+  return <Section title="Briefings" error={error} onRetry={load}>{body}</Section>;
 }

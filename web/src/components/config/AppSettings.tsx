@@ -11,6 +11,9 @@ import { computerStatusText } from '../DetailsPanel';
 import { AccountLine } from '../modals/ConnectAppsModal';
 import { StandingPermissions } from '../objectives/PermissionsSection';
 import { humanizeTool } from '../objectives/toolText';
+import { AutonomySection, BackgroundLimits } from '../objectives/AutonomySection';
+import { BriefingsSection } from '../briefings/BriefingsSection';
+import { ScannerSection } from '../objectives/ScannerSection';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
 import { Glyph } from './glyphs';
@@ -22,6 +25,7 @@ const SECTIONS: { id: AppSection; label: string }[] = [
   { id: 'computer', label: 'Computer' },
   { id: 'permissions', label: 'Permissions' },
   { id: 'apps', label: 'Connected apps' },
+  { id: 'proactive', label: 'Proactive work' },
   { id: 'iphone', label: 'iPhone' },
   { id: 'account', label: 'Account' },
 ];
@@ -56,6 +60,7 @@ export function AppSettings() {
           {section === 'permissions' && <PermissionsSection />}
           {section === 'apps' && <AppsSection />}
           {section === 'iphone' && <IPhoneSection />}
+          {section === 'proactive' && <ProactiveSection />}
           {section === 'account' && <AccountSection />}
         </div>
       </div>
@@ -268,6 +273,20 @@ function AppsSection() {
           })}
         </div>
       </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function ProactiveSection() {
+  return (
+    <>
+      <PageHead title="Proactive work" sub="Scans, briefings and background limits for the work your Bots do on their own." />
+      <ScannerSection embedded />
+      <BriefingsSection embedded />
+      <BackgroundLimits embedded />
+      <AutonomySection withActivity={false} />
     </>
   );
 }

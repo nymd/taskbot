@@ -1,22 +1,20 @@
 import { useConfigUI } from '../../configStore';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useFormFactor, useStore } from '../../store';
 import { Glyph } from '../config/glyphs';
 import { Icon } from '../Icon';
 import '../config/ui';
 import './objectives.css';
-import { AutonomySection } from './AutonomySection';
-import { BriefingsSection } from '../briefings/BriefingsSection';
+import { AutonomySection, RecentActivityView } from './AutonomySection';
 import { CommitmentsSection } from '../briefings/CommitmentsSection';
 import { DelegationsSection } from '../delegations/DelegationsSection';
 import { ObjectivesSection, useObjectives, restoreObjectivesScroll } from './ObjectivesSection';
-import { StandingPermissions } from './PermissionsSection';
-import { ScannerSection } from './ScannerSection';
 
 /** Full objectives view in the main column (sidebar → Objectives). */
 export function ObjectivesView() {
   const formFactor = useFormFactor();
   useEffect(restoreObjectivesScroll, []);
+  const [activityOpen, setActivityOpen] = useState(false);
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">
@@ -35,13 +33,26 @@ export function ObjectivesView() {
       </header>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner obj-view">
-          <ObjectivesSection />
-          <DelegationsSection />
-          <CommitmentsSection />
-          <BriefingsSection />
-          <AutonomySection />
-          <ScannerSection />
-          <StandingPermissions onRetry={() => {}} />
+          {activityOpen ? (
+            <section className="obj-section">
+              <div className="obj-section__head">
+                <div className="section-label">Recent activity</div>
+                <button type="button" className="link-btn link-btn--small" onClick={() => setActivityOpen(false)}>Back to overview</button>
+              </div>
+              <RecentActivityView />
+            </section>
+          ) : (
+            <>
+              <ObjectivesSection />
+              <CommitmentsSection />
+              <DelegationsSection />
+              <AutonomySection withActivity />
+              <div className="obj-settings-links">
+                <button type="button" className="link-btn link-btn--small" onClick={() => setActivityOpen(true)}>See all recent activity</button>
+                <button type="button" className="link-btn link-btn--small" onClick={() => useConfigUI.getState().openAppSettings('proactive')}>Scan schedule, briefings and limits</button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </main>
