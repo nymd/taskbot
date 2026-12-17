@@ -21,6 +21,9 @@
 .inbox-chip.is-urgent { background: var(--color-danger-bg); color: var(--color-danger-text); }
 .inbox-chip.is-normal { background: var(--color-warn-bg); color: var(--color-warn-text); }
 .inbox-row__due { color: var(--color-warn-text); }
+.inbox-row__source { color: var(--color-text-secondary); overflow-wrap: anywhere; }
+/* One quiet line under the header: why this item is here, at a readable length. */
+.inbox-row__reason { font-size: 13px; line-height: 18px; color: var(--color-text-secondary); max-width: 70ch; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .inbox-row__body { padding: 0 12px 12px 40px; display: flex; flex-direction: column; gap: 8px; }
 .inbox-row__text-block { font-size: 13px; line-height: 19px; color: var(--color-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-row__rec { font-size: 13px; line-height: 19px; color: var(--color-text-primary); white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px; background: var(--color-bg-subtle); }

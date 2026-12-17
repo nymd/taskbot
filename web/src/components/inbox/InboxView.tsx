@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { InboxItem, InboxPriority, InboxSettings } from '@shared/types';
+import type { Bot, InboxItem, InboxPriority, InboxSettings } from '@shared/types';
 import { relativeShort, clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
@@ -91,7 +91,22 @@ function snoozeTargets(now: Date): { label: string; at: number }[] {
   return [{ label: '1 hour', at: hour.getTime() }, { label: 'Tomorrow 9:00', at: tomorrow.getTime() }, { label: '1 week', at: week.getTime() }];
 }
 
-function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
+/** "Jordan", "the #research thread", "the bot" — the account or person an item is about, if any. */
+function sourceOf(item: InboxItem, bots: Bot[]): string | null {
+  if (!item.botId) return null;
+  const bot = bots.find((b) => b.id === item.botId);
+  return bot?.name ?? null;
+}
+
+/** One or two short lines from the item body: the first sentence or line that is not empty. */
+function firstLine(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  const match = flat.match(/^.{0,120}?[.!?](?=\s|$)/);
+  return (match ? match[0] : flat).slice(0, 140);
+}
+
+function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; botList: Bot[] }) {
   const [open, setOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -112,6 +127,8 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const [reviewing, setReviewing] = useState(false);
   const [approvalPairVisible, setApprovalPairVisible] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
+  const source = sourceOf(item, botList);
+  const reason = item.recommendation || firstLine(item.body);
   return (
     <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}`}>
       <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -120,9 +137,12 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
           <span className="inbox-row__title">{item.title}</span>
           <span className="inbox-row__meta">
             <span className={`inbox-chip is-${item.priority}`}>{KIND_LABEL[item.kind]}</span>
-            <span>{relativeShort(item.createdAt) === 'now' ? 'just now' : `${relativeShort(item.createdAt)} ago`}</span>
+            {source && <span className="inbox-row__source">{source}</span>}
             {item.dueAt !== null && <><span aria-hidden>·</span><span className="inbox-row__due">Due {shortDate(item.dueAt)}{new Date(item.dueAt).toDateString() === new Date().toDateString() ? ` ${clock(item.dueAt)}` : ''}</span></>}
+            <span aria-hidden>·</span>
+            <span>{relativeShort(item.createdAt) === 'now' ? 'just now' : `${relativeShort(item.createdAt)} ago`}</span>
           </span>
+          {reason && <span className="inbox-row__reason">{reason}</span>}
         </span>
       </button>
       <span className="inbox-row__area">
@@ -395,7 +415,7 @@ export function InboxView() {
             return (
               <section key={g.priority} className="inbox-section">
                 <div className={`inbox-section__label${g.priority === 'urgent' ? ' is-urgent' : ''}`}>{g.label}</div>
-                {group.map((item) => <ItemRow key={item.id} item={item} bots={botIds} />)}
+                {group.map((item) => <ItemRow key={item.id} item={item} bots={botIds} botList={bots} />)}
               </section>
             );
           })}
@@ -403,7 +423,7 @@ export function InboxView() {
             <section className="inbox-section inbox-section--updates">
               <div className="inbox-section__label">Updates</div>
               <p className="inbox-section__note">For your eyes only — nothing here is waiting on an answer.</p>
-              {updates.map((item) => <ItemRow key={item.id} item={item} bots={botIds} />)}
+              {updates.map((item) => <ItemRow key={item.id} item={item} bots={botIds} botList={bots} />)}
             </section>
           )}
           <SettingsSection />
