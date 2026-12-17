@@ -150,7 +150,7 @@ struct InboxItemDetailView: View {
         run { try await session.inbox.update(item.id, status: .dismissed) }
     }
 
-    private func run(_ work: @escaping () async throws -> Void) {
+    private func run(_ work: @escaping @Sendable () async throws -> Void) {
         busy = true
         errorText = nil
         Task {
