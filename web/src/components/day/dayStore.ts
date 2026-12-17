@@ -43,6 +43,6 @@ export const useDay = create<DayStore>((set, get) => ({
   },
   /** Leaving the view forgets the success note and the error; a pending ask itself keeps running. */
   reset: () => set({ moveAsked: null, askError: null }),
-  /** A new plan came in, so an old success note no longer applies. */
-  clearAsked: () => set({ moveAsked: null }),
+  /** A genuinely new plan came in, so the old success note and the old error no longer apply. */
+  clearAsked: () => set({ moveAsked: null, askError: null }),
 }));

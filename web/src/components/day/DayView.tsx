@@ -42,6 +42,18 @@ function notOlder(next: DayPlan | null, shown: DayPlan | null): boolean {
 }
 
 /**
+ * A plan is genuinely new when its date changed, or its generation moved past what is shown and past the rev
+ * the user's own PATCH in flight is expected to produce. An ordinary poll (same date, same rev) and the rev
+ * bump of the user's own PATCH are not new, so they leave the "asked the Bot" notes alone.
+ */
+function isNewPlan(next: DayPlan, shown: DayPlan | null, ownRev: number | null): boolean {
+  if (!shown) return true;
+  if (next.date !== shown.date) return true;
+  if (next.rev <= shown.rev) return false;
+  return ownRev === null || next.rev !== ownRev;
+}
+
+/**
  * The day plan. The server sends no event for a plan change, so the view polls while it is mounted and the
  * page is visible. Ask the Bot for a plan or for a moved appointment in the store, not here: those answers
  * take minutes and must survive leaving the view.
@@ -64,6 +76,9 @@ export function DayView() {
   const alive = useRef(true);
   /** A GET is in flight, so a poll tick skips and does not supersede the slow load. */
   const inflight = useRef(false);
+  /** The rev the user's own PATCH in flight is expected to produce, so a poll that sees it first does not
+   *  mistake the user's own change for a new plan. Only one PATCH runs at a time. */
+  const ownRev = useRef<number | null>(null);
 
   const refreshing = useDay((s) => s.refreshing);
   const moving = useDay((s) => s.moving);
@@ -88,8 +103,9 @@ export function DayView() {
       setPlan(r.plan);
       setLoadError(null);
       setLoaded(true);
-      // A new plan arrived, so an old "approved the move" note no longer applies.
-      if (r.plan) clearAskedRef.current();
+      // Only a genuinely new plan clears the "asked the Bot" notes; an ordinary poll and the rev bump of
+      // the user's own PATCH leave them alone.
+      if (r.plan && isNewPlan(r.plan, planRef.current, ownRev.current)) clearAskedRef.current();
     })
       .catch((e: unknown) => { done(); if (alive.current && id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
   }, []);
@@ -137,9 +153,12 @@ export function DayView() {
     setPatchError(null);
     // The control acts on that item right away; a failed PATCH puts the shown plan back.
     setPlan({ ...before, items: before.items.map((i) => (i.id === item.id ? { ...i, ...change } : i)) });
+    // The server bumps rev by one; remember it so a poll that lands first is not read as a new plan.
+    ownRev.current = before.rev + 1;
     patchItem(item.id, change)
       .then((r) => { if (alive.current && notOlder(r.plan, planRef.current)) setPlan(r.plan); })
       .catch((e: unknown) => {
+        ownRev.current = null;
         if (!alive.current) return;
         setPlan(before);
         setPatchError(e instanceof Error ? e.message : String(e));
