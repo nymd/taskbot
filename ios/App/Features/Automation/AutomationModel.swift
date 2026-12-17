@@ -41,8 +41,10 @@ final class AutomationModel {
     /// The message of the last failed call, shown on the subscreen that made it.
     var actionError: String?
 
-    /// The last successful result of a "do it now" call, e.g. the scan or a check-in.
-    var actionNote: String?
+    /// The last successful result of a "do it now" call, per action, so a scan's note never
+    /// appears on the check-in row.
+    private(set) var scanNote: String?
+    private(set) var checkinNote: String?
 
     /// Set when a scan or a check-in starts, so the row can say so.
     private(set) var isActing = false
@@ -304,7 +306,7 @@ final class AutomationModel {
         defer { isActing = false }
         do {
             let result = try await client.scanNow()
-            actionNote = result.started
+            scanNote = result.started
                 ? "Started. Taskbot is looking across your connected apps."
                 : "Nothing started. Taskbot is paused, busy, or has no connected apps."
             actionError = nil
@@ -387,7 +389,7 @@ final class AutomationModel {
         defer { isActing = false }
         do {
             try await client.checkInNow()
-            actionNote = "Check-in sent."
+            checkinNote = "Check-in sent."
             actionError = nil
         } catch {
             actionError = Self.errorText(from: error, fallback: "Could not check in now.")
@@ -423,39 +425,34 @@ final class AutomationModel {
 
     // MARK: - routines
 
-    /// Turning a routine on can answer 409 when the bot is at its routine limit; the row reverts.
+    /// Turning a routine on can answer 409 when the bot is at its routine limit; the row then
+    /// reloads and the switch shows the server's state again.
     func setRoutineEnabled(_ row: AutomationRoutineRow, enabled: Bool) async {
-        guard let client, case .loaded(let rows) = routinesState else { return }
-        guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
-        var updated = rows
-        updated[index].isBusy = true
-        routinesState = .loaded(updated)
+        guard let client, case .loaded = routinesState else { return }
+        markBusy(row.id, busy: true)
         do {
             let routine = try await client.setRoutineEnabled(id: row.id, enabled: enabled)
             replaceRoutine(routine)
             actionError = nil
         } catch {
-            reloadRoutinesQuietly()
+            markBusy(row.id, busy: false)
             actionError = Self.errorText(from: error, fallback: "Could not change the routine.")
             reportUnauthorized(error)
         }
     }
 
+    /// Runs a routine now. The row reloads afterwards so its next-run time is the server's.
     func runRoutine(_ row: AutomationRoutineRow) async {
         guard let client, case .loaded = routinesState else { return }
-        guard let index = routines.firstIndex(where: { $0.id == row.id }) else { return }
-        var updated = routines
-        updated[index].isBusy = true
-        routinesState = .loaded(updated)
+        markBusy(row.id, busy: true)
         do {
             try await client.runRoutine(id: row.id)
-            actionNote = "Running now."
             actionError = nil
         } catch {
             actionError = Self.errorText(from: error, fallback: "Could not run the routine.")
             reportUnauthorized(error)
         }
-        reloadRoutinesQuietly()
+        await reloadRoutines()
     }
 
     func deleteRoutine(_ row: AutomationRoutineRow) async {
@@ -470,6 +467,14 @@ final class AutomationModel {
         }
     }
 
+    /// Marks one row busy or idle without touching the rest of the list.
+    private func markBusy(_ id: String, busy: Bool) {
+        guard case .loaded(var rows) = routinesState else { return }
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[index].isBusy = busy
+        routinesState = .loaded(rows)
+    }
+
     private func replaceRoutine(_ routine: AutomationRoutine) {
         guard case .loaded(let rows) = routinesState else { return }
         var updated = rows
@@ -480,16 +485,8 @@ final class AutomationModel {
         routinesState = .loaded(updated)
     }
 
-    private func reloadRoutinesQuietly() {
-        guard case .loaded(var rows) = routinesState else { return }
-        for index in rows.indices {
-            rows[index].isBusy = false
-        }
-        routinesState = .loaded(rows)
-    }
-
+    /// Reloads the routines alone, for the row list's own pull-to-refresh.
     func reloadRoutines() async {
-        routinesState = .loading
         await loadRoutines()
     }
 

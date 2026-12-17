@@ -74,7 +74,7 @@ struct ScannerView: View {
     }
 
     private var scanSubtitle: String {
-        if let note = model.actionNote, note.hasPrefix("Started") || note.hasPrefix("Nothing") {
+        if let note = model.scanNote {
             return note
         }
         switch model.scannerState {

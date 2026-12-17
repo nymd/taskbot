@@ -26,7 +26,7 @@ struct RoutinesView: View {
                     )
                 } else {
                     ForEach(rows) { row in
-                        AutomationRoutineRowView(row: row, isBusy: row.isBusy) { enabled in
+                        AutomationRoutineRowView(row: row) { enabled in
                             Task { await model.setRoutineEnabled(row, enabled: enabled) }
                         } run: {
                             Task { await model.runRoutine(row) }
@@ -75,7 +75,6 @@ struct RoutinesView: View {
 /// One routine: its name, schedule and prompt, with run, delete and enable controls.
 struct AutomationRoutineRowView: View {
     let row: AutomationRoutineRow
-    var isBusy = false
     let onToggle: (Bool) -> Void
     let run: () -> Void
     let delete: () -> Void
@@ -98,7 +97,7 @@ struct AutomationRoutineRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Toggle("", isOn: enabledBinding)
                     .labelsHidden()
-                    .disabled(isBusy)
+                    .disabled(row.isBusy)
             }
             HStack(spacing: Spacing.m) {
                 Button(action: run) {
@@ -107,14 +106,14 @@ struct AutomationRoutineRowView: View {
                         .foregroundStyle(Theme.link)
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
+                .disabled(row.isBusy)
                 Button(action: delete) {
                     Label("Delete", systemImage: "trash")
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(Theme.danger)
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
+                .disabled(row.isBusy)
                 Spacer()
             }
         }

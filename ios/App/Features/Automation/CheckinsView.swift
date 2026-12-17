@@ -116,7 +116,7 @@ struct CheckinsView: View {
     }
 
     private var checkinNowSubtitle: String {
-        if let note = model.actionNote, note == "Check-in sent." {
+        if let note = model.checkinNote {
             return note
         }
         return "Sends a message right away."
