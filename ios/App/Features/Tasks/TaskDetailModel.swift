@@ -1,0 +1,158 @@
+import Foundation
+import Observation
+import GrokbotKit
+
+/// The detail screen's state: the task thread and its drafts, plus the actions on them.
+/// The list model replaces the task after every action so both screens agree.
+@MainActor
+@Observable
+final class TaskDetailModel {
+    private(set) var rows: [Row] = []
+    private(set) var drafts: [TaskDraft] = []
+    private(set) var isLoading = false
+    var rowsError: String?
+    var draftsError: String?
+    var replyError: String?
+    private(set) var isSendingReply = false
+
+    /// Bumped after every drafts reload completes; draft cards watch it to unlock "Review changes".
+    private(set) var reloadCount = 0
+
+    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    var onUnauthorized: (@MainActor () -> Void)?
+
+    private var client: GrokbotClient?
+    private var taskID: String?
+    private var threadBotId: String?
+    private weak var tasksModel: TasksModel?
+    private var isTaskWorking = false
+    private var pollTask: Task<Void, Never>?
+
+    var liveDrafts: [TaskDraft] {
+        drafts.filter { $0.status != .discarded }
+    }
+
+    func configure(
+        client: GrokbotClient,
+        taskID: String,
+        threadBotId: String?,
+        tasksModel: TasksModel
+    ) {
+        self.client = client
+        self.taskID = taskID
+        self.threadBotId = threadBotId
+        self.tasksModel = tasksModel
+    }
+
+    // MARK: - loading
+
+    func loadAll() async {
+        isLoading = true
+        defer { isLoading = false }
+        await loadRows()
+        await loadDrafts()
+        updatePolling()
+    }
+
+    /// Called by draft cards after they act, so the card list always reflects the server.
+    func reloadDrafts() async {
+        await loadDrafts()
+    }
+
+    private func loadRows() async {
+        guard let client, let threadBotId, !threadBotId.isEmpty else { return }
+        do {
+            let response = try await client.rows(botId: threadBotId)
+            rows = response.rows
+            rowsError = nil
+        } catch {
+            rowsError = TasksModel.errorMessage(from: error, fallback: "Could not load the thread.")
+            handleUnauthorizedIfNeeded(error)
+        }
+    }
+
+    private func loadDrafts() async {
+        guard let client, let taskID else { return }
+        do {
+            drafts = try await client.drafts(taskId: taskID)
+            draftsError = nil
+        } catch {
+            draftsError = TasksModel.errorMessage(from: error, fallback: "Could not load drafts.")
+            handleUnauthorizedIfNeeded(error)
+        }
+        reloadCount += 1
+    }
+
+    /// Replaces a draft the client returned (send, save, discard), keeping the card in step.
+    func adopt(_ draft: TaskDraft) {
+        if let index = drafts.firstIndex(where: { $0.id == draft.id }) {
+            drafts[index] = draft
+        } else {
+            drafts.append(draft)
+        }
+    }
+
+    // MARK: - reply
+
+    @discardableResult
+    func sendReply(_ text: String) async -> Bool {
+        guard let client, let taskID, !isSendingReply else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        isSendingReply = true
+        replyError = nil
+        defer { isSendingReply = false }
+        do {
+            let updated = try await client.replyTask(id: taskID, text: trimmed)
+            tasksModel?.replace(updated)
+            await loadAll()
+            return true
+        } catch {
+            replyError = TasksModel.errorMessage(from: error, fallback: "Reply failed to send.")
+            handleUnauthorizedIfNeeded(error)
+            return false
+        }
+    }
+
+    // MARK: - polling
+
+    func setTaskWorking(_ working: Bool) {
+        isTaskWorking = working
+        updatePolling()
+    }
+
+    private var needsPolling: Bool {
+        isTaskWorking || drafts.contains { $0.status == .sending }
+    }
+
+    /// Polls every 3 s while the task is working or any draft is sending; stops when it settles.
+    private func updatePolling() {
+        pollTask?.cancel()
+        pollTask = nil
+        guard needsPolling else { return }
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                if Task.isCancelled { return }
+                guard let self else { return }
+                await self.loadRows()
+                await self.loadDrafts()
+                if !self.needsPolling {
+                    self.pollTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    private func handleUnauthorizedIfNeeded(_ error: Error) {
+        if case GrokbotError.unauthorized = error {
+            onUnauthorized?()
+        }
+    }
+}
