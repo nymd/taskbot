@@ -151,7 +151,12 @@ export function DayView() {
             <div className="cfg-empty cfg-empty--flat">Loading…</div>
           ) : !plan ? (
             <div className="day-empty">
-              {loadError && <div className="cfg-error day-empty__error">{loadError}</div>}
+              {loadError && (
+                <div className="day-error">
+                  <div className="cfg-error">{loadError}</div>
+                  <button type="button" className="link-btn link-btn--small" onClick={load}>Retry</button>
+                </div>
+              )}
               <div className="tasks-empty__title">No plan for today</div>
               <p className="day-empty__text">
                 Your Bot reads the calendar events, commitments and tasks that fall on today and puts them here, sorted into
