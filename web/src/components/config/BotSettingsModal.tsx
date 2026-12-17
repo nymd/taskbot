@@ -153,7 +153,9 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         <Field label="Thinking effort" hint={EFFORT_HINT[draft.effort]}>
           <Segmented label="Thinking effort" value={draft.effort} options={EFFORTS} onChange={(v) => put('effort', v)} />
         </Field>
-        <Field label="Used as">
+        <Field label="Used as" hint={draft.mode === 'personal'
+          ? 'Private: what this Bot learns stays with your account. It works on the same computer and the same browser and file access as always; only its memory is kept to itself.'
+          : 'Shared: the whole team uses it and what it learns is shared. It still runs on its own computer, with the same browser and file access — sharing here means shared memory, not shared access.'}>
           <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Private' }, { value: 'teammate', label: 'Shared' }]} onChange={(v) => put('mode', v)} />
         </Field>
       </section>
@@ -295,6 +297,7 @@ function SkillEditor({ botId, skill, onDone }: { botId: string; skill?: Skill; o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const can = name.trim() && body.trim() && !busy;
+  const dirty = name !== (skill?.name ?? '') || description !== (skill?.description ?? '') || body !== (skill?.body ?? '');
   const save = async () => {
     if (!can) return;
     setBusy(true); setError(null);
@@ -310,7 +313,8 @@ function SkillEditor({ botId, skill, onDone }: { botId: string; skill?: Skill; o
       <input className="text-input" placeholder="When to use it (optional)" value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} aria-label="Skill description" />
       <textarea className="text-input cfg-textarea cfg-textarea--tall" rows={8} placeholder={'Write the steps to follow:\n1. …\n2. …'} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Skill steps" />
       {error && <div className="cfg-error">{error}</div>}
-      <div className="cfg-editor__actions">
+      <div className="cfg-savebar" style={{ position: 'static' }}>
+        <span className="cfg-savebar__note" role="status">{dirty ? 'Unsaved changes' : ''}</span>
         <button type="button" className="cfg-btn cfg-btn--secondary" onClick={onDone}>Cancel</button>
         <button type="submit" className="cfg-btn cfg-btn--primary" disabled={!can}>{busy ? 'Saving…' : skill ? 'Save skill' : 'Add skill'}</button>
       </div>
