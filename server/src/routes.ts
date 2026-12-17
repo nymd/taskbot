@@ -5,7 +5,7 @@ import { env } from './env.js';
 import { PRIMARY_BOT } from './bot-defaults.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
-import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireUser, userFromCookieHeader, type AuthVars } from './lib/auth.js';
+import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireCookieUser, requireUser, userFromBearer, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
@@ -61,7 +61,7 @@ function findOrCreateUser(rawEmail: string, name?: string, preferId?: string): {
 // ---------- auth ----------
 
 api.get('/auth/me', (c) => {
-  const user = userFromCookieHeader(c.req.header('cookie'));
+  const user = userFromCookieHeader(c.req.header('cookie')) ?? userFromBearer(c.req.header('authorization'));
   return c.json({ user, devLogin: env.devLogin });
 });
 
@@ -117,7 +117,7 @@ api.post('/auth/logout', (c) => { destroySession(c); return c.json({ ok: true })
 
 // everything below requires a session
 api.use('/*', async (c, next) => {
-  if (c.req.path.startsWith('/api/auth/') || c.req.path.startsWith('/api/apps/callback') || c.req.path === '/api/health') return next();
+  if (c.req.path.startsWith('/api/auth/') || c.req.path === '/api/apps/callback' || c.req.path === '/api/health') return next();
   return requireUser(c, next);
 });
 
@@ -310,7 +310,9 @@ api.post('/approvals/:id', async (c) => {
   // Anything that is not an explicit allow is treated as allow downstream, so an unknown or missing value must not
   // silently approve a tool call the user never saw a decision for.
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') return c.json({ error: 'invalid decision' }, 400);
-  try { resolveApproval(c.get('user').id, c.req.param('id'), decision); } catch { return c.json({ error: 'not found' }, 404); }
+  // A device cannot manage standing rules, so its "always" answer is treated as a plain allow.
+  const resolved = decision === 'always' && c.get('authKind') === 'device' ? 'allow' : decision;
+  try { resolveApproval(c.get('user').id, c.req.param('id'), resolved); } catch { return c.json({ error: 'not found' }, 404); }
   return c.json({ ok: true });
 });
 
@@ -686,7 +688,7 @@ api.delete('/apps/:slug', async (c) => {
 });
 
 api.get('/policies', (c) => c.json({ policies: db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(c.get('user').id) }));
-api.delete('/policies/:tool', (c) => {
+api.delete('/policies/:tool', requireCookieUser, (c) => {
   db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(c.get('user').id, c.req.param('tool'));
   return c.json({ ok: true });
 });
