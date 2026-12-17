@@ -311,7 +311,7 @@ function settingHits(q: string): SearchHit[] {
   const out: SearchHit[] = [];
   for (const s of SECTIONS) {
     const haystack = `${s.title} ${s.keywords}`.toLowerCase();
-    if (!words.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}(\\s|$)`).test(haystack))) continue;
+    if (!words.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}`, 'u').test(haystack))) continue;
     out.push({ kind: 'setting', title: s.title, snippet: s.keywords, at: null, channelId: null, target: { section: s.section } });
   }
   return out.slice(0, PER_KIND);
@@ -418,6 +418,6 @@ searchApi.get('/context', (c) => {
   const after = db.prepare(`${contextSql} AND seq>? ORDER BY seq ASC LIMIT ?`).all(bot.id, gen, seq, CONTEXT_EACH) as any[];
   const rows = [...before.reverse(), ...anchor, ...after];
   return c.json({
-      rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: String(r.text ?? '').slice(0, CONTEXT_TEXT) })),
+    rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: String(r.text ?? '').slice(0, CONTEXT_TEXT) })),
   });
 });
