@@ -8,10 +8,13 @@ export type Theme = 'system' | 'light' | 'dark';
 export type BotSettingsTab = 'general' | 'skills' | 'memories' | 'routines';
 export type AppSection = 'general' | 'computer' | 'permissions' | 'apps' | 'iphone' | 'account' | 'proactive';
 
+/** The screens that replace the chat column. */
+export type View = 'chat' | 'tasks' | 'meetings' | 'inbox' | 'objectives' | 'memory' | 'documents' | 'channel' | 'day';
+
 interface ConfigUI {
   botSettings: { botId: string; tab: BotSettingsTab } | null;
   appSettings: AppSection | null;
-  view: 'chat' | 'tasks' | 'meetings' | 'inbox' | 'objectives' | 'memory' | 'documents' | 'channel';
+  view: View;
   theme: Theme;
   /** Bumped by server events (tasks, memories, meetings) so open views refetch. Keys: 'tasks', 'meetings', 'memories:<botId>'. */
   versions: Record<string, number>;
@@ -19,7 +22,7 @@ interface ConfigUI {
   closeBotSettings(): void;
   openAppSettings(section?: AppSection): void;
   closeAppSettings(): void;
-  setView(v: 'chat' | 'tasks' | 'meetings' | 'inbox' | 'objectives' | 'memory' | 'documents' | 'channel'): void;
+  setView(v: View): void;
   setTheme(t: Theme): void;
   bump(key: string): void;
 }

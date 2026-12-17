@@ -6,6 +6,7 @@ import { InboxIsland } from './inbox/InboxView';
 import { ObjectivesIsland } from './objectives/ObjectivesView';
 import { MemoryIsland } from './memory/MemoryView';
 import { DocumentsIsland } from './documents/DocumentsView';
+import { DayIsland } from './day/DayView';
 import { ChannelsSection } from './channels/ChannelsSection';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
@@ -131,6 +132,7 @@ export function Sidebar() {
         <TasksIsland />
         <ObjectivesIsland />
         <MemoryIsland />
+        <DayIsland />
         <DocumentsIsland />
         <MeetingsIsland />
         {!collapsed && <PausedNotice />}
