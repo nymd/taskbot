@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Bot, Routine } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
@@ -10,7 +10,7 @@ import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
 import { AreaFilterBar, matchesAreaFilter, type AreaFilter } from '../areaFilter';
 import { Glyph } from '../config/glyphs';
 import { Icon } from '../Icon';
-import { draftReady, tasksApi, type WorkspaceTask } from './tasksApi';
+import { tasksApi, type WorkspaceTask } from './tasksApi';
 
 export type TasksTab = 'all' | 'suggested' | 'scheduled';
 
@@ -217,24 +217,6 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
     }
   };
 
-  // Which to-dos have an email draft waiting. Fetched for the visible to-do rows; the row that has
-  // one leads with "Review draft" instead of "Start". Refetches when the tasks array itself is
-  // reloaded, because a draft change does not bump the task's updated_at.
-  const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
-  const todoTasks = useMemo(() => (tasks ?? []).filter((t) => t.state === 'todo'), [tasks]);
-  useEffect(() => {
-    if (todoTasks.length === 0) { setDraftIds(new Set()); return; }
-    let alive = true;
-    Promise.all(todoTasks.map(async (t) => {
-      try {
-        const { drafts } = await tasksApi.drafts(t.id);
-        return draftReady(drafts) ? t.id : null;
-      } catch { return null; }
-    }))
-      .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });
-    return () => { alive = false; };
-  }, [todoTasks]);
-
   // An active search overrides a user-collapsed section and expands everything.
   const isCollapsed = (s: TaskSection): boolean => searching ? false : collapsed[s.key] ?? (s.key === 'resolved' && s.items.length > 4);
   const empty = tasks !== null && sections.every((s) => s.items.length === 0);
@@ -348,7 +330,7 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
                   <div className="ws-section__rows">
                     {shown.map((t) => (
                       <div key={t.id} className="ws-section__item">
-                        <TaskRow t={t} selected={selectedId === t.id} onSelect={onSelect} onStart={start} hasReadyDraft={draftIds.has(t.id)} />
+                        <TaskRow t={t} selected={selectedId === t.id} onSelect={onSelect} onStart={start} hasReadyDraft={!!t.draftReady} />
                         {startErr && startErr.id === t.id && <div className="ws-error ws-error--row" role="alert">{startErr.message}</div>}
                       </div>
                     ))}

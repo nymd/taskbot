@@ -320,6 +320,13 @@ export function recoverTaskDrafts(): void {
   }
 }
 
+/** Task ids of one user that have a draft waiting to be reviewed or sent — the same rule as the
+ *  Tasks screen's draft-ready check. One query covers the whole task list. */
+export function readyDraftTaskIds(userId: string): Set<string> {
+  const rows = db.prepare("SELECT task_id FROM task_drafts WHERE user_id=? AND status IN ('draft','failed','unknown')").all(userId) as { task_id: string }[];
+  return new Set(rows.map((r) => r.task_id));
+}
+
 // ---------- routes ----------
 
 /** Mutating routes reject a cross-site request: the header is present and is neither same-origin nor none. */
