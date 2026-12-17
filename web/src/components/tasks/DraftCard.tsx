@@ -178,6 +178,10 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
 
       {editing ? (
         <div className="draft-card__edit">
+          <div className="draft-card__row">
+            <span className="draft-card__label">From</span>
+            <span className="draft-card__value">{escapeCf(from)}</span>
+          </div>
           <label className="draft-card__field">
             <span className="draft-card__label">To</span>
             <input type="text" className="text-input" value={to} onChange={(e) => setTo(e.target.value)} disabled={busy} />

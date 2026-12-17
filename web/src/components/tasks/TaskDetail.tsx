@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Row } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
-import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { sortedRows, useStore } from '../../store';
 import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
@@ -10,6 +9,7 @@ import { Icon } from '../Icon';
 import { TranscriptBody } from '../Transcript';
 import { tasksApi, type WorkspaceTask, type TaskDraft } from './tasksApi';
 import { DraftCard } from './DraftCard';
+import { updatedLabel } from '../config/TasksView';
 
 /** Turns rows into grouped items for TranscriptBody. Copied from Transcript.tsx buildItems. */
 type Item =
@@ -162,19 +162,22 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const area = areaOf(task as RowWithArea);
   const desc = task.description || task.note || '';
 
+  const activeDrafts = (drafts ?? []).filter((d) => d.status !== 'discarded' && d.status !== 'sent');
+  const hasReadyDraft = task.state === 'todo' && activeDrafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown');
+
   const statusLine = useMemo(() => {
     if (task.state === 'ready') return { text: 'Ready for review', cls: 'is-ready' };
     if (task.state === 'needs_input') return { text: 'Waiting on you', cls: 'is-needs' };
     if (task.state === 'working') return { text: 'Working', cls: 'is-working' };
-    if (task.state === 'todo') return { text: 'Not started', cls: '' };
+    if (task.state === 'todo') return hasReadyDraft ? { text: 'Draft ready to review', cls: 'is-ready' } : { text: 'Not started', cls: '' };
     if (task.state === 'done') return { text: 'Resolved', cls: '' };
     return { text: task.state, cls: '' };
-  }, [task.state]);
+  }, [task.state, hasReadyDraft]);
 
   const meta = useMemo(() => {
     const parts: string[] = [];
     if (task.dueAt) parts.push(`Due ${new Date(task.dueAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`);
-    parts.push(`Updated ${relativeShort(task.updatedAt)} ago`);
+    parts.push(updatedLabel(task.updatedAt));
     return parts;
   }, [task.dueAt, task.updatedAt]);
 
@@ -228,10 +231,20 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           )}
         </div>
 
-        {task.state === 'todo' && !task.threadBotId && (
-          <button type="button" className="btn btn--primary task-detail__start" onClick={start}>
-            Start
-          </button>
+        {hasReadyDraft && (
+          <div className="task-detail__lead task-detail__lead--draft">
+            <span className="task-detail__lead-title">Review draft</span>
+            <p className="task-detail__lead-text">The email below is written and ready. Review it below, then send it from the draft card.</p>
+          </div>
+        )}
+
+        {task.state === 'todo' && !task.threadBotId && !hasReadyDraft && activeDrafts.length > 0 && (
+          <div className="task-detail__lead">
+            <button type="button" className="btn btn--primary task-detail__start" onClick={start}>
+              Start
+            </button>
+            <p className="task-detail__lead-text">Starting hands this to the bot and it begins working right away; the draft below stays untouched until you send it.</p>
+          </div>
         )}
 
         {task.threadBotId && (
