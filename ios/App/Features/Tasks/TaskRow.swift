@@ -165,7 +165,7 @@ private enum TaskRowPreviewStub {
 
 #Preview {
     VStack(spacing: Spacing.m) {
-        ForEach(TaskRowPreviewStub.tasks()) { task in
+        ForEach(TaskRowPreviewStub.tasks(), id: \.id) { task in
             TaskRow(task: task) { _ in }
                 .padding(.horizontal)
         }

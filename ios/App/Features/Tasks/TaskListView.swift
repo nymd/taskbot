@@ -293,6 +293,7 @@ struct TaskListView: View {
 }
 
 /// Stub tasks for the preview; no network.
+@MainActor
 private enum TaskListPreviewStub {
     static func model() -> TasksModel {
         let model = TasksModel()

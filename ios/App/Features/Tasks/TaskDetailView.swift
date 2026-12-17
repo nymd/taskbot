@@ -369,6 +369,7 @@ private let taskNeedsAmber = Color(uiColor: UIColor { trait in
 })
 
 /// Stub task for the preview; no network.
+@MainActor
 private enum TaskDetailPreviewStub {
     static func model() -> TasksModel {
         let model = TasksModel()

@@ -57,8 +57,8 @@ final class TasksModel {
                 result[index].items.append(task)
             }
         }
-        for section in result {
-            section.items.sort { $0.updatedAt > $1.updatedAt }
+        for i in result.indices {
+            result[i].items.sort { $0.updatedAt > $1.updatedAt }
         }
         if tab == .suggested {
             result = result.filter { $0.key == .suggested }
