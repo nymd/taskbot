@@ -6,6 +6,8 @@ import { resolveByKey, inWorkingHours } from './inbox.js';
 import { notifyDevices } from './apns.js';
 import { approvalKey, enqueue, interrupt, isBotBusy } from './agent/loop.js';
 import { channelRootOf } from './channels.js';
+import type { PreparedAttachments } from './files/attach.js';
+import type { Attachment, MessageBody } from './types.js';
 
 /**
  * Task threads: every task the user starts or replies to runs on its own hidden Bot ("thread"), a
@@ -190,17 +192,29 @@ export function startTask(userId: string, taskId: string): TaskResult {
   return { ok: true, task: toTask(fresh) };
 }
 
-/** Reply to a task: post the text on its thread and enqueue a turn. */
-export function replyTask(userId: string, taskId: string, text: string): TaskResult {
+/** Reply to a task: post the text on its thread and enqueue a turn. `prepared` carries attachments
+ *  the route already validated: they are assigned to the thread's scope, the stored row keeps the
+ *  raw text plus the attachment list, and the model copy is the text plus the file data block. */
+export function replyTask(userId: string, taskId: string, text: string, prepared?: PreparedAttachments): TaskResult {
   const t = ownTask(userId, taskId);
   if (!t) return { ok: false, status: 404, error: 'not found' };
   const msg = String(text ?? '').trim();
-  if (!msg) return { ok: false, status: 400, error: 'empty' };
+  const hasAttachments = prepared !== undefined && prepared.ok && prepared.count > 0;
+  if (!msg && !hasAttachments) return { ok: false, status: 400, error: 'empty' };
   if (msg.length > 20000) return { ok: false, status: 400, error: 'too long' };
   const threadId = ensureTaskThread(t.id);
+  let attachments: Attachment[] | undefined;
+  let modelText = msg;
+  if (hasAttachments) {
+    const committed = prepared.commit({ botId: threadId, channelBotId: channelRootOf(threadId), taskId: t.id });
+    attachments = committed.attachments;
+    modelText = msg ? `${msg}\n\n${committed.block}` : committed.block;
+  }
   db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE id=?").run(now(), t.id);
-  appendRow(threadId, 'message', { type: 'message', role: 'user', text: msg });
-  enqueue(threadId, { type: 'user', text: msg });
+  const body: MessageBody = { type: 'message', role: 'user', text: msg };
+  if (attachments?.length) body.attachments = attachments;
+  appendRow(threadId, 'message', body);
+  enqueue(threadId, { type: 'user', text: modelText });
   emitTasks(userId, t.bot_id);
   return { ok: true, task: toTask(db.prepare('SELECT * FROM tasks WHERE id=?').get(t.id) as any) };
 }

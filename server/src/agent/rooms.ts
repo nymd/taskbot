@@ -38,8 +38,9 @@ export function createRoom(userId: string, name: string, memberIds: string[]) {
   return id;
 }
 
-/** Called instead of the agent loop when the user posts in a room. */
-export function dispatchRoomMessage(roomId: string, text: string, enqueue: (botId: string, t: any) => void) {
+/** Called instead of the agent loop when the user posts in a room. `block` carries attached file
+ *  data into every responder's prompt; @mentions are matched on the raw text only. */
+export function dispatchRoomMessage(roomId: string, text: string, enqueue: (botId: string, t: any) => void, block?: string) {
   const room = db.prepare('SELECT * FROM bots WHERE id=?').get(roomId) as any;
   const members = roomMembers(roomId);
   if (!members.length) {
@@ -64,6 +65,7 @@ export function dispatchRoomMessage(roomId: string, text: string, enqueue: (botI
         `[Group chat "${room.name}"] Members: ${members.map((x) => x.name).join(', ')}. ` +
         `${mentioned.length ? 'You were @mentioned.' : 'The user addressed the whole group.'}\n` +
         `Recent group messages:\n${recent}\n\n` +
+        (block ? `${block}\n\n` : '') +
         `Reply to the group by calling post_to_group with group_name "${room.name}" (use your tools first if the request needs real work). ` +
         `Keep it short and don't repeat what other Bots already said. If you have nothing to add, call stay_silent. Do not write a normal reply.`,
     });
