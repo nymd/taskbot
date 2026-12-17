@@ -10,6 +10,7 @@ struct LinkedTask: Hashable, Identifiable {
 struct TasksRootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
+    @Binding var selectedTab: Tab
     @State private var model = TasksModel()
     @State private var linkedTask: LinkedTask?
     @State private var path = NavigationPath()
@@ -79,6 +80,6 @@ struct TasksRootView: View {
 }
 
 #Preview {
-    TasksRootView()
+    TasksRootView(selectedTab: .constant(.tasks))
         .environment(AppSession())
 }
