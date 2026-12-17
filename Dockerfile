@@ -13,6 +13,8 @@ RUN npm run build && npm prune --omit=dev
 # Runtime stage: same base so the prebuilt native modules (better-sqlite3) match.
 # No EXPOSE: compose uses network_mode: host, so ports are host ports.
 FROM node:24.11.1-bookworm-slim
+# poppler-utils: pdftotext/pdftoppm/pdfinfo for reading uploaded PDFs.
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
 # The docker CLI (static binary) lets the server start and drive desktop containers on the host.
 COPY --from=docker:28.5.2-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /app
