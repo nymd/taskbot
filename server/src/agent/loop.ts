@@ -1166,13 +1166,16 @@ export function supersedeTurns(botIds: string[]): void {
  *  relabel the `approval` holds. The caller sets `setFullPause(userId, true)` first. */
 export function interruptForPause(userId: string): void {
   for (const b of db.prepare('SELECT id, turn_origin FROM bots WHERE user_id=?').all(userId) as { id: string; turn_origin: Origin | null }[]) {
+    relabelApprovalHolds(b.id);
+    // Only a running bot is interrupted: `interrupt` also clears a pending captcha wait, and an idle
+    // bot must keep it. There is no running turn to stop, so no `interrupted` hold is added either.
+    if (!aborts.get(b.id)) continue;
     addHold(userId, b.id, {
       type: 'system',
       defer: true,
       ...(b.turn_origin ? { origin: b.turn_origin } : {}),
       text: PAUSE_INTERRUPT_TEXT,
     }, 'interrupted');
-    relabelApprovalHolds(b.id);
     interrupt(b.id);
   }
 }

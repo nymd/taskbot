@@ -17,6 +17,8 @@ import {
 } from '../src/agent/loop.js';
 import { setFullPause } from '../src/agent/origin.js';
 import { addHold, readHeldForBot } from '../src/agent/held.js';
+import { handOff, captchaAwaiting, clearCaptchaWait } from '../src/agent/captcha.js';
+import type { ToolCtx } from '../src/agent/tools.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { initSubagents } from '../src/agent/subagents.js';
 
@@ -438,4 +440,52 @@ test("releaseHeld only claims the caller's own rows", async () => {
   await botQueue('hc_t9b');
   assert.ok(historyText('hc_t9b').includes('b message'), 'the owner ran it');
   assert.equal(readHeldForBot('hc_t9b').length, 0, 'no hold is left');
+});
+
+test("interruptForPause interrupts only the running bot and keeps an idle bot's captcha wait", async () => {
+  seed('hc_t10');
+  seed('hc_t10i');
+  const userId = 'u_hc_t10';
+  // Both bots belong to the same user: interruptForPause iterates the user's bots.
+  db.prepare('UPDATE bots SET user_id=? WHERE id=?').run(userId, 'hc_t10i');
+  try {
+    // The idle bot: a finished turn leaves a captcha wait, and an approval hold waits behind it.
+    script([done]);
+    await enqueue('hc_t10i', { type: 'user', text: 'finish first' });
+    await botQueue('hc_t10i');
+    const ctx: ToolCtx = { userId, botId: 'hc_t10i', enqueueBotMessage: () => false, depth: 0, origin: 'user' };
+    await handOff(ctx, 'a Cloudflare check');
+    assert.ok(captchaAwaiting('hc_t10i'), 'the idle bot waits on a captcha');
+    addHold(userId, 'hc_t10i', { type: 'user', text: 'idle approval hold', defer: true }, 'approval');
+    // The running bot: its model call is gated, so its turn is still running when the pause begins.
+    let markStarted!: () => void;
+    const started = new Promise<void>((r) => { markStarted = r; });
+    let releaseCall!: () => void;
+    const release = new Promise<void>((r) => { releaseCall = r; });
+    modelCalls = 0;
+    setModelCallForTests(async () => {
+      modelCalls++;
+      markStarted();
+      await release;
+      return { output: [done] };
+    });
+    const runningTurn = enqueue('hc_t10', { type: 'user', text: 'running turn' });
+    await started;
+    setFullPause(userId, true);
+    interruptForPause(userId);
+    releaseCall();
+    await runningTurn.catch(() => undefined);
+    await botQueue('hc_t10');
+    await botQueue('hc_t10i');
+    // Only the running bot is interrupted.
+    assert.equal(readHeldForBot('hc_t10').filter((h) => h.reason === 'interrupted').length, 1, 'the running bot got an interrupted hold');
+    assert.equal(readHeldForBot('hc_t10i').filter((h) => h.reason === 'interrupted').length, 0, 'the idle bot got none');
+    // The idle bot kept its captcha wait, and its approval hold was relabelled.
+    assert.ok(captchaAwaiting('hc_t10i'), 'the idle bot keeps its captcha wait');
+    const idleHeld = readHeldForBot('hc_t10i');
+    assert.equal(idleHeld.length, 1, 'only the approval hold remains');
+    assert.equal(idleHeld[0].reason, 'paused', 'the approval hold was relabelled');
+  } finally {
+    clearCaptchaWait('hc_t10i');
+  }
 });
