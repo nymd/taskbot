@@ -60,7 +60,9 @@ final class AppSession {
             throw GrokbotError.transport("Enter the full https address from the QR code.")
         }
         let token = try await GrokbotClient.pair(baseURL: url, code: code, name: UIDevice.current.name, session: .shared)
-        KeychainStore.save(token: token, baseURL: url.absoluteString)
+        guard KeychainStore.save(token: token, baseURL: url.absoluteString) else {
+            throw KeychainSaveFailure()
+        }
         signIn(token: token, baseURLString: url.absoluteString)
     }
 

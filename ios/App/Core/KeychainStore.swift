@@ -1,13 +1,18 @@
 import Foundation
 import Security
 
+/// Thrown when the device could not store the login token.
+struct KeychainSaveFailure: Error {}
+
 /// The device token and its base URL, stored as a generic password in the Keychain.
 enum KeychainStore {
     private static let service = "ai.grokbot.app"
     private static let account = "device-session"
 
-    /// Saves the token and base URL, replacing any previous session.
-    static func save(token: String, baseURL: String) {
+    /// Saves the token and base URL, replacing any previous session. Returns false when the
+    /// Keychain refuses the write.
+    @discardableResult
+    static func save(token: String, baseURL: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -21,10 +26,11 @@ enum KeychainStore {
             kSecValueData as String: Data("\(token)\n\(baseURL)".utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
-        SecItemAdd(attributes as CFDictionary, nil)
+        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 
-    /// The saved token and base URL, or nil when nothing is stored.
+    /// The saved token and base URL, or nil when nothing is stored. Malformed stored data is
+    /// removed and reported as nil.
     static func load() -> (token: String, baseURL: String)? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -37,7 +43,10 @@ enum KeychainStore {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else { return nil }
         let parts = String(decoding: data, as: UTF8.self).split(separator: "\n", maxSplits: 1)
-        guard parts.count == 2 else { return nil }
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else {
+            clear()
+            return nil
+        }
         return (token: String(parts[0]), baseURL: String(parts[1]))
     }
 

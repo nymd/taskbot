@@ -10,6 +10,9 @@ struct PairPayload: Decodable {
 
 /// Maps a pairing failure to a sentence a human can act on.
 func pairingErrorMessage(_ error: Error) -> String {
+    if error is KeychainSaveFailure {
+        return "Could not save the login on this device."
+    }
     if let error = error as? GrokbotError {
         switch error {
         case .unauthorized:
