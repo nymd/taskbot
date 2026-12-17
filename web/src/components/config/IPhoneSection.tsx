@@ -53,8 +53,11 @@ export function IPhoneSection() {
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
-  /** Device ids that existed when the current pairing code was issued: a device beyond these is the new one. */
+  /** Device ids that existed when the current pairing code was issued: a device beyond these is the new one.
+   *  Kept in a ref so the poll effect reads the current baseline, not a stale closure value. */
   const knownIds = useRef<Set<string>>(new Set());
+  /** True once the device list was loaded while the current pairing code was up: the next poll can compare. */
+  const baselineSet = useRef(false);
 
   const loadDevices = useCallback(() => {
     setLoadFailed(false);
@@ -72,9 +75,10 @@ export function IPhoneSection() {
         .then((r) => {
           setDevices(r.devices);
           setLoadFailed(false);
-          // Take the baseline from the first poll only when the list was not already loaded at connect.
-          if (knownIds.current.size === 0 && !devices) {
+          // The list was not loaded when the code was issued: the first poll only records the baseline.
+          if (!baselineSet.current) {
             knownIds.current = new Set(r.devices.map((d) => d.id));
+            baselineSet.current = true;
             return;
           }
           if (r.devices.some((d) => !knownIds.current.has(d.id))) setPair(null);
@@ -97,7 +101,14 @@ export function IPhoneSection() {
   const connect = async () => {
     setPairing(true); setPairError(null);
     try {
-      knownIds.current = new Set((devices ?? []).map((d) => d.id));
+      if (devices) {
+        knownIds.current = new Set(devices.map((d) => d.id));
+        baselineSet.current = true;
+      } else {
+        // The list is not loaded (or failed): take the baseline from the first successful poll instead.
+        knownIds.current = new Set();
+        baselineSet.current = false;
+      }
       setPair(await req<PairCode>('POST', '/devices/codes'));
     }
     catch (e) { setPairError(e instanceof ApiError ? e.message : 'Could not start pairing. Try again.'); }
