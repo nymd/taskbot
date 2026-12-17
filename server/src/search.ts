@@ -417,6 +417,6 @@ searchApi.get('/context', (c) => {
   const after = db.prepare(`${contextSql} AND seq>? ORDER BY seq ASC LIMIT ?`).all(bot.id, gen, seq, CONTEXT_EACH) as any[];
   const rows = [...before.reverse(), ...anchor, ...after];
   return c.json({
-    rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: oneLine(r.text).slice(0, CONTEXT_TEXT) })),
+      rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: String(r.text ?? '').slice(0, CONTEXT_TEXT) })),
   });
 });
