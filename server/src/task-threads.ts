@@ -253,10 +253,14 @@ export function taskTurnSettled(botId: string, info: { lastText: string; errored
   if (botId !== root && !info.errored && !taskWaitingOnUser(root) && (threadBusyBelow(root) || isBotBusy(root))) return;
   if (info.errored || taskWaitingOnUser(root)) {
     db.prepare("UPDATE tasks SET state='needs_input', updated_at=? WHERE id=?").run(now(), t.id);
-  } else {
-    // The last busy Bot of the thread has finished and the root holds no running or queued turn:
-    // settle once from the root with the turn's text instead of leaving the task working forever.
+  } else if (botId === root) {
+    // The thread's own settle marks the task ready and writes the turn's last text as its summary.
     db.prepare('UPDATE tasks SET state=?, summary=?, updated_at=? WHERE id=?').run('ready', oneLine(info.lastText, 300), now(), t.id);
+  } else {
+    // The last busy helper of the thread has finished and the root holds no running or queued turn:
+    // settle once from the root instead of leaving the task working forever. The summary is left
+    // untouched: only the thread's own settle writes it.
+    db.prepare('UPDATE tasks SET state=?, updated_at=? WHERE id=?').run('ready', now(), t.id);
   }
   const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(t.bot_id) as any;
   if (owner) emitTasks(owner.user_id, t.bot_id);

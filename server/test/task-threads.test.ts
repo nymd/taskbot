@@ -425,10 +425,11 @@ test('a helper settling does not set the task ready while the thread or another 
 
   // The last helper settling with the root idle and nothing queued settles the task once from the
   // root: a helper whose report could not be delivered must not leave the task working forever.
-  db.prepare("UPDATE tasks SET state='working', summary='' WHERE id=?").run(task.id);
+  // Its settle keeps the summary untouched: only the thread's own settle writes it.
+  db.prepare("UPDATE tasks SET state='working', summary='thread summary' WHERE id=?").run(task.id);
   taskTurnSettled('b_tt22_child', { lastText: 'helper report', errored: false, queued: false });
   assert.equal(taskRow(task.id).state, 'ready');
-  assert.equal(taskRow(task.id).summary, 'helper report');
+  assert.equal(taskRow(task.id).summary, 'thread summary');
 });
 
 test('task routes validate input, ownership and state', async () => {
