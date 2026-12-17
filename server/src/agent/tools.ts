@@ -109,14 +109,20 @@ async function onScreen<T>(ctx: ToolCtx, fn: (computerId: string, screenId: stri
 function botByName(userId: string, name: string, callerBotId: string) {
   // A channel thread is not a team member: a name never resolves to one, even when it is named
   // like the user's primary Bot.
-  const row = db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").get(userId, name.trim()) as any;
-  if (!row) return undefined;
+  const rows = db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").all(userId, name.trim()) as any[];
   // A Bot at or below a channel thread belongs to that channel: outside it the name does not resolve,
   // so the main chat cannot reach into a channel and one channel cannot reach into another. A Bot in
-  // the main scope stays resolvable from a channel, where the send checks refuse it.
-  const root = channelRootOf(row.id);
-  if (root && root !== channelRootOf(callerBotId)) return undefined;
-  return row;
+  // the main scope stays resolvable from a channel, where the send checks refuse it. Several Bots can
+  // share a name: the first row is not the answer — return the one that resolves in the caller's
+  // scope (the main scope for a main caller), and only then report the name as not found.
+  const callerRoot = channelRootOf(callerBotId);
+  let mainScope: any;
+  for (const row of rows) {
+    const root = channelRootOf(row.id);
+    if (root === callerRoot) return row;
+    if (!root && mainScope === undefined) mainScope = row;
+  }
+  return mainScope;
 }
 
 // A task records the thread that created it (create_task run from a task thread or a helper below
@@ -503,6 +509,10 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Removing a routine',
     impl: async (a, ctx) => {
+      // Only the caller's own routines are touched: checking ownership first keeps another Bot's
+      // routine from being unscheduled (and its trigger deleted) by a routine id it does not own.
+      const cur = db.prepare('SELECT id FROM routines WHERE id=? AND bot_id=?').get(a.routine_id, ctx.botId) as any;
+      if (!cur) return { output: 'No such routine.' };
       unscheduleRoutine(a.routine_id);
       await deleteEventTrigger(a.routine_id);
       db.prepare('DELETE FROM routines WHERE id=? AND bot_id=?').run(a.routine_id, ctx.botId);
@@ -761,6 +771,10 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Wrapping up a helper',
     impl: async (a, ctx) => {
+      // Only the Bot that started a helper may stop it: checking ownership first keeps another Bot
+      // from interrupting (or reporting on) a turn it does not own.
+      const owned = db.prepare('SELECT id FROM bots WHERE id=? AND parent_bot_id=?').get(String(a.subagent_id), ctx.botId);
+      if (!owned) return { output: 'No such subagent.' };
       const { interrupt } = await import('./loop.js');
       interrupt(String(a.subagent_id));
       const removed = deleteSubagent(ctx.botId, String(a.subagent_id));
