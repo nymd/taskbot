@@ -1,3 +1,5 @@
+import { useConfigUI } from '../../configStore';
+import { useStore } from '../../store';
 import { useCallback, useEffect, useState } from 'react';
 import type { AutonomyActivity } from '@shared/types';
 import { autonomyApi, budgetApi } from './api';
@@ -6,6 +8,10 @@ import { Switch } from '../config/ui';
 import { Section } from './ObjectivesSection';
 
 export function AutonomySection() {
+  const openRoutines = () => {
+    const id = useStore.getState().selectedBotId;
+    if (id) useConfigUI.getState().openBotSettings(id, 'routines');
+  };
   const [paused, setPaused] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activity, setActivity] = useState<AutonomyActivity[] | null>(null);
@@ -41,10 +47,14 @@ export function AutonomySection() {
       <div className="cfg-card">
         <div className="cfg-row">
           <div className="cfg-row__text">
-            <div className="cfg-row__title">Pause everything taskbot does on its own</div>
-            <div className="cfg-row__sub">{paused ? 'Check-ins, scans and objective work are paused. Your routines keep running.' : 'Taskbot may check in, scan and work on objectives by itself, and asks before changing anything.'}</div>
+            <div className="cfg-row__title">Pause proactive work</div>
+            <div className="cfg-row__sub">{paused ? 'Check-ins, scans and objective work are paused.' : 'Taskbot may check in, scan and work on objectives by itself, and asks before changing anything.'}</div>
+            <div className="cfg-row__sub">
+              Scheduled and event routines will keep running.{' '}
+              <button type="button" className="link-btn link-btn--small" onClick={openRoutines}>View routines</button>
+            </div>
           </div>
-          <Switch on={paused === true} onChange={toggle} label="Pause everything taskbot does on its own" disabled={paused === null} />
+          <Switch on={paused === true} onChange={toggle} label="Pause proactive work" disabled={paused === null} />
         </div>
         <div className="cfg-row">
           <div className="cfg-row__text">
