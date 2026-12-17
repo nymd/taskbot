@@ -9,7 +9,7 @@ export function Modal({ onClose, children, className, label, top }: { onClose: (
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
     window.addEventListener('keydown', k);
     const t = setTimeout(() => {
-      const el = ref.current?.querySelector<HTMLElement>('[autofocus], input, textarea, button');
+      const el = ref.current?.querySelector<HTMLElement>('[autofocus]') ?? ref.current?.querySelector<HTMLElement>('input, textarea, button');
       el?.focus();
     });
     return () => { window.removeEventListener('keydown', k); clearTimeout(t); prev?.focus?.(); };

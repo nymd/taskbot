@@ -73,7 +73,7 @@ export function NewChannelModal() {
               <div key={i} className="channel-icon-grid__row">
                 {row.map((n) => (
                   <button key={n} type="button" role="radio" aria-checked={icon === n} aria-label={n} className={`channel-icon-cell${icon === n ? ' is-selected' : ''}`} onClick={() => setIcon(n)}>
-                    <ChannelIcon icon={n} color={color} size={36} />
+                    <ChannelIcon icon={n} color={color} size={24} bare />
                   </button>
                 ))}
               </div>

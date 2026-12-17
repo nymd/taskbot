@@ -66,10 +66,17 @@ export const CHANNEL_COLOR_ORDER: ChannelColor[] = ['pink', 'blush', 'sand', 'or
 const FALLBACK_ICON: ChannelIconName = 'checkbox';
 const FALLBACK_COLOR: ChannelColor = 'blue';
 
-/** A channel icon drawn in `color` inside a circle tinted at 16%. */
-export function ChannelIcon({ icon, color, size = 20 }: { icon: string; color: string; size?: number }) {
+/** A channel icon drawn in `color`: inside a circle tinted at 16%, or bare when `bare` is set. */
+export function ChannelIcon({ icon, color, size = 20, bare = false }: { icon: string; color: string; size?: number; bare?: boolean }) {
   const name = (icon in PATHS ? icon : FALLBACK_ICON) as ChannelIconName;
   const hex = color in CHANNEL_COLORS ? CHANNEL_COLORS[color as ChannelColor] : FALLBACK_COLOR;
+  if (bare) {
+    return (
+      <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={hex} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+        <path d={PATHS[name]} />
+      </svg>
+    );
+  }
   const style: CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
     width: size, height: size, borderRadius: '50%', color: hex, background: `${hex}29`,

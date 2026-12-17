@@ -5,7 +5,7 @@ export type IconName =
   | 'composer_plus' | 'copy' | 'edit' | 'file' | 'mic' | 'paperclip' | 'plus' | 'record' | 'save'
   | 'search' | 'share' | 'sidebar' | 'slack' | 'star' | 'voice_a' | 'voice_b'
   // inline extras not in the icon font export
-  | 'arrow_up' | 'stop' | 'more' | 'monitor' | 'refresh';
+  | 'arrow_up' | 'stop' | 'more' | 'monitor' | 'refresh' | 'checklist';
 
 const INLINE: Partial<Record<IconName, string>> = {
   arrow_up: 'M12 4.5a1 1 0 0 1 .7.3l6 6a1 1 0 0 1-1.4 1.4L13 7.9V19a1 1 0 1 1-2 0V7.9l-4.3 4.3a1 1 0 1 1-1.4-1.4l6-6a1 1 0 0 1 .7-.3Z',
@@ -15,15 +15,28 @@ const INLINE: Partial<Record<IconName, string>> = {
   refresh: 'M12 4a8 8 0 0 1 7.2 4.5V6a1 1 0 1 1 2 0v5a1 1 0 0 1-1 1h-5a1 1 0 1 1 0-2h2.6A6 6 0 1 0 18 14.4a1 1 0 1 1 1.9.6A8 8 0 1 1 12 4Z',
 };
 
+const INLINE_STROKE: Partial<Record<IconName, string>> = {
+  checklist: 'M3.5 6.5 5.2 8.2 8.5 4.5M11.5 6.5h9M3.5 12.5 5.2 14.2 8.5 10.5M11.5 12.5h9M3.5 18.5 5.2 20.2 8.5 16.5M11.5 18.5h9',
+};
+
 interface Props { name: IconName; size?: number; opacity?: number; className?: string; style?: CSSProperties; color?: string }
 
 /** Single-color glyph from /assets/icons drawn as a CSS mask so it takes `currentColor`. */
 export function Icon({ name, size = 16, opacity, className, style, color }: Props) {
   const inline = INLINE[name];
-  if (inline) {
+  const stroke = INLINE_STROKE[name];
+  if (inline || stroke) {
     return (
-      <svg className={className} width={size} height={size} viewBox="0 0 24 24" aria-hidden style={{ opacity, color, flexShrink: 0, ...style }}>
-        <path d={inline} fill="currentColor" />
+      <svg
+        className={className} width={size} height={size} viewBox="0 0 24 24" aria-hidden
+        style={{ opacity, color, flexShrink: 0, ...style }}
+        fill={stroke ? 'none' : 'currentColor'}
+        stroke={stroke ? 'currentColor' : undefined}
+        strokeWidth={stroke ? 2 : undefined}
+        strokeLinecap={stroke ? 'round' : undefined}
+        strokeLinejoin={stroke ? 'round' : undefined}
+      >
+        <path d={inline ?? stroke} />
       </svg>
     );
   }

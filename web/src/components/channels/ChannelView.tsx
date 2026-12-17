@@ -102,14 +102,23 @@ export function ChannelView() {
             <Glyph name="arrow_left" size={18} opacity={0.8} />
           </button>
         )}
-        <span className="chat__pill-anchor">
-          <button type="button" className="chat__pill" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu}>
-            <ChannelIcon icon={channel.icon} color={channel.color} size={24} />
-            <span className="chat__pill-name">#{channel.slug}</span>
+        <ChannelIcon icon={channel.icon} color={channel.color} size={24} />
+        <span className="channel-view__title" title={channel.name}>{channel.slug}</span>
+        <span className="channel-view__menu-anchor">
+          <button
+            type="button"
+            className="icon-btn channel-view__menu-btn"
+            onClick={() => setMenu(!menu)}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            aria-label="Channel menu"
+            title="Channel menu"
+          >
+            <Icon name="more" opacity={0.66} />
           </button>
           {menu && (
             <Menu
-              align="center"
+              align="left"
               onClose={() => setMenu(false)}
               items={[
                 { label: 'Rename', onSelect: openEdit },
@@ -121,7 +130,7 @@ export function ChannelView() {
         </span>
         <div className="chat__header-right">
           <button type="button" className="icon-btn icon-btn--bordered" onClick={() => useConfigUI.getState().setView('tasks')} aria-label="Tasks" title="Tasks">
-            <Icon name="check" opacity={0.66} />
+            <Icon name="checklist" opacity={0.66} />
           </button>
         </div>
       </header>

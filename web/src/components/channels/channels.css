@@ -41,11 +41,22 @@
 .channel-swatch-cell:hover .channel-swatch:not(.is-selected) { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-secondary) 0 0 0 4px; }
 .channel-swatch-cell.is-selected .channel-swatch { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-primary) 0 0 0 4px; }
 
-/* Channel conversation view: greeting pills under the transcript */
+/* Channel conversation view: header is left-aligned — icon, slug, menu button */
+.channel-view .chat__header { justify-content: flex-start; gap: 8px; }
+.channel-view__title { min-width: 0; font-size: 14px; font-weight: 600; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.channel-view__menu-anchor { position: relative; display: inline-flex; }
+
+/* Channel conversation view: agent messages render as rounded bubbles */
+.channel-view .bubble.is-agent {
+  width: fit-content; max-width: 85%; padding: 12px 16px; border-radius: 18px;
+  background: var(--color-bg-elevated);
+}
+
+/* Channel conversation view: greeting pills under the transcript, aligned to the message column */
 .transcript-wrap.has-footer { display: flex; flex-direction: column; }
 .transcript-wrap.has-footer .transcript { position: static; flex: 1 1 0; min-height: 0; }
-.transcript__footer { flex-shrink: 0; }
-.channel-greeting { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 16px 12px; }
+.transcript__footer { flex-shrink: 0; padding: 0 16px; }
+.channel-greeting { display: flex; flex-wrap: wrap; gap: 8px; max-width: 768px; margin: 0 auto; padding: 4px 0 12px; }
 .channel-greeting__pill {
   min-height: 32px; padding: 0 18px; border-radius: 999px;
   font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-ink);
@@ -58,4 +69,5 @@
 @media (max-width: 700px) {
   .channels-section__btn, .channel-row { min-height: 40px; }
   .channel-icon-cell { width: 40px; height: 40px; }
+  .channel-view .chat__header { padding-left: 60px; }
 }
