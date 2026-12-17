@@ -95,15 +95,19 @@ final class AppSession {
         streamTask = Task { [weak self] in
             do {
                 for try await event in stream.events() {
-                    guard let self else { break }
-                    await self.handle(event)
+                    await MainActor.run {
+                        self?.handle(event)
+                    }
                 }
             }
             if Task.isCancelled { return }
-            await self?.signOut()
+            await MainActor.run {
+                self?.signOut()
+            }
         }
     }
 
+    @MainActor
     private func handle(_ event: ServerEvent) {
         lastEventAt = Date()
         isOffline = false
@@ -121,9 +125,11 @@ final class AppSession {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 if Task.isCancelled { return }
-                guard let self else { return }
-                if let last = self.lastEventAt, Date().timeIntervalSince(last) > Self.offlineAfter {
-                    self.isOffline = true
+                await MainActor.run {
+                    guard let self else { return }
+                    if let last = self.lastEventAt, Date().timeIntervalSince(last) > Self.offlineAfter {
+                        self.isOffline = true
+                    }
                 }
             }
         }
