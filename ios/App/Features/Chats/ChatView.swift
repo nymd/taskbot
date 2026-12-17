@@ -531,21 +531,16 @@ struct ChatView: View {
         }
         newChat.isVisible = isOnScreen
         newChat.isSceneActive = scenePhase == .active
-        // Subscribe before loading and refreshing: events are applied as they arrive, so a
-        // `live` event during the refresh or load is never missed and never overwritten by
-        // the refresh's seed. The group shares this task's lifetime: it ends when this
-        // view's task is cancelled or the session's stream finishes.
+        // Subscribe before refreshing and loading: the stream buffers, so a `live` event
+        // that arrives meanwhile is kept and applied after the refresh and load finish,
+        // never missed and never overwritten by the refresh's seed.
         let events = session.events()
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                for await event in events {
-                    await newChat.apply(event, client: client)
-                }
-            }
-            await newChat.load(client: client)
-            if existing != nil {
-                await refreshLive(newChat)
-            }
+        if existing != nil {
+            await refreshLive(newChat)
+        }
+        await newChat.load(client: client)
+        for await event in events {
+            await newChat.apply(event, client: client)
         }
     }
 
