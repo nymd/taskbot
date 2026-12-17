@@ -61,18 +61,17 @@ function pickStatus(v: unknown): CommitmentStatus {
   throw new Error('status must be proposed, open, done or dropped');
 }
 
-/**
- * The rows a turn may reach: its own scope only. A NULL `channel_bot_id` is the user's main scope.
- * `undefined` means no restriction, which is what the owner's HTTP routes pass.
- */
-const scopeClause = (scope: string | null | undefined): { sql: string; args: any[] } =>
-  scope === undefined
+/** Pass this for "no restriction at all": the owner's HTTP routes and owner-facing reminders see every row. */
+export const ALL_SCOPES: unique symbol = Symbol('all scopes');
+
+const scopeClause = (scope: string | null | typeof ALL_SCOPES): { sql: string; args: any[] } =>
+  scope === ALL_SCOPES
     ? { sql: '', args: [] }
     : scope === null
       ? { sql: ' AND channel_bot_id IS NULL', args: [] }
       : { sql: ' AND channel_bot_id IS ?', args: [scope] };
 
-export function listCommitments(userId: string, status?: CommitmentStatus, scope: string | null | undefined = null): Commitment[] {
+export function listCommitments(userId: string, status?: CommitmentStatus, scope: string | null | typeof ALL_SCOPES = null): Commitment[] {
   const s = scopeClause(scope);
   const where = `WHERE user_id=?${s.sql}`;
   const all = db.prepare(`SELECT * FROM commitments ${where}${status ? ' AND status=?' : ''} ORDER BY created_at DESC, rowid DESC`);
@@ -174,7 +173,7 @@ export function initCommitments(): void {
 export const commitmentsApi = new Hono<AuthVars>();
 commitmentsApi.use('*', requireUser);
 
-commitmentsApi.get('/', (c) => c.json({ items: listCommitments(c.get('user').id, undefined, undefined) }));
+commitmentsApi.get('/', (c) => c.json({ items: listCommitments(c.get('user').id, undefined, ALL_SCOPES) }));
 
 commitmentsApi.post('/', async (c) => {
   const user = c.get('user');
