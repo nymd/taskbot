@@ -37,6 +37,11 @@ export interface TaskDraft {
   updatedAt: number;
 }
 
+/** True when the drafts include one written and waiting to be reviewed or sent, as on the Tasks screen. */
+export function draftReady(drafts: TaskDraft[]): boolean {
+  return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown');
+}
+
 export interface TaskDraftPatch {
   to?: string[];
   cc?: string[];

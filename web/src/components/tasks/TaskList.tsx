@@ -10,7 +10,7 @@ import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
 import { AreaFilterBar, matchesAreaFilter, type AreaFilter } from '../areaFilter';
 import { Glyph } from '../config/glyphs';
 import { Icon } from '../Icon';
-import { tasksApi, type WorkspaceTask } from './tasksApi';
+import { draftReady, tasksApi, type WorkspaceTask } from './tasksApi';
 
 export type TasksTab = 'all' | 'suggested' | 'scheduled';
 
@@ -228,7 +228,7 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
     Promise.all(todoTasks.map(async (t) => {
       try {
         const { drafts } = await tasksApi.drafts(t.id);
-        return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown') ? t.id : null;
+        return draftReady(drafts) ? t.id : null;
       } catch { return null; }
     }))
       .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });
