@@ -19,7 +19,8 @@ function conversationText(bot: Bot, rows: Row[]): string {
     if (r.kind !== 'message') continue;
     const b = r.body;
     if (b.type !== 'message') continue;
-    out.push(`${b.role === 'user' ? 'You' : bot.name}: ${b.text}`);
+    const sender = b.from ? b.from.name : b.role === 'user' ? 'You' : bot.name;
+    out.push(`${sender}: ${b.text}`);
   }
   return out.join('\n\n');
 }
@@ -48,7 +49,7 @@ function CopyConversation({ bot, rows, onFlash }: { bot: Bot; rows: Row[]; onFla
     try {
       await navigator.clipboard.writeText(text);
       setOpen(false);
-      onFlash(count === 1 ? 'Conversation copied' : `${count} messages copied`);
+      onFlash(count === 1 ? 'Last message copied' : `Last ${count} messages copied`);
     } catch { onFlash('Could not copy the conversation'); }
   };
 
@@ -61,7 +62,7 @@ function CopyConversation({ bot, rows, onFlash }: { bot: Bot; rows: Row[]; onFla
         <span className="copy-conv__panel" role="dialog" aria-label="Copy conversation">
           <span className="copy-conv__head">
             <span className="copy-conv__title">Copy conversation</span>
-            <span className="copy-conv__count">{count} {count === 1 ? 'message' : 'messages'} as plain text</span>
+            <span className="copy-conv__count">Copies the last {count} {count === 1 ? 'message' : 'messages'}</span>
           </span>
           <span className="copy-conv__preview">{preview}</span>
           <span className="copy-conv__actions">

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ConversationSummary } from '@shared/types';
 import { api } from '../../lib/api';
+import { plainPreview } from '../../lib/plainPreview';
 import { useSelectedBot, useStore } from '../../store';
 import { Icon } from '../Icon';
 import { Modal } from './Modal';
@@ -110,7 +111,7 @@ export function ConversationsModal() {
                 title={!c.current && isRunning ? 'Stop the bot to switch conversations' : undefined}
                 onClick={() => { if (c.current) close(); else void open(c.generation); }}
               >
-                <span className="conv-row__title">{c.title ?? c.fallbackTitle}</span>
+                <span className="conv-row__title">{c.title ?? plainPreview(c.fallbackTitle)}</span>
                 <span className="conv-row__sub">{c.messageCount} {c.messageCount === 1 ? 'message' : 'messages'} · {dateFmt.format(c.lastActivityAt)}</span>
               </button>
               {c.current ? (

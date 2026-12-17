@@ -4,6 +4,8 @@ import { api } from '../lib/api';
 import { useStore } from '../store';
 import { TrafficLights } from './Sidebar';
 
+const isLocalhost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+
 export function SignIn() {
   const devLogin = useStore((s) => s.devLogin);
   const checkAuth = useStore((s) => s.checkAuth);
@@ -19,6 +21,8 @@ export function SignIn() {
     try { await api.devLogin(email.trim(), name.trim() || undefined); await checkAuth(); } catch (err) { setError((err as Error).message); setBusy(false); }
   };
 
+  const emailFirst = devLogin && isLocalhost;
+
   return (
     <div className="signin">
       <div className="signin__chrome"><TrafficLights /></div>
@@ -28,7 +32,7 @@ export function SignIn() {
         </div>
         <h1 className="signin__title">Taskbot</h1>
         <p className="signin__sub">Agents with their own computers. Hand them a task and they get it done.</p>
-        {devLogin && (
+        {emailFirst && (
           <form className="signin__dev signin__dev--first" onSubmit={dev}>
             <div className="signin__divider"><span>Sign in with email</span></div>
             <input className="text-input" type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
@@ -36,11 +40,19 @@ export function SignIn() {
             <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Signing in…' : 'Continue'}</button>
           </form>
         )}
-        <a className="btn btn--secondary signin__google" href="/api/auth/google/start">
+        <a className={`btn ${emailFirst ? 'btn--secondary' : 'btn--primary'} signin__google`} href="/api/auth/google/start">
           <GoogleG /> Sign in with Google
         </a>
+        {!emailFirst && devLogin && (
+          <form className="signin__dev" onSubmit={dev}>
+            <div className="signin__divider"><span>Or sign in with email</span></div>
+            <input className="text-input" type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
+            <input className="text-input" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" />
+            <button type="submit" className="btn btn--secondary" disabled={busy}>{busy ? 'Signing in…' : 'Continue'}</button>
+          </form>
+        )}
         <p className="signin__note">
-          {devLogin ? 'Email sign-in stays on this server. ' : ''}
+          {emailFirst ? 'Email sign-in stays on this server. ' : ''}
           Google sign-in and connected apps are optional and run through outside services (Google, Composio).
         </p>
         {error && <div className="card__error signin__error">{error}</div>}

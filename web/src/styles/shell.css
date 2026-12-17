@@ -111,6 +111,8 @@
   .bot-row { height: 56px; padding: 8px 12px; }
   .bot-list__empty { padding: 12px; }
   .account__btn { min-height: 44px; }
+
+  .chat__history { display: none; }
 }
 
 /* ---------- tablet: same shell, details become an overlay ---------- */

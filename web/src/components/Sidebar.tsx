@@ -150,7 +150,7 @@ export function Sidebar() {
               <BotRow key={b.id} bot={b} selected={selectedBotId === b.id} running={!!live[b.id]?.isRunning} awaiting={live[b.id]?.awaiting?.reason ?? null} onSelect={selectBot} />
             ),
           )}
-          {!collapsed && ordered.length === 0 && (
+          {!collapsed && (
             <button type="button" className="bot-list__empty" onClick={() => setModal('create')} aria-label="Create a Bot" title="Create a Bot">
               <span className="bot-list__empty-plus"><Icon name="plus" size={14} opacity={0.66} /></span>
               <span>
