@@ -10,8 +10,16 @@ import { Icon } from '../Icon';
 import { Switch, shortDate } from '../config/ui';
 import { inboxApi } from './inboxApi';
 import { ApprovalInline } from './ApprovalInline';
+import { useChannels } from '../channels/channelsStore';
 import '../config/ui';
 import './inbox.css';
+
+function openChannel(id: string) {
+  const st = useStore.getState();
+  st.set({ mobilePane: 'chat' });
+  useConfigUI.getState().setView('channel');
+  useChannels.getState().select(id);
+}
 
 const KIND_LABEL: Record<InboxItem['kind'], string> = {
   decision: 'Decision',
@@ -75,6 +83,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bot = item.botId ? bots.has(item.botId) ? item.botId : null : null;
+  const channel = item.botId ? useChannels((s) => s.channels.find((c) => c.thread.id === item.botId)) ?? null : null;
   // For an approval item the server treats Done and Dismiss alike (both deny the approval), so only a
   // single explicit Decline is offered.
   const isApproval = item.source === 'approval';
@@ -134,9 +143,12 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
               <button
                 type="button"
                 className="cfg-btn cfg-btn--secondary inbox-row__action"
-                disabled={!bot}
-                title={bot ? undefined : 'This Bot is no longer available'}
-                onClick={() => { if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); } }}
+                disabled={!bot && !channel}
+                title={bot || channel ? undefined : 'This Bot is no longer available'}
+                onClick={() => {
+                  if (channel) openChannel(channel.id);
+                  else if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); }
+                }}
               >
                 Open chat
               </button>

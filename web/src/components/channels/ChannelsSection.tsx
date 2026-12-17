@@ -31,7 +31,11 @@ export function ChannelsSection() {
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = q ? channels.filter((c) => c.name.toLowerCase().includes(q)) : channels.slice();
-    return sort === 'alpha' ? list.sort((a, b) => a.name.localeCompare(b.name)) : list.sort((a, b) => b.createdAt - a.createdAt);
+    return sort === 'alpha' ? list.sort((a, b) => a.name.localeCompare(b.name)) : list.sort((a, b) => {
+      const at = (a.thread as any).lastActivity ?? a.createdAt;
+      const bt = (b.thread as any).lastActivity ?? b.createdAt;
+      return bt - at;
+    });
   }, [channels, query, sort]);
 
   if (collapsed) return null;
@@ -73,7 +77,7 @@ function ChannelRow({ channel, selected, onSelect }: { channel: Channel; selecte
   return (
     <button type="button" className={`channel-row${selected ? ' is-selected' : ''}`} onClick={() => onSelect(channel.id)} aria-current={selected || undefined} title={channel.name}>
       <ChannelIcon icon={channel.icon} color={channel.color} size={20} />
-      <span className="channel-row__name">{channel.slug}</span>
+      <span className="channel-row__name">{channel.name}</span>
       {channel.unread === true && <span className="channel-row__dot" aria-label="Unread" />}
     </button>
   );

@@ -27,6 +27,26 @@ interface ChannelsState {
   startEdit(id: string): void;
 }
 
+let loadInFlight = false;
+let trailingLoadQueued = false;
+
+async function runLoad(set: (partial: Partial<ChannelsState>) => void) {
+  loadInFlight = true;
+  try {
+    const { channels } = await channelsApi.list();
+    set({ channels, loaded: true, loadError: false });
+  } catch {
+    // The API may not exist yet; stay unloaded so the next mount retries, and render the section empty.
+    set({ loadError: true });
+  } finally {
+    loadInFlight = false;
+    if (trailingLoadQueued) {
+      trailingLoadQueued = false;
+      void runLoad(set);
+    }
+  }
+}
+
 export const useChannels = create<ChannelsState>((set) => ({
   channels: [],
   loaded: false,
@@ -36,13 +56,8 @@ export const useChannels = create<ChannelsState>((set) => ({
   dialogOpen: false,
   editingId: null,
   load: async () => {
-    try {
-      const { channels } = await channelsApi.list();
-      set({ channels, loaded: true, loadError: false });
-    } catch {
-      // The API may not exist yet; stay unloaded so the next mount retries, and render the section empty.
-      set({ loadError: true });
-    }
+    if (loadInFlight) { trailingLoadQueued = true; return; }
+    await runLoad(set);
   },
   create: async (c) => {
     const { channel } = await channelsApi.create(c);
