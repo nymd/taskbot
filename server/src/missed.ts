@@ -5,9 +5,11 @@ import { db, now } from './db.js';
 import { isAllowedUser, requireUser, type AuthVars } from './lib/auth.js';
 import { newId } from './lib/ids.js';
 import { sameOriginOnly } from './lib/same-origin.js';
-import { isFullyPaused } from './agent/origin.js';
+import { isFullyPaused, isPaused } from './agent/origin.js';
 import { fileItem, resolveByKey } from './inbox.js';
 import { runRoutine } from './routines.js';
+import { getBriefingSettings } from './briefings.js';
+import './p1-schema.js';
 import type { CatchUpMode, MissedRun } from './types.js';
 
 /** A beat gap of at most this is normal jitter; a larger gap means the server was asleep or blocked. */
@@ -59,10 +61,10 @@ const toMissed = (r: any): MissedRun => ({
   reason: r.reason,
 });
 
-/** The user's pending paused rows whose routine still exists, newest first — what a resume preview shows. */
+/** The user's pending paused rows whose routine (if any) still exists, newest first — what a resume preview shows. */
 export function listPausedMissed(userId: string): MissedRun[] {
   const rows = db.prepare(
-    "SELECT m.* FROM missed_runs m JOIN routines r ON r.id=m.ref_id WHERE m.user_id=? AND m.reason='paused' AND m.status='pending' ORDER BY m.last_at DESC, m.rowid DESC",
+    "SELECT m.* FROM missed_runs m LEFT JOIN routines r ON r.id=m.ref_id AND m.kind='routine' WHERE m.user_id=? AND m.reason='paused' AND m.status='pending' AND (m.kind!='routine' OR r.id IS NOT NULL) ORDER BY m.last_at DESC, m.rowid DESC",
   ).all(userId) as any[];
   return rows.map(toMissed);
 }
@@ -81,7 +83,134 @@ function firesBetween(schedule: string, timezone: string, from: number, to: numb
   return out;
 }
 
+const CHECKIN_LATE_MS = 5 * 60_000;
+const BRIEFING_WINDOW_MS = 120 * 60_000;
+const CHECKIN_RETRY_MS = 30 * 60_000;
+const DAY_MS = 86_400_000;
+
 type OfflineRow = { rowId: string; userId: string; refId: string; botId: string; name: string; firstAt: number; lastAt: number; count: number };
+
+function localDate(tz: string, at: number): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at));
+}
+
+function localMidnight(tz: string, t: number): number {
+  const day = localDate(tz, t);
+  const guess = Date.parse(`${day}T00:00:00Z`);
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz || 'UTC', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const p: Record<string, number> = {};
+  for (const x of f.formatToParts(new Date(guess))) if (x.type !== 'literal') p[x.type] = Number(x.value);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour === 24 ? 0 : p.hour, p.minute, p.second);
+  // The next local midnight after the fire (the start of the fire's local day plus one day).
+  return guess - (asUtc - guess) + DAY_MS;
+}
+
+/** Merges into the user's pending row of this (user_id, kind, ref_id, reason) when there is one. */
+function addKindMiss(kind: MissedRun['kind'], userId: string, refId: string, name: string, firstAt: number, lastAt: number, count: number, reason: 'offline' | 'paused', at: number): void {
+  const existing = db.prepare(
+    "SELECT id, first_at, last_at, count, created_at FROM missed_runs WHERE user_id=? AND kind=? AND ref_id=? AND reason=? AND status='pending'",
+  ).get(userId, kind, refId, reason) as any;
+  if (existing) {
+    db.prepare('UPDATE missed_runs SET first_at=?, last_at=?, count=?, created_at=? WHERE id=?')
+      .run(Math.min(existing.first_at, firstAt), Math.max(existing.last_at, lastAt), existing.count + count, Math.max(existing.created_at, at), existing.id);
+    return;
+  }
+  db.prepare('INSERT INTO missed_runs(id,user_id,kind,ref_id,name,first_at,last_at,count,status,reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(newId('msr'), userId, kind, refId, name, firstAt, lastAt, count, 'pending', reason, at);
+}
+
+/** What a missed briefing or check-in is worth recording for: null when the user should not get a row. */
+function reasonFor(userId: string): 'offline' | 'paused' | null {
+  if (isFullyPaused(userId)) return 'paused';
+  if (!isAllowedUser(userId) || isPaused(userId)) return null;
+  return 'offline';
+}
+
+function localCronParts(time: string): { m: number; h: number } | null {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time ?? '');
+  return m ? { h: Number(m[1]), m: Number(m[2]) } : null;
+}
+
+/** Records missed briefings and check-ins whose windows closed inside (prevAt, at]. Never throws. */
+function detectBriefings(prevAt: number, at: number): void {
+  const from = Math.max(prevAt - BRIEFING_WINDOW_MS, at - MISSED_LOOKBACK_MS);
+  let users: { user_id: string }[] = [];
+  try {
+    users = db.prepare('SELECT user_id FROM briefing_settings').all() as any[];
+  } catch (e) {
+    console.warn('[missed] briefing_settings unavailable:', e instanceof Error ? e.message : e);
+    return;
+  }
+  for (const { user_id: userId } of users) {
+    try {
+      const s = getBriefingSettings(userId);
+      const enabled: Array<{ kind: 'morning' | 'evening' | 'weekly'; time: string; day?: number }> = [];
+      if (s.morningEnabled) enabled.push({ kind: 'morning', time: s.morningTime });
+      if (s.eveningEnabled) enabled.push({ kind: 'evening', time: s.eveningTime });
+      if (s.weeklyEnabled) enabled.push({ kind: 'weekly', time: s.weeklyTime, day: s.weeklyDay });
+      const firesByKind = new Map<string, number[]>();
+      for (const e of enabled) {
+        const p = localCronParts(e.time);
+        if (!p) continue;
+        const schedule = e.day != null ? `${p.m} ${p.h} * * ${e.day}` : `${p.m} ${p.h} * * *`;
+        const ts = firesBetween(schedule, s.timezone, Math.max(prevAt - BRIEFING_WINDOW_MS, from), at, null);
+        for (const t of ts) {
+          const closes = Math.min(t + BRIEFING_WINDOW_MS, localMidnight(s.timezone, t));
+          if (closes <= prevAt || closes > at) continue;
+          const key = `wake:briefing:${e.kind}:${localDate(s.timezone, t)}`;
+          if (db.prepare('SELECT 1 AS x FROM p1_slots WHERE user_id=? AND slot_key=?').get(userId, key)) continue;
+          (firesByKind.get(e.kind) ?? firesByKind.set(e.kind, []).get(e.kind)!).push(t);
+        }
+      }
+      if (!firesByKind.size) continue;
+      const reason = reasonFor(userId);
+      if (!reason) continue;
+      for (const [kind, ts] of firesByKind) {
+        ts.sort((a, b) => a - b);
+        addKindMiss('briefing', userId, kind, `${kind[0].toUpperCase()}${kind.slice(1)} briefing`, ts[0], ts[ts.length - 1], ts.length, reason, at);
+      }
+    } catch (e) {
+      console.warn('[missed] briefing detection failed for', userId, e instanceof Error ? e.message : e);
+    }
+  }
+}
+
+/** Records missed check-in slots whose windows closed inside (prevAt, at]. Never throws. */
+function detectCheckins(prevAt: number, at: number): void {
+  const from = Math.max(prevAt - CHECKIN_LATE_MS, at - MISSED_LOOKBACK_MS);
+  let rows: any[] = [];
+  try {
+    rows = db.prepare('SELECT * FROM proactivity WHERE enabled=1').all() as any[];
+  } catch (e) {
+    console.warn('[missed] proactivity unavailable:', e instanceof Error ? e.message : e);
+    return;
+  }
+  for (const r of rows) {
+    const userId: string = r.user_id;
+    try {
+      const times: string[] = JSON.parse(r.times);
+      const to = at - CHECKIN_LATE_MS;
+      const fires: number[] = [];
+      for (const time of times) {
+        const p = localCronParts(time);
+        if (!p) continue;
+        for (const t of firesBetween(`${p.m} ${p.h} * * *`, r.timezone, from, to, null)) {
+          const key = `${localDate(r.timezone, t)} ${time}`;
+          if (r.last_fired === key) continue;
+          if (r.retry_slot === key && at < t + CHECKIN_RETRY_MS) continue; // the retry still owns it
+          fires.push(t);
+        }
+      }
+      if (!fires.length) continue;
+      const reason = reasonFor(userId);
+      if (!reason) continue;
+      fires.sort((a, b) => a - b);
+      addKindMiss('checkin', userId, 'checkin', 'Check-in', fires[0], fires[fires.length - 1], fires.length, reason, at);
+    } catch (e) {
+      console.warn('[missed] check-in detection failed for', userId, e instanceof Error ? e.message : e);
+    }
+  }
+}
 
 /** Records a missed fire for a paused user, merging into their pending paused row when there is one. */
 function addPausedMiss(userId: string, refId: string, name: string, firstAt: number, lastAt: number, count: number, at: number): void {
@@ -143,6 +272,8 @@ function detectMissed(prevAt: number, at: number): OfflineRow[] {
         console.warn('[missed] detection failed for a routine:', e instanceof Error ? e.message : e);
       }
     }
+    detectBriefings(prevAt, at);
+    detectCheckins(prevAt, at);
     db.prepare('UPDATE heartbeat SET at=? WHERE id=1').run(at);
   });
   tx();
@@ -236,7 +367,7 @@ const ownMissed = (userId: string, id: string) =>
 
 missedApi.get('/', (c) => {
   const userId = c.get('user').id;
-  const rows = db.prepare('SELECT m.* FROM missed_runs m JOIN routines r ON r.id=m.ref_id WHERE m.user_id=? ORDER BY m.last_at DESC, m.rowid DESC LIMIT ?').all(userId, LIST_LIMIT) as any[];
+  const rows = db.prepare("SELECT m.* FROM missed_runs m LEFT JOIN routines r ON r.id=m.ref_id AND m.kind='routine' WHERE m.user_id=? AND (m.kind!='routine' OR r.id IS NOT NULL) ORDER BY m.last_at DESC, m.rowid DESC LIMIT ?").all(userId, LIST_LIMIT) as any[];
   const routines = db.prepare(
     "SELECT r.id, COALESCE(rc.mode,'ask') AS mode FROM routines r JOIN bots b ON b.id=r.bot_id LEFT JOIN routine_catch_up rc ON rc.routine_id=r.id WHERE b.user_id=?",
   ).all(userId) as any[];
@@ -245,14 +376,29 @@ missedApi.get('/', (c) => {
   return c.json({ items: rows.map(toMissed), modes });
 });
 
-missedApi.post('/:id/run', (c) => {
+missedApi.post('/:id/run', async (c) => {
   const userId = c.get('user').id;
   const id = c.req.param('id');
   const row = ownMissed(userId, id);
   if (!row) return c.json({ error: 'not found' }, 404);
+  if (row.kind === 'briefing') return c.json({ error: 'briefings are reported only' }, 409);
   if (isFullyPaused(userId)) return c.json({ error: 'paused' }, 409);
   const claimed = db.prepare("UPDATE missed_runs SET status='ran' WHERE id=? AND user_id=? AND status='pending'").run(id, userId);
   if (claimed.changes === 0) return c.json({ error: 'not pending' }, 409);
+  if (row.kind === 'checkin') {
+    const { fireCheckin } = await import('./proactive.js');
+    let result: string;
+    try {
+      result = fireCheckin(userId, 0, true);
+    } catch (e) {
+      result = 'refused';
+    }
+    if (result !== 'sent') {
+      db.prepare("UPDATE missed_runs SET status='pending' WHERE id=?").run(id);
+      return c.json({ error: 'could not start the check-in' }, 409);
+    }
+    return c.json({ ok: true });
+  }
   const owns = db.prepare('SELECT 1 AS x FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=? AND b.user_id=?').get(row.ref_id, userId);
   const res = owns ? runRoutine(row.ref_id, { manual: true }) : { ok: false as const, reason: 'no such routine' };
   if (!res.ok) {
