@@ -235,7 +235,7 @@ extension StubbedTests {
             #expect(object?["rev"] as? Int == 3)
             #expect(object?["subject"] as? String == "S")
             #expect(object?["account"] == nil)
-            let keys = Set(object?.keys ?? [])
+            let keys = Set((object ?? [:]).keys)
             #expect(keys == ["rev", "to", "cc", "bcc", "subject", "body"])
         }
     }
@@ -266,7 +266,7 @@ extension StubbedTests {
             #expect(StubURLProtocol.requests.count == 2)
             let firstBody = StubURLProtocol.bodies.count > 0 ? StubURLProtocol.bodies[0] : Data()
             let first = try JSONSerialization.jsonObject(with: firstBody) as? [String: Any]
-            let firstKeys = Set(first?.keys ?? [])
+            let firstKeys = Set((first ?? [:]).keys)
             #expect(firstKeys == ["rev", "attempt", "accountId"])
             #expect(first?["checkedSent"] == nil)
             let secondBody = StubURLProtocol.bodies.count > 1 ? StubURLProtocol.bodies[1] : Data()
