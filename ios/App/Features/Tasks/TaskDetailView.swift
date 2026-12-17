@@ -284,6 +284,7 @@ struct TaskDetailView: View {
 
     private func configureAndLoad() async {
         guard case .signedIn(let client) = session.state else { return }
+        detail.onUnauthorized = { session.handleUnauthorized() }
         detail.configure(client: client, taskID: taskID, threadBotId: task?.threadBotId, tasksModel: model)
         detail.setTaskWorking(task?.state == .working)
         await detail.loadAll()
@@ -304,6 +305,7 @@ struct TaskDetailView: View {
                 actionError = nil
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Couldn't start the task.")
+                detail.handleUnauthorizedIfNeeded(error)
             }
         }
     }
@@ -315,6 +317,7 @@ struct TaskDetailView: View {
                 actionError = nil
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not mark the task resolved.")
+                detail.handleUnauthorizedIfNeeded(error)
             }
         }
     }
@@ -327,6 +330,7 @@ struct TaskDetailView: View {
                 dismiss()
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not delete the task.")
+                detail.handleUnauthorizedIfNeeded(error)
             }
         }
     }
@@ -338,6 +342,7 @@ struct TaskDetailView: View {
                 actionError = nil
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not change the area.")
+                detail.handleUnauthorizedIfNeeded(error)
             }
         }
     }

@@ -150,7 +150,8 @@ final class TaskDetailModel {
         pollTask = nil
     }
 
-    private func handleUnauthorizedIfNeeded(_ error: Error) {
+    /// Hands a `GrokbotError.unauthorized` to the session; every other error is shown as-is.
+    func handleUnauthorizedIfNeeded(_ error: Error) {
         if case GrokbotError.unauthorized = error {
             onUnauthorized?()
         }

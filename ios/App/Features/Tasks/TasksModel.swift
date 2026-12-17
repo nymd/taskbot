@@ -19,6 +19,9 @@ final class TasksModel {
     private(set) var isLoading = false
     var loadError: String?
 
+    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    var onUnauthorized: (@MainActor () -> Void)?
+
     private var client: GrokbotClient?
     private var pollTask: Task<Void, Never>?
 
@@ -105,8 +108,16 @@ final class TasksModel {
             loadError = nil
         } catch {
             loadError = Self.errorMessage(from: error, fallback: "Could not load tasks.")
+            handleUnauthorizedIfNeeded(error)
         }
         startPollingIfNeeded()
+    }
+
+    /// Hands a `GrokbotError.unauthorized` to the session; every other error is shown as-is.
+    func handleUnauthorizedIfNeeded(_ error: Error) {
+        if case GrokbotError.unauthorized = error {
+            onUnauthorized?()
+        }
     }
 
     /// Polls every 5 s while any task is `.working`; stops itself when the state settles.

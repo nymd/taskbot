@@ -91,6 +91,7 @@ struct TaskListView: View {
         }
         .background(hiddenPushLink)
         .onAppear {
+            model.onUnauthorized = { session.handleUnauthorized() }
             if case .signedIn(let client) = session.state {
                 model.setClient(client)
             }
@@ -238,6 +239,7 @@ struct TaskListView: View {
                 pushedTaskID = updated.id
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Couldn't start the task.")
+                model.handleUnauthorizedIfNeeded(error)
             }
         }
     }
@@ -249,6 +251,7 @@ struct TaskListView: View {
                 actionError = nil
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not mark the task resolved.")
+                model.handleUnauthorizedIfNeeded(error)
             }
         }
     }
@@ -260,6 +263,7 @@ struct TaskListView: View {
                 actionError = nil
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not delete the task.")
+                model.handleUnauthorizedIfNeeded(error)
             }
         }
     }
