@@ -7,6 +7,7 @@ import { activeAccounts, executeComposio } from './composio.js';
 import { accountLabel } from './app-accounts.js';
 import { parseAddress } from './permissions.js';
 import { taskOfThread } from './task-threads.js';
+import { isFullyPaused } from './agent/origin.js';
 import type { AppAccount } from './types.js';
 
 /**
@@ -417,6 +418,8 @@ taskDraftsApi.post('/task-drafts/:id/send', requireUser, async (c) => {
   if (crossSite(c)) return c.json({ error: 'cross-site request' }, 403);
   const r = db.prepare('SELECT * FROM task_drafts WHERE id=? AND user_id=?').get(c.req.param('id'), userId) as any;
   if (!r) return c.json({ error: 'not found' }, 404);
+  // A full pause stops the send before anything is written or enqueued.
+  if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const startedAt = sendInFlight.get(r.id);
   if (startedAt !== undefined && now() - startedAt < sendInFlightCeilingMs) return c.json({ error: 'the first send is still in progress' }, 409);
   let b: any;
@@ -436,6 +439,8 @@ taskDraftsApi.post('/task-drafts/:id/send', requireUser, async (c) => {
   if (!to.length) return c.json({ error: 'no recipient' }, 400);
   for (const piece of to) if (!parseAddress(piece)) return c.json({ error: `not a single valid address: ${piece}` }, 400);
 
+  // Re-check after the awaits above: the pause may have started while this request validated.
+  if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const claim = db.prepare("UPDATE task_drafts SET status='sending', error=NULL, attempt=attempt+1, updated_at=? WHERE id=? AND rev=? AND status=? AND attempt=?")
     .run(now(), r.id, r.rev, r.status, r.attempt);
   if (!claim.changes) return c.json({ error: 'stale rev' }, 409);

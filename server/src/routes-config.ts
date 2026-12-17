@@ -8,6 +8,7 @@ import { getBotRow, listRoutines, listTasks } from './store.js';
 import { computerState, ensureComputer } from './computer.js';
 import { orgo } from './orgo.js';
 import { runInBotQueue } from './agent/loop.js';
+import { isFullyPaused } from './agent/origin.js';
 import { consolidateBot, historySize, maybeCompact, memoryConfig } from './agent/memory.js';
 import { contextBudget } from './agent/context-window.js';
 import { idleConfig, viewerCount } from './idle.js';
@@ -111,6 +112,8 @@ configApi.delete('/skills/:id', (c) => {
 configApi.post('/bots/:id/memories/consolidate', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
+  // A full pause stops consolidation: it is a run of the model against this Bot's memory.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   try {
     return c.json(await consolidateBot(b.id));
   } catch (e: any) {
@@ -122,6 +125,8 @@ configApi.post('/bots/:id/memories/consolidate', async (c) => {
 configApi.post('/bots/:id/compact', async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
+  // A full pause stops compaction: it is a run of the model against this Bot's history.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const force = c.req.query('force') === '1';
   const budget = await contextBudget(b.id);
   const before = loadHistory(b.id).length;
@@ -173,6 +178,8 @@ configApi.get('/bots/:id/files', async (c) => {
   if (!b) return c.json({ error: 'not found' }, 404);
   const rel = safeRel(c.req.query('path'));
   if (rel === null) return c.json({ error: 'bad path' }, 400);
+  // Listing an asleep box is a no-op, but asking to wake it (wake=1) is an execution action.
+  if (c.req.query('wake') === '1' && isFullyPaused(user.id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   try {
     const box = await boxFor(user.id, b.id, c.req.query('wake') === '1');
     if (!box) return c.json({ status: 'asleep', path: rel, files: [] });
@@ -192,6 +199,8 @@ configApi.post('/bots/:id/files/download', async (c) => {
   const { path } = await c.req.json<{ path: string }>().catch(() => ({ path: '' }));
   const rel = safeRel(path);
   if (!rel) return c.json({ error: 'bad path' }, 400);
+  // A download always wakes the computer: a full pause stops it.
+  if (isFullyPaused(user.id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   try {
     const box = await boxFor(user.id, b.id, true);
     if (!box) return c.json({ error: 'computer unavailable' }, 409);
@@ -221,6 +230,8 @@ configApi.post('/bots/:id/screen/reset', async (c) => {
   const user = c.get('user');
   const b = ownBot(user.id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
+  // A full pause stops the screen reset before it touches the computer or the screen lease.
+  if (isFullyPaused(user.id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const lease = db.prepare('SELECT screen_id FROM screens WHERE bot_id=?').get(b.id) as any;
   if (!lease) return c.json({ ok: true, note: 'no screen yet' });
   const comp = db.prepare("SELECT orgo_id FROM computers WHERE user_id=? AND status='running'").get(user.id) as any;

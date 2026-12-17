@@ -5,6 +5,7 @@ import type { AuthVars } from '../lib/auth.js';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { OrgoError, type AgentEndpoint } from '../provider-types.js';
+import { isFullyPaused } from '../agent/origin.js';
 import { desktopEndpoint } from './endpoint.js';
 import { agent } from './agent-client.js';
 
@@ -81,6 +82,8 @@ desktopFilesApi.get('/:token', async (c) => {
   if (v === 'expired') return jsonErr(410, 'link expired');
   const row = db.prepare('SELECT 1 FROM computers WHERE user_id=? AND orgo_id=?').get(c.get('user').id, v.computerId);
   if (!row) return jsonErr(404, 'not found');
+  // A full pause stops the computer wake: the link is refused before the provider is called.
+  if (isFullyPaused(c.get('user').id)) return jsonErr(409, 'Taskbot is paused.');
   try {
     await deps.ensure(c.get('user').id);
   } catch (e: unknown) {

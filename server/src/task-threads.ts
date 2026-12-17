@@ -5,6 +5,7 @@ import { appendRow, toTask, getLive } from './store.js';
 import { resolveByKey, inWorkingHours } from './inbox.js';
 import { notifyDevices } from './apns.js';
 import { approvalKey, enqueue, interrupt, isBotBusy } from './agent/loop.js';
+import { isFullyPaused } from './agent/origin.js';
 import { channelRootOf } from './channels.js';
 import type { PreparedAttachments } from './files/attach.js';
 import type { Attachment, MessageBody } from './types.js';
@@ -181,6 +182,8 @@ export function createTask(userId: string, title: string): TaskResult {
 export function startTask(userId: string, taskId: string): TaskResult {
   const t = ownTask(userId, taskId);
   if (!t) return { ok: false, status: 404, error: 'not found' };
+  // A full pause stops the task before it is claimed: no state change, no thread, no turn.
+  if (isFullyPaused(userId)) return { ok: false, status: 409, error: 'Taskbot is paused.' };
   const claimed = db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE id=? AND state IN ('todo','ready','needs_input')").run(now(), t.id).changes;
   if (!claimed) return { ok: false, status: 409, error: t.state === 'done' ? 'already done' : 'already working' };
   const threadId = ensureTaskThread(t.id);
@@ -202,6 +205,8 @@ export function replyTask(userId: string, taskId: string, text: string, prepared
   const hasAttachments = prepared !== undefined && prepared.ok && prepared.count > 0;
   if (!msg && !hasAttachments) return { ok: false, status: 400, error: 'empty' };
   if (msg.length > 20000) return { ok: false, status: 400, error: 'too long' };
+  // A full pause stops the reply before the thread is created or anything is written or enqueued.
+  if (isFullyPaused(userId)) return { ok: false, status: 409, error: 'Taskbot is paused.' };
   const threadId = ensureTaskThread(t.id);
   let attachments: Attachment[] | undefined;
   let modelText = msg;
