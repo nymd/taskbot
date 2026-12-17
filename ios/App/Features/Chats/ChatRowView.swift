@@ -7,6 +7,7 @@ struct ChatRowView: View {
     let chat: ChatModel
     let session: AppSession
     @Binding var answerText: String
+    @Binding var isAnswering: Bool
     let channel: Channel?
 
     var body: some View {
@@ -173,12 +174,14 @@ struct ChatRowView: View {
                             }
                             .font(.footnote)
                             .foregroundStyle(Theme.link)
+                            .disabled(isAnswering)
                         }
                     }
                 }
                 HStack(spacing: Spacing.s) {
                     TextField("Your answer", text: $answerText)
                         .textFieldStyle(.plain)
+                        .disabled(isAnswering)
                         .padding(Spacing.s)
                         .background(Theme.background, in: RoundedRectangle(cornerRadius: Radii.small))
                         .overlay(
@@ -192,7 +195,7 @@ struct ChatRowView: View {
                     }
                     .font(.footnote)
                     .foregroundStyle(Theme.link)
-                    .disabled(answerText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(isAnswering || answerText.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 Button("Dismiss") {
                     guard let client else { return }
@@ -214,7 +217,10 @@ struct ChatRowView: View {
     }
 
     private func answerQuestion(_ card: QuestionCard, with answer: String) async {
+        guard !isAnswering else { return }
         guard case .signedIn(let client) = session.state else { return }
+        isAnswering = true
+        defer { isAnswering = false }
         do {
             try await chat.answer(client: client, seq: row.seq, answer: answer)
             answerText = ""
@@ -248,5 +254,5 @@ struct ChatRowView: View {
     )
     let chat = ChatModel(botId: "stub")
     let answerText = Binding.constant("")
-    return ChatRowView(row: row, chat: chat, session: AppSession(), answerText: answerText, channel: nil)
+    return ChatRowView(row: row, chat: chat, session: AppSession(), answerText: answerText, isAnswering: .constant(false), channel: nil)
 }

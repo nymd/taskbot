@@ -17,6 +17,8 @@ struct ChatView: View {
     @State private var showsDeleteConfirmation = false
     @State private var channelError: String?
     @State private var isStepsExpanded = false
+    @State private var isAnsweringGreeting = false
+    @State private var isAnswering = false
 
     var body: some View {
         Group {
@@ -92,6 +94,7 @@ struct ChatView: View {
                                 chat: chat,
                                 session: session,
                                 answerText: $answerText,
+                                isAnswering: $isAnswering,
                                 channel: chat.channel
                             )
                             .id(row.seq)
@@ -263,16 +266,19 @@ struct ChatView: View {
                         await answerGreeting(channel: channel, choice: .yes)
                     }
                 }
+                .disabled(isAnsweringGreeting)
                 SecondaryButton(title: "No") {
                     Task {
                         await answerGreeting(channel: channel, choice: .no)
                     }
                 }
+                .disabled(isAnsweringGreeting)
                 SecondaryButton(title: "Later") {
                     Task {
                         await answerGreeting(channel: channel, choice: .later)
                     }
                 }
+                .disabled(isAnsweringGreeting)
             }
         }
         .padding(Spacing.l)
@@ -382,7 +388,10 @@ struct ChatView: View {
     }
 
     private func answerGreeting(channel: Channel, choice: GreetingChoice) async {
+        guard !isAnsweringGreeting else { return }
         guard let client = currentClient() else { return }
+        isAnsweringGreeting = true
+        defer { isAnsweringGreeting = false }
         do {
             let updated = try await client.channelGreeting(id: channel.id, choice: choice)
             chat?.channel = updated
