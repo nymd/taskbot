@@ -402,7 +402,16 @@ public struct QuestionCard: Codable, Sendable, Hashable, Equatable {
         type = try c.decode(String.self, forKey: .type)
         card = try c.decode(String.self, forKey: .card)
         question = try c.decode(String.self, forKey: .question)
-        options = try c.decode([String].self, forKey: .options)
+        // A non-string option is skipped instead of failing the card; options that are
+        // missing or not a list still fail here, and the row decoder shows the row as
+        // an unsupported card.
+        let rawOptions = try c.decode([JSONValue].self, forKey: .options)
+        options = rawOptions.compactMap { option in
+            if case .string(let text) = option {
+                return text
+            }
+            return nil
+        }
         status = (try? c.decode(Status.self, forKey: .status)) ?? .unknown
         answer = try c.decodeIfPresent(String.self, forKey: .answer)
         origin = try c.decodeIfPresent(TurnOrigin.self, forKey: .origin)

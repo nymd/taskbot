@@ -56,16 +56,18 @@ struct UnknownToleranceTests {
         }
     }
 
-    @Test func questionCardNonStringOptionBecomesUnknownCard() throws {
+    @Test func questionCardNonStringOptionIsSkipped() throws {
         let json = """
         {"botId":"bot_1","generation":1,"seq":5,"updatedSeq":5,"kind":"card",
          "body":{"type":"card","card":"question","question":"Pick one","options":["yes",{"maybe":true}],"status":"pending"},"createdAt":1}
         """
         let row = try decodeFixture(json, as: Row.self)
-        guard case .unknownCard = row.body else {
-            Issue.record("Expected unknownCard, got \(row.body)")
+        guard case .questionCard(let card) = row.body else {
+            Issue.record("Expected a question card, got \(row.body)")
             return
         }
+        #expect(card.question == "Pick one")
+        #expect(card.options == ["yes"])
     }
 
     @Test func connectCardMissingReasonBecomesUnknownCard() throws {
