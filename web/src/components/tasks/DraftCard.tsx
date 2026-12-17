@@ -35,10 +35,12 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // After a 409 the draft changed on the server: record the rev that 409'd. "Review changes"
-  // is disabled until the refetched draft has a newer rev; Send and Save stay disabled until
+  // stays disabled until a refetch has completed after the 409 — even when the refetched draft
+  // kept the same rev (stale attempt or changed account); Send and Save stay disabled until
   // the user has pressed "Review changes" for the current rev, and a rev, attempt or accountId
   // that changes again after the press requires it again.
   const [staleRev, setStaleRev] = useState<number | null>(null);
+  const [staleRefetched, setStaleRefetched] = useState(false);
   // The rev the form was opened against: Save must send this, not the rev of a draft refetched
   // mid-edit, or it would silently overwrite a newer agent draft with the older typed text.
   const editBaseRev = useRef(draft.rev);
@@ -46,7 +48,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   const [reviewedAttempt, setReviewedAttempt] = useState<number | null>(null);
   const [reviewedAccountId, setReviewedAccountId] = useState<string | null>(null);
   const needsReview = staleRev !== null || (reviewedRev !== null && (draft.rev > reviewedRev || draft.attempt !== reviewedAttempt || draft.accountId !== reviewedAccountId));
-  const canReview = staleRev === null || draft.rev > staleRev;
+  const canReview = staleRev === null || staleRefetched;
 
   const syncFields = (d: TaskDraft) => {
     setTo(d.to.join(', '));
@@ -61,6 +63,11 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     if (editing) return;
     syncFields(draft);
   }, [draft, editing]);
+
+  // A refetch that lands after a 409 (a new draft object from the parent) unblocks "Review changes".
+  useEffect(() => {
+    if (staleRev !== null) setStaleRefetched(true);
+  }, [draft]);
 
   const cancel = () => {
     syncFields(draft);
@@ -110,6 +117,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       if (e instanceof ApiError && e.status === 409) {
         setErr('This draft changed. Review the changes before saving again.');
         setStaleRev(draft.rev);
+        setStaleRefetched(false);
         setReviewedRev(null);
         onChanged();
       } else {
@@ -131,6 +139,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       if (e instanceof ApiError && e.status === 409) {
         setErr('This draft changed. Review the changes before sending again.');
         setStaleRev(draft.rev);
+        setStaleRefetched(false);
         setReviewedRev(null);
         onChanged();
       } else {
