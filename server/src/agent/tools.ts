@@ -532,21 +532,32 @@ export const TOOLS: ToolDef[] = [
       const important = a.important === true ? 1 : 0;
       const claim = (key: string, taskId: string): boolean =>
         db.prepare('INSERT OR IGNORE INTO task_sources(user_id,source_key,task_id,created_at) VALUES (?,?,?,?)').run(ctx.userId, key, taskId, now()).changes > 0;
+      const claimOf = (key: string) =>
+        db.prepare('SELECT task_id, legacy FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, key) as { task_id: string; legacy: number } | undefined;
       if (sourceKey !== '') {
         // A three-part Gmail key "gmail:<thread id>:<message id>" (or a four-part Drive key
         // "gdrive:<file id>:<comment id>:<reply id>") names one request in a thread. The thread or
         // comment key is claimed alongside it, so a later request in the same thread (with a
         // different message or reply id) can find the open task here; when that base key is owned
         // by a task that still exists and is not done, the new request belongs to it.
-        const claimed = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, sourceKey) as { task_id: string } | undefined;
+        const claimed = claimOf(sourceKey);
         if (claimed) {
           const t = db.prepare('SELECT state FROM tasks WHERE id=?').get(claimed.task_id) as { state: string } | undefined;
           return { output: JSON.stringify({ already: true, id: claimed.task_id, state: t?.state ?? 'done' }) };
         }
         if (sourceBaseKey !== null) {
-          const base = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, sourceBaseKey) as { task_id: string } | undefined;
+          const base = claimOf(sourceBaseKey);
           if (base) {
             const bt = db.prepare('SELECT state FROM tasks WHERE id=?').get(base.task_id) as { state: string } | undefined;
+            // A legacy base claim (from before message ids joined the keys) came with a rescan: the
+            // thread's first ask was already turned into a task. Record the more specific key
+            // against that task, retire the legacy marker and report the old task, whatever its
+            // state, so the rescan never recreates work the user already handled.
+            if (base.legacy) {
+              db.prepare('INSERT OR IGNORE INTO task_sources(user_id,source_key,task_id,created_at) VALUES (?,?,?,?)').run(ctx.userId, sourceKey, base.task_id, now());
+              db.prepare('UPDATE task_sources SET legacy=0 WHERE user_id=? AND source_key=?').run(ctx.userId, sourceBaseKey);
+              return { output: JSON.stringify({ already: true, id: base.task_id, state: bt?.state ?? 'done' }) };
+            }
             if (bt && bt.state !== 'done') {
               claim(sourceKey, base.task_id);
               return { output: JSON.stringify({ already: true, id: base.task_id, state: bt.state }) };
@@ -585,7 +596,14 @@ export const TOOLS: ToolDef[] = [
         db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,description,due_at,source,important,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, description, dueAt, source, important, now(), now());
         if (sourceKey !== '') {
           claim(sourceKey, id);
-          if (sourceBaseKey !== null) claim(sourceBaseKey, id);
+          // The base claim points at the new task even when it was claimed before (a legacy base
+          // claim of a thread whose ask became this task).
+          if (sourceBaseKey !== null) {
+            db.prepare(
+              `INSERT INTO task_sources(user_id,source_key,task_id,created_at) VALUES (?,?,?,?)
+               ON CONFLICT(user_id,source_key) DO UPDATE SET task_id=excluded.task_id`,
+            ).run(ctx.userId, sourceBaseKey, id, now());
+          }
         }
       })();
       hub.emit(ctx.userId, { type: 'tasks', botId: homeBot });

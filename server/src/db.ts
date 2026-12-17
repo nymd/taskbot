@@ -196,6 +196,17 @@ CREATE TABLE IF NOT EXISTS task_sources (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, source_key)
 );`);
+// legacy marks a claim that predates message ids in source keys: a two-part `gmail:<thread>` (or a
+// three-part `gdrive:<file>:<comment>`) claim. The first startup that adds the column marks every
+// existing row 1; create_task then treats a more specific key over a legacy base claim as a rescan of
+// an already-handled request.
+{
+  const cols = db.prepare('PRAGMA table_info(task_sources)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'legacy')) {
+    db.exec('ALTER TABLE task_sources ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE task_sources SET legacy=1');
+  }
+}
 addColumn('tasks', 'summary', "TEXT NOT NULL DEFAULT ''");
 addColumn('tasks', 'description', "TEXT NOT NULL DEFAULT ''");
 addColumn('tasks', 'due_at', 'INTEGER');

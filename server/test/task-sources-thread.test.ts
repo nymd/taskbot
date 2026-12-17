@@ -113,6 +113,68 @@ test('gmail: a three-part key on an unclaimed thread inserts its own task', asyn
   assert.equal(claimOf('u_t7', 'gmail:thr-7'), out.task_id, 'the thread key is claimed alongside');
 });
 
+// ---------- legacy two-part claims from before message ids joined the keys ----------
+
+const legacyOf = (userId: string, key: string) =>
+  (db.prepare('SELECT legacy FROM task_sources WHERE user_id=? AND source_key=?').get(userId, key) as { legacy: number } | undefined)?.legacy;
+
+test('legacy: a rescan with a three-part key over a done legacy claim makes no new task', async () => {
+  login('u_t13'); makeBot('u_t13', 'b_t13');
+  // An old database: the two-part claim and the task it owns predate the legacy column.
+  const first = await createTask('u_t13', 'b_t13', { title: 'Reply to Sam about the lease', state: 'todo', area: 'personal', source_key: 'gmail:thr-13' });
+  assert.ok(first.task_id);
+  db.prepare('UPDATE task_sources SET legacy=1 WHERE user_id=? AND source_key=?').run('u_t13', 'gmail:thr-13');
+  db.prepare('UPDATE tasks SET state=? WHERE id=?').run('done', first.task_id);
+  // The rescan finds the message that started the task again: the legacy base claim absorbs it.
+  const rescan = await createTask('u_t13', 'b_t13', { title: 'Reply to Sam about the lease', state: 'todo', area: 'personal', source_key: 'gmail:thr-13:m1' });
+  assert.equal(rescan.already, true, 'a legacy base claim reports the old task whatever its state');
+  assert.equal(rescan.id, first.task_id);
+  assert.equal(rescan.state, 'done');
+  assert.equal(taskCount('u_t13'), 1, 'no new task for a request the user already handled');
+  assert.equal(claimOf('u_t13', 'gmail:thr-13:m1'), first.task_id, 'the new key is recorded against the old task');
+  assert.equal(legacyOf('u_t13', 'gmail:thr-13'), 0, 'the legacy marker is retired');
+});
+
+test('legacy: the next new message after the rescan makes a new task that takes the base claim', async () => {
+  login('u_t14'); makeBot('u_t14', 'b_t14');
+  const first = await createTask('u_t14', 'b_t14', { title: 'Reply to Sam about the lease', state: 'todo', area: 'personal', source_key: 'gmail:thr-14' });
+  db.prepare('UPDATE task_sources SET legacy=1 WHERE user_id=? AND source_key=?').run('u_t14', 'gmail:thr-14');
+  db.prepare('UPDATE tasks SET state=? WHERE id=?').run('done', first.task_id);
+  const rescan = await createTask('u_t14', 'b_t14', { title: 'Reply to Sam about the lease', state: 'todo', area: 'personal', source_key: 'gmail:thr-14:m1' });
+  assert.equal(rescan.already, true);
+  assert.equal(rescan.id, first.task_id);
+  // A genuinely new ask in the thread: a new task, and the base claim moves to it.
+  const second = await createTask('u_t14', 'b_t14', { title: 'Approve the renewal', state: 'todo', area: 'personal', source_key: 'gmail:thr-14:m2' });
+  assert.ok(second.task_id);
+  assert.notEqual(second.task_id, first.task_id);
+  assert.equal(second.already, undefined);
+  assert.equal(taskCount('u_t14'), 2);
+  assert.equal(claimOf('u_t14', 'gmail:thr-14'), second.task_id, 'the base claim points at the new task');
+});
+
+test('gdrive: a three-part comment key over a done legacy comment claim makes no new task', async () => {
+  login('u_t15'); makeBot('u_t15', 'b_t15');
+  const first = await createTask('u_t15', 'b_t15', { title: 'Fix the chart', state: 'todo', area: 'work', source_key: 'gdrive:f1:c1' });
+  db.prepare('UPDATE task_sources SET legacy=1 WHERE user_id=? AND source_key=?').run('u_t15', 'gdrive:f1:c1');
+  db.prepare('UPDATE tasks SET state=? WHERE id=?').run('done', first.task_id);
+  const rescan = await createTask('u_t15', 'b_t15', { title: 'Fix the chart', state: 'todo', area: 'work', source_key: 'gdrive:f1:c1:r1' });
+  assert.equal(rescan.already, true);
+  assert.equal(rescan.id, first.task_id);
+  assert.equal(taskCount('u_t15'), 1);
+  assert.equal(claimOf('u_t15', 'gdrive:f1:c1:r1'), first.task_id);
+  assert.equal(legacyOf('u_t15', 'gdrive:f1:c1'), 0);
+});
+
+test('gdrive: a three-part comment key with no legacy marker still follows the open-task rule', async () => {
+  login('u_t16'); makeBot('u_t16', 'b_t16');
+  const first = await createTask('u_t16', 'b_t16', { title: 'Fix the chart', state: 'todo', area: 'work', source_key: 'gdrive:f1:c1:r1' });
+  assert.equal(legacyOf('u_t16', 'gdrive:f1:c1'), 0, 'a base claim made now is not legacy');
+  db.prepare('UPDATE tasks SET state=? WHERE id=?').run('done', first.task_id);
+  const second = await createTask('u_t16', 'b_t16', { title: 'Explain the projection model', state: 'todo', area: 'work', source_key: 'gdrive:f1:c1:r2' });
+  assert.ok(second.task_id, 'a non-legacy done base claim does not absorb the new ask');
+  assert.equal(claimOf('u_t16', 'gdrive:f1:c1'), second.task_id, 'the base claim moves to the new task');
+});
+
 // ---------- Drive: file:<comment id>:<reply id> keys ----------
 
 test('gdrive: same file, comment and reply twice gives one task', async () => {
