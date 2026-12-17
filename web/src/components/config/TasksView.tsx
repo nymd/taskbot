@@ -16,8 +16,14 @@ export function updatedLabel(ts: number, now = Date.now()): string {
   const s = Math.floor((now - ts) / 1000);
   let rel: string;
   if (s < 90) rel = 'just now';
-  else if (s < 3600) rel = `${Math.max(1, Math.floor(s / 60))} minutes ago`;
-  else if (s < 86_400) rel = `${Math.floor(s / 3600)} ${Math.floor(s / 3600) === 1 ? 'hour' : 'hours'} ago`;
+  else if (s < 3600) {
+    const m = Math.max(1, Math.floor(s / 60));
+    rel = `${m} minute${m === 1 ? '' : 's'} ago`;
+  }
+  else if (s < 86_400) {
+    const h = Math.floor(s / 3600);
+    rel = `${h} hour${h === 1 ? '' : 's'} ago`;
+  }
   else if (s < 172_800) rel = 'yesterday';
   else rel = new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: new Date(ts).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
   return `Updated ${rel}`;
@@ -39,27 +45,38 @@ export function dueLabel(ts: number, now = Date.now()): string {
 function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
   const [menu, setMenu] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [retry, setRetry] = useState<(() => Promise<void>) | null>(null);
   const [busy, setBusy] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
 
   const openThread = () => {
-    if (!bot) return;
-    useStore.getState().selectBot(bot.id);
+    useStore.getState().selectBot(t.threadBotId ?? t.botId);
     useConfigUI.getState().setView('chat');
   };
 
   const complete = async () => {
-    setErr(null); setBusy(true);
-    try { await api.completeTask(t.id); useConfigUI.getState().bump(`tasks:${bot?.id ?? ''}`); }
-    catch (e) { setErr(e instanceof Error && e.message ? e.message : 'Could not mark done.'); }
-    finally { setBusy(false); }
+    setBusy(true);
+    try {
+      await api.completeTask(t.id);
+      useConfigUI.getState().bump(`tasks:${bot?.id ?? ''}`);
+      setErr(null); setRetry(null);
+    } catch (e) {
+      setErr(e instanceof Error && e.message ? e.message : 'Could not mark done.');
+      setRetry(() => complete);
+    } finally { setBusy(false); }
   };
 
   const dismiss = async () => {
-    setErr(null); setBusy(true);
-    try { await api.deleteTask(t.id); useConfigUI.getState().bump(`tasks:${bot?.id ?? ''}`); }
-    catch (e) { setErr(e instanceof Error && e.message ? e.message : 'Could not dismiss the task.'); }
-    finally { setBusy(false); }
+    if (!confirm('Dismiss this task? It is deleted for good and cannot come back.')) return;
+    setBusy(true);
+    try {
+      await api.deleteTask(t.id);
+      useConfigUI.getState().bump(`tasks:${bot?.id ?? ''}`);
+      setErr(null); setRetry(null);
+    } catch (e) {
+      setErr(e instanceof Error && e.message ? e.message : 'Could not dismiss the task.');
+      setRetry(() => dismiss);
+    } finally { setBusy(false); }
   };
 
   const done = t.state === 'done';
@@ -69,26 +86,8 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
   meta.push(STATE_LABEL[t.state]);
 
   return (
-    <div className={`task-row is-${t.state}`}>
+    <div className={`task-row is-${t.state}${t.area === 'work' || t.area === 'personal' ? ` is-${t.area}` : ''}`}>
       <div className="task-row__line1">
-        <button type="button" className="task-row__titlebtn" onClick={openThread} disabled={!bot} title={bot ? `Open ${bot.name}'s chat about this` : undefined}>
-          <span className="task-row__title">{t.title}</span>
-        </button>
-        <span className="task-row__menu-anchor" ref={anchor}>
-          <button type="button" className="task-row__menu icon-btn icon-btn--plain" onClick={() => setMenu((m) => !m)} aria-label={`More actions for ${t.title}`} aria-expanded={menu} disabled={busy}>
-            <Icon name="more" size={16} opacity={0.6} />
-          </button>
-          {menu && (
-            <Menu align="right" onClose={() => setMenu(false)} items={[
-              ...(done ? [] : [{ label: 'Mark done', hint: 'Moves to the Done group', onSelect: complete }]),
-              { label: 'Dismiss', hint: 'Deletes it — this cannot be undone', danger: true, onSelect: dismiss },
-            ]} />
-          )}
-        </span>
-      </div>
-      <div className="task-row__line2">
-        <span className="task-row__meta">{meta.join(' · ')}</span>
-        <span className="task-row__updated">{updatedLabel(t.updatedAt)}</span>
         {!done && t.state !== 'working' && (
           <button
             type="button"
@@ -98,19 +97,40 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
             onClick={complete}
             disabled={busy}
             aria-label={`Mark ${t.title} done`}
-            title="Mark done"
+            title="Mark done — it stays in the list under Done"
           >
-            <Glyph name="check_circle" size={18} />
+            <span className="task-row__complete-ring" aria-hidden />
           </button>
         )}
+        <button type="button" className="task-row__titlebtn" onClick={openThread} title={`Open the task thread`}>
+          <span className="task-row__title">{t.title}</span>
+        </button>
+        <span className="task-row__menu-anchor" ref={anchor}>
+          <button type="button" className="task-row__menu icon-btn icon-btn--plain" onClick={() => setMenu((m) => !m)} aria-label={`More actions for ${t.title}`} aria-expanded={menu} disabled={busy}>
+            <Icon name="more" size={16} opacity={0.6} />
+          </button>
+          {menu && (
+            <Menu align="right" onClose={() => setMenu(false)} items={[
+              ...(done ? [] : [{ label: 'Mark done', hint: 'Stays in the list under Done', onSelect: complete }]),
+              { label: 'Dismiss', hint: 'Deleted for good — cannot come back', danger: true, onSelect: dismiss },
+            ]} />
+          )}
+        </span>
+      </div>
+      <div className="task-row__line2">
+        <span className="task-row__meta">{meta.join(' · ')}</span>
         {done && (
           <span className="task-row__complete is-done" role="img" aria-label="Done" title="Done">
             <Glyph name="check_circle" size={18} />
           </span>
         )}
       </div>
-      {t.note && <div className="task-row__note">{t.note}</div>}
-      {err && <div className="task-row__error" role="alert">{err}</div>}
+      {err && (
+        <div className="task-row__error" role="alert">
+          <span>{err}</span>
+          {retry && <button type="button" className="link-btn link-btn--small" onClick={retry}>Retry</button>}
+        </div>
+      )}
     </div>
   );
 }
@@ -163,7 +183,13 @@ export function BotTasks({ bot }: { bot: Bot }) {
             </div>
           </div>
         ) : (
-          <div className="panel-card task-list task-list--compact task-list--panel">{sorted.map((t) => <TaskRow key={t.id} t={t} bot={bot} />)}</div>
+          <div className="panel-card task-list task-list--compact task-list--panel">
+            {sorted.map((t) => (
+              <div key={t.id} className="task-list__row-anchor">
+                <TaskRow t={t} bot={bot} />
+              </div>
+            ))}
+          </div>
         )}
       </section>
     </div>
