@@ -704,6 +704,31 @@ test('an immediate inside-hours send clears the deferral flag: the tick does not
   assert.equal(sent.length, 1, 'the tick does not repeat an item that already pushed immediately');
 });
 
+test('an urgent escalation of an open item inside working hours pushes immediately, kind by source', async () => {
+  addUser('u_apns_e');
+  addDevice('u_apns_e', 'b7'.repeat(32));
+  setWorkHours('u_apns_e', true);
+
+  // A scanner source escalates inside the window: one immediate send with the inbox kind.
+  fileItem('u_apns_e', { kind: 'finding', priority: 'normal', title: 'Watch', source: 'scanner', dedupeKey: 'esc:1' });
+  await flush();
+  assert.equal(sent.length, 0, 'the normal item itself never pushes');
+  fileItem('u_apns_e', { kind: 'finding', priority: 'urgent', title: 'Watch', source: 'scanner', dedupeKey: 'esc:1' });
+  await flush();
+  assert.equal(sent.length, 1, 'the escalation inside hours pushes immediately');
+  assert.equal(payloads()[0].kind, 'inbox');
+  assert.equal(payloads()[0].aps.alert.title, 'Needs your attention');
+  assert.equal(payloads()[0].id, (db.prepare("SELECT id FROM inbox_items WHERE dedupe_key='esc:1'").get() as any).id);
+
+  // An approval source escalates to the approval kind and title.
+  fileItem('u_apns_e', { kind: 'decision', priority: 'normal', title: 'Approve me', source: 'approval', dedupeKey: 'esc:2' });
+  fileItem('u_apns_e', { kind: 'decision', priority: 'urgent', title: 'Approve me', source: 'approval', dedupeKey: 'esc:2' });
+  await flush();
+  assert.equal(sent.length, 2, 'the approval-source escalation pushes immediately too');
+  assert.equal(payloads()[1].kind, 'approval');
+  assert.equal(payloads()[1].aps.alert.title, 'Approval needed');
+});
+
 test('two events within the web-push throttle window both send: APNs has no throttle', async () => {
   addUser('u_apns_2');
   addDevice('u_apns_2', 'f4'.repeat(32));
