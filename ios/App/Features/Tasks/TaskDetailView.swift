@@ -17,6 +17,9 @@ struct TaskDetailView: View {
     @State private var showDeleteConfirm = false
     @State private var actionError: String?
 
+    /// The invisible marker at the thread's end that auto-scroll targets.
+    private static let threadBottomAnchor = "taskThreadBottom"
+
     private var task: TaskItem? { model.task(id: taskID) }
 
     var body: some View {
@@ -91,50 +94,62 @@ struct TaskDetailView: View {
 
     @ViewBuilder
     private func detailContent(_ task: TaskItem) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.l) {
-                headerBlock(task)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.l) {
+                    headerBlock(task)
 
-                if detail.isLoading && detail.rows.isEmpty && detail.drafts.isEmpty {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, Spacing.l)
-                        .accessibilityLabel("Loading task")
-                }
+                    if detail.isLoading && detail.rows.isEmpty && detail.drafts.isEmpty {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Spacing.l)
+                            .accessibilityLabel("Loading task")
+                    }
 
-                if let rowsError = detail.rowsError {
-                    Text(rowsError)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.danger)
-                }
-                if let draftsError = detail.draftsError {
-                    Text(draftsError)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.danger)
-                }
+                    if let rowsError = detail.rowsError {
+                        Text(rowsError)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.danger)
+                    }
+                    if let draftsError = detail.draftsError {
+                        Text(draftsError)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.danger)
+                    }
 
-                if hasThread(task) {
-                    TaskThreadView(rows: detail.rows)
-                }
+                    if hasThread(task) {
+                        TaskThreadView(rows: detail.rows)
+                    }
 
-                ForEach(detail.liveDrafts, id: \.id) { draft in
-                    DraftCardView(
-                        draft: draft,
-                        reloadCount: detail.reloadCount,
-                        onAdopt: { updated in
-                            detail.adopt(updated)
-                        },
-                        onChanged: {
-                            await detail.reloadDrafts()
-                        }
-                    )
+                    ForEach(detail.liveDrafts, id: \.id) { draft in
+                        DraftCardView(
+                            draft: draft,
+                            reloadCount: detail.reloadCount,
+                            onAdopt: { updated in
+                                detail.adopt(updated)
+                            },
+                            onChanged: {
+                                await detail.reloadDrafts()
+                            }
+                        )
+                    }
+
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.threadBottomAnchor)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Spacing.l)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Spacing.l)
-        }
-        .refreshable {
-            await detail.loadAll()
+            .onAppear {
+                proxy.scrollTo(Self.threadBottomAnchor, anchor: .bottom)
+            }
+            .onChange(of: detail.rows.count) { _, _ in
+                proxy.scrollTo(Self.threadBottomAnchor, anchor: .bottom)
+            }
+            .refreshable {
+                await detail.loadAll()
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             composerOrStart(task)

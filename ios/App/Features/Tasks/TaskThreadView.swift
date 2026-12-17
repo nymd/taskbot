@@ -5,13 +5,118 @@ import GrokbotKit
 struct TaskThreadView: View {
     let rows: [Row]
 
+    @State private var isStepsExpanded = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            ForEach(rows, id: \.seq) { row in
+            ForEach(threads, id: \.seq) { row in
                 threadRow(row)
+            }
+            if !collapsedStepLabels.isEmpty {
+                stepDisclosure
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Sorted by seq, deduplicated by seq (a newer rewrite replaces the older), with the
+    /// machine-written brief and `.unknown` message roles removed, per the spec.
+    private var threads: [Row] {
+        var bySeq: [Int: Row] = [:]
+        for row in rows {
+            if let existing = bySeq[row.seq], existing.updatedSeq >= row.updatedSeq { continue }
+            bySeq[row.seq] = row
+        }
+        let sorted = bySeq.values.sorted { $0.seq < $1.seq }
+        var result = sorted
+        if let first = result.first, isTaskBrief(first) {
+            result.removeFirst()
+        }
+        result = result.filter { row in
+            if case .message(let body) = row.body, body.role == .unknown { return false }
+            return true
+        }
+        return result
+    }
+
+    /// The index of the last assistant message; everything before it collapses.
+    private var lastAssistantIndex: Int? {
+        for index in threads.indices.reversed() {
+            if case .message(let body) = threads[index].body, body.role == .assistant {
+                return index
+            }
+        }
+        return nil
+    }
+
+    /// Non-message rows before the last assistant message, collapsed into one line.
+    private var collapsedStepLabels: [String] {
+        guard let boundary = lastAssistantIndex else { return [] }
+        var labels: [String] = []
+        for row in threads[..<boundary] {
+            if case .message = row.body { continue }
+            labels.append(stepLabel(row))
+        }
+        return labels
+    }
+
+    @ViewBuilder
+    private var stepDisclosure: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Button {
+                isStepsExpanded.toggle()
+            } label: {
+                Text(isStepsExpanded ? "Hide earlier steps" : "\(collapsedStepLabels.count) earlier steps")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.link)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(collapsedStepLabels.count) earlier steps")
+            if isStepsExpanded {
+                ForEach(Array(collapsedStepLabels.enumerated()), id: \.offset) { _, label in
+                    Text(label)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    /// A one-line label for a collapsed row: tool-call label, card title, event or notice text.
+    private func stepLabel(_ row: Row) -> String {
+        switch row.body {
+        case .message(let body):
+            return body.text
+        case .toolCall(let call):
+            return call.label
+        case .approvalCard(let card):
+            return card.title
+        case .questionCard(let card):
+            return card.question
+        case .connectCard(let card):
+            return "Connect \(card.toolkitName)"
+        case .draftCard(let card):
+            return "Email to \(card.to)"
+        case .loginCard(let card):
+            return "Sign in to \(card.site)"
+        case .unknownCard:
+            return "Unsupported card"
+        case .event(let body):
+            return body.text
+        case .notice(let body):
+            return body.text
+        case .unknown(let type):
+            return "Unsupported message type: \(type)"
+        }
+    }
+
+    /// The first message of a task thread is the machine-written brief: it opens with
+    /// "Work on this task." and carries a fenced "Task details" block.
+    private func isTaskBrief(_ row: Row) -> Bool {
+        guard case .message(let body) = row.body else { return false }
+        return body.text.hasPrefix("Work on this task.")
+            && body.text.range(of: "^Task details[^\n]*\n```", options: .regularExpression) != nil
     }
 
     @ViewBuilder
