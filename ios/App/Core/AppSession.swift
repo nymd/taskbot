@@ -133,14 +133,22 @@ final class AppSession {
     }
 
     /// Revokes this phone's APNs token on the server (best effort, 5 s cap) and signs out either
-    /// way. Returns whether the revocation succeeded; when it did not, `removeDeviceNotice` holds
-    /// the message telling the user to remove this phone under Settings, iPhone on the web.
+    /// way. Returns whether the revocation is complete — a 401 or 404 means the server no longer
+    /// knows this device, which counts as such; when it is not, `removeDeviceNotice` holds the
+    /// message telling the user to remove this phone under Settings, iPhone on the web.
     @discardableResult
     func signOutFromMore() async -> Bool {
         guard case .signedIn(let client) = state else { return true }
         let revoked = await withTaskGroup(of: Bool.self) { group in
             group.addTask {
-                (try? await client.revokeSelf()) != nil
+                do {
+                    try await client.revokeSelf()
+                    return true
+                } catch TaskbotError.unauthorized, TaskbotError.notFound {
+                    return true
+                } catch {
+                    return false
+                }
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(5))

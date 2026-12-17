@@ -56,9 +56,12 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
                 session.pushRegistrationError = nil
             } catch {
                 // A 401 means the stored token is no longer valid; sign out instead of leaving
-                // the user with a permanently failing registration.
+                // the user with a permanently failing registration, but only while this client
+                // is still the live one.
                 if let error = error as? TaskbotError, case .unauthorized = error {
-                    session.handleUnauthorized()
+                    if case .signedIn(let current) = session.state, current === client {
+                        session.handleUnauthorized()
+                    }
                 } else {
                     session.pushRegistrationError = "Registration failed."
                 }
@@ -89,8 +92,7 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
     }
 
     /// Reads `aps-environment` from `embedded.mobileprovision`. The profile is a CMS envelope
-    /// around an XML plist, so the plist portion is parsed out of the raw bytes; `development`
-    /// means the sandbox environment.
+    /// around an XML plist, so the plist portion is parsed out of the raw bytes.
     private static func apsEnvironmentFromProvisioningProfile() -> TaskbotClient.ApnsEnvironment? {
         guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
               let data = FileManager.default.contents(atPath: path) else { return nil }
@@ -99,8 +101,17 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
             return nil
         }
         let xml = data[xmlStart.lowerBound..<plistEnd.upperBound]
-        guard let profile = try? PropertyListSerialization.propertyList(from: xml, options: [], format: nil) as? [String: Any],
-              let apsEnvironment = profile["aps-environment"] as? String else {
+        guard let profile = try? PropertyListSerialization.propertyList(from: xml, options: [], format: nil) as? [String: Any] else {
+            return nil
+        }
+        return Self.apnsEnvironment(fromProfile: profile)
+    }
+
+    /// Maps a parsed provisioning profile to the APNs environment its `Entitlements` name;
+    /// `development` means the sandbox environment.
+    private static func apnsEnvironment(fromProfile profile: [String: Any]) -> TaskbotClient.ApnsEnvironment? {
+        guard let entitlements = profile["Entitlements"] as? [String: Any],
+              let apsEnvironment = entitlements["aps-environment"] as? String else {
             return nil
         }
         switch apsEnvironment {
