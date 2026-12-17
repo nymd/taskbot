@@ -10,7 +10,9 @@ extension StubbedTests {
 
     private static func messageRowJSON(attachments: String? = nil) -> String {
         let attachmentsPart = attachments.map { ",\"attachments\":\($0)" } ?? ""
-        return #"{"botId":"bot_1","generation":1,"seq":1,"updatedSeq":1,"kind":"message","body":{"type":"message","role":"user","text":"hi"# + "\"# + attachmentsPart + #"},"createdAt":1}"#
+        return #"""
+        {"botId":"bot_1","generation":1,"seq":1,"updatedSeq":1,"kind":"message","body":{"type":"message","role":"user","text":"hi"\#(attachmentsPart)},"createdAt":1}
+        """#
     }
 
     private static let taskJSON = #"{"id":"tsk_1","botId":"bot_1","title":"T","state":"ready","note":"","area":null,"updatedAt":1}"#
