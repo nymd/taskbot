@@ -4,7 +4,7 @@ import { restrictedLabel } from './task-threads.js';
 import { channelRootOf } from './channels.js';
 
 /**
- * Proactive check-ins for the primary bot (Taskbot: "checks in proactively").
+ * Proactive check-ins for the primary bot.
  * The user (or the bot, via the set_checkins tool) picks local times; at each time the
  * primary bot gets a [check-in] turn and either sends ONE concise message or stays silent.
  */

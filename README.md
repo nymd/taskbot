@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme-banner.svg" alt="Taskbot Clone — Your team. Their own computers." width="100%">
+  <img src="assets/readme-banner.svg" alt="Taskbot — Your team. Their own computers." width="100%">
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 
 Give a Bot a job, connect the apps it needs, and follow its work in chat. Each Bot has a name, a look, its own memory, and a desktop you can watch or take over. Bots can work together, run recurring tasks, and talk with you over voice.
 
-Taskbot Clone recreates the Taskbot experience with a runtime you can run and modify yourself. You bring your own API keys; conversations, settings, and agent state live in a local SQLite database.
+Taskbot is a runtime you can run and modify yourself. You bring your own API keys; conversations, settings, and agent state live in a local SQLite database.
 
 ## What you can do
 

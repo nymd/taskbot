@@ -1,7 +1,7 @@
 {
   "name": "taskbot",
   "private": true,
-  "description": "Taskbot: internal reverse-engineering clone of xAI Taskbot. Internal research use only; do not distribute.",
+  "description": "Taskbot: a self-hosted assistant that works on your tasks.",
   "workspaces": ["server", "web"],
   "scripts": {
     "dev": "npm run dev -w server & npm run dev -w web",

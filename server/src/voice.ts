@@ -1,4 +1,4 @@
-// Voice calls, the way Taskbot does them: a second, lightweight voice agent runs in the browser against
+// Voice calls: a second, lightweight voice agent runs in the browser against
 // the xAI realtime API, speaks as the bot, and relays real work to the bot's main text agent loop.
 // This module mints the ephemeral secret, builds the voice agent's prompt and tools, serves the relay
 // tools, records call start/end rows, and proxies TTS (voice preview) and STT (composer dictation).
@@ -273,7 +273,7 @@ voiceApi.post('/session', async (c) => {
     audio: {
       input: {
         format: { type: 'audio/pcm', rate: SAMPLE_RATE },
-        transcription: { model: STT_MODEL, ...(s.language !== 'auto' ? { language_hint: s.language } : {}) },
+        transcription: { model: 'grok-transcribe', ...(s.language !== 'auto' ? { language_hint: s.language } : {}) },
       },
       output: { format: { type: 'audio/pcm', rate: SAMPLE_RATE }, speed: s.speed },
     },

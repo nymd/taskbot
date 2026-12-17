@@ -62,9 +62,9 @@ test('xAI default with XAI_API_KEY and XAI_MODEL', () => {
 });
 
 test('LLM_MODEL overrides xaiModel for the agent', () => {
-  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, LLM_MODEL: 'local', XAI_MODEL: 'grok-4.6' });
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, LLM_MODEL: 'local', XAI_MODEL: 'model-x' });
   assert.equal(env.llmModel, 'local');
-  assert.equal(env.xaiModel, 'grok-4.6');
+  assert.equal(env.xaiModel, 'model-x');
   const env2 = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, LLM_MODEL: 'local' });
   assert.equal(env2.xaiModel, 'grok-4.7');
 });
