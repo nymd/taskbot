@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireUser, type AuthVars } from './lib/auth.js';
@@ -10,8 +11,10 @@ import { enqueue } from './agent/loop.js';
 import { isFullyPaused } from './agent/origin.js';
 import { isTaskThreadRow, taskTurnResumed } from './task-threads.js';
 import { channelRootOf, isChannelThreadRow } from './channels.js';
-import type { DocComment } from './types.js';
+import type { CollectionItem, DocComment } from './types.js';
+import type ExcelJS from 'exceljs';
 import './p2-schema.js';
+import './files/store.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS doc_comments (
@@ -235,4 +238,184 @@ reviewApi.post('/documents/:id/request-changes', postBodyLimit, async (c) => {
     release();
     throw err;
   }
+});
+
+/* ---- spreadsheet export and the collection ---- */
+
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const EXPORT_ROWS_MAX = 5_000;
+const EXPORT_COLS_MAX = 200;
+const CELL_CHARS_MAX = 32_767;
+const NUMBER_RE = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+const NUMBER_DIGITS_MAX = 15;
+const FORMULA_START = /^[=+\-@\t\r]/;
+const QUERY_MAX = 200;
+const COLLECTION_MAX = 200;
+
+/** exceljs is CommonJS, and it is only loaded when a document is exported. */
+let workbookOf: (() => any) | null = null;
+function newWorkbook(): any {
+  if (!workbookOf) {
+    const { Workbook } = createRequire(import.meta.url)('exceljs') as { Workbook: new () => any };
+    workbookOf = () => new Workbook();
+  }
+  return workbookOf();
+}
+
+/** RFC 6266/5987 attachment header: ASCII fallback plus UTF-8 percent-encoded name. */
+const contentDisposition = (name: string): string => {
+  const cleaned = name.replace(/\r|\n/g, '');
+  let fallback = '';
+  for (const c of cleaned) {
+    const code = c.codePointAt(0)!;
+    fallback += code >= 0x20 && code <= 0x7e && !'"\\;'.includes(c) ? c : '_';
+  }
+  if (fallback === '' || /^[_\.]+$/.test(fallback)) fallback = 'download';
+  const encoded = encodeURIComponent(cleaned).replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\*/g, '%2A');
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+};
+
+/** The title as a file name: no CR, LF, quotes, slashes and no unpaired surrogate. */
+const fileStem = (title: string): string => {
+  let out = '';
+  for (const c of String(title ?? '')) {
+    const code = c.codePointAt(0)!;
+    if (code === 0x0d || code === 0x0a || code === 0x22 || code === 0x27 || code === 0x2f || code === 0x5c) continue;
+    out += c;
+  }
+  // Drop a trailing unpaired high surrogate, which cannot survive the xlsx writer.
+  const last = out.charCodeAt(out.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1);
+  return out;
+};
+
+/** One CSV document as rows of strings: RFC 4180 quoting, doubled quotes, newlines inside quotes,
+ *  CRLF or LF endings, a leading BOM, and an unterminated quote that takes the rest as one field. */
+function parseCsv(text: string): string[][] {
+  const src = String(text ?? '').charCodeAt(0) === 0xfeff ? String(text).slice(1) : String(text ?? '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i += 2;
+          continue;
+        }
+        quoted = false;
+        i += 1;
+        continue;
+      }
+      field += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' && field === '') {
+      quoted = true;
+      i += 1;
+      continue;
+    }
+    if (ch === ',') {
+      row.push(field);
+      field = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && src[i + 1] === '\n') i += 2;
+      else i += 1;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+      continue;
+    }
+    field += ch;
+    i += 1;
+  }
+  // A trailing newline ends the last row; anything else still open is a final field.
+  if (quoted || field !== '' || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** One CSV value as a cell value: a number when it is a plain decimal with at most 15 digits, else
+ *  a string, with a leading `'` in front of anything that would otherwise read as a formula. */
+function cellOf(value: string): string | number {
+  if (NUMBER_RE.test(value) && (value.match(/\d/g) ?? []).length <= NUMBER_DIGITS_MAX) return Number(value);
+  return FORMULA_START.test(value) ? `'${value}` : value;
+}
+
+/** GET /documents/:id/export.xlsx — one version of a csv document as a spreadsheet the owner downloads. */
+reviewApi.get('/documents/:id/export.xlsx', async (c) => {
+  const doc = ownedDoc(c.get('user').id, c.req.param('id'));
+  if (!doc) return c.json({ error: 'not found' }, 404);
+  const rawVersion = c.req.query('version');
+  let version: number | null = null;
+  if (rawVersion !== undefined) {
+    if (!/^[0-9]+$/.test(rawVersion) || Number(rawVersion) < 1) return c.json({ error: 'version must be a positive integer' }, 400);
+    version = Number(rawVersion);
+  }
+  const vRow = (version === null
+    ? db.prepare('SELECT * FROM deliverable_versions WHERE deliverable_id=? ORDER BY version DESC LIMIT 1').get(doc.id)
+    : db.prepare('SELECT * FROM deliverable_versions WHERE deliverable_id=? AND version=?').get(doc.id, version)) as any;
+  if (!vRow) return c.json({ error: 'unknown version' }, 404);
+  if (vRow.format !== 'csv') return c.json({ error: 'this document is not a csv' }, 400);
+  const rows = parseCsv(vRow.text);
+  if (rows.length > EXPORT_ROWS_MAX) return c.json({ error: `at most ${EXPORT_ROWS_MAX} rows` }, 413);
+  if (rows.some((r) => r.length > EXPORT_COLS_MAX)) return c.json({ error: `at most ${EXPORT_COLS_MAX} columns` }, 413);
+  const workbook = newWorkbook();
+  const sheet = workbook.addWorksheet('Sheet1');
+  for (const row of rows) {
+    const cells = row.map(cellOf);
+    if (cells.some((v) => typeof v === 'string' && v.length > CELL_CHARS_MAX)) {
+      return c.json({ error: `a cell must be at most ${CELL_CHARS_MAX} characters` }, 413);
+    }
+    sheet.addRow(cells);
+  }
+  const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+  return new Response(new Uint8Array(buffer), {
+    headers: {
+      'Content-Type': XLSX_TYPE,
+      'Content-Disposition': contentDisposition(`${fileStem(vRow.title)}.xlsx`),
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+/** GET /collection?q= — this user's documents and assigned files, newest first. */
+reviewApi.get('/collection', (c) => {
+  const userId = c.get('user').id;
+  const q = c.req.query('q') ?? '';
+  if (q.length > QUERY_MAX) return c.json({ error: `q must be at most ${QUERY_MAX} characters` }, 400);
+  const pattern = q === '' ? null : `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+  const items: CollectionItem[] = [];
+  const docs = (db.prepare(`
+    SELECT d.id AS id, d.task_id AS task_id, d.updated_at AS updated_at, v.title AS title, v.status AS status
+    FROM deliverables d JOIN deliverable_versions v ON v.deliverable_id=d.id
+    WHERE d.user_id=? AND v.version=(SELECT MAX(version) FROM deliverable_versions WHERE deliverable_id=d.id)
+      ${pattern === null ? '' : "AND v.title LIKE ? ESCAPE '\\'"}
+    ORDER BY d.updated_at DESC, d.id DESC`).all(...(pattern === null ? [userId] : [userId, pattern])) as any[]);
+  for (const r of docs) {
+    items.push({ type: 'document', id: r.id, title: String(r.title), updatedAt: r.updated_at, taskId: r.task_id ?? null, status: String(r.status) });
+  }
+  const files = (db.prepare(`
+    SELECT id, task_id AS task_id, created_at AS updated_at, name AS title, status AS status
+    FROM files
+    WHERE user_id=? AND assigned_at IS NOT NULL
+      ${pattern === null ? '' : "AND name LIKE ? ESCAPE '\\'"}
+    ORDER BY created_at DESC, id DESC`).all(...(pattern === null ? [userId] : [userId, pattern])) as any[]);
+  for (const r of files) {
+    items.push({ type: 'file', id: r.id, title: String(r.title), updatedAt: r.updated_at, taskId: r.task_id ?? null, status: String(r.status) });
+  }
+  items.sort((a, b) => b.updatedAt - a.updatedAt);
+  return c.json({ items: items.slice(0, COLLECTION_MAX) });
 });
