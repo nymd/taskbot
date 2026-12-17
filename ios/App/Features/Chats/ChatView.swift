@@ -5,7 +5,7 @@ import TaskbotKit
 /// and the channel extras (greeting, rename, delete).
 struct ChatView: View {
     @Environment(AppSession.self) private var session
-    let destination: ChatDestination
+    let target: ChatTarget
     let model: ChatsModel
 
     @State private var chat: ChatModel?
@@ -30,7 +30,7 @@ struct ChatView: View {
         }
         .navigationTitle(title)
         .toolbar {
-            if case .channel = destination, resolvedChannel != nil {
+            if target.channelId != nil, resolvedChannel != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     channelMenu
                 }
@@ -49,17 +49,12 @@ struct ChatView: View {
     }
 
     private var botId: String {
-        switch destination {
-        case .bot(let id): return id
-        case .channel: return resolvedChannel?.thread.id ?? ""
-        }
+        target.botId
     }
 
     private var resolvedChannel: Channel? {
-        if case .channel(let channelId) = destination {
-            return model.channels.first { $0.id == channelId }
-        }
-        return nil
+        guard let channelId = target.channelId else { return nil }
+        return model.channels.first { $0.id == channelId }
     }
 
     @ViewBuilder
@@ -392,7 +387,7 @@ struct ChatView: View {
 
 #Preview("ChatView") {
     NavigationStack {
-        ChatView(destination: .bot("stub"), model: .previewStub())
+        ChatView(target: ChatTarget(botId: "stub", channelId: nil), model: .previewStub())
     }
     .environment(AppSession())
 }

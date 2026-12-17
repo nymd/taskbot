@@ -7,12 +7,13 @@ struct ChatsRootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = ChatsModel()
-    @State private var path: [ChatDestination] = []
+    @State private var opened: ChatTarget?
 
     var body: some View {
-        ChatListView(model: model, path: $path)
-            .navigationDestination(for: ChatDestination.self) { destination in
-                ChatView(destination: destination, model: model)
+        ChatListView(model: model, opened: $opened)
+            .navigationDestination(item: $opened) { target in
+                ChatView(target: target, model: model)
+                    .id(target.id)
             }
             .task {
                 await reload()
@@ -54,21 +55,28 @@ struct ChatsRootView: View {
         defer { session.pendingLink = nil }
         guard case .signedIn(let client) = session.state else { return }
         if let response = try? await client.bots(),
-           response.bots.contains(where: { $0.id == link.id }) {
-            path.append(.bot(link.id))
+           let bot = response.bots.first(where: { $0.id == link.id }) {
+            opened = ChatTarget(botId: bot.id, channelId: nil)
             return
         }
         if let channels = try? await client.channels(),
            let channel = channels.first(where: { $0.thread.id == link.id }) {
-            path.append(.channel(channel.id))
+            opened = ChatTarget(botId: channel.thread.id, channelId: channel.id)
         }
     }
 }
 
-/// Where the list pushes to. Channels route by channel id; the screen resolves the thread.
-enum ChatDestination: Hashable {
-    case bot(String)
-    case channel(String)
+/// What a chat row opens: a bot's own chat, or a channel's thread.
+struct ChatTarget: Hashable, Identifiable {
+    let botId: String
+    let channelId: String?
+
+    var id: String {
+        if let channelId {
+            return "channel:\(channelId)"
+        }
+        return "bot:\(botId)"
+    }
 }
 
 #Preview {
