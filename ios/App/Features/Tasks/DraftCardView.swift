@@ -148,7 +148,7 @@ struct DraftCardView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.textPrimary)
             Spacer()
-            if !model.isEditing && draft.status != .sent {
+            if canDiscard {
                 Button {
                     showDiscardConfirm = true
                 } label: {
@@ -162,6 +162,12 @@ struct DraftCardView: View {
                 .accessibilityLabel("Discard draft")
             }
         }
+    }
+
+    /// Discard exists only for the states the server accepts it in: draft, failed and unknown.
+    private var canDiscard: Bool {
+        !model.isEditing
+            && (draft.status == .draft || draft.status == .failed || draft.status == .unknownDelivery)
     }
 
     // MARK: - display
@@ -190,7 +196,8 @@ struct DraftCardView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.textTertiary)
             }
-            if draft.status == .failed, let error = draft.error, !error.isEmpty {
+            if (draft.status == .failed || draft.status == .unknownDelivery),
+               let error = draft.error, !error.isEmpty {
                 Text(draftSafeText(error))
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)
@@ -305,9 +312,11 @@ struct DraftCardView: View {
             Text("Sent")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Theme.ready)
+        } else if draft.status == .other {
+            EmptyView()
         } else {
             HStack(spacing: Spacing.s) {
-                if draft.status != .unknownDelivery {
+                if draft.status == .draft || draft.status == .failed {
                     Button {
                         model.beginEditing(draft: draft)
                     } label: {
@@ -350,7 +359,7 @@ struct DraftCardView: View {
                             .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .disabled(model.isBusy || model.needsReview)
+                    .disabled(model.isBusy || model.needsReview || draft.from == nil)
                     .accessibilityLabel("I checked my Sent folder, send it")
                 } else {
                     Button {
