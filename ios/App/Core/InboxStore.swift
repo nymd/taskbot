@@ -16,6 +16,7 @@ final class InboxStore {
     }
 
     private var client: GrokbotClient?
+    private var reloadAgain = false
 
     /// Called with a `GrokbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
@@ -32,25 +33,36 @@ final class InboxStore {
         setClient(nil)
     }
 
+    /// Fetches the open inbox. Overlapping requests are coalesced: at most one reload runs at a
+    /// time and one more follows when requests arrived while it was running, so an older response
+    /// can never overwrite a newer one.
     func reload() async {
-        guard let client else { return }
+        guard client != nil else { return }
+        if isLoading {
+            reloadAgain = true
+            return
+        }
         isLoading = true
         defer { isLoading = false }
-        do {
-            let fetched = try await client.inbox(status: .open)
-            guard self.client != nil else { return }
-            items = fetched
-            loadError = nil
-        } catch let error as GrokbotError {
-            if case .unauthorized = error {
+        repeat {
+            reloadAgain = false
+            guard let client else { return }
+            do {
+                let fetched = try await client.inbox(status: .open)
+                guard self.client != nil else { return }
+                items = fetched
                 loadError = nil
-                onUnauthorized?()
-            } else {
+            } catch let error as GrokbotError {
+                if case .unauthorized = error {
+                    loadError = nil
+                    onUnauthorized?()
+                } else {
+                    loadError = "Could not load your inbox."
+                }
+            } catch {
                 loadError = "Could not load your inbox."
             }
-        } catch {
-            loadError = "Could not load your inbox."
-        }
+        } while reloadAgain
     }
 
     /// Marks an item done, dismissed or snoozed and refreshes the list.
