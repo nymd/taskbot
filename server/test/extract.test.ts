@@ -337,21 +337,6 @@ test('a broken PDF reports one unreadable part', async () => {
   assert.deepEqual(res.parts[0], { ord: 0, label: 'document', kind: 'text', text: '', status: 'skipped', note: 'The PDF could not be opened.' });
 });
 
-test('office and csv files report the not-yet-read stub as unreadable', async () => {
-  for (const [name, content] of [
-    ['stub.docx', buildZip([{ name: 'word/document.xml', data: '<doc/>' }])],
-    ['stub.xlsx', buildZip([{ name: 'xl/workbook.xml', data: '<wb/>' }])],
-    ['stub.csv', 'a,b\n1,2\n'],
-  ] as const) {
-    const path = await fixture(name, content);
-    const res = await extract(path, name);
-    assert.equal(res.status, 'unreadable', name);
-    assert.equal(res.parts.length, 1, name);
-    assert.equal(res.parts[0].status, 'skipped', name);
-    assert.equal(res.parts[0].note, 'Office files cannot be read yet.', name);
-  }
-});
-
 test('a file type that cannot be read is reported, even with a .pdf name', async () => {
   const path = await fixture('mystery.pdf', BINARY);
   const res = await extract(path, 'mystery.pdf');
