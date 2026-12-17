@@ -60,7 +60,6 @@ final class DraftModel {
     var isEditing = false
     var isBusy = false
     var error: String?
-    var needsReview: Bool = false
 
     /// Bumped by the detail model after every drafts reload; the review gate watches it.
     private(set) var reloadCount = 0
@@ -70,10 +69,22 @@ final class DraftModel {
 
     private var client: GrokbotClient?
     private var currentDraft: TaskDraft?
+    private var conflictPending = false
     private var conflictedReloadCount: Int?
     private var editBaseRev: Int?
+    private var reviewedRev: Int?
+    private var reviewedAttempt: Int?
+    private var reviewedAccountId: String?
     private let onAdopt: (TaskDraft) -> Void
     private let onChanged: () async -> Void
+
+    /// True when a 409 or a rev, attempt or accountId that changed since the last review blocks Send.
+    var needsReview: Bool {
+        conflictPending
+            || (reviewedRev != nil && (currentDraft?.rev != reviewedRev
+                || currentDraft?.attempt != reviewedAttempt
+                || currentDraft?.accountId != reviewedAccountId))
+    }
 
     /// "Review changes" unlocks once a reload has landed after the conflict.
     var canReview: Bool {
@@ -128,13 +139,16 @@ final class DraftModel {
         isEditing = false
     }
 
-    /// The only place `needsReview` is cleared: the user has looked at the current draft.
+    /// The only place the review gate clears: the user has looked at the current draft.
     func reviewChanges(draft: TaskDraft) {
         syncFields(draft)
         editBaseRev = draft.rev
         conflictedReloadCount = nil
+        conflictPending = false
+        reviewedRev = draft.rev
+        reviewedAttempt = draft.attempt
+        reviewedAccountId = draft.accountId
         error = nil
-        needsReview = false
     }
 
     /// Save always sends the rev the form was opened against, so a newer agent draft is never
@@ -160,8 +174,8 @@ final class DraftModel {
         } catch let failure as GrokbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
+                conflictPending = true
                 await onChanged()
-                needsReview = true
                 error = "The draft changed while you were editing. Review the changes."
             } else {
                 self.error = TasksModel.errorMessage(from: failure, fallback: "Could not save the draft.")
@@ -188,18 +202,15 @@ final class DraftModel {
     /// The only send call site: it compares the draft the user confirmed against the one on
     /// screen, and never retries a conflict — it reloads and asks for a review instead.
     func confirmSend(snapshot: DraftSendSnapshot) async {
-        guard let current = currentDraft else { return }
+        guard let current = currentDraft, let client else { return }
         if current.rev != snapshot.rev
             || current.attempt != snapshot.attempt
             || current.accountId != snapshot.accountId {
-            needsReview = true
+            conflictPending = true
             error = "This draft changed. Review it before sending."
             return
         }
-        guard let client else {
-            error = "Not signed in."
-            return
-        }
+        guard !isBusy else { return }
         isBusy = true
         error = nil
         defer { isBusy = false }
@@ -216,14 +227,16 @@ final class DraftModel {
         } catch let failure as GrokbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
+                conflictPending = true
                 await onChanged()
-                needsReview = true
                 error = "This draft changed. Review it before sending."
             } else {
+                await onChanged()
                 self.error = TasksModel.errorMessage(from: failure, fallback: "Could not send the draft.")
                 handleUnauthorizedIfNeeded(failure)
             }
         } catch {
+            await onChanged()
             self.error = "Could not send the draft."
         }
     }
