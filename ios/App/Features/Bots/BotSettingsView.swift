@@ -358,7 +358,7 @@ struct GeneralSection: View {
     }
 
     /// A binding into the draft that resets "Saved" as soon as the user edits.
-    private func editBinding(_ keyPath: ReferenceWritableKeyPath<BotsGeneralDraft, String>) -> Binding<String> {
+    private func editBinding(_ keyPath: WritableKeyPath<BotsGeneralDraft, String>) -> Binding<String> {
         Binding(
             get: { draft[keyPath: keyPath] },
             set: { draft[keyPath: keyPath] = $0; model.saveDraft(draft, for: bot.id); saved = false }
