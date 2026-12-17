@@ -41,6 +41,7 @@ import { permissionsApi } from './permissions.js';
 import { autonomyApi } from './routes-autonomy.js';
 import { backfillMeetingIndex } from './meetings/search.js';
 import { resumeDirtyDocs } from './meetings/refresh.js';
+import { taskDraftsApi, recoverTaskDrafts } from './task-drafts.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -64,6 +65,7 @@ app.route('/api/autonomy-budget', selfBudgetApi);
 app.route('/api/briefings', briefingsApi);
 app.route('/api/autonomy', autonomyApi);
 app.route('/api/permissions', permissionsApi);
+app.route('/api', taskDraftsApi);
 // Before the /api catch-all: routes.ts would otherwise 401 pairing requests behind its session guard.
 app.route('/api/devices', devicesApi);
 app.route('/api', api);
@@ -116,3 +118,5 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
     console.warn(`[meetings] doc refresh resume: ${e?.message ?? e}`);
   }
 }
+
+recoverTaskDrafts();

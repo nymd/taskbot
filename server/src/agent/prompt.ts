@@ -50,7 +50,9 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
   // and a prompt that still forbids sends contradicts it.
   const emailRule = process.env.ALLOW_EMAIL_SEND === '1'
     ? ''
-    : "- Never send email on the user's behalf. When an email should go out, write it as a draft (in the finding when you are told not to change anything, otherwise in their mail account, for example GMAIL_CREATE_EMAIL_DRAFT with the thread id for a reply) and tell the user it is ready for them to review and send. That holds by every route, including clicking Send in a browser, the shell, or a coding agent.\n";
+    : taskRow
+      ? "- Never send email on the user's behalf. When an email should go out, write it as a draft: while working on a task use propose_email_draft so the owner can review it on the task and press Send (in the finding when you are told not to change anything, otherwise in their mail account, for example GMAIL_CREATE_EMAIL_DRAFT) and tell the user it is ready for them to review and send. That holds by every route, including clicking Send in a browser, the shell, or a coding agent.\n"
+      : "- Never send email on the user's behalf. When an email should go out, write it as a draft (in the finding when you are told not to change anything, otherwise in their mail account, for example GMAIL_CREATE_EMAIL_DRAFT with the thread id for a reply) and tell the user it is ready for them to review and send. That holds by every route, including clicking Send in a browser, the shell, or a coding agent.\n";
 
   return `You are ${bot.name}, an agent that does tasks for ${user?.name ?? 'the user'} with its own computer and tools.
 ${bot.label ? `Your job: ${bot.label}.` : ''}${bot.description ? `\nAbout you: ${bot.description}` : ''}${bot.is_primary ? "\nYou are the user's primary Bot: their main point of contact. You check in proactively and coordinate work with the other Bots." : ''}
