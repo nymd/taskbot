@@ -14,6 +14,7 @@ struct TaskRow: View {
     let onStart: (TaskItem) -> Void
 
     @State private var startTapCount = 0
+    @State private var isStarting = false
 
     var body: some View {
         HStack(spacing: Spacing.m) {
@@ -39,6 +40,8 @@ struct TaskRow: View {
 
             if task.state == .todo {
                 Button {
+                    guard !isStarting else { return }
+                    isStarting = true
                     startTapCount += 1
                     onStart(task)
                 } label: {
@@ -50,6 +53,7 @@ struct TaskRow: View {
                         .background(Theme.link.opacity(0.12), in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(isStarting)
                 .accessibilityLabel("Start \(task.title)")
             }
         }

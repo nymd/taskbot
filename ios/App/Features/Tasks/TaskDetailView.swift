@@ -14,6 +14,7 @@ struct TaskDetailView: View {
     @State private var replyText = ""
     @State private var sendTapCount = 0
     @State private var startTapCount = 0
+    @State private var isStarting = false
     @State private var showDeleteConfirm = false
     @State private var actionError: String?
 
@@ -253,7 +254,7 @@ struct TaskDetailView: View {
                     .padding(.horizontal, Spacing.l)
             }
             if task.state == .todo && !hasThread(task) {
-                PrimaryButton(title: "Start") {
+                PrimaryButton(title: "Start", enabled: !isStarting) {
                     startTapCount += 1
                     startTask()
                 }
@@ -314,7 +315,10 @@ struct TaskDetailView: View {
     }
 
     private func startTask() {
+        guard !isStarting else { return }
+        isStarting = true
         Task {
+            defer { isStarting = false }
             do {
                 _ = try await model.start(id: taskID)
                 actionError = nil
