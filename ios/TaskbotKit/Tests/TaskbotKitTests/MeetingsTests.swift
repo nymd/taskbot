@@ -35,7 +35,7 @@ extension StubbedTests {
 
     // MARK: - list request
 
-    @Test func meetingsListIsAGetOnTheMeetingsPath() async throws {
+    @Test func meetingsMeetingsListIsAGetOnTheMeetingsPath() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"meetings":[\#(Self.summaryJSON)]}"#)
             let client = makeStubClient()
@@ -49,7 +49,7 @@ extension StubbedTests {
         }
     }
 
-    @Test func meetingDetailIsAGetOnTheMeetingPath() async throws {
+    @Test func meetingsMeetingDetailIsAGetOnTheMeetingPath() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"meeting":\#(Self.detailJSON)}"#)
             let client = makeStubClient()
@@ -61,7 +61,7 @@ extension StubbedTests {
         }
     }
 
-    @Test func missingMeetingIsNotFound() async throws {
+    @Test func meetingsMissingMeetingIsNotFound() async throws {
         try await withStub {
             StubURLProtocol.enqueue(status: 404, json: #"{"error":"not found"}"#)
             let client = makeStubClient()
@@ -73,7 +73,7 @@ extension StubbedTests {
 
     // MARK: - rename
 
-    @Test func renameMeetingSpeakerSendsNameAndReturnsTheMeeting() async throws {
+    @Test func meetingsRenameMeetingSpeakerSendsNameAndReturnsTheMeeting() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"meeting":\#(Self.detailJSON)}"#)
             let client = makeStubClient()
@@ -90,7 +90,7 @@ extension StubbedTests {
 
     // MARK: - retry and delete
 
-    @Test func retryMeetingPostsToTheRetryRoute() async throws {
+    @Test func meetingsRetryMeetingPostsToTheRetryRoute() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"ok":true}"#)
             let client = makeStubClient()
@@ -101,7 +101,7 @@ extension StubbedTests {
         }
     }
 
-    @Test func retryOnAMeetingThatDidNotFailIsAConflict() async throws {
+    @Test func meetingsRetryOnAMeetingThatDidNotFailIsAConflict() async throws {
         try await withStub {
             StubURLProtocol.enqueue(status: 409, json: #"{"error":"not failed"}"#)
             let client = makeStubClient()
@@ -111,7 +111,7 @@ extension StubbedTests {
         }
     }
 
-    @Test func deleteMeetingDeletesTheMeetingRoute() async throws {
+    @Test func meetingsDeleteMeetingDeletesTheMeetingRoute() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"ok":true}"#)
             let client = makeStubClient()
@@ -124,7 +124,7 @@ extension StubbedTests {
 
     // MARK: - models
 
-    @Test func meetingSummaryDecodes() throws {
+    @Test func meetingsMeetingSummaryDecodes() throws {
         let meetings = try decodeFixture(#"{"meetings":[\#(Self.summaryJSON)]}"#, as: MeetingsResponse.self)
         let summary = try #require(meetings.meetings.first)
         #expect(summary.id == "mtg_20250101-090000")
@@ -140,7 +140,7 @@ extension StubbedTests {
         #expect(summary.waiting == nil)
     }
 
-    @Test func meetingSummaryCarriesTheWaitingReasonAndTheError() throws {
+    @Test func meetingsMeetingSummaryCarriesTheWaitingReasonAndTheError() throws {
         let json = """
         {"id":"mtg_1","title":"","app":"","trigger":"manual","startedAt":1,"endedAt":2,
          "status":"naming","error":null,"docUrl":null,"todoCount":0,"waiting":"waiting for the model"}
@@ -161,7 +161,7 @@ extension StubbedTests {
         #expect(failedSummary.error == "the model timed out")
     }
 
-    @Test func meetingSummaryUnknownEnumValuesDecodeToUnknown() throws {
+    @Test func meetingsMeetingSummaryUnknownEnumValuesDecodeToUnknown() throws {
         let json = """
         {"id":"mtg_1","title":"T","app":"Meet","trigger":"scheduled","startedAt":1,"endedAt":2,
          "status":"summarising","error":null,"docUrl":null,"todoCount":0,"waiting":null}
@@ -171,7 +171,7 @@ extension StubbedTests {
         #expect(summary.trigger == .unknown)
     }
 
-    @Test func meetingDetailDecodes() throws {
+    @Test func meetingsMeetingDetailDecodes() throws {
         let detail = try decodeFixture(#"{"meeting":\#(Self.detailJSON)}"#, as: MeetingEnvelope.self).meeting
         #expect(detail.id == "mtg_20250101-090000")
         #expect(detail.status == .done)
@@ -186,7 +186,7 @@ extension StubbedTests {
         #expect(detail.notes?.mentions?.first?.url == "https://zoom.us")
     }
 
-    @Test func attendeeResponseAbsentAndNullAreDifferent() throws {
+    @Test func meetingsAttendeeResponseAbsentAndNullAreDifferent() throws {
         let detail = try decodeFixture(#"{"meeting":\#(Self.detailJSON)}"#, as: MeetingEnvelope.self).meeting
         let attendees = detail.attendees
         #expect(attendees[0].response == .value(.accepted))
@@ -201,14 +201,14 @@ extension StubbedTests {
         #expect(attendees[2].response == .absent)
     }
 
-    @Test func unknownAndKnownResponseValuesDecode() throws {
+    @Test func meetingsUnknownAndKnownResponseValuesDecode() throws {
         let known = try decodeFixture(#"{"name":null,"email":"a@b.c","self":false,"response":"tentative"}"#, as: MeetingAttendee.self)
         #expect(known.response == .value(.tentative))
         let unknown = try decodeFixture(#"{"name":null,"email":"a@b.c","self":false,"response":"maybe"}"#, as: MeetingAttendee.self)
         #expect(unknown.response == .value(.unknown))
     }
 
-    @Test func speakerNameAndSourceAreNullable() throws {
+    @Test func meetingsSpeakerNameAndSourceAreNullable() throws {
         let detail = try decodeFixture(#"{"meeting":\#(Self.detailJSON)}"#, as: MeetingEnvelope.self).meeting
         let speakers = detail.speakers
         #expect(speakers[0].name == "Alex Rivera")
@@ -217,7 +217,7 @@ extension StubbedTests {
         #expect(speakers[1].source == nil)
     }
 
-    @Test func segmentAndSpeakerTimesAreFractionalSeconds() throws {
+    @Test func meetingsSegmentAndSpeakerTimesAreFractionalSeconds() throws {
         let detail = try decodeFixture(#"{"meeting":\#(Self.detailJSON)}"#, as: MeetingEnvelope.self).meeting
         let segment = try #require(detail.segments.first)
         #expect(segment.start == 0.25)
@@ -227,7 +227,7 @@ extension StubbedTests {
         #expect(speaker.seconds == 120.5)
     }
 
-    @Test func transcriptStreamAndSpeakerTolerateUnknownValues() throws {
+    @Test func meetingsTranscriptStreamAndSpeakerTolerateUnknownValues() throws {
         let json = """
         {"stream":"camera","speaker":"S9","start":1.5,"end":2.5,"text":"Hello"}
         """
@@ -236,7 +236,7 @@ extension StubbedTests {
         #expect(segment.speaker == "S9")
     }
 
-    @Test func meetingWithoutNotesDecodesWithEmptyCollections() throws {
+    @Test func meetingsMeetingWithoutNotesDecodesWithEmptyCollections() throws {
         let json = """
         {"id":"mtg_1","title":"T","app":"Meet","trigger":"auto","startedAt":1,"endedAt":2,
          "status":"transcribing","error":null,"docUrl":null,"todoCount":0,"waiting":null,
@@ -250,7 +250,7 @@ extension StubbedTests {
         #expect(processing.status == .transcribing)
     }
 
-    @Test func notesWithoutHeadlineOrMentionsDecode() throws {
+    @Test func meetingsNotesWithoutHeadlineOrMentionsDecode() throws {
         let json = """
         {"title":"T","summary":"Nothing agreed.","decisions":[],"facts":[],"actionItems":[]}
         """
@@ -261,7 +261,7 @@ extension StubbedTests {
         #expect(notes.actionItems.isEmpty)
     }
 
-    @Test func unknownFieldsAreIgnored() throws {
+    @Test func meetingsUnknownFieldsAreIgnored() throws {
         let json = """
         {"id":"mtg_1","title":"T","app":"Meet","trigger":"auto","startedAt":1,"endedAt":2,
          "status":"done","error":null,"docUrl":null,"todoCount":0,"waiting":null,

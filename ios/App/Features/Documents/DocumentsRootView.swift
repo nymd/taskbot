@@ -5,8 +5,8 @@ import TaskbotKit
 /// The More tab wraps this in its `NavigationStack`, so no stack is added here.
 struct DocumentsRootView: View {
     @Environment(AppSession.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = DocumentsModel()
-    @State private var path = NavigationPath()
     @State private var deleteTarget: DeliverableSummary?
 
     var body: some View {
@@ -31,10 +31,16 @@ struct DocumentsRootView: View {
                 NavigationLink(value: document.id) {
                     DocumentsRow(document: document)
                 }
-            }
-            .onDelete { indexSet in
-                let targets = indexSet.map { model.documents[$0] }
-                deleteTarget = targets.first
+                .swipeActions {
+                    Button {
+                        // Only ask for confirmation; the row stays until the model actually
+                        // deletes it, so a cancelled dialog does not lose the row.
+                        deleteTarget = document
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .tint(Theme.danger)
+                }
             }
         }
         .listStyle(.plain)
@@ -54,7 +60,9 @@ struct DocumentsRootView: View {
             Button("Delete", role: .destructive) {
                 if let target = deleteTarget {
                     deleteTarget = nil
-                    remove(target)
+                    Task {
+                        await model.delete(id: target.id)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -75,6 +83,11 @@ struct DocumentsRootView: View {
         .task {
             await model.reload()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await model.reload() }
+            }
+        }
     }
 
     private func errorBanner(_ error: String) -> some View {
@@ -88,12 +101,6 @@ struct DocumentsRootView: View {
             .font(.footnote.weight(.medium))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func remove(_ document: DeliverableSummary) {
-        Task {
-            await model.delete(id: document.id)
-        }
     }
 }
 

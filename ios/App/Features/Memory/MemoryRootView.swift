@@ -8,6 +8,7 @@ struct MemoryRootView: View {
     @State private var model = MemoryModel()
     @State private var discardTarget: SharedMemory?
     @State private var deleteTarget: SharedMemory?
+    @State private var isAdding = false
 
     var body: some View {
         List {
@@ -65,9 +66,12 @@ struct MemoryRootView: View {
         .navigationTitle("Memory")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                AddMemorySheetButton { kind, subject, text in
-                    await model.add(kind: kind, subject: subject, text: text)
-                }
+                AddMemorySheetButton(
+                    isAdding: $isAdding,
+                    onAdd: { kind, subject, text in
+                        await model.add(kind: kind, subject: subject, text: text)
+                    }
+                )
             }
         }
         .overlay(alignment: .bottom) {
@@ -135,7 +139,23 @@ struct MemoryRootView: View {
             }
         }
         .task {
+            model.onUnauthorized = { session.handleUnauthorized() }
             await model.reload()
+        }
+        .task(id: session.isSignedIn) {
+            await listenToEvents()
+        }
+    }
+
+    /// A `memories` event means another surface changed the memories: reload the list.
+    private func listenToEvents() async {
+        guard case .signedIn = session.state else { return }
+        for await event in session.events() {
+            if case .memories = event {
+                guard case .signedIn(let client) = session.state else { continue }
+                model.setClient(client)
+                await model.reload()
+            }
         }
     }
 
@@ -287,7 +307,8 @@ private struct MemoryRowView: View {
 
 /// The "Add a memory" toolbar button and its sheet.
 private struct AddMemorySheetButton: View {
-    let onAdd: (MemoryKind, String, String) async -> Bool
+    @Binding var isAdding: Bool
+    let onAdd: (MemoryKind, String, String) async -> String?
     @State private var showing = false
 
     var body: some View {
@@ -298,22 +319,23 @@ private struct AddMemorySheetButton: View {
         }
         .accessibilityLabel("Add a memory")
         .sheet(isPresented: $showing) {
-            AddMemorySheet { kind, subject, text in
-                await onAdd(kind, subject, text)
-            }
+            AddMemorySheet(isAdding: $isAdding, onAdd: onAdd)
         }
     }
 }
 
 /// The add form: kind, optional subject and the text. The sheet stays open with the typed text
-/// until the memory was actually added.
+/// until the memory was actually added, and shows its own failure inside the sheet.
 private struct AddMemorySheet: View {
-    let onAdd: (MemoryKind, String, String) async -> Bool
+    @Binding var isAdding: Bool
+    let onAdd: (MemoryKind, String, String) async -> String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var kind: MemoryKind = .fact
     @State private var subject = ""
     @State private var text = ""
+    @State private var isSubmitting = false
+    @State private var submitError: String?
 
     private static let textMax = 1000
     private static let subjectMax = 120
@@ -341,11 +363,27 @@ private struct AddMemorySheet: View {
                     .padding(Spacing.xs)
                     .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
 
-                PrimaryButton(title: "Add", enabled: isValid) {
+                if let submitError {
+                    Text(submitError)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.danger)
+                }
+
+                PrimaryButton(title: isSubmitting ? "Adding…" : "Add", enabled: isValid && !isSubmitting) {
                     let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
                     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !isAdding else { return }
+                    isAdding = true
+                    isSubmitting = true
+                    submitError = nil
                     Task {
-                        if await onAdd(kind, trimmedSubject, trimmedText) {
+                        defer {
+                            isAdding = false
+                            isSubmitting = false
+                        }
+                        if let message = await onAdd(kind, trimmedSubject, trimmedText) {
+                            submitError = message
+                        } else {
                             dismiss()
                         }
                     }

@@ -115,7 +115,11 @@ final class MeetingsModel {
     }
 
     func open(id: String) async {
-        detail = nil
+        // Keep an already loaded meeting visible while its refresh is in flight; only clear
+        // the slot when this screen's meeting is not what is loaded.
+        if detail?.id != id {
+            detail = nil
+        }
         detailError = nil
         detailNotFound = false
         await loadDetail(id: id)

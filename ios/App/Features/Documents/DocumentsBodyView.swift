@@ -7,7 +7,7 @@ struct DocumentsBodyView: View {
     let text: String
 
     private struct Block: Identifiable {
-        let id = UUID()
+        let id: Int
         let text: String
         let kind: Kind
 
@@ -28,13 +28,13 @@ struct DocumentsBodyView: View {
 
         func flushParagraph() {
             if !paragraph.isEmpty {
-                result.append(Block(text: paragraph.joined(separator: "\n"), kind: .paragraph))
+                result.append(Block(id: result.count, text: paragraph.joined(separator: "\n"), kind: .paragraph))
                 paragraph = []
             }
         }
         func flushCode() {
             if !code.isEmpty {
-                result.append(Block(text: code.joined(separator: "\n"), kind: .code))
+                result.append(Block(id: result.count, text: code.joined(separator: "\n"), kind: .code))
                 code = []
             }
         }
@@ -60,22 +60,25 @@ struct DocumentsBodyView: View {
                 continue
             }
             if line.hasPrefix("#") {
-                flushParagraph()
                 let hashes = line.prefix(while: { $0 == "#" }).count
                 let rest = String(line.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
-                if !rest.isEmpty {
-                    result.append(Block(text: rest, kind: .heading(min(hashes, 3))))
+                // "#1 priority" and friends are text, not headings: a heading needs a space.
+                if !rest.isEmpty, line.dropFirst(hashes).first == " " {
+                    flushParagraph()
+                    result.append(Block(id: result.count, text: rest, kind: .heading(min(hashes, 3))))
+                } else {
+                    paragraph.append(line)
                 }
                 continue
             }
             if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 flushParagraph()
-                result.append(Block(text: String(line.dropFirst(2)), kind: .listItem))
+                result.append(Block(id: result.count, text: String(line.dropFirst(2)), kind: .listItem))
                 continue
             }
             if let match = line.firstMatch(of: /^(\d+)\. (.+)$/) {
                 flushParagraph()
-                result.append(Block(text: String(match.output.2), kind: .numberedList(Int(String(match.output.1)) ?? 0)))
+                result.append(Block(id: result.count, text: String(match.output.2), kind: .numberedList(Int(String(match.output.1)) ?? 0)))
                 continue
             }
             paragraph.append(line)

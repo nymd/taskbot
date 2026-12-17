@@ -21,6 +21,13 @@ final class DocumentsModel {
 
     private var client: TaskbotClient?
 
+    /// Bumped on every detail load so a late reply for a superseded document is dropped.
+    private var detailGeneration = 0
+
+    /// The document id the detail screen most recently asked for, so a refresh of the open
+    /// detail is not skipped when a later request for another document is still in flight.
+    private var requestedDetailID: String?
+
     func setClient(_ client: TaskbotClient?) {
         self.client = client
     }
@@ -28,6 +35,7 @@ final class DocumentsModel {
     // MARK: - loading
 
     func reload() async {
+        actionError = nil
         guard let client else { return }
         isLoading = true
         defer { isLoading = false }
@@ -48,14 +56,20 @@ final class DocumentsModel {
     /// own id; a failed refresh keeps the already loaded detail instead of blanking it.
     func loadDetail(id: String) async {
         guard let client else { return }
+        detailGeneration += 1
+        let generation = detailGeneration
+        requestedDetailID = id
         if detail?.item.id != id {
             selectedVersion = nil
+            detailError = nil
         }
         isDetailLoading = true
-        defer { isDetailLoading = false }
+        defer {
+            if generation == detailGeneration { isDetailLoading = false }
+        }
         do {
             let response = try await client.document(id: id)
-            if Task.isCancelled { return }
+            guard generation == detailGeneration, !Task.isCancelled else { return }
             detail = response
             if let selectedVersion, response.versions.contains(where: { $0.version == selectedVersion }) {
                 // keep the user's choice
@@ -64,7 +78,7 @@ final class DocumentsModel {
             }
             detailError = nil
         } catch {
-            if Task.isCancelled { return }
+            guard generation == detailGeneration, !Task.isCancelled else { return }
             detailError = Self.errorMessage(from: error, fallback: "Could not load the document.")
             handleUnauthorizedIfNeeded(error)
         }
@@ -83,36 +97,65 @@ final class DocumentsModel {
 
     // MARK: - actions
 
-    func acceptVersion(id: String, version: Int) async {
-        guard let client else { return }
+    /// Clears the previous action error when a new action starts, so a stale failure is not
+    /// shown while the new one is running.
+    func beginAction() {
         actionError = nil
-        do {
-            try await client.acceptDocumentVersion(id: id, version: version)
-            await loadDetail(id: id)
-            await reload()
-        } catch {
-            actionError = Self.errorMessage(from: error, fallback: "Could not accept the version.")
-            handleUnauthorizedIfNeeded(error)
+    }
+
+    /// A failed document action, scoped to the document id it was raised for so a screen only
+    /// shows its own errors.
+    struct DocumentActionError: Identifiable {
+        var id: String { documentID }
+        let documentID: String
+        let message: String
+
+        init(id: String, message: String) {
+            documentID = id
+            self.message = message
         }
     }
 
-    /// Deletes the whole document; returns whether it succeeded so the detail can dismiss.
-    @discardableResult
-    func delete(id: String) async -> Bool {
-        guard let client else { return false }
+    /// Accepts a version and refreshes the detail and the list. Throws so the caller can show
+    /// the failure on its own screen; the list is reloaded even on failure so it stays fresh.
+    func acceptVersion(id: String, version: Int) async throws {
         actionError = nil
+        guard let client else { throw TaskbotError.notFound }
+        do {
+            try await client.acceptDocumentVersion(id: id, version: version)
+            // Only refresh the detail when this document is the one the detail screen most
+            // recently asked for; a later load for another screen must not be superseded.
+            if requestedDetailID == id {
+                await loadDetail(id: id)
+            }
+            await reload()
+        } catch {
+            handleUnauthorizedIfNeeded(error)
+            throw error
+        }
+    }
+
+    /// Deletes the whole document; returns the error to show, or nil when it succeeded.
+    func delete(id: String) async -> String? {
+        actionError = nil
+        guard let client else { return "Not signed in." }
         do {
             try await client.deleteDocument(id: id)
             documents.removeAll { $0.id == id }
+            // Drop any in-flight or queued detail load for this document so a late reply
+            // cannot repopulate the screen after it closed.
+            detailGeneration += 1
+            isDetailLoading = false
             if detail?.item.id == id {
                 detail = nil
                 selectedVersion = nil
             }
-            return true
+            return nil
         } catch {
-            actionError = Self.errorMessage(from: error, fallback: "Could not delete the document.")
             handleUnauthorizedIfNeeded(error)
-            return false
+            let message = Self.errorMessage(from: error, fallback: "Could not delete the document.")
+            actionError = message
+            return message
         }
     }
 

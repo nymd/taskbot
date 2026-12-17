@@ -9,6 +9,7 @@ struct DocumentDetailView: View {
     let model: DocumentsModel
 
     @State private var deleteTarget: DeliverableSummary?
+    @State private var deleteError: String?
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
 
@@ -18,8 +19,14 @@ struct DocumentDetailView: View {
         return detail
     }
 
+    /// Failed actions (Accept, Delete) shown here, only while they belong to this screen's id.
+    @State private var actionError: DocumentsModel.DocumentActionError?
+
     private var detailError: String? {
-        model.detailError ?? model.actionError
+        if let actionError, actionError.id == documentID {
+            return actionError.message
+        }
+        return model.detailError ?? deleteError
     }
 
     var body: some View {
@@ -40,10 +47,8 @@ struct DocumentDetailView: View {
             titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if let target = deleteTarget {
-                    deleteTarget = nil
-                    remove(target)
-                }
+                deleteTarget = nil
+                remove()
             }
             Button("Cancel", role: .cancel) {
                 deleteTarget = nil
@@ -63,6 +68,7 @@ struct DocumentDetailView: View {
             await model.loadDetail(id: documentID)
         }
         .refreshable {
+            model.beginAction()
             await model.loadDetail(id: documentID)
         }
     }
@@ -91,6 +97,7 @@ struct DocumentDetailView: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.danger)
             Button("Retry") {
+                model.beginAction()
                 Task { await model.loadDetail(id: documentID) }
             }
             .font(.footnote.weight(.medium))
@@ -123,12 +130,20 @@ struct DocumentDetailView: View {
         HStack(spacing: Spacing.s) {
             StatusPill(text: originLabel(version.origin), tone: .neutral)
             StatusPill(
-                text: version.status == .proposed ? "Proposed" : "Accepted",
-                tone: version.status == .proposed ? .link : .ready
+                text: statusLabel(version.status),
+                tone: version.status == .proposed ? .link : (version.status == .accepted ? .ready : .neutral)
             )
             Text(Formatting.relativeShort(version.createdAt))
                 .font(.caption)
                 .foregroundStyle(Theme.textTertiary)
+        }
+    }
+
+    private func statusLabel(_ status: DeliverableStatus) -> String {
+        switch status {
+        case .proposed: return "Proposed"
+        case .accepted: return "Accepted"
+        case .unknown: return "Unknown"
         }
     }
 
@@ -145,18 +160,33 @@ struct DocumentDetailView: View {
         HStack(spacing: Spacing.m) {
             if version.status == .proposed {
                 PrimaryButton(title: "Accept") {
-                    Task { await model.acceptVersion(id: documentID, version: version.version) }
+                    actionError = nil
+                    model.beginAction()
+                    Task {
+                        do {
+                            try await model.acceptVersion(id: documentID, version: version.version)
+                        } catch {
+                            actionError = DocumentsModel.DocumentActionError(
+                                id: documentID,
+                                message: DocumentsModel.errorMessage(from: error, fallback: "Could not accept the version.")
+                            )
+                        }
+                    }
                 }
             }
             SecondaryButton(title: "Delete", role: .destructive) {
-                deleteTarget = model.detail?.item
+                deleteTarget = DeliverableSummary(id: documentID, title: detail?.item.title ?? "Document", latestVersion: 0, latestStatus: .unknown, updatedAt: 0)
             }
         }
     }
 
-    private func remove(_ document: DeliverableSummary) {
+    private func remove() {
+        deleteError = nil
+        model.beginAction()
         Task {
-            if await model.delete(id: document.id) {
+            if let message = await model.delete(id: documentID) {
+                deleteError = message
+            } else {
                 dismiss()
             }
         }
