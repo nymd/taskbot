@@ -26,7 +26,8 @@ export function TasksScreen() {
   });
   const addRef = useRef<HTMLFormElement>(null);
 
-  // Restore the last selection when it still exists; drop it once it does not.
+  // Restore the last selection when it still exists; drop it once it does not. A list that never
+  // loaded (null) keeps the selection so a refetch can still resolve it.
   useEffect(() => {
     if (tasks === null) return;
     if (selectedId && !tasks.some((t) => t.id === selectedId)) setSelectedId(null);
@@ -42,7 +43,6 @@ export function TasksScreen() {
       .then((r) => { if (alive) { setTasks(r.tasks as WorkspaceTask[]); setLoadError(null); } })
       .catch((e) => {
         if (!alive) return;
-        setTasks((list) => list ?? []);
         setLoadError(e instanceof ApiError && e.message ? e.message : 'Could not load tasks.');
       });
     return () => { alive = false; };
@@ -56,6 +56,14 @@ export function TasksScreen() {
   const index = selected ? flat.findIndex((t) => t.id === selected.id) : -1;
   const searching = search.trim() !== '';
   const filtered = area !== 'all' || searching;
+  // Which empty state the detail pane shows. "No tasks match" needs matching rows to be
+  // missing, so it tests the filtered rows, not the raw task list.
+  const emptyKind: 'loading' | 'scheduled' | 'no-match' | 'empty' | 'select' =
+    tasks === null ? 'loading'
+    : tab === 'scheduled' ? 'scheduled'
+    : filtered && flat.length === 0 ? 'no-match'
+    : flat.length === 0 ? 'empty'
+    : 'select';
 
   const move = (dir: 1 | -1) => {
     if (flat.length === 0) return;
@@ -116,22 +124,31 @@ export function TasksScreen() {
       <div className="tasks-screen__detail">
         {selected ? (
           <TaskDetail key={selected.id} task={selected} index={index} count={flat.length} onPrev={() => move(-1)} onNext={() => move(1)} />
-        ) : tasks === null ? (
+        ) : emptyKind === 'loading' ? (
           <div className="tasks-screen__empty">Loading…</div>
-        ) : tab === 'scheduled' ? (
-          <div className="tasks-screen__empty">Pick a routine on the left to see its details.</div>
-        ) : filtered && tasks.length > 0 ? (
+        ) : emptyKind === 'scheduled' ? (
+          <div className="tasks-screen__empty">
+            <div className="tasks-screen__empty-title">Scheduled tasks</div>
+            <p className="tasks-screen__empty-sub">Recurring runs like these show on the left. Ask for a new routine or manage the existing ones.</p>
+            <button type="button" className="btn btn--primary btn--sm" onClick={() => useConfigUI.getState().openBotSettings(useStore.getState().selectedBotId ?? '', 'routines')}>Create a routine</button>
+          </div>
+        ) : emptyKind === 'no-match' ? (
           <div className="tasks-screen__empty">
             <div className="tasks-screen__empty-title">No tasks match</div>
             <p className="tasks-screen__empty-sub">Nothing in {area !== 'all' ? `the ${area} area` : 'your search'} matches right now.</p>
             <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setArea('all'); setSearch(''); }}>Clear filters</button>
           </div>
-        ) : (
+        ) : emptyKind === 'empty' ? (
           <div className="tasks-screen__empty">
             <div className="tasks-screen__empty-title">No tasks yet</div>
             <p className="tasks-screen__empty-sub">Add one here, or ask a bot for a few things at once and they’ll show up in this list.</p>
             <button type="button" className="btn btn--primary btn--sm" onClick={() => addRef.current?.querySelector<HTMLInputElement>('input')?.focus()}>Add a task</button>
             <button type="button" className="btn btn--secondary btn--sm" onClick={() => useConfigUI.getState().openBotSettings(useStore.getState().selectedBotId ?? '', 'routines')}>Create a routine</button>
+          </div>
+        ) : (
+          <div className="tasks-screen__empty">
+            <div className="tasks-screen__empty-title">Select a task</div>
+            <p className="tasks-screen__empty-sub">Pick one on the left to see its details.</p>
           </div>
         )}
       </div>
