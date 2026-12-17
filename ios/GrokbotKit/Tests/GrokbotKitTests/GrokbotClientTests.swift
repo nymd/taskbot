@@ -366,6 +366,73 @@ extension StubbedTests {
         }
     }
 
+    @Test func interruptPostsToBotInterruptRoute() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.interrupt(botId: "bot 1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/interrupt") == true)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            #expect((StubURLProtocol.bodies.first ?? Data()).isEmpty)
+        }
+    }
+
+    @Test func answerQuestionSendsAnswerBody() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.answerQuestion(botId: "bot 1", seq: 7, answer: "yes")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/cards/7/answer") == true)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            let map = object as? [String: String]
+            #expect(map?["answer"] == "yes")
+            let dict = (object as? [String: Any]) ?? [:]
+            #expect(Set(dict.keys) == ["answer"])
+        }
+    }
+
+    @Test func answerQuestionConflictBecomesConflictError() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(status: 409, json: #"{"error":"bot paused"}"#)
+            let client = makeStubClient()
+            await #expect(throws: GrokbotError.conflict("bot paused")) {
+                try await client.answerQuestion(botId: "bot_1", seq: 7, answer: "yes")
+            }
+        }
+    }
+
+    @Test func dismissCardPostsToCardDismissRoute() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.dismissCard(botId: "bot 1", seq: 7)
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/cards/7/dismiss") == true)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            #expect((StubURLProtocol.bodies.first ?? Data()).isEmpty)
+        }
+    }
+
+    @Test func freshConversationPostsToBotFreshRoute() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.freshConversation(botId: "bot 1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/fresh") == true)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            #expect((StubURLProtocol.bodies.first ?? Data()).isEmpty)
+        }
+    }
+
     @Test func registerApnsSendsTokenAndEnvironment() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"ok":true}"#)
