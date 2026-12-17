@@ -68,6 +68,24 @@
 }
 .account__name { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- header actions: copy-conversation preview ---------- */
+.copy-conv { position: relative; display: inline-flex; }
+.copy-conv__panel {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 6;
+  display: flex; flex-direction: column; gap: 8px; width: 320px; padding: 12px;
+  border-radius: 14px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-tertiary);
+  box-shadow: var(--shadow-pill); text-align: left;
+}
+.copy-conv__head { display: flex; flex-direction: column; gap: 2px; }
+.copy-conv__title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-ink); }
+.copy-conv__count { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.copy-conv__preview {
+  max-height: 132px; overflow: hidden; padding: 8px 10px; border-radius: 10px;
+  background: var(--color-bg-pane); font-size: 12px; line-height: 17px; color: var(--color-text-secondary);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.copy-conv__actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* ---------- phone: one pane at a time, full screen ---------- */
 @media (max-width: 700px) {
   .app { height: 100dvh; }
