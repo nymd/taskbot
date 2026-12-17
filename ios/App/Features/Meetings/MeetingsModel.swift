@@ -122,15 +122,16 @@ final class MeetingsModel {
     }
 
     func closeDetail() {
+        detailGeneration += 1
         detail = nil
         detailError = nil
         detailNotFound = false
+        isDetailLoading = false
     }
 
-    func loadDetail(id: String? = nil) async {
+    func loadDetail(id: String) async {
         guard let client else { return }
-        let meetingID = id ?? detail?.id
-        guard let meetingID else { return }
+        let meetingID = id
         detailGeneration += 1
         let generation = detailGeneration
         isDetailLoading = true
@@ -161,12 +162,11 @@ final class MeetingsModel {
 
     // MARK: - actions
 
-    /// Renames a speaker. The server rewrites the notes and refreshes the Doc, and answers with
-    /// the fresh meeting.
+    /// Renames a speaker of the given meeting. The server rewrites the notes and refreshes the
+    /// Doc, and answers with the fresh meeting.
     @discardableResult
-    func renameSpeaker(label: String, name: String) async throws -> MeetingDetail {
+    func renameSpeaker(id: String, label: String, name: String) async throws -> MeetingDetail {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
-        let id = try meetingID()
         let updated = try await client.renameMeetingSpeaker(id: id, label: label, name: name)
         // Only adopt the result when the renamed meeting is still the open one.
         if detail?.id == id {
@@ -176,24 +176,20 @@ final class MeetingsModel {
     }
 
     /// Retries a failed meeting; the meeting goes back to the step that failed.
-    func retry() async throws {
+    func retry(id: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
-        try await client.retryMeeting(id: try meetingID())
+        try await client.retryMeeting(id: id)
         await reload()
-        await loadDetail()
+        await loadDetail(id: id)
     }
 
     /// Deletes the meeting. The Google Doc stays in Drive.
-    func delete() async throws {
+    func delete(id: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
-        let meetingID = try meetingID()
-        try await client.deleteMeeting(id: meetingID)
-        meetings.removeAll { $0.id == meetingID }
-        closeDetail()
-    }
-
-    private func meetingID() throws -> String {
-        guard let id = detail?.id else { throw TaskbotError.transport("No meeting is open.") }
-        return id
+        try await client.deleteMeeting(id: id)
+        meetings.removeAll { $0.id == id }
+        if detail?.id == id {
+            closeDetail()
+        }
     }
 }

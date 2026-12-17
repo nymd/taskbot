@@ -16,13 +16,18 @@ struct MeetingDetailView: View {
     @State private var isRetrying = false
     @State private var actionError: String?
 
-    private var meeting: MeetingDetail? { model.detail }
+    private var meeting: MeetingDetail? {
+        // The detail slot can briefly hold the previous meeting while this screen's load is in
+        // flight; only this screen's own meeting is shown and acted on.
+        guard let detail = model.detail, detail.id == meetingID else { return nil }
+        return detail
+    }
 
     var body: some View {
         Group {
             if let meeting {
                 content(meeting)
-            } else if model.detailNotFound {
+            } else if model.detailNotFound && model.detail == nil {
                 EmptyStateView(symbol: "doc.text", title: "Meeting not found.")
             } else if let error = model.detailError {
                 VStack(spacing: Spacing.m) {
@@ -120,7 +125,7 @@ struct MeetingDetailView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.background)
         .refreshable {
-            await model.loadDetail(id: meeting.id)
+            await model.loadDetail(id: meetingID)
         }
     }
 
@@ -241,7 +246,7 @@ struct MeetingDetailView: View {
             ForEach(meeting.speakers, id: \.label) { speaker in
                 MeetingsSpeakerRow(speaker: speaker) { name in
                     do {
-                        try await model.renameSpeaker(label: speaker.label, name: name)
+                        try await model.renameSpeaker(id: meetingID, label: speaker.label, name: name)
                     } catch {
                         await model.handleUnauthorizedIfNeeded(error)
                         throw error
@@ -396,7 +401,7 @@ struct MeetingDetailView: View {
         Task {
             defer { isRetrying = false }
             do {
-                try await model.retry()
+                try await model.retry(id: meetingID)
                 actionError = nil
             } catch {
                 actionError = MeetingsModel.errorMessage(from: error, fallback: "Could not retry the meeting.")
@@ -408,7 +413,7 @@ struct MeetingDetailView: View {
     private func deleteMeeting() {
         Task {
             do {
-                try await model.delete()
+                try await model.delete(id: meetingID)
                 actionError = nil
                 opened = nil
             } catch {
