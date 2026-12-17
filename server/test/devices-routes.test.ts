@@ -242,6 +242,21 @@ test('a /pair body over 4 KB is refused with 413, and a large body without Conte
     body: big,
   });
   assert.equal(hidden.status, 413);
+  const chunkedBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ code: 'x', name: 'P' })));
+      controller.enqueue(new TextEncoder().encode(' '.repeat(5 * 1024)));
+      controller.close();
+    },
+  });
+  const chunked = await makeApp().request('/api/devices/pair', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    // @ts-expect-error a stream body is deliberately not a string
+    body: chunkedBody,
+    duplex: 'half',
+  });
+  assert.equal(chunked.status, 413);
   const ok = await makeApp().request('/api/devices/pair', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

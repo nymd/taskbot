@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { db } from './db.js';
 import { env } from './env.js';
 import { requireCookieUser, requireUser, type AuthVars } from './lib/auth.js';
@@ -34,7 +35,10 @@ export function resetPairFailures(): void {
  *  before reading the body at all; the byte count (not character count) is re-checked after. */
 const PAIR_MAX_BODY_BYTES = 4 * 1024;
 
-devicesApi.post('/pair', async (c) => {
+devicesApi.post('/pair', (c, next) => bodyLimit({
+  maxSize: PAIR_MAX_BODY_BYTES,
+  onError: (c) => c.json({ error: 'body too large' }, 413),
+})(c, next), async (c) => {
   if (!deviceUrl()) return c.json({ error: 'pairing is not configured: set TASKBOT_DEVICE_URL' }, 404);
   const declared = Number(c.req.header('content-length'));
   if (Number.isFinite(declared) && declared > PAIR_MAX_BODY_BYTES) return c.json({ error: 'body too large' }, 413);
