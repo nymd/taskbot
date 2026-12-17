@@ -179,7 +179,7 @@ function subtreeOf(botId: string): string[] {
 /**
  * Delete a channel and its whole thread subtree: stop their turns, close their pending approvals and
  * inbox items, unschedule their routines, re-home every task owned by a Bot in the subtree onto the
- * user's primary Bot, and delete the rows.
+ * user's primary Bot and drop its channel link, and delete the rows.
  */
 export function deleteChannel(userId: string, ch: any): void {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
@@ -190,7 +190,8 @@ export function deleteChannel(userId: string, ch: any): void {
     }
     db.prepare("UPDATE inbox_items SET status='done', updated_at=? WHERE user_id=? AND bot_id=? AND status IN ('open','snoozed')").run(now(), userId, id);
     for (const r of listRoutines(id)) unscheduleRoutine(r.id);
-    if (primary) db.prepare('UPDATE tasks SET bot_id=? WHERE bot_id=?').run(primary.id, id);
+    // The channel is going away: its tasks go back to the main scope, link included.
+    if (primary) db.prepare('UPDATE tasks SET bot_id=?, channel_bot_id=NULL WHERE bot_id=?').run(primary.id, id);
     db.prepare('DELETE FROM screens WHERE bot_id=?').run(id);
     db.prepare('DELETE FROM bots WHERE id=?').run(id);
   }

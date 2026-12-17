@@ -217,3 +217,17 @@ test('a channel thread, its task thread and its helpers are not told to delegate
   assert.ok(pt.includes('Other Bots on the team'), 'a main-chat task thread still has the team list');
   assert.ok(!pt.includes('You are a channel thread'), 'a main-chat task thread has no channel line');
 });
+
+test('deleting a channel clears the channel link of its tasks', async () => {
+  const userId = seed('b_tcs4');
+  const ch = await createChannel(userId, 'Research Ops', 'Vendor research');
+  const chThread = ch.thread.id as string;
+  const { taskId, threadId } = await startChannelTask(userId, chThread, 'Summarise the vendor reports');
+  assert.equal(taskRow(taskId).channel_bot_id, chThread);
+
+  deleteChannel(userId, db.prepare('SELECT * FROM channels WHERE id=?').get(ch.id) as any);
+
+  assert.equal(taskRow(taskId).channel_bot_id, null, 'the task link is cleared');
+  assert.equal(taskRow(taskId).bot_id, 'b_tcs4', 'the task goes back to the primary Bot');
+  assert.equal(channelScopeOf(threadId), null, 'the task thread falls back to the main scope');
+});
