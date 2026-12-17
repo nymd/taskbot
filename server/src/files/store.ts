@@ -4,6 +4,7 @@ import { db, now } from '../db.js';
 import { env } from '../env.js';
 import { newId, sha256 } from '../lib/ids.js';
 import type { FilePart, FileStatus, FileInfo } from '../types.js';
+import { enqueueExtraction } from './jobs.js';
 
 export interface Assignment { botId: string; channelBotId: string | null; taskId: string | null }
 
@@ -151,10 +152,12 @@ export function createFile(input: {
 
 /** First use assigns the file itself, even into a channel scope. A later use in the same channel
  *  scope returns the same id, keeping its bot and filling a null bot/task without resetting
- *  assigned_at; in another scope it copies row, bytes and parts and returns the new id. Null when
- *  the file is not the user's. */
+ *  assigned_at; in another scope it copies row, bytes and parts, queues the copy when the row is
+ *  still processing, and returns the new id. Null when the file is not the user's. */
 export function assignFile(userId: string, id: string, to: Assignment): string | null {
-  const copy = db.transaction((): string | null => {
+  /** The copy's id when the copied row is still processing: it joins the queue after the commit. */
+  let processingCopy: string | null = null;
+  const assignedId = db.transaction((): string | null => {
     const r = db.prepare('SELECT * FROM files WHERE id=? AND user_id=?').get(id, userId) as FileRow | undefined;
     if (!r) return null;
     const t = now();
@@ -174,9 +177,14 @@ export function assignFile(userId: string, id: string, to: Assignment): string |
       'INSERT INTO files (id,user_id,channel_bot_id,bot_id,task_id,assigned_at,name,mime,size,sha256,kind,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ).run(newIdStr, userId, to.channelBotId, to.botId, to.taskId, t, r.name, r.mime, r.size, r.sha256, r.kind, r.status, r.created_at);
     db.prepare('INSERT INTO file_parts (file_id,ord,label,kind,text,status,note) SELECT ?,ord,label,kind,text,status,note FROM file_parts WHERE file_id=?').run(newIdStr, id);
+    if (r.status === 'processing') processingCopy = newIdStr;
     return newIdStr;
-  });
-  return copy();
+  })();
+  // The copy keeps the source's status, so a copy of a row still being read would show "Reading…"
+  // until a restart re-queues it. Queue it like a fresh upload; the call stays inside the function
+  // because jobs.ts imports this module (an import cycle), so nothing may run at module top level.
+  if (processingCopy) enqueueExtraction(processingCopy);
+  return assignedId;
 }
 
 /** Characters of one page of text per readParts call. */
