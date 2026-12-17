@@ -96,6 +96,12 @@ test('/api/auth/me with a bearer returns the user', async () => {
   assert.equal(body.user?.email, 'owner@ok.test');
 });
 
+test('a bearer gets 403 on DELETE /api/policies/:tool', async () => {
+  const token = await pair('dr_u1');
+  const res = await makeApp().request('/api/policies/shell', { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(res.status, 403);
+});
+
 test('POST /api/devices/pair answers 429 after 20 failures and a valid code still succeeds', async () => {
   const codes = await makeApp().request('/api/devices/codes', { method: 'POST', headers: { cookie: sessionCookie('dr_u1') } });
   assert.equal(codes.status, 200);

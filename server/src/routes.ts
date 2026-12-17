@@ -5,7 +5,7 @@ import { env } from './env.js';
 import { PRIMARY_BOT } from './bot-defaults.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
-import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireUser, userFromBearer, userFromCookieHeader, type AuthVars } from './lib/auth.js';
+import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireCookieUser, requireUser, userFromBearer, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
@@ -688,7 +688,7 @@ api.delete('/apps/:slug', async (c) => {
 });
 
 api.get('/policies', (c) => c.json({ policies: db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(c.get('user').id) }));
-api.delete('/policies/:tool', (c) => {
+api.delete('/policies/:tool', requireCookieUser, (c) => {
   db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(c.get('user').id, c.req.param('tool'));
   return c.json({ ok: true });
 });
