@@ -2,8 +2,9 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
-import { channelsApi, initChannels } from '../src/channels.js';
+import { channelRootOf, channelsApi, initChannels } from '../src/channels.js';
 import { createSubagent, initSubagents } from '../src/agent/subagents.js';
+import { startTask } from '../src/task-threads.js';
 import { initRooms } from '../src/agent/rooms.js';
 import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { listRows } from '../src/store.js';
@@ -110,6 +111,54 @@ test('the main chat cannot message a helper that lives in a channel', async () =
   assert.equal(send[0].summary, 'Not allowed', 'the call was refused');
   assert.ok(!String(send[0].output).startsWith('Sent to'), String(send[0].output));
   assert.deepEqual(messagesFrom(sub.id, mainId), [], 'the channel helper received nothing');
+  assert.deepEqual(messagesFrom(mainId, sub.id), [], 'no reply came back into the main chat');
+  assert.ok(
+    captured.some((c) => c.botId === mainId && JSON.stringify(c.input).includes('not an active Bot you can message')),
+    'the main chat model saw the refusal',
+  );
+});
+
+test('the main chat cannot message the helper of a channel task thread', async () => {
+  const userId = seed('b_leak5');
+  const mainId = 'b_leak5';
+  const ch = await createChannel(userId, 'Research Ops');
+  const chThread = ch.thread.id as string;
+
+  // A task made from inside the channel with the real tool, then started: its thread is the
+  // channel's task thread, and a helper below it is the channel's helper.
+  const createdCtx = { userId, botId: chThread, depth: 0, origin: 'user' as const, enqueueBotMessage: () => true } as any;
+  const created = JSON.parse((await toolMap.get('create_task')!.impl({ title: 'Summarise the vendor reports', state: 'todo' }, createdCtx)).output) as any;
+  assert.ok(created.task_id, JSON.stringify(created));
+  setModelCallForTests(async () => ({ output: [msg('done')] }));
+  const started = startTask(userId, created.task_id);
+  assert.ok(started.ok);
+  const threadId = started.task.threadBotId as string;
+  await settled(threadId);
+  const sub = createSubagent(threadId, 'Check the vendor reports.', 'Vendor scan');
+
+  assert.equal(channelRootOf(threadId), chThread, 'the task thread is scoped to the channel');
+  assert.equal(channelRootOf(sub.id), chThread, 'the helper is scoped to the channel');
+
+  const counts = new Map<string, number>();
+  const captured: { botId: string; input: any[] }[] = [];
+  setModelCallForTests(async (c, _tools, _system, _signal, _nudge, prepared) => {
+    if (prepared) captured.push({ botId: c.botId, input: prepared.input });
+    if (c.botId !== mainId) return { output: [msg('done')] };
+    const n = (counts.get(c.botId) ?? 0) + 1;
+    counts.set(c.botId, n);
+    if (n === 1) return { output: [call('send_to_bot', { bot_name: sub.name, message: 'what do the reports say?' }, `c_${c.botId}`)] };
+    return { output: [msg('done')] };
+  });
+
+  await enqueue(mainId, { type: 'user', text: 'Ask the channel task helper about the vendors.' });
+  await settled(mainId);
+
+  const send = sendRows(mainId);
+  assert.equal(send.length, 1, 'the main Bot made one send_to_bot call');
+  assert.equal(send[0].status, 'done', 'the call ran');
+  assert.equal(send[0].summary, 'Not allowed', 'the call was refused');
+  assert.ok(!String(send[0].output).startsWith('Sent to'), String(send[0].output));
+  assert.deepEqual(messagesFrom(sub.id, mainId), [], 'the helper received nothing');
   assert.deepEqual(messagesFrom(mainId, sub.id), [], 'no reply came back into the main chat');
   assert.ok(
     captured.some((c) => c.botId === mainId && JSON.stringify(c.input).includes('not an active Bot you can message')),
