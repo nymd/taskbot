@@ -55,7 +55,13 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
                 try await client.registerApns(token: hex, environment: environment)
                 session.pushRegistrationError = nil
             } catch {
-                session.pushRegistrationError = "Registration failed."
+                // A 401 means the stored token is no longer valid; sign out instead of leaving
+                // the user with a permanently failing registration.
+                if let error = error as? TaskbotError, case .unauthorized = error {
+                    session.handleUnauthorized()
+                } else {
+                    session.pushRegistrationError = "Registration failed."
+                }
             }
         }
     }

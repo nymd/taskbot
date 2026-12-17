@@ -18,6 +18,18 @@ struct TaskbotApp: App {
                     session.start()
                     pushController.session = session
                 }
+                // Shown on the pairing screen after a sign-out whose APNs revocation failed.
+                .alert(
+                    "Remove this phone",
+                    isPresented: Binding(
+                        get: { MainActor.assumeIsolated { session.removeDeviceNotice != nil } },
+                        set: { if !$0 { Task { @MainActor in session.removeDeviceNotice = nil } } }
+                    )
+                ) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(MainActor.assumeIsolated { session.removeDeviceNotice ?? "" })
+                }
         }
     }
 }
