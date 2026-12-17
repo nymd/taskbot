@@ -9,14 +9,10 @@ struct TaskThreadView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            ForEach(displayRows, id: \.seq) { row in
-                if case .message = row.body {
-                    threadRow(row)
-                } else if row.seq == disclosureAnchorSeq {
-                    if !collapsedStepLabels.isEmpty {
-                        stepDisclosure
-                    }
-                    threadRow(row)
+            ForEach(items) { item in
+                switch item {
+                case .row(let row): threadRow(row)
+                case .earlierSteps: stepDisclosure
                 }
             }
         }
@@ -53,32 +49,26 @@ struct TaskThreadView: View {
         return nil
     }
 
-    /// All rows, rendered in order; earlier non-message rows are replaced by the disclosure.
-    private var displayRows: [Row] {
-        var result: [Row] = []
-        var anchor: Int? = nil
-        for row in threads {
-            if case .message = row.body {
-                result.append(row)
-                continue
-            }
-            if lastAssistantIndex == nil {
-                result.append(row)
-                continue
-            }
-            if let boundary = lastAssistantIndex, row.seq < threads[boundary].seq {
-                if anchor == nil {
-                    anchor = row.seq
-                }
-                continue
-            }
-            result.append(row)
-        }
-        disclosureAnchorSeq = anchor
-        return result
+    private enum ThreadItem: Identifiable {
+        case row(Row)
+        case earlierSteps
+        var id: Int { switch self { case .row(let r): return r.seq; case .earlierSteps: return -1 } }
     }
 
-    private var disclosureAnchorSeq: Int? = nil
+    private var items: [ThreadItem] {
+        let boundarySeq = lastAssistantIndex.map { threads[$0].seq }
+        var result: [ThreadItem] = []
+        var inserted = false
+        for row in threads {
+            if case .message = row.body { result.append(.row(row)); continue }
+            if let boundarySeq, row.seq < boundarySeq {
+                if !inserted { result.append(.earlierSteps); inserted = true }
+                continue
+            }
+            result.append(.row(row))
+        }
+        return result
+    }
 
     /// Non-message rows before the last assistant message, collapsed into one line.
     private var collapsedStepLabels: [String] {
