@@ -82,6 +82,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const [replyErr, setReplyErr] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [failed, setFailed] = useState<{ label: string; message: string; retry: () => void } | null>(null);
   const [drafts, setDrafts] = useState<TaskDraft[] | null>(null);
   const [draftsErr, setDraftsErr] = useState<string | null>(null);
   const [draftsRev, setDraftsRev] = useState(0);
@@ -128,20 +129,20 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
     }
   };
 
-  const dismiss = () => {
-    if (!confirm('Dismiss this task?')) return;
-    api.deleteTask(task.id).then(() => {
-      // On success the parent list will refetch via the tasks version.
+  // "Mark done" only moves the task to the Resolved group; the server has no undo for it, so the
+  // UI says it stays in the list. "Delete" removes it for good, after confirmation.
+  const complete = () => {
+    api.completeTask(task.id).then(() => {
+      // The list refetches via the tasks version; the task moves to Resolved.
     }).catch((e) => {
-      setReplyErr(errorMessage(e, 'Could not dismiss the task.'));
+      setFailed({ label: 'Mark done', message: errorMessage(e, 'Could not mark the task resolved.'), retry: complete });
     });
   };
 
-  const complete = () => {
-    api.completeTask(task.id).then(() => {
-      // On success the parent list will refetch via the tasks version.
-    }).catch((e) => {
-      setReplyErr(errorMessage(e, 'Could not mark the task resolved.'));
+  const remove = () => {
+    if (!confirm('Delete this task? It is removed for good and cannot be recovered.')) return;
+    api.deleteTask(task.id).catch((e) => {
+      setFailed({ label: 'Delete task', message: errorMessage(e, 'Could not delete the task.'), retry: remove });
     });
   };
 
@@ -199,7 +200,10 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           <button type="button" className="task-detail__menu-btn icon-btn icon-btn--plain" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
             <Icon name="more" size={18} opacity={0.66} />
           </button>
-          {menu && <Menu align="right" onClose={() => setMenu(false)} items={[{ label: 'Dismiss task', danger: true, onSelect: dismiss }]} />}
+          {menu && <Menu align="right" onClose={() => setMenu(false)} items={[
+            { label: 'Mark done', hint: 'Stays in the list under Resolved', onSelect: complete },
+            { label: 'Delete', hint: 'Removed for good', danger: true, onSelect: remove },
+          ]} />}
         </span>
         <div className="task-detail__nav">
           {count > 0 && <span className="task-detail__pos">{index >= 0 ? index + 1 : 1} of {count}</span>}
@@ -212,6 +216,15 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
       </header>
 
       <div className="task-detail__body">
+        {failed && (
+          <div className="task-detail__error task-detail__failed" role="alert">
+            <span>{failed.label} failed — {failed.message}</span>
+            <span className="task-detail__failed-actions">
+              <button type="button" className="link-btn link-btn--small" onClick={failed.retry}>Retry</button>
+              <button type="button" className="link-btn link-btn--small" onClick={() => setFailed(null)}>Dismiss</button>
+            </span>
+          </div>
+        )}
         <h1 className="task-detail__title">{task.title}</h1>
         {desc && <p className="task-detail__desc">{desc}</p>}
         <div className="task-detail__meta">
