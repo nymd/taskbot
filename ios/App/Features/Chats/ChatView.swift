@@ -16,6 +16,7 @@ struct ChatView: View {
     @State private var renameText = ""
     @State private var showsDeleteConfirmation = false
     @State private var channelError: String?
+    @State private var isStepsExpanded = false
 
     var body: some View {
         Group {
@@ -80,7 +81,7 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.m) {
-                    ForEach(foldItems(visible), id: \.id) { item in
+                    ForEach(foldItems, id: \.id) { item in
                         switch item {
                         case .row(let row):
                             ChatRowView(
@@ -91,8 +92,8 @@ struct ChatView: View {
                                 channel: chat.channel
                             )
                             .id(row.seq)
-                        case .earlierSteps(let count):
-                            earlierStepsDisclosure(count: count)
+                        case .earlierSteps:
+                            earlierStepsDisclosure
                                 .id(-1)
                         }
                     }
@@ -125,7 +126,7 @@ struct ChatView: View {
 
     private enum ChatFoldItem: Identifiable {
         case row(Row)
-        case earlierSteps(Int)
+        case earlierSteps
 
         var id: Int {
             switch self {
@@ -135,48 +136,82 @@ struct ChatView: View {
         }
     }
 
-    private func foldItems(_ rows: [Row]) -> [ChatFoldItem] {
-        var boundaryIndex: Int?
+    /// The index of the last assistant message; only tool calls and events before it fold.
+    private var lastAssistantIndex: Int? {
+        let rows = visible
         for index in rows.indices.reversed() {
             if case .message(let body) = rows[index].body, body.role == .assistant {
-                boundaryIndex = index
-                break
+                return index
             }
         }
-        guard let boundary = boundaryIndex else {
+        return nil
+    }
+
+    /// Messages, cards and notices always render; tool calls and events before the last
+    /// assistant message fold into one tappable disclosure.
+    private var foldItems: [ChatFoldItem] {
+        let rows = visible
+        guard let boundary = lastAssistantIndex else {
             return rows.map { .row($0) }
         }
         let boundarySeq = rows[boundary].seq
         var items: [ChatFoldItem] = []
-        var insertedDisclosure = false
+        var inserted = false
         for row in rows {
-            if case .message = row.body {
-                items.append(.row(row))
-                continue
-            }
-            if row.seq < boundarySeq {
-                if !insertedDisclosure {
-                    insertedDisclosure = true
+            if folds(row), row.seq < boundarySeq {
+                if !inserted {
+                    inserted = true
+                    items.append(.earlierSteps)
                 }
                 continue
             }
             items.append(.row(row))
         }
-        if insertedDisclosure {
-            let count = rows.prefix { $0.seq < boundarySeq }.filter { row in
-                if case .message = row.body { return false }
-                return true
-            }.count
-            items.insert(.earlierSteps(count), at: 0)
-        }
         return items
     }
 
+    private func folds(_ row: Row) -> Bool {
+        switch row.body {
+        case .toolCall, .event: return true
+        default: return false
+        }
+    }
+
+    /// One-line labels for the folded rows, shown when the disclosure is expanded.
+    private var collapsedStepLabels: [String] {
+        guard let boundary = lastAssistantIndex else { return [] }
+        var labels: [String] = []
+        for row in visible[..<boundary] {
+            switch row.body {
+            case .toolCall(let call): labels.append(call.label)
+            case .event(let body): labels.append(body.text)
+            default: break
+            }
+        }
+        return labels
+    }
+
     @ViewBuilder
-    private func earlierStepsDisclosure(count: Int) -> some View {
-        Text("\(count) earlier steps")
-            .font(.footnote)
-            .foregroundStyle(Theme.textTertiary)
+    private var earlierStepsDisclosure: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Button {
+                isStepsExpanded.toggle()
+            } label: {
+                Text(isStepsExpanded ? "Hide earlier steps" : "\(collapsedStepLabels.count) earlier steps")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.link)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(collapsedStepLabels.count) earlier steps")
+            if isStepsExpanded {
+                ForEach(Array(collapsedStepLabels.enumerated()), id: \.offset) { _, label in
+                    Text(label)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+        }
     }
 
     @ViewBuilder
