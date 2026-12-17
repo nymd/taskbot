@@ -112,6 +112,12 @@
 .task-list--panel .task-row__note { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .task-row__error { font-size: 12px; line-height: 16px; color: var(--color-danger-text); overflow-wrap: anywhere; }
 
+/* ---------- Activity: now card ---------- */
+.details-now { padding: 8px 12px; gap: 2px; }
+.details-now__line { font-size: 13px; line-height: 18px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.details-now__line.is-blocked { color: var(--color-bot-yellow); }
+.details-now__line.is-working { color: var(--color-text-primary); }
+
 /* group chat members */
 .members__row { gap: 8px; height: 40px; }
 .members__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
