@@ -9,11 +9,15 @@ struct TaskThreadView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            ForEach(visibleThreads, id: \.seq) { row in
-                threadRow(row)
-            }
-            if !collapsedStepLabels.isEmpty {
-                stepDisclosure
+            ForEach(displayRows, id: \.seq) { row in
+                if case .message = row.body {
+                    threadRow(row)
+                } else if row.seq == disclosureAnchorSeq {
+                    if !collapsedStepLabels.isEmpty {
+                        stepDisclosure
+                    }
+                    threadRow(row)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,12 +53,32 @@ struct TaskThreadView: View {
         return nil
     }
 
-    /// The rows that render individually: everything up to and including the last assistant
-    /// message. Earlier rows are replaced by the "N earlier steps" disclosure.
-    private var visibleThreads: [Row] {
-        guard let boundary = lastAssistantIndex else { return threads }
-        return Array(threads[boundary...])
+    /// All rows, rendered in order; earlier non-message rows are replaced by the disclosure.
+    private var displayRows: [Row] {
+        var result: [Row] = []
+        var anchor: Int? = nil
+        for row in threads {
+            if case .message = row.body {
+                result.append(row)
+                continue
+            }
+            if lastAssistantIndex == nil {
+                result.append(row)
+                continue
+            }
+            if let boundary = lastAssistantIndex, row.seq < threads[boundary].seq {
+                if anchor == nil {
+                    anchor = row.seq
+                }
+                continue
+            }
+            result.append(row)
+        }
+        disclosureAnchorSeq = anchor
+        return result
     }
+
+    private var disclosureAnchorSeq: Int? = nil
 
     /// Non-message rows before the last assistant message, collapsed into one line.
     private var collapsedStepLabels: [String] {
