@@ -1,8 +1,12 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { requireUser, type AuthVars } from './lib/auth.js';
+import { sameOriginOnly } from './lib/same-origin.js';
 import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
+import type { DocSource } from './types.js';
 import './p2-schema.js';
+import './files/store.js';
 
 /**
  * The channel scope a Bot's writes belong to: the Bot id of the channel thread above it, or null for
@@ -17,12 +21,13 @@ async function channelScopeOf(botId: string | null | undefined): Promise<string 
 
 export type DeliverableOrigin = 'user' | 'routine' | 'self';
 export type DeliverableStatus = 'proposed' | 'accepted';
+export type DeliverableFormat = 'markdown' | 'csv';
 
-export interface DeliverableSummary { id: string; title: string; latestVersion: number; latestStatus: DeliverableStatus; updatedAt: number }
-export interface DeliverableVersion { version: number; title: string; text: string; origin: DeliverableOrigin; status: DeliverableStatus; createdAt: number }
-export interface SaveDeliverableInput { id?: string | null; baseVersion?: number | null; title: string; text: string; botId?: string | null; channelBotId?: string | null }
+export interface DeliverableSummary { id: string; taskId: string | null; title: string; latestVersion: number; latestStatus: DeliverableStatus; updatedAt: number }
+export interface DeliverableVersion { version: number; title: string; text: string; origin: DeliverableOrigin; status: DeliverableStatus; format: DeliverableFormat; sources: DocSource[]; createdAt: number }
+export interface SaveDeliverableInput { id?: string | null; baseVersion?: number | null; title: string; text: string; format?: DeliverableFormat | null; sources?: DocSource[] | null; taskId?: string | null; botId?: string | null; channelBotId?: string | null }
 export interface SavedDeliverable { id: string; version: number; status: DeliverableStatus }
-export interface ReadDeliverablePage { id: string; version: number; latest_version: number; title: string; text: string; status: DeliverableStatus; offset: number; total: number; next_offset: number | null }
+export interface ReadDeliverablePage { id: string; version: number; latest_version: number; title: string; text: string; status: DeliverableStatus; format: DeliverableFormat; sources: DocSource[]; offset: number; total: number; next_offset: number | null }
 export interface ReadDeliverableWaiting { id: string; latest_version: number; note: string }
 
 export const TEXT_MAX = 40_000;
@@ -32,9 +37,14 @@ const PAGE_JSON_MAX = 28_000;
 const VERSIONS_KEPT = 50;
 const PER_USER_MAX = 200;
 const LIST_MAX = 50;
+export const SOURCES_MAX = 20;
+export const SOURCE_LABEL_MAX = 100;
+const EDIT_BODY_MAX = 512 * 1024;
 
 const ORIGINS: DeliverableOrigin[] = ['user', 'routine', 'self'];
 const isOrigin = (v: unknown): v is DeliverableOrigin => typeof v === 'string' && (ORIGINS as string[]).includes(v);
+const FORMATS: DeliverableFormat[] = ['markdown', 'csv'];
+const isFormat = (v: unknown): v is DeliverableFormat => typeof v === 'string' && (FORMATS as string[]).includes(v);
 
 let clock: () => number = () => now();
 
@@ -74,7 +84,17 @@ function checkText(v: unknown): string {
 }
 
 function versionRow(r: any): DeliverableVersion {
-  return { version: r.version, title: r.title, text: r.text, origin: r.origin, status: r.status, createdAt: r.created_at };
+  let sources: DocSource[] = [];
+  try {
+    const parsed = JSON.parse(r.sources ?? '[]');
+    if (Array.isArray(parsed)) {
+      sources = parsed.filter((s: any) => s && typeof s === 'object' && typeof s.fileId === 'string' && typeof s.label === 'string')
+        .map((s: any) => ({ fileId: s.fileId, label: s.label }));
+    }
+  } catch {
+    sources = [];
+  }
+  return { version: r.version, title: r.title, text: r.text, origin: r.origin, status: r.status, format: isFormat(r.format) ? r.format : 'markdown', sources, createdAt: r.created_at };
 }
 
 const owned = (userId: string, id: string) => db.prepare('SELECT * FROM deliverables WHERE id=? AND user_id=?').get(id, userId) as any;
@@ -112,11 +132,11 @@ const newestVersion = (deliverableId: string) =>
 /** Every deliverable of the user with the title, version and status of its newest version, newest first. */
 export function listDeliverables(userId: string): DeliverableSummary[] {
   const rows = db.prepare(`
-    SELECT d.id AS id, d.updated_at AS updated_at, v.title AS title, v.version AS latest_version, v.status AS latest_status
+    SELECT d.id AS id, d.task_id AS task_id, d.updated_at AS updated_at, v.title AS title, v.version AS latest_version, v.status AS latest_status
     FROM deliverables d JOIN deliverable_versions v ON v.deliverable_id=d.id
     WHERE d.user_id=? AND v.version=(SELECT MAX(version) FROM deliverable_versions WHERE deliverable_id=d.id)
     ORDER BY d.updated_at DESC, d.id DESC`).all(userId) as any[];
-  return rows.map((r) => ({ id: r.id, title: r.title, latestVersion: r.latest_version, latestStatus: r.latest_status, updatedAt: r.updated_at }));
+  return rows.map((r) => ({ id: r.id, taskId: r.task_id ?? null, title: r.title, latestVersion: r.latest_version, latestStatus: r.latest_status, updatedAt: r.updated_at }));
 }
 
 /** One deliverable with every version, newest first; null when the id is unknown, belongs to another user or to another channel. */
@@ -126,7 +146,7 @@ export function getDeliverable(userId: string, id: string): { item: DeliverableS
   const versions = (db.prepare('SELECT * FROM deliverable_versions WHERE deliverable_id=? ORDER BY version DESC').all(id) as any[]).map(versionRow);
   const latest = newestVersion(id);
   return {
-    item: { id: row.id, title: latest?.title ?? '', latestVersion: latest?.version ?? 0, latestStatus: latest?.status ?? 'proposed', updatedAt: row.updated_at },
+    item: { id: row.id, taskId: row.task_id ?? null, title: latest?.title ?? '', latestVersion: latest?.version ?? 0, latestStatus: latest?.status ?? 'proposed', updatedAt: row.updated_at },
     versions,
   };
 }
@@ -147,9 +167,50 @@ export function deleteDeliverable(userId: string, id: string): boolean {
   return true;
 }
 
-function insertVersion(deliverableId: string, version: number, title: string, text: string, origin: DeliverableOrigin, status: DeliverableStatus, at: number): void {
-  db.prepare('INSERT INTO deliverable_versions(deliverable_id,version,title,text,origin,status,created_at) VALUES (?,?,?,?,?,?,?)')
-    .run(deliverableId, version, title, text, origin, status, at);
+function insertVersion(
+  deliverableId: string,
+  version: number,
+  title: string,
+  text: string,
+  origin: DeliverableOrigin,
+  status: DeliverableStatus,
+  format: DeliverableFormat,
+  sources: DocSource[],
+  at: number,
+): void {
+  db.prepare('INSERT INTO deliverable_versions(deliverable_id,version,title,text,origin,status,format,sources,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(deliverableId, version, title, text, origin, status, format, JSON.stringify(sources), at);
+}
+
+/** The sources a call passed: at most 20, each with a non-empty one-line label of at most
+ *  SOURCE_LABEL_MAX characters and a string file id. Only what the call passes is checked;
+ *  `undefined` means "inherit" and is not re-validated. */
+function checkSources(v: unknown): DocSource[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v)) throw new DeliverableError('sources must be a list');
+  if (v.length > SOURCES_MAX) throw new DeliverableError(`at most ${SOURCES_MAX} sources`);
+  return v.map((s: any) => {
+    if (!s || typeof s !== 'object') throw new DeliverableError('each source must be an object');
+    const fileId = typeof s.fileId === 'string' ? s.fileId.trim() : typeof s.file_id === 'string' ? s.file_id.trim() : '';
+    if (!fileId) throw new DeliverableError('each source needs a file id');
+    if (typeof s.label !== 'string' || s.label.trim().length < 1 || s.label.length > SOURCE_LABEL_MAX) {
+      throw new DeliverableError(`each source label must be 1 to ${SOURCE_LABEL_MAX} characters`);
+    }
+    if (/[\r\n\u2028\u2029]/.test(s.label)) throw new DeliverableError('each source label must be on one line');
+    return { fileId, label: s.label };
+  });
+}
+
+/** Each source's file must be one this user owns, already assigned to a Bot and living in the same
+ *  scope as this write; anything else throws. Only the sources the call passes are checked. */
+function checkSourceFiles(userId: string, sources: DocSource[] | undefined, scope: string | null): void {
+  if (!sources) return;
+  for (const s of sources) {
+    const row = db.prepare('SELECT user_id, assigned_at, channel_bot_id FROM files WHERE id=?').get(s.fileId) as any;
+    if (!row || row.user_id !== userId || row.assigned_at == null || (row.channel_bot_id ?? null) !== scope) {
+      throw new DeliverableError(`source file ${s.fileId} is not available in this context`);
+    }
+  }
 }
 
 /** Keep the newest 50 versions; the newest accepted version survives even when it fell out of that window. */
@@ -168,7 +229,10 @@ function keepVersions(deliverableId: string): void {
 
 /**
  * Write a new version. Without `id` this starts a document at version 1; with `id` the caller must name the
- * `base_version` they last read, and a stale one is refused rather than overwritten.
+ * `base_version` they last read, and a stale one is refused rather than overwritten. A new version with no
+ * format or sources inherits the previous version's; a new document defaults to markdown and no sources.
+ * `taskId` is recorded only when the document does not have one yet. The tool passes format and sources
+ * through as undefined when the call left them out, so only this function applies the defaults.
  */
 export async function saveDeliverable(userId: string, input: SaveDeliverableInput, origin?: DeliverableOrigin | null): Promise<SavedDeliverable> {
   const title = checkTitle(input?.title);
@@ -180,13 +244,20 @@ export async function saveDeliverable(userId: string, input: SaveDeliverableInpu
   const scope = await channelScopeOf(input?.botId);
   const existing = requested ? ownedInScope(userId, requested, scope) : null;
   if (requested && !existing) throw new DeliverableError('not found');
+  if (input?.format !== undefined && input?.format !== null && !isFormat(input.format)) throw new DeliverableError('format must be markdown or csv');
+  const sources = checkSources(input?.sources);
+  const prev = existing ? newestVersion(existing.id) : null;
+  const effFormat: DeliverableFormat = input?.format ?? (prev && isFormat(prev.format) ? prev.format : 'markdown');
+  const effSources: DocSource[] = sources ?? (prev ? versionRow(prev).sources : []);
+  checkSourceFiles(userId, sources, scope);
   if (existing) {
     const latest = latestVersionOf(existing.id) ?? 0;
     const base = input?.baseVersion;
     if (typeof base !== 'number' || !Number.isInteger(base) || base !== latest) throw new DeliverableError('stale base_version; read it again');
+    const taskId = typeof input?.taskId === 'string' && input.taskId.trim() !== '' && existing.task_id == null ? input.taskId.trim() : existing.task_id ?? null;
     db.transaction(() => {
-      db.prepare('UPDATE deliverables SET bot_id=?, channel_bot_id=?, updated_at=? WHERE id=?').run(input?.botId ?? existing.bot_id ?? null, scope, t, existing.id);
-      insertVersion(existing.id, latest + 1, title, text, filed, status, t);
+      db.prepare('UPDATE deliverables SET bot_id=?, channel_bot_id=?, task_id=?, updated_at=? WHERE id=?').run(input?.botId ?? existing.bot_id ?? null, scope, taskId, t, existing.id);
+      insertVersion(existing.id, latest + 1, title, text, filed, status, effFormat, effSources, t);
       keepVersions(existing.id);
     })();
     return { id: existing.id, version: latest + 1, status };
@@ -194,11 +265,62 @@ export async function saveDeliverable(userId: string, input: SaveDeliverableInpu
   const count = (db.prepare('SELECT COUNT(*) AS n FROM deliverables WHERE user_id=?').get(userId) as any).n;
   if (count >= PER_USER_MAX) throw new DeliverableError(`the user already has ${PER_USER_MAX} documents`);
   const id = newId('dlv');
+  const taskId = typeof input?.taskId === 'string' && input.taskId.trim() !== '' ? input.taskId.trim() : null;
   db.transaction(() => {
-    db.prepare('INSERT INTO deliverables(id,user_id,bot_id,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(id, userId, input?.botId ?? null, scope, t, t);
-    insertVersion(id, 1, title, text, filed, status, t);
+    db.prepare('INSERT INTO deliverables(id,user_id,bot_id,channel_bot_id,task_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(id, userId, input?.botId ?? null, scope, taskId, t, t);
+    insertVersion(id, 1, title, text, filed, status, effFormat, effSources, t);
   })();
   return { id, version: 1, status };
+}
+
+/** The document the owner edits or restores: the row, or throw the error the route answers with. */
+function ownedOrThrow(userId: string, id: string): any {
+  const row = owned(userId, id);
+  if (!row) throw new DeliverableError('not found');
+  return row;
+}
+
+function checkBaseVersion(base: unknown, latest: number): void {
+  if (typeof base !== 'number' || !Number.isInteger(base) || base !== latest) throw new DeliverableError('stale base_version; read it again');
+}
+
+/** The owner edits a document: a new accepted version of user origin with the document's own format and
+ *  sources. Never moves the document between channels or scopes. Stale base_version is refused. */
+export function editDeliverable(userId: string, id: string, input: { baseVersion?: unknown; title: string; text: string }): SavedDeliverable {
+  const title = checkTitle(input?.title);
+  const text = checkText(input?.text);
+  const t = clock();
+  const row = ownedOrThrow(userId, id);
+  const latest = latestVersionOf(row.id) ?? 0;
+  checkBaseVersion(input?.baseVersion, latest);
+  const prev = newestVersion(row.id);
+  const format: DeliverableFormat = prev && isFormat(prev.format) ? prev.format : 'markdown';
+  const sources = prev ? versionRow(prev).sources : [];
+  db.transaction(() => {
+    db.prepare('UPDATE deliverables SET updated_at=? WHERE id=?').run(t, row.id);
+    insertVersion(row.id, latest + 1, title, text, 'user', 'accepted', format, sources, t);
+    keepVersions(row.id);
+  })();
+  return { id: row.id, version: latest + 1, status: 'accepted' };
+}
+
+/** The owner restores an older version: its title, text, format and sources become a new accepted
+ *  version of user origin. Never moves the document between channels or scopes. Stale base_version
+ *  is refused; an unknown version is a 404. */
+export function restoreVersion(userId: string, id: string, version: number, baseVersion?: unknown): SavedDeliverable {
+  const t = clock();
+  const row = ownedOrThrow(userId, id);
+  const latest = latestVersionOf(row.id) ?? 0;
+  checkBaseVersion(baseVersion, latest);
+  const src = (db.prepare('SELECT * FROM deliverable_versions WHERE deliverable_id=? AND version=?').get(row.id, version) as any) ?? null;
+  if (!src) throw new DeliverableError('not found');
+  const parsed = versionRow(src);
+  db.transaction(() => {
+    db.prepare('UPDATE deliverables SET updated_at=? WHERE id=?').run(t, row.id);
+    insertVersion(row.id, latest + 1, parsed.title, parsed.text, 'user', 'accepted', parsed.format, parsed.sources, t);
+    keepVersions(row.id);
+  })();
+  return { id: row.id, version: latest + 1, status: 'accepted' };
 }
 
 /**
@@ -215,6 +337,7 @@ export function readDeliverable(userId: string, id: string, origin: DeliverableO
   if (!row) return { id, latest_version: latest, note: 'waiting for the user to review it' };
   const start = typeof offset === 'number' && Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 0;
   const total = row.text.length;
+  const pageData = versionRow(row);
   const page = (end: number): ReadDeliverablePage => ({
     id,
     version: row.version,
@@ -222,6 +345,8 @@ export function readDeliverable(userId: string, id: string, origin: DeliverableO
     title: row.title,
     text: row.text.slice(start, end),
     status: row.status,
+    format: pageData.format,
+    sources: pageData.sources,
     offset: start,
     total,
     next_offset: end >= total ? null : end,
@@ -258,7 +383,21 @@ export function listDeliverableTitles(userId: string, origin: DeliverableOrigin 
 
 /** /api/deliverables: the documents a user keeps and the versions its Bots proposed for them. */
 export const deliverablesApi = new Hono<AuthVars>();
-deliverablesApi.use('*', requireUser);
+deliverablesApi.use('*', requireUser, sameOriginOnly);
+
+const EDIT_BODY_ERROR = { error: 'invalid body' } as const;
+
+/** The answer an edit or restore route gives: a known DeliverableError maps to its status and message;
+ *  anything else is a 500 without the raw message, which may leak internals. */
+function editError(e: unknown): Response {
+  if (e instanceof DeliverableError) {
+    const msg = String(e.message ?? e);
+    if (msg === 'not found') return Response.json({ error: 'not found' }, { status: 404 });
+    if (msg.startsWith('stale base_version')) return Response.json({ error: msg }, { status: 409 });
+    return Response.json({ error: msg }, { status: 400 });
+  }
+  return Response.json({ error: 'internal error' }, { status: 500 });
+}
 
 deliverablesApi.get('/', (c) => c.json({ items: listDeliverables(c.get('user').id) }));
 
@@ -267,6 +406,47 @@ deliverablesApi.get('/:id', (c) => {
   if (!found) return c.json({ error: 'not found' }, 404);
   return c.json(found);
 });
+
+/** POST /:id/versions — the owner edits the document into a new accepted version. */
+deliverablesApi.post('/:id/versions', (c, next) =>
+  bodyLimit({ maxSize: EDIT_BODY_MAX, onError: (c) => c.json({ error: 'body too large' }, 413) })(c, next),
+  async (c) => {
+    let body: any;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json(EDIT_BODY_ERROR, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json(EDIT_BODY_ERROR, 400);
+    try {
+      const saved = editDeliverable(c.get('user').id, c.req.param('id'), { baseVersion: body.baseVersion, title: body.title, text: body.text });
+      return c.json({ id: saved.id, version: saved.version });
+    } catch (e: any) {
+      return editError(e);
+    }
+  });
+
+/** POST /:id/versions/:version/restore — the owner restores an older version as a new accepted one. */
+deliverablesApi.post('/:id/versions/:version/restore', (c, next) =>
+  bodyLimit({ maxSize: EDIT_BODY_MAX, onError: (c) => c.json({ error: 'body too large' }, 413) })(c, next),
+  async (c) => {
+    const raw = c.req.param('version');
+    const version = Number(raw);
+    if (!/^[0-9]+$/.test(raw) || !Number.isInteger(version) || version < 1) return c.json({ error: 'not found' }, 404);
+    let body: any;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json(EDIT_BODY_ERROR, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json(EDIT_BODY_ERROR, 400);
+    try {
+      const saved = restoreVersion(c.get('user').id, c.req.param('id'), version, body.baseVersion);
+      return c.json({ id: saved.id, version: saved.version });
+    } catch (e: any) {
+      return editError(e);
+    }
+  });
 
 deliverablesApi.post('/:id/versions/:version/accept', (c) => {
   const raw = c.req.param('version');
