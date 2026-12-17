@@ -163,7 +163,7 @@ final class BotsModel {
             let response = try await client.bots()
             bots = response.bots
             primaryOverrideID = nil
-            if let fresh = bot(id: id), fresh.isPrimary || isPrimary(id: id) {
+            if isPrimary(id: id) {
                 throw BotDeleteError.primary
             }
         } catch let error as BotDeleteError {
