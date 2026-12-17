@@ -37,16 +37,20 @@ const GROUPS: { priority: InboxPriority; label: string }[] = [
 ];
 
 /**
- * Everything that asks for a decision (an approval, a question the bot files, a draft or a review) stays on
- * top; the rest is informational and moves to the Updates section below it. The server has no "is this a
- * decision" flag, so the client reads the item's own kind, source and dedupe key: a self request arrives as
- * a `decision` under `approval`, a blocked objective as a `problem` under `objective`, and an expired or
- * unanswered request only as a notice.
+ * Only purely informational briefings go to Updates. Everything that asks for a decision stays on top: a
+ * self approval, an unanswered request, a blocked objective, a problem a bot files (interrupted, stalled,
+ * connection needs reconnecting), a due commitment, a delegation review and a bot's own drafts, questions
+ * and reviews filed through file_finding. The server has no "is this a decision" flag, so the client reads
+ * the item's kind, source and dedupe key; the allowlist below errs toward the top when unsure.
  */
 function asksForDecision(i: InboxItem): boolean {
-  if (i.source === 'approval') return true;
-  if (i.source === 'approval-expired') return false;
+  if (i.source === 'approval' || i.source === 'approval-expired') return true;
+  if (i.source === 'objective' && i.kind === 'problem') return true;
+  if (i.source === 'reliability' || i.source === 'connection' || i.source === 'commitment' || i.source === 'delegation') return true;
   if (i.kind === 'decision') return !i.dedupeKey.startsWith('approval-expired:');
+  if (i.kind === 'problem' || i.kind === 'commitment') return true;
+  if ((i.kind === 'finding' || i.kind === 'followup' || i.kind === 'opportunity') && i.dedupeKey.startsWith('briefing:')) return false;
+  if (i.kind === 'finding' || i.kind === 'followup' || i.kind === 'opportunity') return true;
   return false;
 }
 
@@ -106,6 +110,16 @@ function firstLine(text: string): string {
   return (match ? match[0] : flat).slice(0, 140);
 }
 
+function decisionTitle(i: InboxItem): string {
+  const m = i.title.match(/^(?:the )?(.+?) is waiting for your approval$/);
+  if (m) return `Review ${m[1]}'s approval request`;
+  const d = i.title.match(/^Due: (.+)$/);
+  if (d) return `Handle: ${d[1]}`;
+  const r = i.title.match(/^(.+?) needs your review$/);
+  if (r) return `Review ${r[1]}`;
+  return i.title;
+}
+
 function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; botList: Bot[] }) {
   const [open, setOpen] = useState(false);
   const [snoozeOpen, setSnoozeOpen] = useState(false);
@@ -129,13 +143,16 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
   const [reviewSettled, setReviewSettled] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   const source = sourceOf(item, botList);
-  const reason = item.recommendation || firstLine(item.body);
+  // "Open the chat to see the full action…" is only honest when the row has no inline Review of its own.
+  const recommendation = item.recommendation && !(approvalId && !unreviewable && !isApproval && item.recommendation === 'Open the chat to see the full action and allow or decline it.')
+    ? item.recommendation
+    : firstLine(item.body);
   return (
     <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}${open ? ' is-open' : ''}`}>
       <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className={`inbox-row__chev${open ? ' is-open' : ''}`} aria-hidden><Icon name={open ? 'chev_down' : 'chev_right'} size={14} /></span>
         <span className="inbox-row__text">
-          <span className="inbox-row__title">{item.title}</span>
+          <span className="inbox-row__title">{decisionTitle(item)}</span>
           <span className="inbox-row__meta">
             <span className={`inbox-chip is-${item.priority}`}>{KIND_LABEL[item.kind]}</span>
             {source && <span className="inbox-row__source">{source}</span>}
@@ -143,8 +160,7 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
             <span aria-hidden>·</span>
             <span>{relativeShort(item.createdAt) === 'now' ? 'just now' : `${relativeShort(item.createdAt)} ago`}</span>
           </span>
-          {reason && <span className="inbox-row__reason">{reason}</span>}
-        </span>
+          {recommendation && <span className="inbox-row__reason">{recommendation}</span>}        </span>
       </button>
       <span className="inbox-row__area">
         <AreaTag row={item} target={{ kind: 'inbox', id: item.id }} value={areaOf(item)} size="sm" />
@@ -180,10 +196,10 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
           </div>
           {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
           {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} onPairStateChange={setApprovalPairVisible} onReviewChange={setReviewSettled} />}
-          {!reviewing && !reviewSettled && item.recommendation && (
+          {!reviewing && !reviewSettled && recommendation && (
             <div className="inbox-row__rec">
               <div className="inbox-row__rec-label">Recommendation</div>
-              {item.recommendation}
+              {recommendation}
             </div>
           )}
           <div className="inbox-row__actions">
@@ -223,7 +239,7 @@ function DeliveryBell() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const load = useCallback(() => {
@@ -235,6 +251,7 @@ function DeliveryBell() {
       .finally(() => setLoading(false));
   }, []);
   useEffect(load, [load]);
+  const retryLoad = useCallback(() => { setLoadFailed(false); load(); }, [load]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -250,7 +267,7 @@ function DeliveryBell() {
     catch (e) { setError(friendlySaveError(e, draft.timezone)); }
     finally { setBusy(false); }
   };
-  const status = settings ? `${settings.workStart}–${settings.workEnd}` : 'Loading…';
+  const status = settings ? `${settings.workStart}–${settings.workEnd}` : loadFailed ? 'Working hours unknown' : 'Loading…';
   return (
     <div className="inbox-delivery" ref={ref}>
       <div className="inbox-delivery__status">Urgent alerts only · {status}</div>
@@ -263,39 +280,41 @@ function DeliveryBell() {
         aria-label="Delivery settings"
         title="Delivery settings"
       >
-        <Icon name="star" size={16} opacity={0.7} />
+        <Icon name="bell" size={16} opacity={0.7} />
       </button>
       {open && (
         <div className="inbox-settings" role="dialog" aria-label="Delivery settings">
           <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
           <p className="inbox-settings__hint">Outside these hours, urgent items wait until your working window opens before you are pushed.</p>
-          {loading && <div className="inbox-approval__loading">Loading…</div>}
-          {loadFailed && <div className="inbox-strip__msg" role="alert">Could not load your settings.</div>}
-          {!loading && !loadFailed && draft && (
-            <div className="inbox-settings__body">
-              <div className="inbox-strip__row">
-                <div className="inbox-strip__hours">
-                  <label className="inbox-strip__label" htmlFor="inbox-work-start">Working hours</label>
-                  <div className="inbox-strip__hours-controls">
-                    <input id="inbox-work-start" type="time" className="text-input" aria-label="Working hours start" value={draft.workStart} onChange={(e) => setDraft({ ...draft, workStart: e.target.value })} />
-                    <span className="inbox-strip__to">to</span>
-                    <input id="inbox-work-end" type="time" className="text-input" aria-label="Working hours end" value={draft.workEnd} onChange={(e) => setDraft({ ...draft, workEnd: e.target.value })} />
-                  </div>
+          <div className="inbox-settings__body">
+            <div className="inbox-strip__row">
+              <div className="inbox-strip__hours">
+                <label className="inbox-strip__label" htmlFor="inbox-work-start">Working hours</label>
+                <div className="inbox-strip__hours-controls">
+                  <input id="inbox-work-start" type="time" className="text-input" aria-label="Working hours start" value={draft?.workStart ?? ''} disabled={!draft || busy} onChange={(e) => draft && setDraft({ ...draft, workStart: e.target.value })} />
+                  <span className="inbox-strip__to">to</span>
+                  <input id="inbox-work-end" type="time" className="text-input" aria-label="Working hours end" value={draft?.workEnd ?? ''} disabled={!draft || busy} onChange={(e) => draft && setDraft({ ...draft, workEnd: e.target.value })} />
                 </div>
-                <div className="inbox-strip__field">
-                  <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
-                  <input id="inbox-timezone" type="text" className="text-input" value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
-                </div>
-                {browserZone && browserZone !== settings?.timezone && (
-                  <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft, timezone: browserZone })}>Use {browserZone}</button>
-                )}
-                <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy} onClick={save}>Save</button>
               </div>
-              {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
-              {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
-              <PushToggle />
+              <div className="inbox-strip__field">
+                <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
+                <input id="inbox-timezone" type="text" className="text-input" value={draft?.timezone ?? ''} disabled={!draft || busy} onChange={(e) => draft && setDraft({ ...draft, timezone: e.target.value })} />
+              </div>
+              {browserZone && browserZone !== settings?.timezone && (
+                <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft ?? { workStart: '08:00', workEnd: '18:00', timezone: '' }, timezone: browserZone })}>Use {browserZone}</button>
+              )}
+              <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy || !draft} onClick={save}>Save</button>
             </div>
-          )}
+            {loadFailed && (
+              <div className="inbox-approval__loaderror" role="alert">
+                <span>Could not load your settings.</span>
+                <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={retryLoad}>Retry</button>
+              </div>
+            )}
+            {error && !loadFailed && <div className="inbox-strip__msg" role="alert">{error}</div>}
+            {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
+            <PushToggle />
+          </div>
         </div>
       )}
     </div>
@@ -389,7 +408,7 @@ export function InboxView() {
   const asking = useMemo(() => shown.filter(asksForDecision), [shown]);
   const updates = useMemo(() => shown.filter((i) => !asksForDecision(i)), [shown]);
   return (
-    <main className="chat tasks-view">
+    <main className="chat tasks-view tasks-view--inbox">
       <header className="tasks-view__header">
         {formFactor === 'phone' && (
           <button
@@ -446,7 +465,7 @@ export function InboxView() {
           {updates.length > 0 && (
             <section className="inbox-section inbox-section--updates">
               <div className="inbox-section__label">Updates</div>
-              <p className="inbox-section__note">For your eyes only — nothing here is waiting on an answer.</p>
+              <p className="inbox-section__note">Briefings and other notes — nothing here is waiting on an answer.</p>
               {updates.map((item) => <ItemRow key={item.id} item={item} bots={botIds} botList={bots} />)}
             </section>
           )}
@@ -457,9 +476,9 @@ export function InboxView() {
 }
 
 /**
- * The badge counts only decisions still waiting on the user: one blocked objective is one notice, not two
- * requests, so informational items in the Updates section never add to it. The list is filtered to `open`,
- * which the server already keeps free of resolved items.
+ * The badge counts only items that still wait on the user — the same set shown on top, not the informational
+ * Updates — so one blocked job is one notice, never two requests. The list is filtered to `open`, which the
+ * server already keeps free of resolved items.
  */
 export function InboxIsland() {
   const view = useConfigUI((s) => s.view);

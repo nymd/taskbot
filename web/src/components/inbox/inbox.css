@@ -7,9 +7,9 @@
 
 /* The heading and the content column share one left edge. This sheet loads after the shared one, so the
    selector below wins for every screen that uses the same shell. */
-.tasks-view .tasks-view__header { padding-left: max(20px, calc(50% - 340px)); }
+main.tasks-view--inbox .tasks-view__header { padding-left: max(20px, calc(50% - 340px)); }
 @media (max-width: 420px) {
-  .tasks-view .tasks-view__header { padding-left: 12px; }
+  main.tasks-view--inbox .tasks-view__header { padding-left: max(12px, calc(12px + env(safe-area-inset-left))); }
 }
 
 .inbox-row { display: flex; flex-direction: column; gap: 0; border-radius: 10px; box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); margin-bottom: 8px; }
@@ -33,12 +33,11 @@
 .inbox-row__reason { font-size: 13px; line-height: 18px; color: var(--color-text-secondary); max-width: 70ch; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .inbox-row__body { padding: 0 12px 12px 40px; display: flex; flex-direction: column; gap: 8px; }
 /* A long briefing must not bury its own actions: the row header and the safe actions (snooze, open the
-   original) stay pinned while the body scrolls between them. */
-.inbox-row.is-open { position: sticky; top: 0; z-index: 2; }
-.inbox-row.is-open .inbox-row__open { background: var(--color-bg-elevated); border-radius: 10px 10px 0 0; }
+   original) stay pinned while the body scrolls between them. The row itself scrolls normally. */
+.inbox-row.is-open .inbox-row__open { position: sticky; top: 0; z-index: 2; background: var(--color-bg-elevated); border-radius: 10px 10px 0 0; }
 .inbox-row.is-open .inbox-row__open:hover { background: var(--color-bg-elevated); }
 .inbox-row__safe { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0 6px; }
-.inbox-row.is-open .inbox-row__safe { position: sticky; top: 0; background: var(--color-bg-elevated); }
+.inbox-row.is-open .inbox-row__safe { position: sticky; top: 41px; z-index: 1; background: var(--color-bg-elevated); }
 .inbox-row__text-block { font-size: 13px; line-height: 19px; color: var(--color-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-row__rec { font-size: 13px; line-height: 19px; color: var(--color-text-primary); white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px; background: var(--color-bg-subtle); }
 .inbox-row__rec-label { font-size: 11px; font-weight: 600; letter-spacing: 0.3px; text-transform: uppercase; color: var(--color-text-tertiary); margin-bottom: 2px; }
