@@ -3,7 +3,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { db, now } from '../db.js';
 import { env } from '../env.js';
 import { token } from './ids.js';
-import { userIdForDeviceToken } from '../devices.js';
+import { deviceUrl, userIdForDeviceToken } from '../devices.js';
 import type { User } from '../types.js';
 
 const COOKIE = 'taskbot_session';
@@ -55,10 +55,14 @@ export function userFromCookieHeader(cookieHeader: string | undefined): User | n
   return userFromToken(t);
 }
 
-/** The user behind an `Authorization: Bearer <device token>` header, or null: pairing needs a
- *  non-empty allowlist, and the token must name a device whose user row exists and passes it. */
+/** The user behind an `Authorization: Bearer <device token>` header, or null: the device feature
+ *  must be on (TASKBOT_DEVICE_URL set, non-empty ALLOWED_EMAILS, DEV_LOGIN off — the same switches
+ *  as minting and pairing), and the token must name a device whose user row exists and passes the
+ *  allowlist. */
 export function userFromBearer(header: string | undefined): User | null {
   if (!header?.startsWith('Bearer ')) return null;
+  if (env.devLogin) return null;
+  if (!deviceUrl()) return null;
   const t = header.slice('Bearer '.length).trim();
   if (!t) return null;
   if (env.allowedEmails.length === 0) return null;
@@ -70,6 +74,20 @@ export function userFromBearer(header: string | undefined): User | null {
   return { id: r.id, email: r.email, name: r.name, avatarUrl: r.avatar_url };
 }
 
+/** A bearer names a device row that still exists, whatever the switches say. */
+export function deviceTokenExists(header: string | undefined): boolean {
+  if (!header?.startsWith('Bearer ')) return false;
+  const t = header.slice('Bearer '.length).trim();
+  return !!t && userIdForDeviceToken(t) !== null;
+}
+
+/** True when the device feature is switched off: TASKBOT_DEVICE_URL unset or empty, ALLOWED_EMAILS
+ *  empty, or DEV_LOGIN=1. A bearer naming a live device then gets 503, not 401, so the phone keeps
+ *  its pairing. */
+function deviceFeatureOff(): boolean {
+  return !deviceUrl() || env.allowedEmails.length === 0 || env.devLogin;
+}
+
 export const requireUser: MiddlewareHandler<AuthVars> = async (c, next) => {
   const u = userFromToken(getCookie(c, COOKIE));
   if (u) {
@@ -78,14 +96,24 @@ export const requireUser: MiddlewareHandler<AuthVars> = async (c, next) => {
     await next();
     return;
   }
-  const d = userFromBearer(c.req.header('authorization'));
-  if (!d) return c.json({ error: 'unauthenticated' }, 401);
+  const header = c.req.header('authorization');
+  const d = userFromBearer(header);
+  if (!d) {
+    // The token names a live device but the feature is off (TASKBOT_DEVICE_URL unset, empty
+    // ALLOWED_EMAILS or DEV_LOGIN=1): 503 so the phone keeps its pairing instead of erasing it on
+    // a 401. An unknown or revoked token stays 401.
+    if (header?.startsWith('Bearer ') && deviceTokenExists(header) && deviceFeatureOff()) {
+      return c.json({ error: 'device access is off on this server' }, 503);
+    }
+    return c.json({ error: 'unauthenticated' }, 401);
+  }
   c.set('user', d);
   c.set('authKind', 'device');
   await next();
 };
 
-/** requireUser for routes a paired device may not use: any bearer token is refused with 403. */
+/** requireUser for routes a paired device may not use: any bearer token is refused with 403. A
+ *  bearer that names a live device while the device feature is off gets 503 instead (see requireUser). */
 export const requireCookieUser: MiddlewareHandler<AuthVars> = async (c, next) => {
   const u = userFromToken(getCookie(c, COOKIE));
   if (u) {

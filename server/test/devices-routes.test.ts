@@ -103,13 +103,13 @@ test('only the exact /api/apps/callback path is exempt from the session guard', 
   assert.equal(res.status, 401);
 });
 
-test('device tokens are refused while ALLOWED_EMAILS is empty', async () => {
+test('device tokens answer 503 while ALLOWED_EMAILS is empty', async () => {
   process.env.ALLOWED_EMAILS = '';
   try {
     const { code } = mintCode('dr_u1');
     const token = pairDevice(code, 'Phone')!.token;
     const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
-    assert.equal(res.status, 401);
+    assert.equal(res.status, 503);
   } finally {
     process.env.ALLOWED_EMAILS = 'owner@ok.test,other@ok.test';
   }
@@ -130,12 +130,14 @@ test('POST /api/devices/pair answers 429 after 20 failures and a valid code stil
   assert.equal((await attempt(code)).status, 200);
 });
 
-test('with TASKBOT_DEVICE_URL unset the bearer is 401', async () => {
+test('with TASKBOT_DEVICE_URL unset a live device answers 503, an unknown token 401', async () => {
   const token = await pair('dr_u1');
   delete process.env.TASKBOT_DEVICE_URL;
   try {
     const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
-    assert.equal(res.status, 401);
+    assert.equal(res.status, 503);
+    const bogus = await makeApp().request('/api/bots', { headers: { authorization: 'Bearer nope' } });
+    assert.equal(bogus.status, 401);
   } finally {
     process.env.TASKBOT_DEVICE_URL = DEVICE_URL;
   }

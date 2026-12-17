@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { db } from './db.js';
+import { env } from './env.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS devices (
@@ -39,6 +40,7 @@ export function mintCode(userId: string): { code: string; expiresAt: number } {
 }
 
 export function pairDevice(code: string, name: string): { token: string } | null {
+  if (env.devLogin) return null;
   if (!deviceUrl()) return null;
   const row = db
     .prepare('DELETE FROM device_codes WHERE code_hash=? AND expires_at>? RETURNING user_id')
@@ -56,7 +58,6 @@ export function pairDevice(code: string, name: string): { token: string } | null
 }
 
 export function userIdForDeviceToken(token: string): string | null {
-  if (!deviceUrl()) return null;
   const row = db.prepare('SELECT user_id FROM devices WHERE token_hash=?').get(sha256(token)) as { user_id: string } | undefined;
   return row ? row.user_id : null;
 }

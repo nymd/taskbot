@@ -18,15 +18,21 @@ devicesApi.post('/codes', requireCookieUser, (c) => {
   return c.json({ url, code, expiresAt });
 });
 
-/** In-memory limiter for POST /pair: 20 failures in 10 minutes answer 429. Not keyed on any header;
- *  a valid code still succeeds while the limiter is tripped. */
+/** In-memory limiter for POST /pair: the 21st failure inside 10 minutes answers 429, refusing
+ *  guesses for the rest of the window (a code is 43 characters, so guessing is slow anyway; this
+ *  only stops a flood). Not keyed on any header; a valid code still succeeds while it is tripped. */
 const PAIR_FAIL_LIMIT = 20;
 const PAIR_FAIL_WINDOW_MS = 10 * 60 * 1000;
 let pairFailures: number[] = [];
 
+/** The unauthenticated /pair body is capped at 4 KB: anything larger is refused before parsing. */
+const PAIR_MAX_BODY_BYTES = 4 * 1024;
+
 devicesApi.post('/pair', async (c) => {
   if (!deviceUrl()) return c.json({ error: 'pairing is not configured: set TASKBOT_DEVICE_URL' }, 404);
-  const body = await c.req.json<{ code?: unknown; name?: unknown }>().catch(() => null);
+  const raw = await c.req.text().catch(() => null);
+  if (raw === null || raw.length > PAIR_MAX_BODY_BYTES) return c.json({ error: 'body too large' }, 413);
+  const body = (() => { try { return JSON.parse(raw); } catch { return null; } })();
   if (!body || typeof body !== 'object') return c.json({ error: 'invalid body' }, 400);
   const { code, name } = body;
   if (typeof code !== 'string' || !code.trim()) return c.json({ error: 'code required' }, 400);
