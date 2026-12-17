@@ -2,9 +2,11 @@ import { Cron } from 'croner';
 import { db, now } from './db.js';
 import { env } from './env.js';
 import { isAllowedUser } from './lib/auth.js';
+import { isFullyPaused } from './agent/origin.js';
 import { appendRow } from './store.js';
 import type { Routine } from './types.js';
 import { isEventSchedule, setEventRoutineEnabled } from './triggers.js';
+import { recordPausedMissed } from './missed.js';
 import {
   bufferedRoutineIds,
   bufferEvent,
@@ -24,9 +26,13 @@ const MAX_EVENT_TEXT = 8000;
 const FLUSH_FLOOR_MS = 1000;
 /** Re-buffering because an approval is pending: don't churn the queue every second. */
 const APPROVAL_RETRY_FLOOR_MS = 30_000;
+/** A cron callback arriving later than this past its scheduled time means the machine was asleep or
+ *  blocked; missed-run detection owns those fires instead. */
+const CRON_LATE_MS = 3 * 60_000;
 
 const jobs = new Map<string, Cron>();
 const flushTimers = new Map<string, NodeJS.Timeout>();
+const expectedFireMs = new Map<string, number>();
 let enqueueFn: ((botId: string, t: any) => Promise<void>) | null = null;
 let lastFlushDelayMs = -1;
 
@@ -63,8 +69,9 @@ export function scheduleRoutine(r: Pick<Routine, 'id' | 'botId' | 'name' | 'prom
   if (isEventSchedule(r.schedule)) { void setEventRoutineEnabled(r.id, true); return; }
   unscheduleRoutine(r.id);
   try {
-    const job = new Cron(r.schedule, { timezone: r.timezone || 'UTC', protect: true }, () => { runRoutine(r.id); });
+    const job = new Cron(r.schedule, { timezone: r.timezone || 'UTC', protect: true }, () => { handleCronFire(r.id); });
     jobs.set(r.id, job);
+    expectedFireMs.set(r.id, nextFireMs(r.id) ?? -1);
   } catch (e) {
     console.warn('[routines] bad schedule', r.id, r.schedule, (e as Error).message);
   }
@@ -75,6 +82,7 @@ export function unscheduleRoutine(id: string) {
   if (row && isEventSchedule(row.schedule)) void setEventRoutineEnabled(id, false);
   jobs.get(id)?.stop();
   jobs.delete(id);
+  expectedFireMs.delete(id);
   const timer = flushTimers.get(id);
   if (timer) {
     clearTimeout(timer);
@@ -83,11 +91,45 @@ export function unscheduleRoutine(id: string) {
   clearBuffer(id);
 }
 
+/** The job's next scheduled fire, or null when there is no job. */
+function nextFireMs(id: string): number | null {
+  const job = jobs.get(id);
+  if (!job) return null;
+  try {
+    return job.nextRun()?.getTime() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One cron fire: refresh the expected fire time, then run — unless the callback arrived more than
+ * 3 minutes after the scheduled time (the machine was asleep or blocked), which missed-run detection
+ * records instead. Returns whether the fire was late.
+ */
+export function handleCronFire(routineId: string, at: number = now()): boolean {
+  const expected = expectedFireMs.get(routineId);
+  expectedFireMs.set(routineId, nextFireMs(routineId) ?? -1);
+  if (expected == null || at - expected <= CRON_LATE_MS) {
+    runRoutine(routineId);
+    return false;
+  }
+  return true;
+}
+
+/** Test hook: drives one cron fire for `routineId` at wall-clock time `at`. */
+export const cronFireForTests = (routineId: string, at: number): boolean => handleCronFire(routineId, at);
+
 /** Start one routine run, unless a guardrail says no. Never throws; the caller shows `reason`. */
 export function runRoutine(id: string, opts: { manual?: boolean; prompt?: string } = {}): StartGate {
   const r = db.prepare('SELECT r.*, b.user_id FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=?').get(id) as any;
   if (!r || !enqueueFn) return { ok: false, reason: 'no such routine' };
   if (!isAllowedUser(r.user_id)) return { ok: false, reason: 'user not allowed' };
+  if (isFullyPaused(r.user_id)) {
+    // A lost scheduled or manual run is recorded as missed; event runs have no fire to miss.
+    if (!(isEventSchedule(r.schedule) && !opts.manual)) recordPausedMissed(r, now());
+    return { ok: false, reason: 'paused' };
+  }
   const gate = canStartRun(r.bot_id, id, r.user_id, !!opts.manual);
   if (!gate.ok) {
     if (!opts.manual) noteSkip(r.bot_id, id, r.name, gate.reason);
@@ -95,7 +137,7 @@ export function runRoutine(id: string, opts: { manual?: boolean; prompt?: string
   }
   db.prepare('UPDATE routines SET last_run_at=? WHERE id=?').run(now(), id);
   appendRow(r.bot_id, 'event', { type: 'event', event: 'routine-run', text: `Running routine: ${r.name}`, ref: id });
-  recordRun(r.user_id, id);
+  if (!(isEventSchedule(r.schedule) && !opts.manual)) recordRun(r.user_id, id);
   const p = enqueueFn(r.bot_id, { type: 'routine', routineId: id, name: r.name, prompt: opts.prompt ?? r.prompt });
   markInFlight(id, p);
   p.then(() => scheduleFlush(id), () => scheduleFlush(id));
@@ -114,7 +156,7 @@ export function handleRoutineEvent(routineId: string, prompt: string, payload: s
     return;
   }
   const res = runRoutine(routineId, { prompt });
-  if (!res.ok && res.reason === 'waiting for an approval') {
+  if (!res.ok && (res.reason === 'waiting for an approval' || res.reason === 'paused')) {
     bufferEvent(routineId, payload);
     scheduleFlush(routineId, APPROVAL_RETRY_FLOOR_MS);
   }
@@ -145,10 +187,11 @@ function flushRoutine(routineId: string) {
     return;
   }
   const res = runRoutine(routineId, { prompt: flushPrompt(r, payloads) });
-  if (!res.ok && (res.reason === 'already running' || res.reason === 'waiting for an approval')) {
+  if (!res.ok && (res.reason === 'already running' || res.reason === 'waiting for an approval' || res.reason === 'paused')) {
     for (const p of payloads) bufferEvent(routineId, p); // put them back, oldest first
-    scheduleFlush(routineId, res.reason === 'waiting for an approval' ? APPROVAL_RETRY_FLOOR_MS : FLUSH_FLOOR_MS);
+    scheduleFlush(routineId, res.reason === 'already running' ? FLUSH_FLOOR_MS : APPROVAL_RETRY_FLOOR_MS);
   }
+}
 }
 
 function flushPrompt(r: any, payloads: string[]): string {
