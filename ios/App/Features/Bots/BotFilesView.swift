@@ -15,6 +15,7 @@ struct BotFilesView: View {
     @State private var loadError: String?
     @State private var downloadError: String?
     @State private var busyFileName: String?
+    @State private var isOnScreen = false
 
     var body: some View {
         Group {
@@ -73,6 +74,12 @@ struct BotFilesView: View {
         }
         .task(id: path) {
             await load(wake: false)
+        }
+        .onAppear {
+            isOnScreen = true
+        }
+        .onDisappear {
+            isOnScreen = false
         }
         .refreshable {
             await load(wake: false)
@@ -181,10 +188,21 @@ struct BotFilesView: View {
             defer { busyFileName = nil }
             let relative = path.isEmpty ? file.name : "\(path)/\(file.name)"
             do {
-                try await model.downloadAndShare(botId: bot.id, path: relative)
+                let downloadResult = try await model.downloadBotFile(botId: bot.id, path: relative)
+                // The user may have left the screen while the file downloaded; then the share
+                // sheet never shows up and the temp file is dropped instead.
+                if !isOnScreen {
+                    try? FileManager.default.removeItem(at: downloadResult.url)
+                    return
+                }
+                try await model.share(downloadResult)
                 downloadError = nil
+            } catch is CancellationError {
+                // Cancelled with the screen: not an error.
             } catch {
-                downloadError = BotsModel.errorMessage(from: error, fallback: "Couldn't download \(file.name).")
+                if let message = BotsModel.errorMessage(from: error, fallback: "Couldn't download \(file.name).") {
+                    downloadError = message
+                }
                 model.handleUnauthorizedIfNeeded(error)
             }
         }

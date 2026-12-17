@@ -153,11 +153,24 @@ final class BotsModel {
         return bot
     }
 
-    /// Deletes a bot. The server deletes the primary bot too, so the model refuses, like the web.
+    /// Deletes a bot. The server deletes the primary bot too, so the model refetches first and
+    /// refuses when the fresh list says the bot is primary, like the web.
     func delete(id: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         guard let bot = bot(id: id) else { return }
         guard !isPrimary(id: id) else { throw BotDeleteError.primary }
+        do {
+            let response = try await client.bots()
+            bots = response.bots
+            primaryOverrideID = nil
+            if let fresh = bot(id: id), fresh.isPrimary || isPrimary(id: id) {
+                throw BotDeleteError.primary
+            }
+        } catch let error as BotDeleteError {
+            throw error
+        } catch {
+            handleUnauthorizedIfNeeded(error)
+        }
         try await client.deleteBot(id: id)
         bots.removeAll { $0.id == id }
     }
@@ -189,44 +202,53 @@ final class BotsModel {
         try await client.deleteBotSkill(id: id)
     }
 
-    /// Downloads a file and shares it. The token only rides along when the link points at the
-    /// session's own server (the client decides); a foreign link is fetched plainly.
-    func downloadAndShare(botId: String, path: String) async throws {
+    /// Downloads a file, returning its temp URL and name. Sharing is a separate step so the
+    /// screen can drop the result instead of presenting a sheet after it is gone.
+    func downloadBotFile(botId: String, path: String) async throws -> BotFileDownload {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         let url = try await client.downloadBotFile(id: botId, path: path)
         let file = try await client.fetchBotFileBytes(from: url)
-        try await Self.share(data: file.data, fileName: file.fileName)
-    }
-
-    private static func share(data: Data, fileName: String) async throws {
-        let name = fileName.isEmpty ? "download" : fileName
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
-            .appendingPathComponent(name)
+            .appendingPathComponent(file.fileName.isEmpty ? "download" : file.fileName)
         try FileManager.default.createDirectory(at: tmp.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: tmp)
-        let activity = UIActivityViewController(activityItems: [tmp], applicationActivities: nil)
-        // The share sheet's completion runs exactly once; the temp file is removed only after.
+        try file.data.write(to: tmp)
+        return BotFileDownload(url: tmp)
+    }
+
+    /// Presents the share sheet for a previously downloaded file and removes the temp file
+    /// afterwards. If the sheet cannot present (no key window), the file is cleaned up and the
+    /// share is skipped without throwing.
+    func share(_ download: BotFileDownload) async throws {
+        try await Self.share(url: download.url)
+    }
+
+    private static func share(url: URL) async throws {
+        // Every exit path removes the temp file exactly once and resumes exactly once: a sheet
+        // that cannot present still cleans up, and the completion handler cannot double-resume.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             var resumed = false
+            func finish() {
+                guard !resumed else { return }
+                resumed = true
+                try? FileManager.default.removeItem(at: url)
+                continuation.resume()
+            }
             MainActor.assumeIsolated {
+                defer { finish() }
                 guard let scene = UIApplication.shared.connectedScenes
                     .compactMap({ $0 as? UIWindowScene })
                     .first(where: { $0.activationState == .foregroundActive }),
                       let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
-                    continuation.resume()
-                    try? FileManager.default.removeItem(at: tmp)
                     return
                 }
+                let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
                 var presented = root
                 while let child = presented.presentedViewController {
                     presented = child
                 }
                 activity.completionWithItemsHandler = { _, _, _, _ in
-                    guard !resumed else { return }
-                    resumed = true
-                    continuation.resume()
-                    try? FileManager.default.removeItem(at: tmp)
+                    finish()
                 }
                 presented.present(activity, animated: true)
             }
@@ -255,6 +277,11 @@ final class BotsModel {
 /// Why a delete was refused before the request went out.
 enum BotDeleteError: Error {
     case primary
+}
+
+/// A downloaded file waiting to be shared; the screen owns removing it via the share step.
+struct BotFileDownload {
+    let url: URL
 }
 
 /// The editable copy of a bot's General fields, as the web's draft.
