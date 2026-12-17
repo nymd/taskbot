@@ -21,7 +21,7 @@ import { P1_TOOLS } from './tools-p1.js';
 import { DELIVERABLE_TOOLS } from './tools-deliverables.js';
 import { DELEGATION_TOOLS } from './tools-delegations.js';
 import { LOGIN_TOOLS } from './tools-login.js';
-import { TASK_DRAFT_TOOLS } from '../task-drafts.js';
+import { TASK_DRAFT_TOOLS } from './tools-task-drafts.js';
 import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
