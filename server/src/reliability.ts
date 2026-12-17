@@ -4,7 +4,8 @@ import { fileItem, resolveByKey } from './inbox.js';
 import { composioEnabled, listAccounts, clearAccountCache } from './composio.js';
 import { DISCOVERY_META_TOOLS, innerToolCalls } from './app-accounts.js';
 import { strictReadOnly, toolMap } from './agent/tools.js';
-import { expireStaleSelfApprovals } from './agent/loop.js';
+import { expireStaleSelfApprovals, releaseOrphanedHolds } from './agent/loop.js';
+import { hasHeldResume } from './agent/held.js';
 import { recoverTaskThreads } from './task-threads.js';
 import type { ToolCallBody } from './types.js';
 import type { ToolResult } from './agent/tools.js';
@@ -202,6 +203,8 @@ export function recoverFromRestart(): void {
     const botId = p.bot_id;
     const approval = st.approvalId ? (db.prepare('SELECT * FROM approvals WHERE id=?').get(st.approvalId) as any) : null;
     if (st.approvalId && approval?.status === 'pending') continue; // still waiting on the user: untouched
+    // A held `resume` will run this batch when the pause lifts: the row survives the restart.
+    if (hasHeldResume(botId)) continue;
     closeBatch(botId, st);
     affected.add(botId);
   }
@@ -339,6 +342,12 @@ export function initReliability(): void {
     recoverTaskThreads();
   } catch (e) {
     console.warn('[task-threads] startup task recovery failed:', (e as Error).message);
+  }
+  try {
+    // Turns held behind approvals that were decided while the server was down can run again.
+    releaseOrphanedHolds();
+  } catch (e) {
+    console.warn('[agent] orphaned hold release failed:', (e as Error).message);
   }
   setInterval(stallTick, 5 * 60 * 1000).unref();
   setInterval(() => { void healthTick(); }, 60 * 60 * 1000).unref();

@@ -17,7 +17,8 @@ import { moveToolImages } from './tool-images.js';
 import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
-import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
+import { isFullyPaused, isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
+import { addHold, claimHeld, readHeldForBot } from './held.js';
 import { isAllowedUser } from '../lib/auth.js';
 import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
@@ -31,11 +32,12 @@ const llm = llmClient(360_000);
 
 function builtinTools(): any[] { return builtinToolsFor({ isXai: env.llmIsXai, searxngUrl: env.searxngUrl }); }
 
+/** `defer`: a turn that never closes a parked approval, it waits behind it as a held turn instead. */
 export type Trigger =
-  | { type: 'user'; text: string }
-  | { type: 'routine'; routineId: string; name: string; prompt: string }
-  | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number; reply?: boolean; origin?: Origin }
-  | { type: 'system'; text: string; origin?: Origin; continuation?: boolean; answer?: string }
+  | { type: 'user'; text: string; defer?: boolean }
+  | { type: 'routine'; routineId: string; name: string; prompt: string; defer?: boolean }
+  | { type: 'bot'; fromBotId: string; fromName: string; text: string; depth: number; reply?: boolean; origin?: Origin; defer?: boolean }
+  | { type: 'system'; text: string; origin?: Origin; continuation?: boolean; answer?: string; defer?: boolean }
   | { type: 'resume' };
 
 interface PendingState {
@@ -159,6 +161,7 @@ export type OverflowHooks = {
   budget: () => Promise<ContextBudget>;                              // refreshed budget
   compact: (limit: number, transcriptChars: number) => Promise<boolean>; // true when history got shorter
   notice: (text: string) => void;                                     // info notice
+  isPaused?: () => boolean;                                           // full pause check before retry (optional)
 };
 
 /** Retry a model call after forcing a smaller compaction when the prompt overflows the context. */
@@ -171,6 +174,8 @@ export async function withOverflowRecovery(call: () => Promise<any>, hooks: Over
     } catch (e) {
       if (signal.aborted || !isContextOverflow(e)) throw e;
       if (attempt === 2) throw new Error(`the conversation no longer fits the model's context (${b?.contextTokens ?? 'unknown'} tokens) even after compacting. Older detail is kept: ask me to continue and I will search it.`);
+      // A full pause may have started while the model call ran: stop before retrying.
+      if (hooks.isPaused?.()) throw new Error('stopped');
       attempt++;
       hooks.notice(CONTEXT_FULL_NOTICE);
       b = await hooks.budget();
@@ -365,6 +370,32 @@ function triggerItem(t: Trigger): any | null {
 /** What taskbot's own work looks like when it did not run: paused, or an approval went unanswered. */
 export const SELF_PAUSED_OUTPUT = "Not run: the user paused taskbot's own work.";
 
+/** What a call of a turn that Stop or a full pause stopped looks like: it never started. */
+const STOPPED_OUTPUT = 'Not run: the turn was stopped.';
+
+/** Claim every `approval` hold of a bot and enqueue it; a fully paused user keeps its holds. */
+function releaseApprovalHolds(botId: string): void {
+  const bot = getBotRow(botId);
+  if (!bot || isFullyPaused(bot.user_id)) return;
+  for (const h of readHeldForBot(botId)) {
+    if (h.reason !== 'approval') continue;
+    const claimed = claimHeld(h.id);
+    if (claimed) enqueue(botId, claimed.trigger);
+  }
+}
+
+/**
+ * Release the `approval` holds of every bot that no longer has a parked batch: a hold whose approval
+ * was decided or expired while the turn waited can run again. Startup and every other release path
+ * claim each row first, so a hold is never enqueued twice.
+ */
+export function releaseOrphanedHolds(): void {
+  for (const b of db.prepare('SELECT id FROM bots').all() as { id: string }[]) {
+    if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(b.id)) continue;
+    releaseApprovalHolds(b.id);
+  }
+}
+
 async function runTurn(botId: string, trigger: Trigger) {
   const bot = getBotRow(botId);
   if (!bot) return;
@@ -376,6 +407,39 @@ async function runTurn(botId: string, trigger: Trigger) {
     (trigger.type === 'system' || trigger.type === 'bot') && trigger.origin === 'self' && !(trigger.type === 'system' && trigger.continuation);
   if (droppableSelf) {
     if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId) || isPaused(userId)) return;
+  }
+  // The pause gate: a full pause holds every trigger (self continuations included; droppable self
+  // turns were dropped above). A `defer` trigger never closes a parked approval: it waits behind it.
+  // Both holds leave live state, history and any pending batch exactly as they found them.
+  if (isFullyPaused(userId)) {
+    addHold(userId, botId, trigger, 'paused');
+    return;
+  }
+  if (trigger.type !== 'resume' && trigger.defer && db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) {
+    addHold(userId, botId, trigger, 'approval');
+    return;
+  }
+  // A held resume from an approval during a full pause: run it inline, in this turn, before the
+  // current trigger. The resume takes the code path a `resume` trigger takes: it finishes the parked
+  // batch (the approved action runs) and lets the model continue. Only then does the current trigger
+  // proceed. Nothing is re-enqueued, so the queue keeps its order: a message queued behind this turn
+  // still runs after it. Carrying on without the resume would find the parked batch and close it as
+  // "Skipped" before the approved action ever ran.
+  if (trigger.type !== 'resume') {
+    const held = readHeldForBot(botId).find((h) => h.trigger.type === 'resume');
+    if (held) {
+      const claimed = claimHeld(held.id);
+      if (claimed) {
+        await runTurn(botId, claimed.trigger);
+        if (!getBotRow(botId)) return;
+        // A full pause may have started while the resume ran: this trigger then meets the pause gate
+        // like any trigger that arrives during a pause, and is held.
+        if (isFullyPaused(userId)) {
+          addHold(userId, botId, trigger, 'paused');
+          return;
+        }
+      }
+    }
   }
   const ctrl = new AbortController();
   aborts.set(botId, ctrl);
@@ -394,9 +458,13 @@ async function runTurn(botId: string, trigger: Trigger) {
 
   let lastText = '';
   let errored = false;
+  let startedWithPending = false;
   try {
     // A new user message supersedes any pending approval: deny it.
     const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any;
+    // Whether this turn started with a parked batch: when it leaves none behind, turns held behind
+    // that approval may run again (released in the finally below).
+    startedWithPending = !!pendingRow;
     if (pendingRow && trigger.type !== 'resume') {
       const st = JSON.parse(pendingRow.state) as PendingState;
       // A routine turn starts while an unattended self approval is parked: close it the same way a new
@@ -459,21 +527,40 @@ async function runTurn(botId: string, trigger: Trigger) {
     let silentSteps = 0;
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) throw new Error('interrupted');
+      // A full pause stops the turn before the next model call. Abort first so the notice reads "Stopped.".
+      if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
       const run = modelCallForTests ?? callModel;
       const result = await withOverflowRecovery(
-        async () => run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined, await buildPreparedInput(botId, system, origin)),
+        async () => {
+          // Rebuilt on every attempt: a retry after compaction must send the compacted history, and the
+          // nudge is appended to a fresh input each time.
+          const prepared = await buildPreparedInput(botId, system, origin);
+          // A full pause may have started while buildPreparedInput (which compacts) ran: stop before the model call.
+          if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
+          return run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined, prepared);
+        },
         {
           budget: () => contextBudget(botId, { refresh: true }),
           compact: async (limit, transcriptChars) => {
             const before = loadHistory(botId);
             const after = await maybeCompact(botId, before, { force: true, limit, transcriptChars });
+            // A full pause may have started while compaction ran: abort first so the notice reads "Stopped.".
+            if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
             return after !== before;
           },
           notice: (text) => appendRow(botId, 'notice', { type: 'notice', text, tone: 'info' }),
+          // A full pause may have started while the model call ran: abort first so the notice reads "Stopped.".
+          isPaused: () => {
+            const paused = isFullyPaused(userId);
+            if (paused) ctrl.abort();
+            return paused;
+          },
         },
         ctrl.signal,
       );
+      // The pause may have started while the model call ran: its output is not appended either.
+      if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
       appendTurnHistory(botId, result.output, origin === 'self');
       silentSteps = nudged ? 0 : nextSilentSteps(silentSteps, result.output);
       const t = finalAssistantText(result.output);
@@ -532,6 +619,9 @@ async function runTurn(botId: string, trigger: Trigger) {
     }
     aborts.delete(botId);
     const stillPending = db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId);
+    // A turn that started with a parked batch and left none closed it: the turns held behind that
+    // approval may run again.
+    if (startedWithPending && !stillPending) releaseApprovalHolds(botId);
     if (!stillPending) {
       // A self turn that ended (or was dropped) leaves its raw reads behind only in this process's
       // memory: from here on every reader sees the scrubbed form. A turn that paused on an approval
@@ -560,6 +650,11 @@ async function execCall(ctx: ToolCtx, st: PendingState, c: PendingState['calls']
   const startedAt = now();
   const withheld = (): ToolResult => ({ output: LOGIN_WAIT_WITHHELD, summary: 'Output withheld' });
   try {
+    // Stop or a full pause: the call never runs, in a resumed or a parallel batch alike.
+    if (isTurnAborted(ctx.botId) || isFullyPaused(ctx.userId)) {
+      updateRow(ctx.botId, c.rowSeq, { ...body, status: 'denied', summary: 'Not run' });
+      return { res: { output: STOPPED_OUTPUT, summary: 'Not run' }, ran: false };
+    }
     // While the user is signing in on the computer, every gated tool of this user is refused, unrun.
     if (gated && openLoginWait(ctx.userId)) {
       updateRow(ctx.botId, c.rowSeq, { ...body, status: 'denied', summary: LOGIN_WAIT_REFUSAL });
@@ -612,11 +707,14 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
     if (origin !== 'user') recordActivity(userId, botId, origin, name, decision);
   };
   while (st.calls.length) {
-    // A self batch re-checks the pause switch before every call.
-    if (origin === 'self' && isPaused(userId)) {
+    // A self batch re-checks the pause switch before every call; an aborted turn (Stop) or a full
+    // pause stops the whole remaining batch the same way.
+    const selfPaused = origin === 'self' && isPaused(userId);
+    if (selfPaused || isTurnAborted(botId) || isFullyPaused(userId)) {
       const rest = st.calls.splice(0, st.calls.length);
+      const stoppedOutput = selfPaused ? SELF_PAUSED_OUTPUT : STOPPED_OUTPUT;
       for (const c of rest) {
-        st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: SELF_PAUSED_OUTPUT, __ran: false });
+        st.outputs.push({ type: 'function_call_output', call_id: c.call_id, output: stoppedOutput, __ran: false });
         const row = getRow(botId, c.rowSeq);
         if (row) updateRow(botId, c.rowSeq, { ...(row.body as ToolCallBody), status: 'denied', summary: 'Not run' });
       }
@@ -681,6 +779,14 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       record(c.name, 'ask');
       const approvalId = newId('apr');
       const tk = origin === 'self' || !pol.toolkit ? undefined : await toolkitInfo(pol.toolkit);
+      // The user may have paused (or stopped) while the toolkit lookup ran: no card is made for a
+      // stopped turn. The next loop iteration closes the batch.
+      if (isTurnAborted(botId) || isFullyPaused(userId)) {
+        updateRow(botId, c.rowSeq, { ...body, status: 'denied', summary: 'Not run' });
+        st.outputs.push(outputItem(c, { output: STOPPED_OUTPUT, summary: 'Not run' }, false));
+        st.calls.shift();
+        continue;
+      }
       // Every approval card shows the complete arguments: every key, every value, no per-value cut. A self
       // ask and every delegation ask are never approvable when they cannot be shown in full: they are
       // denied with the model-facing "too large" output instead of waiting blind. A user or routine ask
@@ -837,6 +943,8 @@ export async function expireStaleSelfApprovals(at: number): Promise<number> {
       // No turn ran, so the live state is what runTurn's finally leaves: nothing is waiting anymore.
       setLive(ap.bot_id, { isRunning: false, activity: null, awaiting: captchaAwaiting(ap.bot_id), startedAt: null });
       emitBot(ap.bot_id);
+      // The expired approval was what turns could be held behind: they may run again.
+      releaseApprovalHolds(ap.bot_id);
       closed++;
     } catch (e) {
       console.error('[agent] stale self approval expiry failed:', e);
