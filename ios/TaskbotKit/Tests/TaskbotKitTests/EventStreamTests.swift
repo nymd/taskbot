@@ -40,7 +40,12 @@ fileprivate final class HelloThenFailProtocol: URLProtocol, @unchecked Sendable 
         client?.urlProtocol(protocolSelf, didReceive: response, cacheStoragePolicy: .notAllowed)
         if Self.requests.count == 1 {
             client?.urlProtocol(protocolSelf, didLoad: Data("data: {\"type\":\"hello\",\"serverTime\":1}\n\n".utf8))
-            client?.urlProtocol(protocolSelf, didFailWithError: URLError(.networkConnectionLost))
+            // Deliver the failure only after a short delay. URLSession can surface an error before
+            // the hello bytes are consumed if both callbacks fire synchronously; the delay lets the
+            // stream read and parse the hello first, which is what the test under test relies on.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+                client?.urlProtocol(protocolSelf, didFailWithError: URLError(.networkConnectionLost))
+            }
         } else {
             client?.urlProtocol(protocolSelf, didLoad: Data("data: {\"type\":\"ping\"}\n\n".utf8))
             client?.urlProtocolDidFinishLoading(protocolSelf)
@@ -167,10 +172,12 @@ extension StubbedTests {
         consumer.cancel()
         _ = try? await consumer.value
         #expect(HelloThenFailProtocol.requests.count >= 2)
-        // A failed connection that never delivered a hello would back off by `initialDelay` (1s)
-        // before reconnecting, so reaching the second request well under that delay proves the
-        // hello reset the backoff. The bound keeps ~4x headroom over the 1s backoff for a loaded
-        // machine; it is far below the backoff itself, so a missing reset still fails it.
-        #expect(elapsed < 0.25, "A connection that delivered a hello must reset the backoff even when it then fails")
+        // The stub delivers the hello, then fails the connection after a 0.2s delay. Without the
+        // reset, `EventStream` would sleep for its full backoff (`initialDelay`, 1s) before
+        // reconnecting, so the second request would arrive at least ~1.2s in. With the reset there
+        // is no sleep: the elapsed time is just the stub's delay plus overhead. The bound sits
+        // below that 1.2s floor and above what a reset can take even on a loaded machine, so a
+        // missing hello still fails it.
+        #expect(elapsed < 0.8, "A connection that delivered a hello must reset the backoff even when it then fails")
     }
 }
