@@ -24,7 +24,8 @@ struct BudgetView: View {
                         title: "",
                         placeholder: "0–10000",
                         text: numberBinding,
-                        enabled: isReady
+                        enabled: isReady,
+                        initialValue: model.budget?.perDay
                     ) { value in
                         Task { await model.setBudget(perDay: value) }
                     }

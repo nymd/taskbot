@@ -143,6 +143,7 @@ struct AutomationNumberField: View {
     let placeholder: String
     @Binding var text: String
     var enabled: Bool = true
+    var initialValue: Int?
     var onSubmit: (Int) -> Void
 
     @FocusState private var isFocused: Bool
@@ -196,6 +197,7 @@ struct AutomationNumberField: View {
     private func commit(_ value: String? = nil) {
         guard enabled else { return }
         guard let parsed = parsedValue else { return }
+        if parsed == initialValue { return }
         onSubmit(parsed)
     }
 }
