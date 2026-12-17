@@ -1,6 +1,9 @@
 .inbox-section__label { display: flex; align-items: center; gap: 6px; margin: 18px 0 6px; font-size: 12px; font-weight: 600; line-height: 16px; letter-spacing: 0.4px; text-transform: uppercase; color: var(--color-text-tertiary); }
 .inbox-section__label:first-child { margin-top: 0; }
 .inbox-section__label.is-urgent { color: var(--color-danger-text); }
+/* Updates is informational only: keep its rows quieter and below the decision list. */
+.inbox-section--updates { margin-top: 26px; padding-top: 14px; border-top: 0.5px solid var(--color-border-tertiary); }
+.inbox-section__note { margin: 0 0 8px; font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }
 
 .inbox-row { display: flex; flex-direction: column; gap: 0; border-radius: 10px; box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); margin-bottom: 8px; }
 .inbox-row__open { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }

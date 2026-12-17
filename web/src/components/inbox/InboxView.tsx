@@ -36,6 +36,20 @@ const GROUPS: { priority: InboxPriority; label: string }[] = [
   { priority: 'low', label: 'Low' },
 ];
 
+/**
+ * Everything that asks for a decision (an approval, a question the bot files, a draft or a review) stays on
+ * top; the rest is informational and moves to the Updates section below it. The server has no "is this a
+ * decision" flag, so the client reads the item's own kind, source and dedupe key: a self request arrives as
+ * a `decision` under `approval`, a blocked objective as a `problem` under `objective`, and an expired or
+ * unanswered request only as a notice.
+ */
+function asksForDecision(i: InboxItem): boolean {
+  if (i.source === 'approval') return true;
+  if (i.source === 'approval-expired') return false;
+  if (i.kind === 'decision') return !i.dedupeKey.startsWith('approval-expired:');
+  return false;
+}
+
 /** Approval and decision items always pass the area filter: their area is null and would otherwise vanish. */
 function passesFilter(i: InboxItem, area: AreaFilter): boolean {
   if (area === 'all') return true;
@@ -329,6 +343,8 @@ export function InboxView() {
   const open = useMemo(() => (items ?? []).filter((i) => i.status === 'open'), [items]);
   const shown = useMemo(() => open.filter((i) => passesFilter(i, area)), [open, area]);
   const hidden = open.length - shown.length;
+  const asking = useMemo(() => shown.filter(asksForDecision), [shown]);
+  const updates = useMemo(() => shown.filter((i) => !asksForDecision(i)), [shown]);
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">
@@ -373,8 +389,8 @@ export function InboxView() {
               )}
             </div>
           )}
-          {shown.length > 0 && GROUPS.map((g) => {
-            const group = shown.filter((i) => i.priority === g.priority);
+          {asking.length > 0 && GROUPS.map((g) => {
+            const group = asking.filter((i) => i.priority === g.priority);
             if (group.length === 0) return null;
             return (
               <section key={g.priority} className="inbox-section">
@@ -383,6 +399,13 @@ export function InboxView() {
               </section>
             );
           })}
+          {updates.length > 0 && (
+            <section className="inbox-section inbox-section--updates">
+              <div className="inbox-section__label">Updates</div>
+              <p className="inbox-section__note">For your eyes only — nothing here is waiting on an answer.</p>
+              {updates.map((item) => <ItemRow key={item.id} item={item} bots={botIds} />)}
+            </section>
+          )}
           <SettingsSection />
         </div>
       </div>
