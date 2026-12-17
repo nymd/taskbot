@@ -4,10 +4,16 @@ import TaskbotKit
 /// The full view of one inbox item: title, body, recommendation, area and the item's actions.
 struct InboxItemDetailView: View {
     @Environment(AppSession.self) private var session
-    let item: InboxItem
+    @Environment(\.dismiss) private var dismiss
+    let itemID: String
 
     @State private var errorText: String?
     @State private var busy = false
+
+    /// The live item from `session.inbox`, or nil once it left the open list.
+    private var item: InboxItem? {
+        session.inbox.items.first(where: { $0.id == itemID })
+    }
 
     private var isApproval: Bool {
         InboxActions.isApproval(source: item.source)
@@ -18,6 +24,20 @@ struct InboxItemDetailView: View {
     }
 
     var body: some View {
+        Group {
+            if let item = item {
+                content(for: item)
+            } else {
+                EmptyView()
+            }
+        }
+        .onChange(of: session.inbox.items.contains(where: { $0.id == itemID })) { _, stillOpen in
+            if !stillOpen { dismiss() }
+        }
+    }
+
+    @ViewBuilder
+    private func content(for item: InboxItem) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 VStack(alignment: .leading, spacing: Spacing.s) {
@@ -83,7 +103,7 @@ struct InboxItemDetailView: View {
 
                 if isApproval && isUnreviewable {
                     SecondaryButton(title: "Decline", enabled: !busy) {
-                        decline()
+                        decline(id: item.id)
                     }
                 } else if isApproval {
                     NavigationLink {
@@ -101,9 +121,9 @@ struct InboxItemDetailView: View {
                     }
                     .buttonStyle(.plain)
                     SecondaryButton(title: "Decline", enabled: !busy) {
-                        decline()
+                        decline(id: item.id)
                     }
-                    snoozeMenu
+                    snoozeMenu(for: item)
                 } else {
                     HStack(spacing: Spacing.m) {
                         SecondaryButton(title: "Done", enabled: !busy) {
@@ -113,7 +133,7 @@ struct InboxItemDetailView: View {
                             run { try await session.inbox.update(item.id, status: .dismissed) }
                         }
                     }
-                    snoozeMenu
+                    snoozeMenu(for: item)
                 }
             }
             .padding(Spacing.l)
@@ -124,7 +144,7 @@ struct InboxItemDetailView: View {
     }
 
     @ViewBuilder
-    private var snoozeMenu: some View {
+    private func snoozeMenu(for item: InboxItem) -> some View {
         Menu {
             ForEach(InboxActions.snoozeTargets(), id: \.label) { target in
                 Button(target.label) {
@@ -146,8 +166,8 @@ struct InboxItemDetailView: View {
         .disabled(busy)
     }
 
-    private func decline() {
-        run { try await session.inbox.update(item.id, status: .dismissed) }
+    private func decline(id: String) {
+        run { try await session.inbox.update(id, status: .dismissed) }
     }
 
     private func run(_ work: @escaping @Sendable () async throws -> Void) {
@@ -204,14 +224,7 @@ struct AreaMenu: View {
 #Preview {
     NavigationStack {
         InboxItemDetailView(
-            item: InboxItem(
-                id: "1", botId: nil, kind: .decision, priority: .urgent,
-                title: "Preview decision", body: "Preview body", recommendation: "Preview recommendation",
-                source: "approval", dedupeKey: "approval:abc", dueAt: nil,
-                status: .open, snoozedUntil: nil, area: .work,
-                createdAt: Int(Date().timeIntervalSince1970 * 1000),
-                updatedAt: Int(Date().timeIntervalSince1970 * 1000)
-            )
+            itemID: "1"
         )
         .environment(AppSession())
     }

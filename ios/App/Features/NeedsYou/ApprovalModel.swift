@@ -16,6 +16,7 @@ enum ApprovalLoadState: Equatable {
 final class ApprovalModel {
     private(set) var state: ApprovalLoadState = .loading
     private(set) var isDeciding = false
+    private(set) var decisionError: String?
 
     private let client: TaskbotClient
     private let approvalId: String
@@ -58,6 +59,7 @@ final class ApprovalModel {
     func decide(_ decision: ApprovalDecision) async -> Bool {
         guard !isDeciding, case .loaded(let approval) = state, approval.status == "pending", (!approval.paused || decision.rawValue == "deny") else { return false }
         isDeciding = true
+        decisionError = nil
         defer { isDeciding = false }
         var succeeded = false
         do {
@@ -68,7 +70,8 @@ final class ApprovalModel {
                 onUnauthorized()
             }
             // Any error (including .notFound when the approval was answered elsewhere): reload and
-            // show its current status. No success line.
+            // show its current status. Show an inline error so a failed decision is not silent.
+            decisionError = "Could not record that answer."
         }
         await load()
         await onInboxChanged()
