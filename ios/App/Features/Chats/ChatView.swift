@@ -45,6 +45,15 @@ struct ChatView: View {
         .onChange(of: resolvedChannel) { _, channel in
             chat?.channel = channel
         }
+        .alert(
+            channelError ?? "",
+            isPresented: Binding(
+                get: { channelError != nil },
+                set: { if !$0 { channelError = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        }
     }
 
     private var title: String {
