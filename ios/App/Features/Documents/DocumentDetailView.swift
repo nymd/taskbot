@@ -2,41 +2,38 @@ import SwiftUI
 import TaskbotKit
 
 /// One document's detail: a version picker, the selected version's origin, status, created time,
-/// its rendered body, Accept (only when proposed) and Delete.
+/// its rendered body, Accept (only when proposed) and Delete. The shared model can hold another
+/// document's detail, so everything here is gated on `detail.item.id` matching this screen's id.
 struct DocumentDetailView: View {
     let documentID: String
     let model: DocumentsModel
 
     @State private var deleteTarget: DeliverableSummary?
     @Environment(AppSession.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    /// The detail, but only while it belongs to this screen's document.
+    private var detail: DeliverableDetailResponse? {
+        guard let detail = model.detail, detail.item.id == documentID else { return nil }
+        return detail
+    }
+
+    private var detailError: String? {
+        model.detailError ?? model.actionError
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.l) {
-                if model.isLoading && model.detail == nil {
-                    ProgressView("Loading…")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, Spacing.xl)
-                } else if let error = model.loadError, model.detail == nil {
-                    EmptyStateView(symbol: "doc.text.magnifyingglass", title: error, message: nil)
-                } else if let detail = model.detail {
-                    versionPicker(detail)
-                    if let version = model.currentVersion {
-                        metaRow(version)
-                        DocumentsBodyView(text: version.text)
-                        actionRow(version)
-                    }
-                }
-                if let error = model.actionError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.danger)
+                content
+                if let detailError {
+                    errorBanner(detailError)
                 }
             }
             .padding(Spacing.l)
         }
         .background(Theme.background)
-        .navigationTitle(model.detail?.item.title ?? "Document")
+        .navigationTitle(detail?.item.title ?? "Document")
         .confirmationDialog(
             "Delete this document?",
             isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
@@ -67,6 +64,36 @@ struct DocumentDetailView: View {
         }
         .refreshable {
             await model.loadDetail(id: documentID)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let detail {
+            versionPicker(detail)
+            if let version = model.currentVersion {
+                metaRow(version)
+                DocumentsBodyView(text: version.text)
+                actionRow(version)
+            }
+        } else if model.isDetailLoading {
+            ProgressView("Loading…")
+                .frame(maxWidth: .infinity)
+                .padding(.top, Spacing.xl)
+        } else if detailError != nil {
+            EmptyStateView(symbol: "doc.text.magnifyingglass", title: "Could not load the document.", message: nil)
+        }
+    }
+
+    private func errorBanner(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(Theme.danger)
+            Button("Retry") {
+                Task { await model.loadDetail(id: documentID) }
+            }
+            .font(.footnote.weight(.medium))
         }
     }
 
@@ -129,7 +156,9 @@ struct DocumentDetailView: View {
 
     private func remove(_ document: DeliverableSummary) {
         Task {
-            await model.delete(id: document.id)
+            if await model.delete(id: document.id) {
+                dismiss()
+            }
         }
     }
 }

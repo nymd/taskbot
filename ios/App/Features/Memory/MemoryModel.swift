@@ -25,6 +25,7 @@ struct MemoryGroupSection: Identifiable {
 final class MemoryModel {
     private(set) var memories: [SharedMemory] = []
     private(set) var isLoading = false
+    private(set) var hasLoaded = false
     var loadError: String?
     var actionError: String?
 
@@ -66,9 +67,13 @@ final class MemoryModel {
         isLoading = true
         defer { isLoading = false }
         do {
-            memories = try await client.memories()
+            let result = try await client.memories()
+            if Task.isCancelled { return }
+            memories = result
+            hasLoaded = true
             loadError = nil
         } catch {
+            if Task.isCancelled { return }
             loadError = Self.errorMessage(from: error, fallback: "Could not load memories.")
             handleUnauthorizedIfNeeded(error)
         }
@@ -76,15 +81,19 @@ final class MemoryModel {
 
     // MARK: - actions
 
-    func add(kind: MemoryKind, subject: String, text: String) async {
-        guard let client else { return }
+    /// Adds a memory; returns whether it succeeded so the add sheet can close on success.
+    @discardableResult
+    func add(kind: MemoryKind, subject: String, text: String) async -> Bool {
+        guard let client else { return false }
         actionError = nil
         do {
             _ = try await client.createMemory(kind: kind, subject: subject, text: text)
             await reload()
+            return true
         } catch {
             actionError = Self.errorMessage(from: error, fallback: "Could not add the memory.")
             handleUnauthorizedIfNeeded(error)
+            return false
         }
     }
 
@@ -98,8 +107,10 @@ final class MemoryModel {
         await patch(memory.id, patch: SharedMemoryPatch(status: .outdated), fallback: "Could not mark this outdated.")
     }
 
-    /// Edits a memory; fields that did not change are omitted from the patch.
-    func edit(_ memory: SharedMemory, kind: MemoryKind, subject: String, text: String) async {
+    /// Edits a memory; fields that did not change are omitted from the patch. Returns whether
+    /// it succeeded so the edit form can close on success and keep the typed text on failure.
+    @discardableResult
+    func edit(_ memory: SharedMemory, kind: MemoryKind, subject: String, text: String) async -> Bool {
         var changes = SharedMemoryPatch()
         if kind != memory.kind && kind != .unknown {
             changes.kind = kind
@@ -110,7 +121,7 @@ final class MemoryModel {
         if text != memory.text {
             changes.text = text
         }
-        await patch(memory.id, patch: changes, fallback: "Could not save this.")
+        return await patch(memory.id, patch: changes, fallback: "Could not save this.")
     }
 
     func delete(_ memory: SharedMemory) async {
@@ -125,15 +136,18 @@ final class MemoryModel {
         }
     }
 
-    private func patch(_ id: String, patch: SharedMemoryPatch, fallback: String) async {
-        guard let client else { return }
+    @discardableResult
+    private func patch(_ id: String, patch: SharedMemoryPatch, fallback: String) async -> Bool {
+        guard let client else { return false }
         actionError = nil
         do {
             _ = try await client.updateMemory(id: id, patch: patch)
             await reload()
+            return true
         } catch {
             actionError = Self.errorMessage(from: error, fallback: fallback)
             handleUnauthorizedIfNeeded(error)
+            return false
         }
     }
 

@@ -11,11 +11,20 @@ struct DocumentsRootView: View {
 
     var body: some View {
         List {
-            if let error = model.loadError, model.documents.isEmpty {
+            if let error = model.actionError ?? model.loadError {
                 Section {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.danger)
+                    errorBanner(error)
+                }
+            }
+            if !model.hasLoaded && model.loadError == nil {
+                Section {
+                    ProgressView("Loading…")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Spacing.l)
+                }
+            } else if model.hasLoaded && model.documents.isEmpty && model.loadError == nil {
+                Section {
+                    EmptyStateView(symbol: "doc.text.magnifyingglass", title: "No documents yet.", message: nil)
                 }
             }
             ForEach(model.documents, id: \.id) { document in
@@ -66,6 +75,19 @@ struct DocumentsRootView: View {
         .task {
             await model.reload()
         }
+    }
+
+    private func errorBanner(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(Theme.danger)
+            Button("Retry") {
+                Task { await model.reload() }
+            }
+            .font(.footnote.weight(.medium))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func remove(_ document: DeliverableSummary) {

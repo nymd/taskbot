@@ -11,11 +11,18 @@ struct MemoryRootView: View {
 
     var body: some View {
         List {
-            if let error = model.loadError, model.memories.isEmpty {
+            if let error = model.loadError {
                 Section {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.danger)
+                    VStack(alignment: .leading, spacing: Spacing.s) {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.danger)
+                        Button("Retry") {
+                            Task { await model.reload() }
+                        }
+                        .font(.footnote.weight(.medium))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             ForEach(MemoryModel.sections(from: model.memories)) { section in
@@ -29,7 +36,7 @@ struct MemoryRootView: View {
                             onMarkOutdated: { Task { await model.markOutdated(memory) } },
                             onDelete: { deleteTarget = memory },
                             onSaveEdit: { kind, subject, text in
-                                Task { await model.edit(memory, kind: kind, subject: subject, text: text) }
+                                await model.edit(memory, kind: kind, subject: subject, text: text)
                             }
                         )
                     }
@@ -37,11 +44,16 @@ struct MemoryRootView: View {
                     SectionHeader(title: section.title, count: section.items.count)
                 }
             }
-            if model.memories.isEmpty && model.loadError == nil {
-                if model.isLoading {
-                    ProgressView("Loading…")
-                } else {
+            if model.hasLoaded && model.loadError == nil && model.memories.isEmpty {
+                Section {
                     EmptyStateView(symbol: "brain", title: "Nothing remembered yet.", message: nil)
+                }
+            }
+            if !model.hasLoaded && model.loadError == nil {
+                Section {
+                    ProgressView("Loading…")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, Spacing.l)
                 }
             }
         }
@@ -54,18 +66,28 @@ struct MemoryRootView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 AddMemorySheetButton { kind, subject, text in
-                    Task { await model.add(kind: kind, subject: subject, text: text) }
+                    await model.add(kind: kind, subject: subject, text: text)
                 }
             }
         }
         .overlay(alignment: .bottom) {
             if let error = model.actionError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.danger)
-                    .padding(Spacing.s)
-                    .background(Theme.surface, in: Capsule())
-                    .padding(.bottom, Spacing.s)
+                HStack(spacing: Spacing.s) {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.danger)
+                    Button {
+                        model.actionError = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    .accessibilityLabel("Dismiss the error")
+                }
+                .padding(Spacing.s)
+                .background(Theme.surface, in: Capsule())
+                .padding(.bottom, Spacing.s)
             }
         }
         .confirmationDialog(
@@ -132,7 +154,7 @@ private struct MemoryRowView: View {
     let onDiscard: () -> Void
     let onMarkOutdated: () -> Void
     let onDelete: () -> Void
-    let onSaveEdit: (MemoryKind, String, String) -> Void
+    let onSaveEdit: (MemoryKind, String, String) async -> Bool
 
     @State private var editing = false
     @State private var kind: MemoryKind = .fact
@@ -179,7 +201,7 @@ private struct MemoryRowView: View {
                         if editing {
                             editing = false
                         } else {
-                            kind = memory.kind
+                            kind = memory.kind == .unknown ? .fact : memory.kind
                             subject = memory.subject
                             text = memory.text
                             editing = true
@@ -200,6 +222,13 @@ private struct MemoryRowView: View {
 
     private var editForm: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
+            Picker("Kind", selection: $kind) {
+                ForEach([MemoryKind.person, .org, .project, .preference, .fact], id: \.self) { option in
+                    Text(kindLabel(option)).tag(option)
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(Theme.textPrimary)
             TextField("Subject (optional)", text: $subject)
                 .textFieldStyle(.roundedBorder)
             TextEditor(text: $text)
@@ -208,15 +237,23 @@ private struct MemoryRowView: View {
                 .padding(Spacing.xs)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
             PrimaryButton(title: "Save", enabled: isValid) {
-                onSaveEdit(kind, subject.trimmingCharacters(in: .whitespacesAndNewlines), text.trimmingCharacters(in: .whitespacesAndNewlines))
-                editing = false
+                let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task {
+                    if await onSaveEdit(kind, trimmedSubject, trimmedText) {
+                        editing = false
+                    }
+                }
             }
         }
     }
 
     private var isValid: Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && trimmed.count <= Self.textMax && subject.count <= Self.subjectMax
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty
+            && trimmed.utf16.count <= Self.textMax
+            && trimmedSubject.utf16.count <= Self.subjectMax
     }
 
     private var statusTone: PillTone {
@@ -250,7 +287,7 @@ private struct MemoryRowView: View {
 
 /// The "Add a memory" toolbar button and its sheet.
 private struct AddMemorySheetButton: View {
-    let onAdd: (MemoryKind, String, String) -> Void
+    let onAdd: (MemoryKind, String, String) async -> Bool
     @State private var showing = false
 
     var body: some View {
@@ -262,16 +299,16 @@ private struct AddMemorySheetButton: View {
         .accessibilityLabel("Add a memory")
         .sheet(isPresented: $showing) {
             AddMemorySheet { kind, subject, text in
-                showing = false
-                onAdd(kind, subject, text)
+                await onAdd(kind: kind, subject: subject, text: text)
             }
         }
     }
 }
 
-/// The add form: kind, optional subject and the text.
+/// The add form: kind, optional subject and the text. The sheet stays open with the typed text
+/// until the memory was actually added.
 private struct AddMemorySheet: View {
-    let onAdd: (MemoryKind, String, String) -> Void
+    let onAdd: (MemoryKind, String, String) async -> Bool
     @Environment(\.dismiss) private var dismiss
 
     @State private var kind: MemoryKind = .fact
@@ -305,7 +342,13 @@ private struct AddMemorySheet: View {
                     .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
 
                 PrimaryButton(title: "Add", enabled: isValid) {
-                    onAdd(kind, subject.trimmingCharacters(in: .whitespacesAndNewlines), text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task {
+                        if await onAdd(kind: kind, subject: trimmedSubject, text: trimmedText) {
+                            dismiss()
+                        }
+                    }
                 }
                 Spacer()
             }
@@ -323,7 +366,10 @@ private struct AddMemorySheet: View {
 
     private var isValid: Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && trimmed.count <= 1000 && subject.count <= 120
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty
+            && trimmed.utf16.count <= Self.textMax
+            && trimmedSubject.utf16.count <= Self.subjectMax
     }
 
     private func kindLabel(_ kind: MemoryKind) -> String {

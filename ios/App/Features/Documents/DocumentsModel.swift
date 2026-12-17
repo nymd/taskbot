@@ -10,7 +10,10 @@ final class DocumentsModel {
     private(set) var detail: DeliverableDetailResponse?
     private(set) var selectedVersion: Int?
     private(set) var isLoading = false
+    private(set) var isDetailLoading = false
+    private(set) var hasLoaded = false
     var loadError: String?
+    var detailError: String?
     var actionError: String?
 
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
@@ -29,29 +32,40 @@ final class DocumentsModel {
         isLoading = true
         defer { isLoading = false }
         do {
-            documents = try await client.documents()
+            let result = try await client.documents()
+            if Task.isCancelled { return }
+            documents = result
+            hasLoaded = true
             loadError = nil
         } catch {
+            if Task.isCancelled { return }
             loadError = Self.errorMessage(from: error, fallback: "Could not load documents.")
             handleUnauthorizedIfNeeded(error)
         }
     }
 
+    /// Loads one document's detail. The screen only shows it while `detail.item.id` matches its
+    /// own id; a failed refresh keeps the already loaded detail instead of blanking it.
     func loadDetail(id: String) async {
         guard let client else { return }
+        if detail?.item.id != id {
+            selectedVersion = nil
+        }
+        isDetailLoading = true
+        defer { isDetailLoading = false }
         do {
             let response = try await client.document(id: id)
+            if Task.isCancelled { return }
             detail = response
             if let selectedVersion, response.versions.contains(where: { $0.version == selectedVersion }) {
                 // keep the user's choice
             } else {
                 selectedVersion = response.versions.first?.version
             }
-            loadError = nil
+            detailError = nil
         } catch {
-            detail = nil
-            selectedVersion = nil
-            loadError = Self.errorMessage(from: error, fallback: "Could not load the document.")
+            if Task.isCancelled { return }
+            detailError = Self.errorMessage(from: error, fallback: "Could not load the document.")
             handleUnauthorizedIfNeeded(error)
         }
     }
@@ -82,15 +96,23 @@ final class DocumentsModel {
         }
     }
 
-    func delete(id: String) async {
-        guard let client else { return }
+    /// Deletes the whole document; returns whether it succeeded so the detail can dismiss.
+    @discardableResult
+    func delete(id: String) async -> Bool {
+        guard let client else { return false }
         actionError = nil
         do {
             try await client.deleteDocument(id: id)
             documents.removeAll { $0.id == id }
+            if detail?.item.id == id {
+                detail = nil
+                selectedVersion = nil
+            }
+            return true
         } catch {
             actionError = Self.errorMessage(from: error, fallback: "Could not delete the document.")
             handleUnauthorizedIfNeeded(error)
+            return false
         }
     }
 

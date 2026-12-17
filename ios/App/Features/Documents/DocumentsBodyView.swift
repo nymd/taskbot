@@ -14,6 +14,7 @@ struct DocumentsBodyView: View {
         enum Kind {
             case heading(Int)
             case listItem
+            case numberedList(Int)
             case code
             case paragraph
         }
@@ -74,7 +75,7 @@ struct DocumentsBodyView: View {
             }
             if let match = line.firstMatch(of: /^(\d+)\. (.+)$/) {
                 flushParagraph()
-                result.append(Block(text: String(match.output.2), kind: .listItem))
+                result.append(Block(text: String(match.output.2), kind: .numberedList(Int(String(match.output.1)) ?? 0)))
                 continue
             }
             paragraph.append(line)
@@ -95,6 +96,12 @@ struct DocumentsBodyView: View {
                 case .listItem:
                     HStack(alignment: .top, spacing: Spacing.s) {
                         Text("•")
+                            .foregroundStyle(Theme.textSecondary)
+                        inlineText(block.text)
+                    }
+                case .numberedList(let number):
+                    HStack(alignment: .top, spacing: Spacing.s) {
+                        Text("\(number).")
                             .foregroundStyle(Theme.textSecondary)
                         inlineText(block.text)
                     }
