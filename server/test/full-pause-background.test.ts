@@ -96,7 +96,7 @@ test('titles: a fully paused user is not titled and does not use up the candidat
   for (let i = 0; i < 20; i++) {
     seedUser(`u_fp_t${i}`);
     seedBot(`b_fp_t${i}`, `u_fp_t${i}`);
-    seedGen(`b_fp_t${i}`, 1, [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }], at - 60_000);
+    seedGen(`b_fp_t${i}`, 1, [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }, { role: 'user', text: 'c' }], at - 3_600_000 - i * 1000);
     setFullPause(`u_fp_t${i}`, true);
   }
   seedUser('u_fp_live');
@@ -139,6 +139,9 @@ test('consolidateBot: a fully paused user is left alone and consolidated after r
   seedUser('u_fp_m');
   seedBot('b_fp_m', 'u_fp_m');
   seedMemoryMessages('b_fp_m', t - 2000);
+  seedUser('u_fp_m2');
+  seedBot('b_fp_m2', 'u_fp_m2');
+  seedMemoryMessages('b_fp_m2', t - 2000);
   let llmCalls = 0;
   setConsolidateLlmForTests(async () => { llmCalls++; return '{"memories":[{"text":"User likes tea"}]}'; });
 
@@ -149,19 +152,27 @@ test('consolidateBot: a fully paused user is left alone and consolidated after r
   assert.equal((db.prepare('SELECT COUNT(*) n FROM memory_jobs WHERE bot_id=?').get('b_fp_m') as any).n, 0, 'no memory_jobs row is written');
   assert.equal((db.prepare('SELECT COUNT(*) n FROM memories WHERE bot_id=?').get('b_fp_m') as any).n, 0);
 
+  const other = await consolidateBot('b_fp_m2', { upTo: t });
+  assert.deepEqual(other.added, ['User likes tea'], 'another user is consolidated while the first is paused');
+  assert.equal(llmCalls, 1, 'the other user still costs a model call');
+
   setPaused('u_fp_m', true);
   setFullPause('u_fp_m', false);
   const after = await consolidateBot('b_fp_m', { upTo: t });
   assert.deepEqual(after.added, ['User likes tea'], 'the messages are consolidated after resume');
-  assert.equal(llmCalls, 1);
+  assert.equal(llmCalls, 2);
 });
 
 test('maybeCompact: a fully paused user keeps its history, even with force', async () => {
   seedUser('u_fp_c');
   seedBot('b_fp_c', 'u_fp_c');
+  seedUser('u_fp_c2');
+  seedBot('b_fp_c2', 'u_fp_c2');
   const items = Array.from({ length: 6 }, (_, i) => ({ role: 'user', content: `turn ${i + 1}: ` + 'x'.repeat(2000) }));
   appendHistory('b_fp_c', items);
   const loaded = loadHistory('b_fp_c');
+  appendHistory('b_fp_c2', items);
+  const otherLoaded = loadHistory('b_fp_c2');
   let summaryCalls = 0;
   setSummaryLlmForTests(async () => { summaryCalls++; return 'a summary'; });
 
@@ -170,11 +181,15 @@ test('maybeCompact: a fully paused user keeps its history, even with force', asy
   assert.equal(await maybeCompact('b_fp_c', loaded, { force: true, limit: 4000 }), loaded, 'force does not compact a paused history');
   assert.equal(summaryCalls, 0, 'no model call for a paused user');
 
+  const other = await maybeCompact('b_fp_c2', otherLoaded, { limit: 4000 });
+  assert.notEqual(other, otherLoaded, 'another user is compacted while the first is paused');
+  assert.equal(summaryCalls, 1, 'the other user still costs a model call');
+
   setPaused('u_fp_c', true);
   setFullPause('u_fp_c', false);
   const next = await maybeCompact('b_fp_c', loaded, { limit: 4000 });
   assert.notEqual(next, loaded, 'after resume the history is compacted');
-  assert.equal(summaryCalls, 1);
+  assert.equal(summaryCalls, 2);
 });
 
 // ---------- delegations ----------
