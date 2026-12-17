@@ -382,7 +382,7 @@ test('a turn queued behind a running one is held when pause starts', async () =>
   assert.equal(modelCalls, 1, 'only the first turn made a model call');
 });
 
-test('a bot message and an inbox dismiss are held during a full pause', async () => {
+test('a bot message is held during a full pause and an inbox dismiss of a self approval is refused until the pause lifts', async () => {
   seed('bh_bot_inbox');
   const userId = 'u_bh_bot_inbox';
   // Park a real approval first: it files its own inbox item.
@@ -403,16 +403,31 @@ test('a bot message and an inbox dismiss are held during a full pause', async ()
     headers: { cookie, 'content-type': 'application/json' },
     body: JSON.stringify({ status: 'dismissed' }),
   });
-  assert.equal(res.status, 200, 'the item was dismissed');
+  // The dismiss is a decision like POST /approvals/:id: refused while paused, writing nothing.
+  assert.equal(res.status, 409, 'the decision was refused');
+  assert.deepEqual(await res.json(), { error: 'Taskbot is paused.' });
   await botQueue('bh_bot_inbox');
-  // Both are held: the bot message and the dismissed approval's resume.
+  // Only the bot message is held: the refused dismiss left no resume behind.
   const held = readHeldForBot('bh_bot_inbox');
-  assert.deepEqual(held.map((h) => h.trigger.type).sort(), ['bot', 'resume'], 'the bot message and the resume are held');
-  assert.ok(held.every((h) => h.reason === 'paused'), 'both are held by the pause');
+  assert.deepEqual(held.map((h) => h.trigger.type), ['bot'], 'only the bot message is held');
+  assert.equal(held[0].reason, 'paused', 'the bot message is held by the pause');
   assert.equal(modelCalls, callsAfterPark, 'neither made a model call');
-  // The dismissed approval is denied and its parked batch survives.
-  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(approvalId)!.status, 'denied');
+  assert.equal((db.prepare('SELECT status FROM inbox_items WHERE id=?').get(item.id) as any).status, 'open', 'the item was not written');
+  assert.equal((db.prepare('SELECT status FROM approvals WHERE id=?').get(approvalId) as any).status, 'pending', 'the approval was not decided');
   assert.ok(db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('bh_bot_inbox'), 'the parked batch survives');
+
+  // Once the pause lifts, the same dismiss denies the approval and its resume runs.
+  setFullPause(userId, false);
+  const res2 = await inboxApi.request(`/${item.id}`, {
+    method: 'PATCH',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'dismissed' }),
+  });
+  assert.equal(res2.status, 200, 'the item was dismissed');
+  assert.equal((db.prepare('SELECT status FROM approvals WHERE id=?').get(approvalId) as any).status, 'denied', 'the dismissed approval is denied');
+  await botQueue('bh_bot_inbox');
+  assert.equal(modelCalls, callsAfterPark + 1, 'the resume made exactly one model call');
+  assert.ok(!db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('bh_bot_inbox'), 'the parked batch completed');
 });
 
 // ---------- the paused_all migration on an old database (subprocess: the test DB is :memory: at import time) ----------
