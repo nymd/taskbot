@@ -27,6 +27,8 @@ import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
 import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
+import { notifyDevices } from '../apns.js';
+import { inWorkingHours } from '../inbox.js';
 import { isChannelThreadRow } from '../channels.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { getBriefingSettings } from '../briefings.js';
@@ -773,6 +775,8 @@ export const TOOLS: ToolDef[] = [
     label: 'Waiting on you',
     impl: async (a, ctx) => {
       appendRow(ctx.botId, 'card', { type: 'card', card: 'question', question: a.question, options: (a.options ?? []).slice(0, 6), status: 'pending', origin: ctx.origin });
+      // A user-origin question is pushed always; a self or routine one only inside working hours.
+      if (ctx.origin === 'user' || inWorkingHours(ctx.userId, now())) notifyDevices(ctx.userId, { kind: 'question', id: ctx.botId });
       return { output: 'Question shown to the user. Stop here and wait for their answer.', endTurn: true };
     },
   },

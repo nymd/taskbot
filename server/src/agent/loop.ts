@@ -7,6 +7,7 @@ import { appendHistory, appendRow, BotGoneError, clearLive, emitBot, getBotRow, 
 import type { MessageBody, ToolCallBody } from '../types.js';
 import { composioTools, toolkitInfo } from '../composio.js';
 import { fileItem, resolveByKey } from '../inbox.js';
+import { notifyDevices } from '../apns.js';
 import { systemPrompt } from './prompt.js';
 import { repairHistory } from './history.js';
 import { maybeCompact, noteUsage } from './memory.js';
@@ -712,7 +713,11 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         : !fits
           ? 'Waiting for your answer. This request is too large to show here: open the chat to answer it.'
           : 'Waiting for your answer. Open Review to see the full request.';
-      fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title: `${restrictedLabel(botId) ?? getBotRow(botId)?.name ?? 'the bot'} is waiting for your approval`, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
+      const approvalItem = fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title: `${restrictedLabel(botId) ?? getBotRow(botId)?.name ?? 'the bot'} is waiting for your approval`, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
+      // A user-origin approval is pushed always, inside or outside working hours. Self and routine
+      // approvals are urgent items: inbox.ts pushes those (deferring outside hours) with the
+      // approval kind, so they are not sent again here.
+      if (origin === 'user') notifyDevices(userId, { kind: 'approval', id: approvalItem.item.id });
       return true;
     }
 
