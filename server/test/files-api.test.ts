@@ -7,6 +7,7 @@ import { createApp } from '../src/app.js';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { assignFile, cleanupUnassigned, createFile, deleteFile, filePath, getFile, readParts, replaceParts } from '../src/files/store.js';
+import { isExtracting } from '../src/files/jobs.js';
 import { sha256 } from '../src/lib/ids.js';
 
 const app = createApp();
@@ -165,6 +166,24 @@ test('assignFile reuses the id in the same scope and copies in another', () => {
   assert.ok(copied);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM files').get()!.n >= 2, true);
   assert.equal(assignFile('fa2', 'missing', to), null);
+});
+
+test('assignFile queues a copied row that is still processing', () => {
+  const info = createFile({ userId: user('fa8'), name: 'q.txt', mime: 'text/plain', bytes: Buffer.from('x'), kind: 'upload' });
+  assert.equal(info.status, 'processing');
+  const first = assignFile('fa8', info.id, { botId: 'b1', channelBotId: null, taskId: 't1' });
+  assert.equal(first, info.id);
+  const copy = assignFile('fa8', info.id, { botId: 'b2', channelBotId: 'ch1', taskId: null })!;
+  assert.notEqual(copy, info.id);
+  // The copy keeps the processing status and joins the queue instead of waiting for a restart.
+  assert.equal((db.prepare('SELECT status FROM files WHERE id=?').get(copy) as any).status, 'processing');
+  assert.equal(isExtracting(copy), true);
+  // A copy of a finished row is not queued again.
+  replaceParts(info.id, 'ready', [{ ord: 0, label: 'p', kind: 'text', text: 'x', status: 'ok', note: '' }]);
+  const done = assignFile('fa8', info.id, { botId: 'b3', channelBotId: 'ch2', taskId: null })!;
+  assert.notEqual(done, copy);
+  assert.equal((db.prepare('SELECT status FROM files WHERE id=?').get(done) as any).status, 'ready');
+  assert.equal(isExtracting(done), false);
 });
 
 test('readParts refuses unassigned and other-scope files and pages long text', () => {
