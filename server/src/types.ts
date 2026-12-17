@@ -95,9 +95,6 @@ export type CardBody =
       logo?: string;
       args: unknown;
       status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired';
-      /** Every policy key an "always" grant would store for this approval; present only when the
-       *  approval covers more than one, i.e. a batch whose standing rule is wider than one tool. */
-      keys?: string[];
       /** True when the detail was cut at MAX_APPROVAL_DETAIL: the request is longer than the card shows. */
       truncated?: boolean;
       /** Origin of the turn that created the card; rendering only, never the basis of a decision. */

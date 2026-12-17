@@ -8,6 +8,11 @@ import { ToolkitLogo } from '../ToolkitLogo';
 
 type Card<K extends CardBody['card']> = Extract<CardBody, { card: K }>;
 
+/** The approval card's batch key list, declared optionally here because the shared type does not carry
+ *  it. When the server reports it, it holds every policy key an "always" grant would store, which is
+ *  more than one for a batch: a single tool's summary would misdescribe that grant. */
+type ApprovalCardBody = Card<'approval'> & { keys?: string[] };
+
 function useBusy() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +45,7 @@ export const humanizeToolkit = (slug: string) => KNOWN[slug.toLowerCase()] ?? sl
 
 const APPROVAL_OUTCOME: Record<string, string> = { allowed: 'Allowed once', always: 'Always allowed', denied: 'Not allowed', expired: 'Expired' };
 
-export function ApprovalCard({ row, body, noComposer }: { row: Row; body: Card<'approval'>; noComposer?: boolean }) {
+export function ApprovalCard({ row, body, noComposer }: { row: Row; body: ApprovalCardBody; noComposer?: boolean }) {
   const { busy, error, run } = useBusy();
   const [confirmingAlways, setConfirmingAlways] = useState(false);
   const pending = body.status === 'pending';
