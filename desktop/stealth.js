@@ -2,8 +2,8 @@
   'use strict';
 
   try {
-    if (window[Symbol.for('grokbot.stealth')]) return;
-    Object.defineProperty(window, Symbol.for('grokbot.stealth'), { value: true });
+    if (window[Symbol.for('taskbot.stealth')]) return;
+    Object.defineProperty(window, Symbol.for('taskbot.stealth'), { value: true });
   } catch (e) {
     return;
   }

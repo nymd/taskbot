@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS device_codes (
 }
 
 export function deviceUrl(): string | null {
-  const url = process.env.GROKBOT_DEVICE_URL;
+  const url = process.env.TASKBOT_DEVICE_URL;
   return url && url.startsWith('https://') ? url : null;
 }
 

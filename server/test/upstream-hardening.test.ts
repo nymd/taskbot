@@ -34,7 +34,7 @@ test('COMPOSIO_MULTI_EXECUTE_TOOL still approves its inner items', () => {
 // ---------- upstream #6: a malformed cookie must not throw ----------
 
 test('userFromCookieHeader survives a lone percent-escape', () => {
-  assert.equal(userFromCookieHeader('grokbot_session=%'), null);
+  assert.equal(userFromCookieHeader('taskbot_session=%'), null);
 });
 
 // ---------- upstream #4: a bad upgrade request must not crash the server ----------

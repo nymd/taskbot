@@ -27,7 +27,7 @@ const callAs = async (name: string, userId: string, botId: string, args: any, or
   const ctx = { userId, botId, depth: 0, origin, enqueueBotMessage: () => {} } as unknown as ToolCtx;
   return toolMap.get(name)!.impl(args, ctx);
 };
-const cookie = (u: string) => `grokbot_session=tok_${u}`;
+const cookie = (u: string) => `taskbot_session=tok_${u}`;
 
 setInboxClockForTests(() => t);
 

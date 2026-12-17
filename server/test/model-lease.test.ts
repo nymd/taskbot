@@ -32,7 +32,7 @@ function setLeaseEnv(extra: Record<string, string> = {}): void {
   env.modelLeaseUrl = 'http://127.0.0.1:8091';
   env.modelLeaseToken = 'tok';
   env.modelLeaseProfile = 'shop-inkling';
-  env.modelLeaseHolder = 'grokbot';
+  env.modelLeaseHolder = 'taskbot';
   env.llmModel = MODEL;
   env.llmIsXai = false;
   Object.assign(env, extra);
@@ -164,7 +164,7 @@ test('not served: first call POSTs the lease and waits on the busy reason; held 
   const p1 = postsLease(f.calls);
   assert.equal(p1.length, 1);
   assert.equal(p1[0].headers.authorization, 'Bearer tok');
-  assert.deepEqual(p1[0].body, { holder: 'grokbot', profile: 'shop-inkling', ttl: 300 });
+  assert.deepEqual(p1[0].body, { holder: 'taskbot', profile: 'shop-inkling', ttl: 300 });
 
   const e2 = (await capture(() => requireLlmModel())) as ModelWaitError;
   assert.ok(e2 instanceof ModelWaitError);
@@ -174,7 +174,7 @@ test('not served: first call POSTs the lease and waits on the busy reason; held 
   setLeaseHeldListener(() => {
     heldFires += 1;
   });
-  leaseView = { state: 'held', holders: ['grokbot'], model: MODEL, idle_seconds: 10, idle_needed: 10 };
+  leaseView = { state: 'held', holders: ['taskbot'], model: MODEL, idle_seconds: 10, idle_needed: 10 };
   await sleep(30);
   assert.equal(heldFires, 1);
   assert.equal(modelLeasePhaseForTests(), 'held');
@@ -185,7 +185,7 @@ test('not served: first call POSTs the lease and waits on the busy reason; held 
 
   await releaseLlmModel();
   assert.equal(deletes(f.calls).length, 1);
-  assert.equal(deletes(f.calls)[0].url, 'http://127.0.0.1:8091/lease?holder=grokbot');
+  assert.equal(deletes(f.calls)[0].url, 'http://127.0.0.1:8091/lease?holder=taskbot');
   await releaseLlmModel();
   assert.equal(deletes(f.calls).length, 1);
 });
@@ -302,7 +302,7 @@ test('held listener fires once on transition into held; a held view without our 
   assert.equal(modelLeasePhaseForTests(), 'requested', 'a held view without our holder must not adopt');
   assert.equal(heldFires, 0);
 
-  leaseView = { state: 'held', holders: ['grokbot'], model: MODEL, idle_seconds: 5, idle_needed: 5 };
+  leaseView = { state: 'held', holders: ['taskbot'], model: MODEL, idle_seconds: 5, idle_needed: 5 };
   await sleep(25);
   assert.equal(modelLeasePhaseForTests(), 'held');
   assert.equal(heldFires, 1);
@@ -472,7 +472,7 @@ test('a granted view that serves another model triggers one DELETE and an error'
   setLeaseEnv();
   const f = makeFetch();
   f.on('GET', isModels, () => resp(200, { data: [{ id: 'other' }] }));
-  f.on('GET', isLease, () => resp(200, { state: 'held', holders: ['grokbot'], model: 'wrong-model' }));
+  f.on('GET', isLease, () => resp(200, { state: 'held', holders: ['taskbot'], model: 'wrong-model' }));
   f.on('DELETE', isDelete, () => resp(200, {}));
   setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
   const e = (await capture(() => requireLlmModel())) as ModelSwitchFailedError;
@@ -487,7 +487,7 @@ test('adoption: an existing lease held under our holder is adopted without a POS
   let modelsBody = { data: [{ id: 'other' }] };
   const f = makeFetch();
   f.on('GET', isModels, () => resp(200, modelsBody));
-  f.on('GET', isLease, () => resp(200, { state: 'held', holders: ['grokbot'], model: MODEL, idle_seconds: 5, idle_needed: 5 }));
+  f.on('GET', isLease, () => resp(200, { state: 'held', holders: ['taskbot'], model: MODEL, idle_seconds: 5, idle_needed: 5 }));
   f.on('POST', isLease, () => resp(200, { state: 'waiting', model: MODEL }));
   f.on('DELETE', isDelete, () => resp(200, {}));
   setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
@@ -521,7 +521,7 @@ test('the idle poll while parked: a served answer fires the listener, setParkedC
   await sleep(20);
   assert.ok(reasons.length >= 1, 'the reason listener runs each poll tick');
   assert.equal(heldFires, 1, 'a served model fires the held listener once');
-  leaseView = { state: 'held', holders: ['grokbot'], model: MODEL };
+  leaseView = { state: 'held', holders: ['taskbot'], model: MODEL };
   await sleep(20);
   const mid = reasons.length;
   assert.ok(mid > 0);

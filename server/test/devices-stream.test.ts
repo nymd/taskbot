@@ -23,7 +23,7 @@ function makeApp(): Hono {
 function sessionCookie(userId: string): string {
   const t = `ds_sess_${userId}_${now()}_${Math.random().toString(36).slice(2)}`;
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(t, userId, now(), now() + 3600_000);
-  return `grokbot_session=${t}`;
+  return `taskbot_session=${t}`;
 }
 
 async function pair(userId: string): Promise<string> {
@@ -51,16 +51,16 @@ async function readWithin<T>(read: Promise<T>, ms: number): Promise<T | null> {
 }
 
 before(() => {
-  savedUrl = process.env.GROKBOT_DEVICE_URL;
+  savedUrl = process.env.TASKBOT_DEVICE_URL;
   savedAllowed = process.env.ALLOWED_EMAILS;
-  process.env.GROKBOT_DEVICE_URL = DEVICE_URL;
+  process.env.TASKBOT_DEVICE_URL = DEVICE_URL;
   process.env.ALLOWED_EMAILS = 'stream@ok.test';
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('ds_u1', 'stream@ok.test', 'Stream', Date.now());
 });
 
 after(() => {
-  if (savedUrl === undefined) delete process.env.GROKBOT_DEVICE_URL;
-  else process.env.GROKBOT_DEVICE_URL = savedUrl;
+  if (savedUrl === undefined) delete process.env.TASKBOT_DEVICE_URL;
+  else process.env.TASKBOT_DEVICE_URL = savedUrl;
   if (savedAllowed === undefined) delete process.env.ALLOWED_EMAILS;
   else process.env.ALLOWED_EMAILS = savedAllowed;
 });

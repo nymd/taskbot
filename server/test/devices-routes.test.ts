@@ -24,7 +24,7 @@ function makeApp(): Hono {
 function sessionCookie(userId: string): string {
   const t = `dr_sess_${userId}_${now()}_${Math.random().toString(36).slice(2)}`;
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(t, userId, now(), now() + 3600_000);
-  return `grokbot_session=${t}`;
+  return `taskbot_session=${t}`;
 }
 
 async function pair(userId: string): Promise<string> {
@@ -43,17 +43,17 @@ async function pair(userId: string): Promise<string> {
 }
 
 before(() => {
-  savedUrl = process.env.GROKBOT_DEVICE_URL;
+  savedUrl = process.env.TASKBOT_DEVICE_URL;
   savedAllowed = process.env.ALLOWED_EMAILS;
-  process.env.GROKBOT_DEVICE_URL = DEVICE_URL;
+  process.env.TASKBOT_DEVICE_URL = DEVICE_URL;
   process.env.ALLOWED_EMAILS = 'owner@ok.test,other@ok.test';
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('dr_u1', 'owner@ok.test', 'Owner', Date.now());
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('dr_u2', 'other@ok.test', 'Other', Date.now());
 });
 
 after(() => {
-  if (savedUrl === undefined) delete process.env.GROKBOT_DEVICE_URL;
-  else process.env.GROKBOT_DEVICE_URL = savedUrl;
+  if (savedUrl === undefined) delete process.env.TASKBOT_DEVICE_URL;
+  else process.env.TASKBOT_DEVICE_URL = savedUrl;
   if (savedAllowed === undefined) delete process.env.ALLOWED_EMAILS;
   else process.env.ALLOWED_EMAILS = savedAllowed;
 });
@@ -135,13 +135,13 @@ test('POST /api/devices/pair answers 429 after 20 failures and a valid code stil
   assert.equal((await attempt(code)).status, 200);
 });
 
-test('with GROKBOT_DEVICE_URL unset the bearer is 401', async () => {
+test('with TASKBOT_DEVICE_URL unset the bearer is 401', async () => {
   const token = await pair('dr_u1');
-  delete process.env.GROKBOT_DEVICE_URL;
+  delete process.env.TASKBOT_DEVICE_URL;
   try {
     const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
     assert.equal(res.status, 401);
   } finally {
-    process.env.GROKBOT_DEVICE_URL = DEVICE_URL;
+    process.env.TASKBOT_DEVICE_URL = DEVICE_URL;
   }
 });

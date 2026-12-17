@@ -330,7 +330,7 @@ export function backfillTaskAreas(): void {
 try {
   backfillTaskAreas();
 } catch (err) {
-  console.warn('[grokbot] task area backfill failed:', err instanceof Error ? err.message : err);
+  console.warn('[taskbot] task area backfill failed:', err instanceof Error ? err.message : err);
 }
 
 /** Fill the task source of tasks that predate it: the key claimed in task_sources says gmail or gdrive
@@ -357,7 +357,7 @@ export function backfillTaskSources(): void {
 try {
   backfillTaskSources();
 } catch (err) {
-  console.warn('[grokbot] task source backfill failed:', err instanceof Error ? err.message : err);
+  console.warn('[taskbot] task source backfill failed:', err instanceof Error ? err.message : err);
 }
 
 export const now = () => Date.now();

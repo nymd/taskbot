@@ -72,15 +72,15 @@ test('budgetFor: null context keeps the large fallback budgets', () => {
 });
 
 test('budgetFor: env overrides, empty and invalid values count as unset', () => {
-  assert.equal(budgetFor(40960, false, { GROKBOT_COMPACT_TOKENS: '22000' }).compactChars, 88000);
-  assert.equal(budgetFor(40960, true, { GROKBOT_COMPACT_TOKENS: '22000' }).compactChars, 51608);
-  assert.equal(budgetFor(196608, true, { GROKBOT_COMPACT_TOKENS: '22000' }).compactChars, 88000);
-  assert.equal(budgetFor(null, false, { GROKBOT_COMPACT_CHARS: '50000' }).compactChars, 50000);
-  assert.equal(budgetFor(40960, true, { GROKBOT_SUBAGENT_COMPACT_TOKENS: '5000' }).compactChars, 20000);
-  assert.equal(budgetFor(40960, false, { GROKBOT_SUBAGENT_COMPACT_TOKENS: '5000' }).compactChars, 81100);
-  assert.equal(budgetFor(40960, false, { GROKBOT_COMPACT_TOKENS: '' }).compactChars, 81100);
-  assert.equal(budgetFor(40960, false, { GROKBOT_COMPACT_TOKENS: 'abc' }).compactChars, 81100, 'non-numeric tokens count as unset (derived)');
-  assert.equal(budgetFor(null, false, { GROKBOT_COMPACT_TOKENS: 'abc' }).compactChars, 300000, 'non-numeric tokens with no window fall back to 300,000');
+  assert.equal(budgetFor(40960, false, { TASKBOT_COMPACT_TOKENS: '22000' }).compactChars, 88000);
+  assert.equal(budgetFor(40960, true, { TASKBOT_COMPACT_TOKENS: '22000' }).compactChars, 51608);
+  assert.equal(budgetFor(196608, true, { TASKBOT_COMPACT_TOKENS: '22000' }).compactChars, 88000);
+  assert.equal(budgetFor(null, false, { TASKBOT_COMPACT_CHARS: '50000' }).compactChars, 50000);
+  assert.equal(budgetFor(40960, true, { TASKBOT_SUBAGENT_COMPACT_TOKENS: '5000' }).compactChars, 20000);
+  assert.equal(budgetFor(40960, false, { TASKBOT_SUBAGENT_COMPACT_TOKENS: '5000' }).compactChars, 81100);
+  assert.equal(budgetFor(40960, false, { TASKBOT_COMPACT_TOKENS: '' }).compactChars, 81100);
+  assert.equal(budgetFor(40960, false, { TASKBOT_COMPACT_TOKENS: 'abc' }).compactChars, 81100, 'non-numeric tokens count as unset (derived)');
+  assert.equal(budgetFor(null, false, { TASKBOT_COMPACT_TOKENS: 'abc' }).compactChars, 300000, 'non-numeric tokens with no window fall back to 300,000');
 });
 
 test('budgetFor: tiny windows still get a usable budget', () => {

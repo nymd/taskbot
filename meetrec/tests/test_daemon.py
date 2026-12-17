@@ -143,7 +143,7 @@ class DaemonTestCase(unittest.TestCase):
         cfg = Config(
             dir=self.meetings,
             apps=("zoom",),
-            grokbot_url="http://127.0.0.1:8770",
+            taskbot_url="http://127.0.0.1:8770",
             token="tok",
             **overrides,
         )
@@ -200,7 +200,7 @@ class AutoStartTests(DaemonTestCase):
         self.assertIn("Recording meeting (zoom)", self.summaries())
         _, body = self.notified[-1]
         self.assertIn(
-            'PYTHONPATH=/home/alex/repos/grokbot/meetrec python3 -m meetrec discard',
+            'PYTHONPATH=/home/alex/repos/taskbot/meetrec python3 -m meetrec discard',
             body,
         )
 
@@ -659,9 +659,9 @@ class HttpPostTests(unittest.TestCase):
 class ConfigTests(unittest.TestCase):
     def test_defaults(self):
         cfg = config_from_env({})
-        self.assertEqual(str(cfg.dir), "/home/alex/repos/grokbot/data/meetings")
+        self.assertEqual(str(cfg.dir), "/home/alex/repos/taskbot/data/meetings")
         self.assertEqual(cfg.apps, DEFAULT_APPS)
-        self.assertEqual(cfg.grokbot_url, "http://127.0.0.1:8770")
+        self.assertEqual(cfg.taskbot_url, "http://127.0.0.1:8770")
         self.assertEqual(cfg.token, "")
         self.assertEqual(cfg.poll, 2.0)
         self.assertEqual(cfg.start_polls, 2)
@@ -675,13 +675,13 @@ class ConfigTests(unittest.TestCase):
             {
                 "MEETREC_DIR": "/tmp/m",
                 "MEETREC_APPS": "Zoom, discord",
-                "GROKBOT_URL": "http://host:9/",
+                "TASKBOT_URL": "http://host:9/",
                 "MEETINGS_TOKEN": "s3cret",
             }
         )
         self.assertEqual(str(cfg.dir), "/tmp/m")
         self.assertEqual(cfg.apps, ("zoom", "discord"))
-        self.assertEqual(cfg.grokbot_url, "http://host:9")
+        self.assertEqual(cfg.taskbot_url, "http://host:9")
         self.assertEqual(cfg.token, "s3cret")
 
 
@@ -717,7 +717,7 @@ class ServeSocketTests(unittest.TestCase):
         cfg = Config(
             dir=self.meetings,
             apps=("zoom",),
-            grokbot_url="http://127.0.0.1:8770",
+            taskbot_url="http://127.0.0.1:8770",
             token="",
             poll=0.05,
             ingest_every=3600,

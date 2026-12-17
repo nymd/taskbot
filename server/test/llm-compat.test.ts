@@ -29,7 +29,7 @@ test('xaiBodyFields: xAI sends exactly the three fields', () => {
   const body = xaiBodyFields({ isXai: true, botId: 'b1', generation: 3, userId: 'u1' });
   assert.deepEqual(Object.keys(body).sort(), ['include', 'prompt_cache_key', 'safety_identifier']);
   assert.deepEqual(body.include, ['reasoning.encrypted_content']);
-  assert.equal(body.prompt_cache_key, 'grokbot:b1:3');
+  assert.equal(body.prompt_cache_key, 'taskbot:b1:3');
   const sid = body.safety_identifier as string;
   assert.match(sid, /^[0-9a-f]{32}$/);
   assert.equal(sid, createHash('sha256').update('u1').digest('hex').slice(0, 32));
@@ -74,9 +74,9 @@ test('buildStructuredRequest: local gets a chat-completions body with response_f
 
 test('buildStructuredRequest: xAI keeps the Responses body with text.format', () => {
   const schema = { type: 'object' };
-  const { api, body } = buildStructuredRequest(true, 'grok', 'sys', 'usr', 'my_schema', schema);
+  const { api, body } = buildStructuredRequest(true, 'grok-4.6', 'sys', 'usr', 'my_schema', schema);
   assert.equal(api, 'responses');
-  assert.equal(body.model, 'grok');
+  assert.equal(body.model, 'grok-4.6');
   assert.equal((body.text as any).format.type, 'json_schema');
   assert.equal((body.text as any).format.name, 'my_schema');
 });

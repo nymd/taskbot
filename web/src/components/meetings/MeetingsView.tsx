@@ -207,7 +207,7 @@ function Speakers({ meeting }: { meeting: MeetingDetail }) {
         ))}
         {meeting.speakers.length === 0 && <div className="cfg-empty cfg-empty--flat">No speakers.</div>}
       </div>
-      <div className="cfg-field__hint">Renaming teaches grokbot this voice for future meetings. The Doc already in Drive is not changed.</div>
+      <div className="cfg-field__hint">Renaming teaches taskbot this voice for future meetings. The Doc already in Drive is not changed.</div>
     </section>
   );
 }

@@ -37,11 +37,11 @@ class EnabledTest(unittest.TestCase):
 
     def test_disabling_values(self):
         for value in ('0', 'false', 'off', 'no', 'FALSE', 'Off', ' NO '):
-            self.assertFalse(humaninput.enabled({'GROKBOT_HUMAN_INPUT': value}))
+            self.assertFalse(humaninput.enabled({'TASKBOT_HUMAN_INPUT': value}))
 
     def test_other_values_stay_on(self):
         for value in ('1', 'true', 'on', 'yes', 'maybe'):
-            self.assertTrue(humaninput.enabled({'GROKBOT_HUMAN_INPUT': value}))
+            self.assertTrue(humaninput.enabled({'TASKBOT_HUMAN_INPUT': value}))
 
 
 class DisabledTest(unittest.TestCase):

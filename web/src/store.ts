@@ -49,10 +49,10 @@ interface State {
   set(p: Partial<State>): void;
 }
 
-const LS_SELECTED = 'grokbot.selectedBot';
-const LS_DETAILS = 'grokbot.detailsOpen';
-const LS_SIDEBAR = 'grokbot.sidebarCollapsed';
-const SS_PENDING_SCREEN = 'grokbot.pendingScreen';
+const LS_SELECTED = 'taskbot.selectedBot';
+const LS_DETAILS = 'taskbot.detailsOpen';
+const LS_SIDEBAR = 'taskbot.sidebarCollapsed';
+const SS_PENDING_SCREEN = 'taskbot.pendingScreen';
 /** Per-bot sequence so stale `loadRows` results (superseded by a newer load) never touch state. */
 const loadSeq = new Map<string, number>();
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -296,7 +296,7 @@ export const useStore = create<State>((set, get) => ({
       case 'inbox':
       case 'objectives':
         // Picked up by configStore.ts (Tasks view, Library/Tasks tabs, bot settings).
-        window.dispatchEvent(new CustomEvent('grokbot:event', { detail: ev }));
+        window.dispatchEvent(new CustomEvent('taskbot:event', { detail: ev }));
         return;
       case 'connections':
         set((st) => ({ connectionsVersion: st.connectionsVersion + 1 }));

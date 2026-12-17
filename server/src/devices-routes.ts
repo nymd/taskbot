@@ -11,7 +11,7 @@ export const devicesApi = new Hono<AuthVars>();
 
 devicesApi.post('/codes', requireCookieUser, (c) => {
   const url = deviceUrl();
-  if (!url) return c.json({ error: 'pairing is not configured: set GROKBOT_DEVICE_URL' }, 409);
+  if (!url) return c.json({ error: 'pairing is not configured: set TASKBOT_DEVICE_URL' }, 409);
   if (env.devLogin) return c.json({ error: 'pairing is off while DEV_LOGIN is on' }, 409);
   if (env.allowedEmails.length === 0) return c.json({ error: 'pairing needs a non-empty ALLOWED_EMAILS allowlist' }, 409);
   const { code, expiresAt } = mintCode(c.get('user').id);
@@ -25,7 +25,7 @@ const PAIR_FAIL_WINDOW_MS = 10 * 60 * 1000;
 let pairFailures: number[] = [];
 
 devicesApi.post('/pair', async (c) => {
-  if (!deviceUrl()) return c.json({ error: 'pairing is not configured: set GROKBOT_DEVICE_URL' }, 404);
+  if (!deviceUrl()) return c.json({ error: 'pairing is not configured: set TASKBOT_DEVICE_URL' }, 404);
   const body = await c.req.json<{ code?: unknown; name?: unknown }>().catch(() => null);
   if (!body || typeof body !== 'object') return c.json({ error: 'invalid body' }, 400);
   const { code, name } = body;

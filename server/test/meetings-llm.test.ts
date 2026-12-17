@@ -385,9 +385,9 @@ test('buildMeetingsRequest uses chat completions with response_format for local 
 
 test('buildMeetingsRequest keeps the Responses API for xai', () => {
   const schema = { type: 'object', properties: { a: { type: 'string' } } };
-  const { api, body } = buildMeetingsRequest(true, 'grok', 'sys', 'usr', 'my_schema', schema);
+  const { api, body } = buildMeetingsRequest(true, 'grok-4.6', 'sys', 'usr', 'my_schema', schema);
   assert.equal(api, 'responses');
-  assert.equal(body.model, 'grok');
+  assert.equal(body.model, 'grok-4.6');
   assert.deepEqual(body.input, [
     { role: 'system', content: 'sys' },
     { role: 'user', content: 'usr' },

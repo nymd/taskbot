@@ -38,7 +38,7 @@ const post = (cookie: string) => api().request('/api/checkins/now', { method: 'P
 test('an accepted check-in now answers 200 ok', async () => {
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)')
     .run('b_now', 'u_now', 'Assistant', 1, Date.now(), Date.now());
-  const res = await post('grokbot_session=tok_now');
+  const res = await post('taskbot_session=tok_now');
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { ok: true });
 });
@@ -47,7 +47,7 @@ test('a refused check-in now answers 409 with the busy text', async () => {
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)')
     .run('b_now', 'u_now', 'Assistant', 1, Date.now(), Date.now());
   accept = false;
-  const res = await post('grokbot_session=tok_now');
+  const res = await post('taskbot_session=tok_now');
   assert.equal(res.status, 409);
   assert.deepEqual(await res.json(), { error: 'Your main bot is busy or waiting for an approval. Try again shortly.' });
 });
@@ -58,9 +58,9 @@ test('a refused check-in for a paused user answers 409 with the paused text', as
   accept = false;
   setPaused('u_now', true);
   try {
-    const res = await post('grokbot_session=tok_now');
+    const res = await post('taskbot_session=tok_now');
     assert.equal(res.status, 409);
-    assert.deepEqual(await res.json(), { error: "Grokbot's own work is paused." });
+    assert.deepEqual(await res.json(), { error: "Taskbot's own work is paused." });
   } finally {
     setPaused('u_now', false);
   }
@@ -68,7 +68,7 @@ test('a refused check-in for a paused user answers 409 with the paused text', as
 
 test('a check-in with no primary bot answers 409', async () => {
   db.prepare('DELETE FROM bots').run();
-  const res = await post('grokbot_session=tok_now');
+  const res = await post('taskbot_session=tok_now');
   assert.equal(res.status, 409);
   assert.deepEqual(await res.json(), { error: 'There is no main bot to check in with.' });
 });

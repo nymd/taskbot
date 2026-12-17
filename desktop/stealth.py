@@ -9,8 +9,8 @@ import time
 
 import cdp
 
-PROFILES_ROOT = '/root/grokbot/profiles'
-STEALTH_JS_PATH = '/opt/grokbot/stealth.js'
+PROFILES_ROOT = '/root/taskbot/profiles'
+STEALTH_JS_PATH = '/opt/taskbot/stealth.js'
 POLL_SECONDS = 2.0
 RESTART_BACKOFF_SECONDS = 10.0
 

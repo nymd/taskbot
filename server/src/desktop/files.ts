@@ -11,7 +11,7 @@ import { agent } from './agent-client.js';
 /** Sign a short-lived token granting read access to a desktop file. */
 export function signFileToken(computerId: string, filePath: string, ttlMs = 3_600_000): string {
   const payloadB64 = Buffer.from(JSON.stringify({ c: computerId, p: filePath, e: Date.now() + ttlMs })).toString('base64url');
-  const sig = crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest('base64url');
+  const sig = crypto.createHmac('sha256', env.sessionSecret).update(`taskbot-desktop-file:${payloadB64}`).digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
@@ -20,7 +20,7 @@ export function verifyFileToken(token: string, nowMs = Date.now()): { computerId
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payloadB64, sig] = parts;
-  const expected = crypto.createHmac('sha256', env.sessionSecret).update(`grokbot-desktop-file:${payloadB64}`).digest('base64url');
+  const expected = crypto.createHmac('sha256', env.sessionSecret).update(`taskbot-desktop-file:${payloadB64}`).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;

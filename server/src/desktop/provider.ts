@@ -10,7 +10,7 @@ const sha256hex = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** Deterministic container name for an idempotency key. */
 export function containerName(key: string): string {
-  return 'grokbot-desktop-' + sha256hex(key).slice(0, 12);
+  return 'taskbot-desktop-' + sha256hex(key).slice(0, 12);
 }
 
 function mapStatus(status: string): string {
@@ -63,7 +63,7 @@ async function waitHealthy(id: string): Promise<void> {
 }
 
 const runArgs = (id: string, name: string): string[] => [
-  'run', '-d', '--name', id, '--hostname', 'grokbot', '--network', env.desktopNetwork,
+  'run', '-d', '--name', id, '--hostname', 'taskbot', '--network', env.desktopNetwork,
   '--memory', `${env.desktopMemoryGb}g`, '--cpus', String(env.desktopCpus),
   '--shm-size', '2g', '--pids-limit', '4096',
   '--cap-drop', 'ALL',
@@ -72,7 +72,7 @@ const runArgs = (id: string, name: string): string[] => [
   '--security-opt', 'no-new-privileges', '--restart', 'unless-stopped',
   '-e', 'DESKTOP_TOKEN', '-e', 'VNC_PASSWORD', '-e', 'RESOLUTION', '-e', 'TZ', '-e', 'LANG',
   '-v', `${id}-root:/root`,
-  '--label', 'grokbot.desktop=1', '--label', `grokbot.name=${name}`,
+  '--label', 'taskbot.desktop=1', '--label', `taskbot.name=${name}`,
   env.desktopImage,
 ];
 

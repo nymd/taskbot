@@ -45,7 +45,7 @@ export function ScannerSection() {
           <div className="cfg-row">
             <div className="cfg-row__text">
               <div className="cfg-row__title">Scan on a schedule</div>
-              <div className="cfg-row__sub">Grokbot looks across connected apps and files on its own for what it finds under "Needs you".</div>
+              <div className="cfg-row__sub">Taskbot looks across connected apps and files on its own for what it finds under "Needs you".</div>
             </div>
             <button type="button" role="switch" aria-checked={enabled} aria-label="Scan on a schedule" className={`toggle${enabled ? ' is-on' : ''}`} onClick={() => setScannerEnabled(!enabled)}>
               <span className="toggle__knob" />

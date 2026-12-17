@@ -17,7 +17,7 @@ db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('
 for (const [userId, tok] of [['u_ib', 'tok_u_ib'], ['u_ib2', 'tok_u_ib2']]) {
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(tok, userId, now(), now() + 30 * DAY);
 }
-const cookie = (userId: string) => `grokbot_session=tok_${userId}`;
+const cookie = (userId: string) => `taskbot_session=tok_${userId}`;
 
 setInboxClockForTests(() => t);
 setNotifyForTests(async (userId) => { pushed.push(userId); });

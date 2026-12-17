@@ -79,7 +79,7 @@ export async function sweepConversationTitles(at: number = now()): Promise<void>
   if (running) return;
   running = true;
   try {
-    // The model server has a single slot for grokbot: never title while any bot is mid-turn.
+    // The model server has a single slot for taskbot: never title while any bot is mid-turn.
     for (const { id } of db.prepare('SELECT id FROM bots').all() as { id: string }[]) {
       if (isBotBusy(id) || getLive(id).isRunning) return;
     }

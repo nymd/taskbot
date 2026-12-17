@@ -32,10 +32,10 @@ function seed(id: string, primary = false): string {
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,instructions,effort,avatar_shape,avatar_color,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .run(id, userId, 'B', primary ? 'KEEP THESE INSTRUCTIONS' : '', primary ? 'high' : 'medium', primary ? 'star' : 'blob', primary ? 'red' : 'blue', primary ? 1 : 0, t, t);
   db.prepare('DELETE FROM pending_turns WHERE bot_id=?').run(id);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
-const cookie = (id: string) => `grokbot_session=tok_u_${id}`;
+const cookie = (id: string) => `taskbot_session=tok_u_${id}`;
 const botRow = (id: string) => db.prepare('SELECT * FROM bots WHERE id=?').get(id) as any;
 const channelRow = (id: string) => db.prepare('SELECT * FROM channels WHERE id=?').get(id) as any;
 

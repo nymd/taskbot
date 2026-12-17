@@ -23,16 +23,16 @@ test('PUSH_SUBJECT set wins', () => {
 
 test('unset with an https serverUrl uses it', () => {
   setSubject(undefined);
-  assert.equal(pushSubject('https://grok.example.test'), 'https://grok.example.test');
+  assert.equal(pushSubject('https://taskbot.example.test'), 'https://taskbot.example.test');
 });
 
 test('unset with a non-https serverUrl uses the local mailto', () => {
   setSubject(undefined);
-  assert.equal(pushSubject('http://localhost:8770'), 'mailto:grokbot@localhost');
+  assert.equal(pushSubject('http://localhost:8770'), 'mailto:taskbot@localhost');
 });
 
 test('whitespace-only PUSH_SUBJECT counts as unset', () => {
   setSubject('   ');
-  assert.equal(pushSubject('https://grok.example.test'), 'https://grok.example.test');
-  assert.equal(pushSubject('http://localhost:8770'), 'mailto:grokbot@localhost');
+  assert.equal(pushSubject('https://taskbot.example.test'), 'https://taskbot.example.test');
+  assert.equal(pushSubject('http://localhost:8770'), 'mailto:taskbot@localhost');
 });

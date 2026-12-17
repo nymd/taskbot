@@ -365,7 +365,7 @@ test('at most 20 non-finished objectives per user', () => {
 
 test('routes: list, patch, delete, scoping', async () => {
   const root = new Hono().route('/api/objectives', objectivesApi);
-  const cookie = 'grokbot_session=tok_u1';
+  const cookie = 'taskbot_session=tok_u1';
 
   const o1 = create('b1', { title: 'R1' });
   const o2 = create('b1', { title: 'R2' });
@@ -390,9 +390,9 @@ test('routes: list, patch, delete, scoping', async () => {
   assert.equal(resume.status, 200);
   assert.equal((await resume.json() as any).objective.nextCheckAt, t);
 
-  const foreignPatch = await root.request(`/api/objectives/${o2.id}`, { method: 'PATCH', headers: { cookie: 'grokbot_session=tok_u2', 'content-type': 'application/json' }, body: JSON.stringify({ status: 'paused' }) });
+  const foreignPatch = await root.request(`/api/objectives/${o2.id}`, { method: 'PATCH', headers: { cookie: 'taskbot_session=tok_u2', 'content-type': 'application/json' }, body: JSON.stringify({ status: 'paused' }) });
   assert.equal(foreignPatch.status, 404);
-  const foreignDelete = await root.request(`/api/objectives/${o2.id}`, { method: 'DELETE', headers: { cookie: 'grokbot_session=tok_u2' } });
+  const foreignDelete = await root.request(`/api/objectives/${o2.id}`, { method: 'DELETE', headers: { cookie: 'taskbot_session=tok_u2' } });
   assert.equal(foreignDelete.status, 404);
 
   const del = await root.request(`/api/objectives/${o1.id}`, { method: 'DELETE', headers: { cookie } });
@@ -402,7 +402,7 @@ test('routes: list, patch, delete, scoping', async () => {
 
 test('routes: activating done or canceled is 400; canceling and deleting strip dependents', async () => {
   const root = new Hono().route('/api/objectives', objectivesApi);
-  const cookie = 'grokbot_session=tok_u1';
+  const cookie = 'taskbot_session=tok_u1';
   const done = create('b1', { title: 'Fin' });
   db.prepare("UPDATE objectives SET status='done' WHERE id=?").run(done.id);
   const r1 = await root.request(`/api/objectives/${done.id}`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ status: 'active' }) });

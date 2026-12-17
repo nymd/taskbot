@@ -32,7 +32,7 @@ function seed(id: string): string {
   return userId;
 }
 
-const cookie = (userId: string) => `grokbot_session=tok_${userId}`;
+const cookie = (userId: string) => `taskbot_session=tok_${userId}`;
 const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
 const call = (name: string, args: any, id: string) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) });
 

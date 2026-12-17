@@ -355,7 +355,7 @@ test('POST trims account and recipient, and rejects a lowercase COMPOSIO prefix 
   const tok = `tok_${u.userId}`;
   db.prepare('INSERT OR REPLACE INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(tok, u.userId, now(), now() + 86400_000);
   const post = async (body: unknown) => {
-    const res = await permissionsApi.request('/', { method: 'POST', headers: { cookie: `grokbot_session=${tok}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await permissionsApi.request('/', { method: 'POST', headers: { cookie: `taskbot_session=${tok}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: res.status, body: (await res.json()) as any };
   };
   const ok = await post({ slug: 'GMAIL_SEND_EMAIL', account: ' Work ', recipient: ' Alice@X.test ', mode: 'always_allow', unattended: false });
@@ -401,7 +401,7 @@ test('GET lists only the session user rules; POST stores normalized values', asy
   const call = (method: string, path: string, body?: unknown) =>
     permissionsApi.request(path, {
       method,
-      headers: { cookie: `grokbot_session=${tok}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: { cookie: `taskbot_session=${tok}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   const created = await (await call('POST', '/', { slug: 'GMAIL_SEND_EMAIL', account: 'Work', recipient: 'Alice@X.test', mode: 'always_allow', unattended: false })).json() as any;
@@ -432,10 +432,10 @@ test('POST rejects bad input and dangerous always_allow rules', async () => {
     { slug: 'GMAIL_SEND_EMAIL', account: '*', recipient: 'alice@x.test', mode: 'maybe', unattended: true },
     { slug: 'GMAIL_SEND_EMAIL', account: '*', recipient: 'alice@x.test', mode: 'blocked', unattended: 'yes' },
   ]) {
-    const res = await permissionsApi.request('/', { method: 'POST', headers: { cookie: `grokbot_session=${tok}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await permissionsApi.request('/', { method: 'POST', headers: { cookie: `taskbot_session=${tok}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal(res.status, 400, JSON.stringify(body) + ' -> ' + res.status);
   }
-  const ok = await permissionsApi.request('/', { method: 'POST', headers: { cookie: `grokbot_session=${tok}`, 'content-type': 'application/json' }, body: JSON.stringify({ slug: 'GMAIL_*', account: '*', recipient: 'alice@x.test', mode: 'blocked', unattended: false }) });
+  const ok = await permissionsApi.request('/', { method: 'POST', headers: { cookie: `taskbot_session=${tok}`, 'content-type': 'application/json' }, body: JSON.stringify({ slug: 'GMAIL_*', account: '*', recipient: 'alice@x.test', mode: 'blocked', unattended: false }) });
   assert.equal(ok.status, 200, 'a wildcard slug is fine for blocked');
 });
 
@@ -448,7 +448,7 @@ test('another user rule has no effect and cannot be deleted', async () => {
   const r = policyFor(u.userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GMAIL_SEND_EMAIL' }] }, { origin: 'user', botId: u.botId });
   assert.equal(r.decision, 'ask', 'another user block does not apply');
   const otherRuleId = (db.prepare('SELECT id FROM permission_rules WHERE user_id=?').get(other.userId) as any).id;
-  const res = await permissionsApi.request(`/${otherRuleId}`, { method: 'DELETE', headers: { cookie: `grokbot_session=${tok}` } });
+  const res = await permissionsApi.request(`/${otherRuleId}`, { method: 'DELETE', headers: { cookie: `taskbot_session=${tok}` } });
   assert.equal(res.status, 404);
   assert.ok(db.prepare('SELECT 1 FROM permission_rules WHERE id=?').get(otherRuleId), 'the other rule survives');
 });

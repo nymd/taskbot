@@ -15,7 +15,7 @@ export function xaiBodyFields(o: { isXai: boolean; botId: string; generation: nu
   if (!o.isXai) return {};
   return {
     include: ['reasoning.encrypted_content'],
-    prompt_cache_key: `grokbot:${o.botId}:${o.generation}`,
+    prompt_cache_key: `taskbot:${o.botId}:${o.generation}`,
     safety_identifier: sha256(o.userId).slice(0, 32),
   };
 }

@@ -177,11 +177,11 @@ export function appendHistory(botId: string, items: any[]) {
 
 // ---------- self-origin scrubbing ----------
 
-/** Stored in place of a tool result produced during grokbot's own background work. */
-export const SELF_OMITTED_OUTPUT = '[omitted: read during grokbot\'s own background work]';
+/** Stored in place of a tool result produced during taskbot's own background work. */
+export const SELF_OMITTED_OUTPUT = '[omitted: read during taskbot\'s own background work]';
 
 /** Stored in place of the user-message trigger that started a self turn. */
-export const SELF_TRIGGER_PLACEHOLDER = '[grokbot background work started]';
+export const SELF_TRIGGER_PLACEHOLDER = '[taskbot background work started]';
 
 /**
  * Rewrite one stored history item for readers other than the self turn that produced it: the trigger
@@ -198,7 +198,7 @@ export function scrubSelfItem(item: any): any | null {
   }
   if (item.type === 'function_call') return { ...rest, arguments: '{}' };
   if (item.role === 'user') {
-    return { role: 'user', content: item.__answer ? `[Answer to a question from grokbot's background work] ${item.__answer}` : SELF_TRIGGER_PLACEHOLDER };
+    return { role: 'user', content: item.__answer ? `[Answer to a question from taskbot's background work] ${item.__answer}` : SELF_TRIGGER_PLACEHOLDER };
   }
   if (item.type === 'reasoning') return null;
   // Fail closed: anything we do not recognise is dropped rather than kept raw.

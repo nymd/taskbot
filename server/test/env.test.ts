@@ -41,7 +41,7 @@ test('local endpoint, minimal env', () => {
   assert.equal(env.serverUrl, 'http://localhost:8770');
   assert.equal(env.llmToolImages, 'output');
   assert.equal(env.searxngUrl, '');
-  assert.equal(env.desktopImage, 'grokbot-desktop:latest');
+  assert.equal(env.desktopImage, 'taskbot-desktop:latest');
   assert.equal(env.desktopMemoryGb, 8);
 });
 
@@ -62,9 +62,9 @@ test('xAI default with XAI_API_KEY and XAI_MODEL', () => {
 });
 
 test('LLM_MODEL overrides xaiModel for the agent', () => {
-  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, LLM_MODEL: 'local', XAI_MODEL: 'grok-x' });
+  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, LLM_MODEL: 'local', XAI_MODEL: 'model-x' });
   assert.equal(env.llmModel, 'local');
-  assert.equal(env.xaiModel, 'grok-x');
+  assert.equal(env.xaiModel, 'model-x');
   const env2 = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, LLM_MODEL: 'local' });
   assert.equal(env2.xaiModel, 'grok-4.7');
 });
@@ -163,7 +163,7 @@ test('SERVER_URL override', () => {
 
 test('desktopNetwork default', () => {
   const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL });
-  assert.equal(env.desktopNetwork, 'grokbot-desktops');
+  assert.equal(env.desktopNetwork, 'taskbot-desktops');
 });
 
 test('desktopTimezone default and override', () => {

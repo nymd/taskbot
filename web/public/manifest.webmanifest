@@ -1,6 +1,6 @@
 {
-  "name": "Grokbot",
-  "short_name": "Grokbot",
+  "name": "Taskbot",
+  "short_name": "Taskbot",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

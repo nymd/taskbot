@@ -1,12 +1,12 @@
-# Grokbot and its SearXNG search backend. Start: docker compose up -d --build
+# Taskbot and its SearXNG search backend. Start: docker compose up -d --build
 services:
-  grokbot:
+  taskbot:
     build: .
-    image: grokbot:latest
-    container_name: grokbot
+    image: taskbot:latest
+    container_name: taskbot
     # Host networking so the server keeps the exact same addresses as when run with npm:
     # Strata on 127.0.0.1:8000, SearXNG on 127.0.0.1:8771, desktops by IP on the
-    # grokbot-desktops bridge, and existing host firewall rules all keep working unchanged.
+    # taskbot-desktops bridge, and existing host firewall rules all keep working unchanged.
     network_mode: host
     # Run as the host user so ./data stays writable; the image is built around uid/gid 1000.
     # If your `id -u`/`id -g` aren't 1000, set UID and GID in .env (and chown ./data to match).
@@ -33,7 +33,7 @@ services:
       start_period: 20s
   searxng:
     image: searxng/searxng:2026.10.4-d48c4b555
-    container_name: grokbot-searxng
+    container_name: taskbot-searxng
     ports:
       - "127.0.0.1:8771:8080"
     environment:
@@ -46,8 +46,8 @@ services:
     restart: unless-stopped
   transcriber:
     build: ./transcriber
-    image: grokbot-transcriber:latest
-    container_name: grokbot-transcriber
+    image: taskbot-transcriber:latest
+    container_name: taskbot-transcriber
     user: "1000:1000"
     volumes:
       - ./data/meetings:/meetings
@@ -78,5 +78,5 @@ services:
     # Built only here for convenience; the server starts the desktop containers itself.
     # Build it with: docker compose --profile build build desktop
     build: ./desktop
-    image: grokbot-desktop:latest
+    image: taskbot-desktop:latest
     profiles: ["build"]

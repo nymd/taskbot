@@ -26,7 +26,7 @@ from urllib.parse import parse_qsl, quote_plus, urlsplit
 
 from cdp import CdpConnection, CdpError, browser_ws_url
 
-STEALTH_JS_PATH = '/opt/grokbot/stealth.js'
+STEALTH_JS_PATH = '/opt/taskbot/stealth.js'
 
 SEARCH_BUDGET = 20.0
 READ_BUDGET = 25.0

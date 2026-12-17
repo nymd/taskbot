@@ -144,7 +144,7 @@ test('open_browser passes --lang=en-US and opens the URL in a warm-started Chrom
     assert.equal(cmd.split('google-chrome').length - 1, 2, 'two chrome launches');
     assert.ok(cmd.includes('--lang=en-US'), 'flags carry --lang=en-US');
     assert.ok(cmd.includes('about:blank'), 'first launch opens a blank page');
-    assert.ok(cmd.includes('[ -f /root/grokbot/profiles/bot_lang/DevToolsActivePort ]'), 'waits for the debug port before opening the URL');
+    assert.ok(cmd.includes('[ -f /root/taskbot/profiles/bot_lang/DevToolsActivePort ]'), 'waits for the debug port before opening the URL');
     assert.ok(cmd.includes("'https://example.com/it%27s'"), 'a quote in the URL is escaped as %27');
     const blank = cmd.indexOf('about:blank');
     const wait = cmd.indexOf('DevToolsActivePort ]');

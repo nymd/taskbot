@@ -23,7 +23,7 @@ for (const u of USERS) {
   db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .run(`chn_${u}`, u, 'Channel A', `a-${u}`, 'topic', 'blue', '', `${u}-ch`, T0, T0);
 }
-const cookie = (u: string) => `grokbot_session=tok_${u}`;
+const cookie = (u: string) => `taskbot_session=tok_${u}`;
 setDeliverablesClockForTests(() => t);
 
 const call = async (name: string, userId: string, args: any, origin?: 'user' | 'routine' | 'self') => {

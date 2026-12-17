@@ -63,7 +63,7 @@ export interface MessageBody {
   /** Set when a message came from another bot, a routine or a voice call rather than the user typing. */
   from?: { kind: 'bot' | 'routine' | 'voice'; id: string; name: string };
   citations?: { url: string; title?: string }[];
-  /** Origin of the turn that wrote this message row; `self` marks grokbot's own work. */
+  /** Origin of the turn that wrote this message row; `self` marks taskbot's own work. */
   origin?: 'user' | 'routine' | 'self';
 }
 
@@ -78,7 +78,7 @@ export interface ToolCallBody {
   summary?: string;
   /** Data URL thumbnail for computer actions. */
   screenshot?: string;
-  /** Origin of the turn that created this tool-call row; `self` marks grokbot's own work. */
+  /** Origin of the turn that created this tool-call row; `self` marks taskbot's own work. */
   origin?: 'user' | 'routine' | 'self';
 }
 
