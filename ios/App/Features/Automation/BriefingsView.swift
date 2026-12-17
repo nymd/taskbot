@@ -31,7 +31,7 @@ struct BriefingsView: View {
                         time: settings.morningTime,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "morningTime", value: picked) { value in
+                        model.commitTimeLater(key: "morningTime", value: picked, ready: isReady) { value in
                             await model.updateBriefings(morningTime: value)
                         }
                     }
@@ -45,7 +45,7 @@ struct BriefingsView: View {
                         time: settings.eveningTime,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "eveningTime", value: picked) { value in
+                        model.commitTimeLater(key: "eveningTime", value: picked, ready: isReady) { value in
                             await model.updateBriefings(eveningTime: value)
                         }
                     }
@@ -71,7 +71,7 @@ struct BriefingsView: View {
                         time: settings.weeklyTime,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "weeklyTime", value: picked) { value in
+                        model.commitTimeLater(key: "weeklyTime", value: picked, ready: isReady) { value in
                             await model.updateBriefings(weeklyTime: value)
                         }
                     }
@@ -154,7 +154,7 @@ struct BriefingsView: View {
     private func seed() {
         guard let settings = model.briefings else { return }
         let seeded = String(settings.prepLeadMin)
-        if !didSeed || prepLeadText == lastSeededText {
+        if !didSeed || prepLeadText == lastSeededText || prepLeadText == seeded {
             didSeed = true
             lastSeededText = seeded
             prepLeadText = seeded

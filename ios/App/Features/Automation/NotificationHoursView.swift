@@ -28,7 +28,7 @@ struct NotificationHoursView: View {
                         time: hours.workStart,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "workStart", value: picked) { value in
+                        model.commitTimeLater(key: "workStart", value: picked, ready: isReady) { value in
                             await model.setNotificationHours(workStart: value)
                         }
                     }
@@ -37,7 +37,7 @@ struct NotificationHoursView: View {
                         time: hours.workEnd,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "workEnd", value: picked) { value in
+                        model.commitTimeLater(key: "workEnd", value: picked, ready: isReady) { value in
                             await model.setNotificationHours(workEnd: value)
                         }
                     }

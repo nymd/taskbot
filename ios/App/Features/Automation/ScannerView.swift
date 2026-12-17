@@ -95,7 +95,7 @@ struct ScannerView: View {
     private func seed() {
         guard let settings = model.scanner else { return }
         let seeded = String(settings.intervalMin)
-        if !didSeed || intervalText == lastSeededText {
+        if !didSeed || intervalText == lastSeededText || intervalText == seeded {
             didSeed = true
             lastSeededText = seeded
             intervalText = seeded

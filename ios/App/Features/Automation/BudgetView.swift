@@ -70,7 +70,7 @@ struct BudgetView: View {
     private func seed() {
         guard let budget = model.budget else { return }
         let seeded = String(budget.perDay)
-        if !didSeed || perDayText == lastSeededText {
+        if !didSeed || perDayText == lastSeededText || perDayText == seeded {
             didSeed = true
             lastSeededText = seeded
             perDayText = seeded

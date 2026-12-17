@@ -54,16 +54,18 @@ final class AutomationModel {
 
     private var client: TaskbotClient?
     private var loadTask: Task<Void, Never>?
+    private var hasLoadedOnce = false
 
     /// Pending time-picker commits, one per field key. A wheel change stores the latest value and
     /// restarts a short timer, so one PUT goes out per burst of wheel turns; writes are
     /// serialized so two PUTs never overlap.
-    private var pendingTimeCommits: [String: (value: String, apply: @MainActor (String) async -> Void)] = [:]
+    private var pendingTimeCommits: [String: (value: String, ready: Bool, apply: @MainActor (String) async -> Void)] = [:]
     private var timeCommitTask: Task<Void, Never>?
     private var writeQueue: Task<Void, Never>?
 
     func setClient(_ client: TaskbotClient?) {
         self.client = client
+        hasLoadedOnce = false
     }
 
     /// Cancels the in-flight load and clears the error, so no cancellation is ever shown as one.
@@ -79,7 +81,7 @@ final class AutomationModel {
         guard client != nil, loadTask == nil else { return }
         let task: Task<Void, Never> = Task { [weak self] in
             guard let self else { return }
-            await self.reload()
+            await self.reload(reset: !self.hasLoadedOnce)
         }
         loadTask = task
         Task { [weak self] in
@@ -140,17 +142,23 @@ final class AutomationModel {
     /// Loads everything the Automation screen shows, one call after another. Reads only: a
     /// subscreen never writes while it loads, so opening the screen sends no PUT.
     func reload() async {
+        await reload(reset: false)
+    }
+
+    private func reload(reset: Bool) async {
         guard let client else { return }
         guard !Task.isCancelled else { return }
-        pauseState = .loading
-        activityState = .loading
-        budgetState = .loading
-        scannerState = .loading
-        briefingsState = .loading
-        checkinsState = .loading
-        hoursState = .loading
-        permissionsState = .loading
-        routinesState = .loading
+        if reset {
+            pauseState = .loading
+            activityState = .loading
+            budgetState = .loading
+            scannerState = .loading
+            briefingsState = .loading
+            checkinsState = .loading
+            hoursState = .loading
+            permissionsState = .loading
+            routinesState = .loading
+        }
         await loadPause()
         await loadActivity()
         await loadBudget()
@@ -160,6 +168,7 @@ final class AutomationModel {
         await loadHours()
         await loadPermissions()
         await loadRoutines()
+        hasLoadedOnce = true
     }
 
     private func loadPause() async {
@@ -296,8 +305,8 @@ final class AutomationModel {
 
     /// Schedules a time-picker commit: the latest value for `key` wins, and the call goes out
     /// once the wheel has been still for a moment. Writes are serialized.
-    func commitTimeLater(key: String, value: String, apply: @escaping @MainActor (String) async -> Void) {
-        pendingTimeCommits[key] = (value, apply)
+    func commitTimeLater(key: String, value: String, ready: Bool, apply: @escaping @MainActor (String) async -> Void) {
+        pendingTimeCommits[key] = (value, ready, apply)
         timeCommitTask?.cancel()
         timeCommitTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(700))
@@ -307,6 +316,10 @@ final class AutomationModel {
             await self.serialized {
                 for (key, item) in pending.sorted(by: { $0.key < $1.key }) {
                     guard !Task.isCancelled else { return }
+                    guard item.ready else {
+                        self.actionError = "Wait for the screen to finish loading before changing a time."
+                        continue
+                    }
                     await item.apply(item.value)
                 }
             }
