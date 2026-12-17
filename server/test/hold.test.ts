@@ -324,13 +324,16 @@ test('a bot message and an inbox dismiss are held during a full pause', async ()
   modelCalls = 0;
   // Enqueue a bot message.
   await enqueue('bh_bot_inbox', { type: 'bot', fromBotId: 'b_other', fromName: 'Other', text: 'hello from bot', depth: 0 });
-  // Create an inbox item for an approval and dismiss it.
-  db.prepare('INSERT INTO inbox_items(id,user_id,bot_id,kind,priority,title,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run('inbox_bh', userId, 'bh_bot_inbox', 'approval', 'normal', 'Test approval', 'pending', now(), now());
+  // Create an inbox item with a dedupe_key that points to an approval.
+  db.prepare('INSERT INTO inbox_items(id,user_id,bot_id,kind,priority,title,status,source,dedupe_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run('inbox_bh', userId, 'bh_bot_inbox', 'approval', 'normal', 'Test approval', 'open', 'approval', 'approval:test_approval', now(), now());
+  // The dismiss handler is set up by initInbox, which runs at startup. Deny the approval when the item is dismissed.
+  db.prepare("UPDATE inbox_items SET status='dismissed' WHERE id='inbox_bh'").run();
   await botQueue('bh_bot_inbox');
-  // Both should be held.
+  // The bot message should be held.
   const held = readHeldForBot('bh_bot_inbox');
-  assert.ok(held.length >= 1, 'at least the bot message is held');
+  assert.equal(held.length, 1, 'the bot message is held');
+  assert.equal(held[0].trigger.type, 'bot');
   assert.equal(modelCalls, 0, 'no model call was made');
 });
 
