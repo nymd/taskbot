@@ -114,7 +114,8 @@ extension TaskbotClient {
     }
 
     /// `PUT /api/checkins` with the partial settings -> `{ enabled, times, timezone }`.
-    /// The server drops times that are not `HH:MM` and keeps at most six.
+    /// The server drops times that are not `HH:MM`, keeps at most six, and keeps any field the
+    /// body leaves out.
     public func updateCheckins(enabled: Bool? = nil, times: [String]? = nil, timezone: String? = nil) async throws -> AutomationCheckins {
         let response: AutomationCheckins = try await send(
             path: "/checkins",
@@ -138,6 +139,8 @@ extension TaskbotClient {
     }
 
     /// `PUT /api/inbox/settings` with the partial settings -> `{ workStart, workEnd, timezone }`.
+    /// Like the other settings routes the server keeps any field the body leaves out, so a
+    /// partial call cannot save the placeholder `09:00–18:00 UTC` by accident.
     public func updateNotificationHours(workStart: String? = nil, workEnd: String? = nil, timezone: String? = nil) async throws -> AutomationNotificationHours {
         let response: AutomationNotificationHours = try await send(
             path: "/inbox/settings",

@@ -730,13 +730,14 @@ final class AutomationModel {
     // MARK: - check-ins
 
     func setCheckinsEnabled(_ enabled: Bool) async {
-        let firstSaveZone = checkins.flatMap { AutomationShared.firstSaveTimezone(current: $0.timezone) }
+        let current = checkins
+        let firstSaveZone = current.flatMap { AutomationShared.firstSaveTimezone(current: $0.timezone) }
         await runWrite(
             checkinsStore,
             screen: .checkins,
             patch: { AutomationCheckins(enabled: enabled, times: $0.times, timezone: firstSaveZone ?? $0.timezone) },
             message: "Could not change the check-ins.",
-            request: { try await $0.updateCheckins(enabled: enabled, timezone: firstSaveZone) },
+            request: { try await $0.updateCheckins(enabled: enabled, times: current?.times, timezone: firstSaveZone ?? current?.timezone) },
             loadedValue: { self.checkins },
             setState: { self.checkinsState = $0 }
         )
@@ -748,13 +749,14 @@ final class AutomationModel {
     /// also saves the phone's own timezone.
     func setCheckinTimes(_ times: [String]) async {
         isSavingTimes = true
-        let firstSaveZone = checkins.flatMap { AutomationShared.firstSaveTimezone(current: $0.timezone) }
+        let current = checkins
+        let firstSaveZone = current.flatMap { AutomationShared.firstSaveTimezone(current: $0.timezone) }
         await runWrite(
             checkinsStore,
             screen: .checkins,
             patch: { AutomationCheckins(enabled: $0.enabled, times: times, timezone: firstSaveZone ?? $0.timezone) },
             message: "Could not save the check-in times.",
-            request: { try await $0.updateCheckins(times: times, timezone: firstSaveZone) },
+            request: { try await $0.updateCheckins(enabled: current?.enabled, times: times, timezone: firstSaveZone ?? current?.timezone) },
             loadedValue: { self.checkins },
             setState: { self.checkinsState = $0 }
         )
@@ -796,7 +798,8 @@ final class AutomationModel {
     /// row as "no restriction", so the first edit is what saves one — and while the server still
     /// shows the placeholder timezone, that first edit also saves the phone's own timezone.
     func setNotificationHours(workStart: String? = nil, workEnd: String? = nil) async {
-        let firstSaveZone = hours.flatMap { AutomationShared.firstSaveTimezone(current: $0.timezone) }
+        let current = hours
+        let firstSaveZone = current.flatMap { AutomationShared.firstSaveTimezone(current: $0.timezone) }
         await runWrite(
             hoursStore,
             screen: .notificationHours,
@@ -808,7 +811,13 @@ final class AutomationModel {
                 )
             },
             message: "Could not save the notification hours.",
-            request: { try await $0.updateNotificationHours(workStart: workStart, workEnd: workEnd, timezone: firstSaveZone) },
+            request: {
+                try await $0.updateNotificationHours(
+                    workStart: workStart ?? current?.workStart,
+                    workEnd: workEnd ?? current?.workEnd,
+                    timezone: firstSaveZone ?? current?.timezone
+                )
+            },
             loadedValue: { self.hours },
             setState: { self.hoursState = $0 }
         )
