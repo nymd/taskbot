@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { displayName, useStore } from '../../store';
+import { plainPreview } from '../../lib/plainPreview';
 import { Icon } from '../Icon';
 import { Modal } from './Modal';
 
@@ -60,7 +61,7 @@ export function SearchModal() {
             <BotAvatarFor bot={b} size={28} />
             <span className="search-row__text">
               <span className="search-row__name">{displayName(b)}</span>
-              <span className="search-row__sub">{b.lastPreview ?? (b.description || 'No messages yet')}</span>
+              <span className="search-row__sub">{plainPreview(b.lastPreview) || plainPreview(b.description) || 'No messages yet'}</span>
             </span>
           </button>
         ))}

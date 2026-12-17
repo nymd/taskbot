@@ -11,6 +11,7 @@ import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
 import { api } from '../lib/api';
+import { plainPreview } from '../lib/plainPreview';
 import { dropPushSubscription } from '../lib/pushLogout';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
@@ -31,9 +32,9 @@ export function TrafficLights() {
 }
 
 function previewFor(bot: Bot, running: boolean, awaiting: string | null) {
-  if (awaiting) return `Waiting for you: ${awaiting}`;
+  if (awaiting) return plainPreview(`Waiting for you: ${awaiting}`);
   if (running && !bot.lastPreview) return 'Working…';
-  return bot.lastPreview ?? 'No messages yet';
+  return bot.lastPreview ? (plainPreview(bot.lastPreview) || '…') : 'No messages yet';
 }
 
 const BotRow = memo(function BotRow({ bot, selected, running, awaiting, onSelect }: { bot: Bot; selected: boolean; running: boolean; awaiting: string | null; onSelect: (id: string) => void }) {
