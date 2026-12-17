@@ -81,7 +81,7 @@ struct BotsListView: View {
             List {
                 ForEach(model.visibleBots, id: \.id) { bot in
                     NavigationLink(value: bot.id) {
-                        BotsBotRow(bot: bot)
+                        BotsBotRow(bot: bot, isPrimary: model.isPrimary(bot))
                     }
                     .swipeActions(edge: .trailing) {
                         if !model.isPrimary(bot) {
@@ -152,6 +152,7 @@ struct BotsListView: View {
 /// One bot row: icon, name, label and the primary badge. Private: the Chats screen has its own row.
 private struct BotsBotRow: View {
     let bot: Bot
+    let isPrimary: Bool
 
     var body: some View {
         HStack(spacing: Spacing.m) {
@@ -161,7 +162,7 @@ private struct BotsBotRow: View {
                     Text(bot.name)
                         .font(.body.weight(.medium))
                         .foregroundStyle(Theme.textPrimary)
-                    if model.isPrimary(bot) {
+                    if isPrimary {
                         StatusPill(text: "Primary", tone: .link)
                     }
                 }
