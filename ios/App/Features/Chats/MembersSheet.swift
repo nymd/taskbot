@@ -169,6 +169,7 @@ struct MembersSheet: View {
         } catch is CancellationError {
             return
         } catch {
+            if Task.isCancelled { return }
             self.error = ChatErrorText.describe(error)
             if case TaskbotError.unauthorized = error {
                 onUnauthorized?()
@@ -193,7 +194,10 @@ struct MembersSheet: View {
         do {
             _ = try await client.setRoomMembers(roomId: roomId, botIds: ids)
             await load()
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             self.error = ChatErrorText.describe(error)
             if case TaskbotError.unauthorized = error {
                 onUnauthorized?()

@@ -193,13 +193,17 @@ struct ChatRowView: View {
                 try await client.loginWaitCancel(waitId: card.waitId)
             }
             await chat.load(client: client)
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 session.handleUnauthorized()
             } else {
                 chat.error = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             chat.error = "Could not update the sign-in."
         }
     }
@@ -293,13 +297,17 @@ struct ChatRowView: View {
             try await chat.answer(client: client, seq: row.seq, answer: answer)
             answerText = ""
             chat.error = nil
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 session.handleUnauthorized()
             } else {
                 chat.error = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             chat.error = "Could not send the answer."
         }
     }

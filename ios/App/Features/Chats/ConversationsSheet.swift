@@ -163,6 +163,7 @@ struct ConversationsSheet: View {
         } catch is CancellationError {
             return
         } catch {
+            if Task.isCancelled { return }
             let message = ChatErrorText.describe(error)
             if loaded {
                 reloadError = message
@@ -181,7 +182,10 @@ struct ConversationsSheet: View {
         do {
             _ = try await client.openConversation(botId: botId, generation: generation)
             dismiss()
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = ChatErrorText.describe(error)
             handleUnauthorizedIfNeeded(error)
         }
@@ -196,7 +200,10 @@ struct ConversationsSheet: View {
         do {
             try await client.deleteConversation(botId: botId, generation: generation)
             await load()
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = ChatErrorText.describe(error)
             handleUnauthorizedIfNeeded(error)
         }
@@ -210,7 +217,10 @@ struct ConversationsSheet: View {
         do {
             try await client.freshConversation(botId: botId)
             dismiss()
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = ChatErrorText.describe(error)
             handleUnauthorizedIfNeeded(error)
         }
