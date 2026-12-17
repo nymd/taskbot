@@ -17,7 +17,7 @@ struct SearchRootView: View {
         }
         .background(Theme.background)
         .navigationTitle("Search")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Bots, chats and settings")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Bots")
         .navigationDestination(item: $opened) { target in
             ChatView(target: target, model: model)
                 .id(target.id)
@@ -25,6 +25,22 @@ struct SearchRootView: View {
         .task {
             model.onUnauthorized = { session.handleUnauthorized() }
             await reload()
+        }
+        .task(id: session.isSignedIn) {
+            await listenToEvents()
+        }
+    }
+
+    /// Reloads when the server moves the list: a bot appears or changes, or the channels move.
+    private func listenToEvents() async {
+        guard case .signedIn = session.state else { return }
+        for await event in session.events() {
+            switch event {
+            case .roster, .bot, .hello, .channels:
+                await reload()
+            default:
+                break
+            }
         }
     }
 

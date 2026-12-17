@@ -58,7 +58,7 @@ struct ChatsRootView: View {
                 model.apply(state)
             case .rows(let botId, _, _) where model.isChannelThread(botId):
                 await reload()
-            case .unknown(let type) where type == "channels":
+            case .channels:
                 await reload()
             default:
                 break

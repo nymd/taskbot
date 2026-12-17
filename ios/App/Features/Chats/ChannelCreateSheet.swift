@@ -80,6 +80,7 @@ struct ChannelCreateSheet: View {
     }
 
     private func create() async {
+        guard !isSaving else { return }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
         isSaving = true

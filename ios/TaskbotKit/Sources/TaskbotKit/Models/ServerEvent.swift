@@ -15,6 +15,7 @@ public enum ServerEvent: Codable, Sendable, Hashable, Equatable {
     case tasks(botId: String)
     case memories(botId: String)
     case connections
+    case channels
     case meetings
     case inbox
     case objectives
@@ -69,6 +70,8 @@ public enum ServerEvent: Codable, Sendable, Hashable, Equatable {
             self = .memories(botId: try container.decode(String.self, forKey: .botId))
         case "connections":
             self = .connections
+        case "channels":
+            self = .channels
         case "meetings":
             self = .meetings
         case "inbox":
@@ -123,6 +126,8 @@ public enum ServerEvent: Codable, Sendable, Hashable, Equatable {
             try c.encode(botId, forKey: .botId)
         case .connections:
             try c.encode("connections", forKey: .type)
+        case .channels:
+            try c.encode("channels", forKey: .type)
         case .meetings:
             try c.encode("meetings", forKey: .type)
         case .inbox:

@@ -19,6 +19,11 @@ struct MembersSheet: View {
         Set((members ?? []).map(\.id))
     }
 
+    /// The confirmation dialog's visible title names the member being removed.
+    private var removalTitle: String {
+        pendingRemoval.map { "Remove \($0.name)?" } ?? ""
+    }
+
     private var candidates: [Bot] {
         bots
             .filter { $0.kind != .room && !memberIds.contains($0.id) }
@@ -124,7 +129,7 @@ struct MembersSheet: View {
             await load()
         }
         .confirmationDialog(
-            "",
+            removalTitle,
             isPresented: Binding(
                 get: { pendingRemoval != nil },
                 set: { if !$0 { pendingRemoval = nil } }

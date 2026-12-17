@@ -13,6 +13,8 @@ struct ChatView: View {
     @State private var chat: ChatModel?
     @State private var draft = ""
     @State private var isSending = false
+    /// Counts send taps so the composer can give a light haptic on send.
+    @State private var sendTapCount = 0
     @State private var answerTexts: [Int: String] = [:]
     @State private var showsChannelEdit = false
     @State private var showsDeleteConfirmation = false
@@ -190,6 +192,9 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.m) {
+                    if chat.hasEarlier {
+                        loadEarlierButton(chat)
+                    }
                     ForEach(foldItems, id: \.id) { item in
                         switch item {
                         case .row(let row):
@@ -221,6 +226,24 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    /// Fetches the page before the oldest loaded row.
+    @ViewBuilder
+    private func loadEarlierButton(_ chat: ChatModel) -> some View {
+        Button {
+            guard let client = currentClient() else { return }
+            Task {
+                await chat.loadEarlier(client: client)
+            }
+        } label: {
+            Text(chat.isLoadingEarlier ? "Loading…" : "Load earlier")
+                .font(.footnote)
+                .foregroundStyle(Theme.link)
+        }
+        .buttonStyle(.plain)
+        .disabled(chat.isLoadingEarlier)
+        .frame(maxWidth: .infinity)
     }
 
     private var visible: [Row] {
@@ -411,6 +434,7 @@ struct ChatView: View {
                         .stroke(Theme.border, lineWidth: 1)
                 )
             Button {
+                sendTapCount += 1
                 Task {
                     await send(chat: chat)
                 }
@@ -424,6 +448,7 @@ struct ChatView: View {
         }
         .padding(Spacing.l)
         .background(Theme.background)
+        .sensoryFeedback(.impact, trigger: sendTapCount)
     }
 
     @ViewBuilder
