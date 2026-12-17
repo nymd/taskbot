@@ -5,6 +5,7 @@ import TaskbotKit
 struct ChatListView: View {
     @Environment(AppSession.self) private var session
     @Bindable var model: ChatsModel
+    @Binding var path: [ChatDestination]
 
     @State private var showsCreateSheet = false
 
@@ -49,9 +50,12 @@ struct ChatListView: View {
     private var botsSection: some View {
         Section {
             ForEach(model.sortedBots, id: \.id) { bot in
-                NavigationLink(value: ChatDestination.bot(bot.id)) {
+                Button {
+                    path.append(.bot(bot.id))
+                } label: {
                     BotRow(bot: bot, live: model.liveState(for: bot.id))
                 }
+                .buttonStyle(.plain)
             }
         } header: {
             SectionHeader(title: "Bots", count: model.bots.isEmpty ? nil : model.bots.count)
@@ -62,9 +66,12 @@ struct ChatListView: View {
     private var channelsSection: some View {
         Section {
             ForEach(model.sortedChannels, id: \.id) { channel in
-                NavigationLink(value: ChatDestination.channel(channel.id)) {
+                Button {
+                    path.append(.channel(channel.id))
+                } label: {
                     ChannelRow(channel: channel)
                 }
+                .buttonStyle(.plain)
             }
         } header: {
             SectionHeader(title: "Channels", count: model.channels.isEmpty ? nil : model.channels.count)
@@ -164,7 +171,7 @@ enum ChatColor {
 
 #Preview("ChatListView") {
     NavigationStack {
-        ChatListView(model: .previewStub())
+        ChatListView(model: .previewStub(), path: .constant([]))
     }
     .environment(AppSession())
 }
