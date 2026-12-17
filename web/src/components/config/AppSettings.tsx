@@ -240,22 +240,30 @@ function PermissionsSection() {
 function AppsSection() {
   const version = useStore((s) => s.connectionsVersion);
   const [apps, setApps] = useState<Toolkit[] | null>(null);
+  const [browse, setBrowse] = useState(false);
   const load = useCallback(() => { configApi.connectedApps().then((r) => setApps(r.connectedApps ?? [])).catch(() => setApps([])); }, []);
   useEffect(() => { load(); }, [version, load]);
   const openApps = () => { useConfigUI.getState().closeAppSettings(); useStore.getState().setModal('apps'); };
+  const connected = (apps ?? []).filter((a) => (a.accounts ?? []).length > 0 || a.connected);
+  const accountCount = connected.reduce((n, a) => n + (a.accounts ?? []).filter((acc) => acc.status !== 'EXPIRED').length, 0);
+  const expiredCount = connected.reduce((n, a) => n + (a.accounts ?? []).filter((acc) => acc.status === 'EXPIRED').length, 0);
   return (
     <>
       <PageHead title="Connected apps" sub="Apps your Bots can use for you, like email, calendar and docs." />
       <section className="cfg-section">
+        <div className="cfg-section__label">Connected accounts</div>
         <div className="cfg-card">
           <div className="cfg-row">
             <div className="cfg-row__text">
-              <div className="cfg-row__title">{apps === null ? 'Checking…' : apps.length ? `${apps.length} app${apps.length === 1 ? '' : 's'} connected` : 'No apps connected yet'}</div>
-              <div className="cfg-row__sub">Bots ask before doing anything that changes data in an app.</div>
+              <div className="cfg-row__title">{apps === null ? 'Checking…' : connected.length === 0 ? 'No apps connected yet' : `${accountCount} account${accountCount === 1 ? '' : 's'} connected across ${connected.length} app${connected.length === 1 ? '' : 's'}`}</div>
+              <div className="cfg-row__sub">
+                {expiredCount > 0 ? `${expiredCount} account${expiredCount === 1 ? ' needs' : 's need'} reconnecting. ` : ''}
+                Bots ask before doing anything that changes data in an app.
+              </div>
             </div>
-            <button type="button" className="cfg-btn cfg-btn--primary" onClick={openApps}>{apps?.length ? 'Manage apps' : 'Connect apps'}</button>
+            <button type="button" className="cfg-btn cfg-btn--secondary" onClick={openApps}>Manage apps</button>
           </div>
-          {apps?.map((a) => {
+          {connected.map((a) => {
             const accounts = a.accounts ?? [];
             return (
               <div key={a.slug} className="cfg-row">
@@ -265,16 +273,31 @@ function AppsSection() {
                   {accounts.length > 0 ? (
                     <div className="cfg-accounts">
                       {accounts.map((acc) => (
-                        <AccountLine key={acc.id} account={acc} slug={a.slug} onChanged={load} variant="settings" />
+                        <AccountLine key={acc.id} account={acc} slug={a.slug} onChanged={load} variant="settings" appName={a.name} />
                       ))}
                     </div>
-                  ) : a.description ? <div className="cfg-row__sub">{a.description}</div> : null}
+                  ) : (
+                    <div className="cfg-row__sub"><span className="cfg-chip">Connected</span>{a.description ? ` · ${a.description}` : ''}</div>
+                  )}
                 </div>
-                {accounts.length === 0 && <span className="cfg-chip">Connected</span>}
               </div>
             );
           })}
         </div>
+      </section>
+      <section className="cfg-section">
+        <button type="button" className="link-btn" aria-expanded={browse} onClick={() => setBrowse((b) => !b)}>{browse ? 'Hide apps to connect' : 'Browse apps'}</button>
+        {browse && (
+          <div className="cfg-card">
+            <div className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__title">Connect another app</div>
+                <div className="cfg-row__sub">Search the full catalog, grouped by category.</div>
+              </div>
+              <button type="button" className="cfg-btn cfg-btn--primary" onClick={openApps}>Browse apps</button>
+            </div>
+          </div>
+        )}
       </section>
     </>
   );

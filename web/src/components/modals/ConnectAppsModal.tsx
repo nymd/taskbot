@@ -15,13 +15,15 @@ type View = { kind: 'all' } | { kind: 'category'; category: string } | { kind: '
 
 const normalizeAlias = (s: string) => s.trim().toLowerCase();
 
-export function AccountLine({ account, slug, onChanged, variant = 'modal' }: { account: AppAccount; slug: string; onChanged: () => void; variant?: 'modal' | 'settings' }) {
+export function AccountLine({ account, slug, onChanged, variant = 'modal', appName = 'this app' }: { account: AppAccount; slug: string; onChanged: () => void; variant?: 'modal' | 'settings'; appName?: string }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [busy, setBusy] = useState<'rename' | 'reconnect' | 'disconnect' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const p = variant === 'settings' ? 'cfg-accounts' : 'app-accounts';
+  const label = account.alias ?? account.displayName ?? 'Unnamed account';
 
   const startRename = () => { setDraft(account.alias ?? ''); setEditing(true); setError(null); };
   const saveRename = async () => {
@@ -58,30 +60,37 @@ export function AccountLine({ account, slug, onChanged, variant = 'modal' }: { a
 
   return (
     <div className={`${p}__line`}>
-      <span className={`${p}__label`}>{account.alias ?? 'Unnamed'}</span>
-      {account.displayName && <span className={`${p}__display`}>{account.displayName}</span>}
+      <span className={`${p}__label`}>{label}</span>
+      {account.alias && account.displayName && <span className={`${p}__display`}>{account.displayName}</span>}
       {expired && <span className={`${p}__badge`}>Expired</span>}
       {error && <span className={`${p}__error`}>{error}</span>}
       <span className={`${p}__actions`}>
-        {editing ? (
-          <input
-            className={`${p}__input`}
-            value={draft}
-            autoFocus
-            placeholder="work"
-            maxLength={32}
-            disabled={busy !== null}
-            onChange={(e) => setDraft(normalizeAlias(e.target.value))}
-            onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') cancelRename(); }}
-            onBlur={cancelRename}
-          />
-        ) : (
-          <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={startRename}>Rename</button>
-        )}
-        {expired && <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
-        <button type="button" className={`${p}__act ${p}__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)}>
-          {busy === 'disconnect' ? 'Working…' : confirming ? 'Disconnect?' : 'Disconnect'}
+        <button type="button" className={`${p}__act`} aria-expanded={controlsOpen} onClick={() => setControlsOpen((o) => !o)}>
+          {controlsOpen ? 'Hide account options' : 'Account options'}
         </button>
+        {controlsOpen && (
+          <>
+            {editing ? (
+              <input
+                className={`${p}__input`}
+                value={draft}
+                autoFocus
+                placeholder="work"
+                maxLength={32}
+                disabled={busy !== null}
+                onChange={(e) => setDraft(normalizeAlias(e.target.value))}
+                onKeyDown={(e) => { if (e.key === 'Enter') saveRename(); if (e.key === 'Escape') cancelRename(); }}
+                onBlur={cancelRename}
+              />
+            ) : (
+              <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={startRename}>Rename</button>
+            )}
+            {expired && <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
+            <button type="button" className={`${p}__act ${p}__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)} aria-label={confirming ? `Confirm disconnecting ${label} from ${appName}` : `Disconnect ${label} from ${appName}`}>
+              {busy === 'disconnect' ? 'Working…' : confirming ? `Disconnect ${label}?` : 'Disconnect'}
+            </button>
+          </>
+        )}
       </span>
     </div>
   );
@@ -133,7 +142,7 @@ function AppRow({ app, onChanged }: { app: Toolkit; onChanged: () => void }) {
         {accounts.length > 0 && (
           <span className="app-accounts">
             {accounts.map((acc) => (
-              <AccountLine key={acc.id} account={acc} slug={app.slug} onChanged={onChanged} />
+              <AccountLine key={acc.id} account={acc} slug={app.slug} onChanged={onChanged} appName={app.name} />
             ))}
             <span className="app-accounts__add">
               <button type="button" className="app-accounts__add-label" disabled={state === 'busy'} onClick={() => setAddOpen((o) => !o)}>Add another account</button>
