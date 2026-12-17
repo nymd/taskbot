@@ -96,6 +96,21 @@ test('/api/auth/me with a bearer returns the user', async () => {
   assert.equal(body.user?.email, 'owner@ok.test');
 });
 
+test('POST /api/devices/pair answers 429 after 20 failures and a valid code still succeeds', async () => {
+  const codes = await makeApp().request('/api/devices/codes', { method: 'POST', headers: { cookie: sessionCookie('dr_u1') } });
+  assert.equal(codes.status, 200);
+  const { code } = (await codes.json()) as { code: string };
+  const attempt = (code: string) =>
+    makeApp().request('/api/devices/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code, name: 'B' }),
+    });
+  for (let i = 0; i < 20; i++) assert.equal((await attempt('bogus')).status, 401);
+  assert.equal((await attempt('bogus')).status, 429);
+  assert.equal((await attempt(code)).status, 200);
+});
+
 test('with GROKBOT_DEVICE_URL unset the bearer is 401', async () => {
   const token = await pair('dr_u1');
   delete process.env.GROKBOT_DEVICE_URL;

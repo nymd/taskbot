@@ -18,6 +18,12 @@ devicesApi.post('/codes', requireCookieUser, (c) => {
   return c.json({ url, code, expiresAt });
 });
 
+/** In-memory limiter for POST /pair: 20 failures in 10 minutes answer 429. Not keyed on any header;
+ *  a valid code still succeeds while the limiter is tripped. */
+const PAIR_FAIL_LIMIT = 20;
+const PAIR_FAIL_WINDOW_MS = 10 * 60 * 1000;
+let pairFailures: number[] = [];
+
 devicesApi.post('/pair', async (c) => {
   if (!deviceUrl()) return c.json({ error: 'pairing is not configured: set GROKBOT_DEVICE_URL' }, 404);
   const body = await c.req.json<{ code?: unknown; name?: unknown }>().catch(() => null);
@@ -26,8 +32,11 @@ devicesApi.post('/pair', async (c) => {
   if (typeof code !== 'string' || !code.trim()) return c.json({ error: 'code required' }, 400);
   if (typeof name !== 'string' || !name.trim()) return c.json({ error: 'name required' }, 400);
   const paired = pairDevice(code.trim(), name.trim().slice(0, 60));
-  if (!paired) return c.json({ error: 'invalid or expired code' }, 401);
-  return c.json({ token: paired.token });
+  if (paired) return c.json({ token: paired.token });
+  pairFailures = pairFailures.filter((t) => t > Date.now() - PAIR_FAIL_WINDOW_MS);
+  if (pairFailures.length >= PAIR_FAIL_LIMIT) return c.json({ error: 'too many failed attempts; try again later' }, 429);
+  pairFailures.push(Date.now());
+  return c.json({ error: 'invalid or expired code' }, 401);
 });
 
 devicesApi.get('/', requireCookieUser, (c) => c.json({ devices: listDevices(c.get('user').id) }));
