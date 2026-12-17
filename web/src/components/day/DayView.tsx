@@ -42,12 +42,14 @@ function notOlder(next: DayPlan | null, shown: DayPlan | null): boolean {
 }
 
 /**
- * A plan is genuinely new when its date changed, or its generation moved past what is shown and past the rev
- * the user's own PATCH in flight is expected to produce. An ordinary poll (same date, same rev) and the rev
- * bump of the user's own PATCH are not new, so they leave the "asked the Bot" notes alone.
+ * A plan is genuinely new when a plan was already shown and this one's date changed or its generation moved
+ * past what is shown and past the rev the user's own PATCH in flight is expected to produce. The FIRST load
+ * after a mount is not new, even when nothing is shown: a move answer or an error that arrived while the
+ * user was away must survive. It only clears when a plan appears after an earlier load returned plan:null.
  */
-function isNewPlan(next: DayPlan, shown: DayPlan | null, ownRev: number | null): boolean {
-  if (!shown) return true;
+function isNewPlan(next: DayPlan, shown: DayPlan | null, hadPlan: boolean, ownRev: number | null): boolean {
+  if (!hadPlan) return true;
+  if (!shown) return false;
   if (next.date !== shown.date) return true;
   if (next.rev <= shown.rev) return false;
   return ownRev === null || next.rev !== ownRev;
@@ -71,6 +73,8 @@ export function DayView() {
 
   const planRef = useRef<DayPlan | null>(null);
   planRef.current = plan;
+  /** Whether a plan has ever been shown this mount, so the first load is not read as a new plan. */
+  const hadPlan = useRef(false);
   /** Bumped by every load, so an answer that a newer load or an unmount superseded changes nothing. */
   const seq = useRef(0);
   const alive = useRef(true);
@@ -105,7 +109,8 @@ export function DayView() {
       setLoaded(true);
       // Only a genuinely new plan clears the "asked the Bot" notes; an ordinary poll and the rev bump of
       // the user's own PATCH leave them alone.
-      if (r.plan && isNewPlan(r.plan, planRef.current, ownRev.current)) clearAskedRef.current();
+      if (r.plan && isNewPlan(r.plan, planRef.current, hadPlan.current, ownRev.current)) clearAskedRef.current();
+      hadPlan.current = hadPlan.current || r.plan !== null;
     })
       .catch((e: unknown) => { done(); if (alive.current && id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
   }, []);
