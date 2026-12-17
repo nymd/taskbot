@@ -25,12 +25,21 @@ final class InboxStore {
         self.client = client
     }
 
+    /// Empties the store after a sign-out so a late response cannot repopulate it.
+    func clear() {
+        items = []
+        loadError = nil
+        setClient(nil)
+    }
+
     func reload() async {
         guard let client else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            items = try await client.inbox(status: .open)
+            let fetched = try await client.inbox(status: .open)
+            guard self.client != nil else { return }
+            items = fetched
             loadError = nil
         } catch let error as GrokbotError {
             if case .unauthorized = error {

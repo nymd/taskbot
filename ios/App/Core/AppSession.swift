@@ -58,6 +58,8 @@ final class AppSession {
         baseURL = nil
         lastEventAt = nil
         isOffline = false
+        KeychainStore.clear()
+        inbox.clear()
         state = .signedOut
     }
 
