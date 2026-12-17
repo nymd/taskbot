@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Bot, Routine } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
+import { plainPreview } from '../../lib/plainPreview';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI } from '../../configStore';
 import { useStore, useFormFactor } from '../../store';
@@ -78,11 +79,11 @@ function StatusIcon({ t }: { t: WorkspaceTask }) {
 
 /** The second line: the status part carries its own color, the summary stays muted. */
 function subLine(t: WorkspaceTask): { status: string; statusCls: string; summary: string } | null {
-  const summary = t.summary ?? '';
+  const summary = plainPreview(t.summary ?? '');
   if (t.state === 'ready') return { status: 'Ready for review', statusCls: 'is-ready', summary };
   if (t.state === 'needs_input') return { status: 'Waiting on you', statusCls: 'is-needs', summary };
   if (t.state === 'working') return { status: 'Working', statusCls: 'is-working', summary };
-  const text = summary || t.note || '';
+  const text = summary || plainPreview(t.note || '');
   if (text) return { status: text, statusCls: '', summary: '' };
   return t.state === 'done' ? { status: 'Resolved', statusCls: '', summary: '' } : null;
 }
