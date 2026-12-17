@@ -6,7 +6,8 @@ import path from 'node:path';
 import { createApp } from '../src/app.js';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
-import { assignFile, cleanupUnassigned, createFile, deleteFile, filePath, readParts, replaceParts } from '../src/files/store.js';
+import { assignFile, cleanupUnassigned, createFile, deleteFile, filePath, getFile, readParts, replaceParts } from '../src/files/store.js';
+import { sha256 } from '../src/lib/ids.js';
 
 const app = createApp();
 
@@ -151,6 +152,7 @@ test('assignFile reuses the id in the same scope and copies in another', () => {
   assert.equal(first, info.id);
   const again = assignFile('fa2', info.id, { botId: 'b1', channelBotId: null, taskId: 't1' });
   assert.equal(again, info.id);
+  replaceParts(info.id, 'ready', [{ ord: 0, label: 'p', kind: 'text', text: 'x', status: 'ok', note: '' }]);
   const got = readParts('fa2', null, info.id, 0, 0);
   assert.ok(got);
   const after = db.prepare('SELECT bot_id,task_id FROM files WHERE id=?').get(info.id) as any;
@@ -181,7 +183,7 @@ test('readParts refuses unassigned and other-scope files and pages long text', (
   const page2 = readParts('fa3', null, info.id, 0, 12_000)!;
   assert.equal(page2.text, 'a');
   assert.equal(page2.nextOffset, null);
-  assert.equal(readParts('fa3', null, info.id, 7)!.text, '');
+  assert.equal(readParts('fa3', null, info.id, 7), null);
 });
 
 test('replaceParts sets the status and summary', () => {
@@ -197,7 +199,58 @@ test('replaceParts sets the status and summary', () => {
   assert.equal(got.status, 'ready');
   const listed = createFile({ userId: user('fa4'), name: 'z.txt', mime: 'text/plain', bytes: Buffer.from('x'), kind: 'upload' });
   replaceParts(listed.id, 'partial', []);
-  assert.equal(readParts('fa4', null, assignFile('fa4', listed.id, { botId: 'b', channelBotId: null, taskId: null })!, 0, 0).parts, 0);
+  const li = getFile('fa4', listed.id)!;
+  assert.equal(li.parts.length, 0);
+  assert.equal(li.summary, '0 read, 0 unclear, 0 skipped');
+  assert.equal(readParts('fa4', null, assignFile('fa4', listed.id, { botId: 'b', channelBotId: null, taskId: null })!, 0, 0), null);
+});
+
+test('first assignment of a never-assigned upload assigns the file itself; same-scope reassignment keeps its bot', () => {
+  const info = createFile({ userId: user('fa6'), name: 'd.txt', mime: 'text/plain', bytes: Buffer.from('hello'), kind: 'upload' });
+  const first = assignFile('fa6', info.id, { botId: 'b9', channelBotId: 'chX', taskId: null });
+  assert.equal(first, info.id);
+  const row = db.prepare('SELECT assigned_at, channel_bot_id, bot_id, task_id FROM files WHERE id=?').get(info.id) as any;
+  assert.ok(row.assigned_at);
+  assert.equal(row.channel_bot_id, 'chX');
+  assert.equal(row.bot_id, 'b9');
+  const assignedAt = row.assigned_at;
+  const again = assignFile('fa6', info.id, { botId: 'b10', channelBotId: 'chX', taskId: 't5' });
+  assert.equal(again, info.id);
+  const after = db.prepare('SELECT assigned_at, bot_id, task_id FROM files WHERE id=?').get(info.id) as any;
+  assert.equal(after.bot_id, 'b9');
+  assert.equal(after.task_id, 't5');
+  assert.equal(after.assigned_at, assignedAt);
+});
+
+test('a long file name is never cut in the middle of a surrogate pair', () => {
+  const info = createFile({ userId: user('fa7'), name: 'a'.repeat(199) + '\u{1F600}', mime: 'text/plain', bytes: Buffer.from('x'), kind: 'upload' });
+  assert.equal(info.name.length, 199);
+  const last = info.name.charCodeAt(info.name.length - 1);
+  assert.ok(!(last >= 0xd800 && last <= 0xdbff));
+});
+
+test('a device request with a foreign Origin passes', async () => {
+  const prev = process.env.TASKBOT_DEVICE_URL;
+  const prevEmails = process.env.ALLOWED_EMAILS;
+  process.env.TASKBOT_DEVICE_URL = 'https://phone.test';
+  process.env.ALLOWED_EMAILS = 'fdev@example.test';
+  try {
+    const uid = user('fdev');
+    db.prepare('INSERT INTO devices(id,user_id,name,token_hash,created_at) VALUES (?,?,?,?,?)').run('dev_fx', uid, 'P', sha256('devtok_fx'), now());
+    const fd = new FormData();
+    fd.set('file', new File(['x'], 'x.txt', { type: 'text/plain' }));
+    const res = await app.request('/api/files', {
+      method: 'POST',
+      headers: { authorization: 'Bearer devtok_fx', Origin: 'https://evil.example' },
+      body: fd,
+    });
+    assert.equal(res.status, 200);
+  } finally {
+    if (prev === undefined) delete process.env.TASKBOT_DEVICE_URL;
+    else process.env.TASKBOT_DEVICE_URL = prev;
+    if (prevEmails === undefined) delete process.env.ALLOWED_EMAILS;
+    else process.env.ALLOWED_EMAILS = prevEmails;
+  }
 });
 
 test('cleanup removes old unassigned uploads, keeps assigned files whose bot and task were deleted', () => {

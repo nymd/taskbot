@@ -10,7 +10,7 @@ export interface Assignment { botId: string; channelBotId: string | null; taskId
 export interface FilePage {
   id: string;
   name: string;
-  /** The requested part; -1 when the file has no parts. */
+  /** The requested part. */
   ord: number;
   /** How many parts the file has. */
   parts: number;
@@ -31,6 +31,7 @@ type FileRow = {
   channel_bot_id: string | null;
   bot_id: string | null;
   task_id: string | null;
+  assigned_at: number | null;
   sha256: string;
   created_at: number;
 };
@@ -77,7 +78,10 @@ const cleanName = (name: string): string => {
     .pop()!
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .trim();
-  return base.slice(0, 200) || 'file';
+  let out = base.slice(0, 200);
+  const last = out.charCodeAt(out.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1);
+  return out.trim() || 'file';
 };
 
 const summarize = (status: FileStatus, parts: { status: FilePart['status'] }[]): string => {
@@ -145,17 +149,22 @@ export function createFile(input: {
   return rowInfo(input.userId, id)!;
 }
 
-/** First use sets assigned_at, bot, channel and task. A later use in the same channel scope returns
- *  the same id (filling a null task); in another scope it copies row, bytes and parts and returns
- *  the new id. Null when the file is not the user's. */
+/** First use assigns the file itself, even into a channel scope. A later use in the same channel
+ *  scope returns the same id, keeping its bot and filling a null bot/task without resetting
+ *  assigned_at; in another scope it copies row, bytes and parts and returns the new id. Null when
+ *  the file is not the user's. */
 export function assignFile(userId: string, id: string, to: Assignment): string | null {
   const copy = db.transaction((): string | null => {
     const r = db.prepare('SELECT * FROM files WHERE id=? AND user_id=?').get(id, userId) as FileRow | undefined;
     if (!r) return null;
-    const sameScope = r.channel_bot_id === to.channelBotId;
     const t = now();
+    if (r.assigned_at == null) {
+      db.prepare('UPDATE files SET assigned_at=?, channel_bot_id=?, bot_id=?, task_id=? WHERE id=?').run(t, to.channelBotId, to.botId, to.taskId, id);
+      return id;
+    }
+    const sameScope = r.channel_bot_id === to.channelBotId;
     if (sameScope) {
-      db.prepare('UPDATE files SET assigned_at=?, bot_id=?, task_id=? WHERE id=?').run(t, to.botId, to.taskId ?? r.task_id, id);
+      db.prepare('UPDATE files SET bot_id=COALESCE(bot_id,?), task_id=COALESCE(task_id,?) WHERE id=?').run(to.botId, to.taskId, id);
       return id;
     }
     const newIdStr = newId('file');
@@ -175,17 +184,18 @@ const PAGE_CHARS = 12_000;
 
 /** For bots: only assigned files whose channel_bot_id IS `scope` (null = main chat). Pages
  *  `PAGE_CHARS` characters of part `part` (default 0) from `offset`, never splitting a surrogate
- *  pair. Null when the file is not assigned, not the user's, or in another scope. */
+ *  pair. Null when the file is not assigned, not the user's, in another scope, has no parts, or the
+ *  part is missing. */
 export function readParts(userId: string, scope: string | null, id: string, part = 0, offset = 0): FilePage | null {
   const r = db
     .prepare('SELECT * FROM files WHERE id=? AND user_id=? AND assigned_at IS NOT NULL AND channel_bot_id IS ?')
     .get(id, userId, scope) as FileRow | undefined;
   if (!r) return null;
   const parts = db.prepare('SELECT * FROM file_parts WHERE file_id=? ORDER BY ord').all(id) as any[];
-  const count = parts.length;
-  const base = { id: r.id, name: r.name, parts: count, nextOffset: null as number | null };
+  if (!parts.length) return null;
+  const base = { id: r.id, name: r.name, parts: parts.length, nextOffset: null as number | null };
   const target = parts.find((p) => p.ord === part);
-  if (!target) return { ...base, ord: part, label: '', status: 'ok', note: '', text: '' };
+  if (!target) return null;
   let start = Math.max(0, Math.trunc(offset));
   if (start > target.text.length) start = target.text.length;
   let end = Math.min(target.text.length, start + PAGE_CHARS);
