@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS task_drafts (
   body TEXT NOT NULL,
   thread_id TEXT,
   rev INTEGER NOT NULL DEFAULT 1,
+  attempt INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL CHECK(status IN ('draft','sending','unknown','failed','sent','discarded')),
   error TEXT,
   created_at INTEGER NOT NULL,
@@ -34,6 +35,10 @@ CREATE TABLE IF NOT EXISTS task_drafts (
 );
 CREATE INDEX IF NOT EXISTS task_drafts_task ON task_drafts(task_id);
 `);
+{
+  const cols = db.prepare('PRAGMA table_info(task_drafts)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'attempt')) db.exec('ALTER TABLE task_drafts ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0');
+}
 
 export interface TaskDraft {
   id: string;
@@ -208,16 +213,16 @@ export function setSendDeadlineForTests(ms: number | null): void {
   sendDeadlineMs = ms ?? 60_000;
 }
 
-function setStatus(id: string, status: string, error: string | null, taskId: string, userId: string): void {
-  db.prepare('UPDATE task_drafts SET status=?, error=?, updated_at=? WHERE id=?').run(status, error, now(), id);
-  emitTasks(userId, taskId);
+function setStatus(id: string, attempt: number, status: string, error: string | null, taskId: string, userId: string): void {
+  const res = db.prepare('UPDATE task_drafts SET status=?, error=?, updated_at=? WHERE id=? AND attempt=?').run(status, error, now(), id, attempt);
+  if (res.changes) emitTasks(userId, taskId);
 }
 
 /**
  * The one send call of this module, reachable only from the send route. A 60s deadline marks the row
  * `unknown`; a late success still sets `sent` over it.
  */
-async function sendDraft(r: any, userId: string, accountId: string | null): Promise<void> {
+async function sendDraft(r: any, userId: string, accountId: string | null, attempt: number): Promise<void> {
   const to: string[] = JSON.parse(r.to_json);
   const cc: string[] = JSON.parse(r.cc_json);
   const bcc: string[] = JSON.parse(r.bcc_json);
@@ -235,19 +240,15 @@ async function sendDraft(r: any, userId: string, accountId: string | null): Prom
     },
   };
   if (accountId) tool.account = accountId;
-  let expired = false;
   const timer = setTimeout(() => {
-    expired = true;
-    if (rowById(r.id)?.status === 'sending') setStatus(r.id, 'unknown', 'the send did not answer within 60s', r.task_id, userId);
+    setStatus(r.id, attempt, 'unknown', 'the send did not answer within 60s', r.task_id, userId);
   }, sendDeadlineMs);
   try {
     const res = await executeComposio(userId, 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [tool], sync_response_to_workbench: false });
     const { status, error } = classifySendResult(res);
-    const cur = rowById(r.id);
-    if (cur && cur.status !== 'sent') setStatus(r.id, status, error, r.task_id, userId);
+    setStatus(r.id, attempt, status, error, r.task_id, userId);
   } catch (e: any) {
-    const cur = rowById(r.id);
-    if (cur && cur.status !== 'sent') setStatus(r.id, 'unknown', String(e?.message ?? e).slice(0, 500), r.task_id, userId);
+    setStatus(r.id, attempt, 'unknown', String(e?.message ?? e).slice(0, 500), r.task_id, userId);
   } finally {
     clearTimeout(timer);
   }
@@ -358,10 +359,10 @@ taskDraftsApi.post('/task-drafts/:id/send', requireUser, async (c) => {
   if (!to.length) return c.json({ error: 'no recipient' }, 400);
   for (const piece of to) if (!parseAddress(piece)) return c.json({ error: `not a single valid address: ${piece}` }, 400);
 
-  const claim = db.prepare("UPDATE task_drafts SET status='sending', error=NULL, updated_at=? WHERE id=? AND rev=? AND status=?")
-    .run(now(), r.id, r.rev, r.status);
+  const claim = db.prepare("UPDATE task_drafts SET status='sending', error=NULL, attempt=attempt+1, updated_at=? WHERE id=? AND rev=? AND status=? AND attempt=?")
+    .run(now(), r.id, r.rev, r.status, r.attempt);
   if (!claim.changes) return c.json({ error: 'stale rev' }, 409);
   emitTasks(userId, r.task_id);
-  await sendDraft(r, userId, resolved?.id ?? null);
+  await sendDraft(r, userId, resolved?.id ?? null, r.attempt + 1);
   return c.json({ draft: draftJson(rowById(r.id), accounts) });
 });
