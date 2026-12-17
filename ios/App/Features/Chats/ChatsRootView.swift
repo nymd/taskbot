@@ -32,12 +32,12 @@ struct ChatsRootView: View {
     }
 
     private func reload() async {
-        guard let client = session.client else { return }
+        guard case .signedIn(let client) = session.state else { return }
         await model.reload(client: client)
     }
 
     private func listenToEvents() async {
-        guard let client = session.client else { return }
+        guard case .signedIn(let client) = session.state else { return }
         for await event in session.events() {
             switch event {
             case .roster, .bot:
@@ -52,7 +52,7 @@ struct ChatsRootView: View {
 
     private func handle(link: PushLink) async {
         defer { session.pendingLink = nil }
-        guard let client = session.client else { return }
+        guard case .signedIn(let client) = session.state else { return }
         if let response = try? await client.bots(),
            response.bots.contains(where: { $0.id == link.id }) {
             path.append(.bot(link.id))

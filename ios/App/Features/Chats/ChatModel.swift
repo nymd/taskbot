@@ -65,9 +65,9 @@ final class ChatModel {
             return
         } catch let error as TaskbotError {
             if case .unauthorized = error {
-                error = "Session expired."
+                self.error = "Session expired."
             } else {
-                error = ChatErrorText.describe(error)
+                self.error = ChatErrorText.describe(error)
             }
         } catch {
             self.error = "Could not load the conversation."
@@ -167,8 +167,4 @@ final class ChatModel {
             self.error = ChatErrorText.describe(error)
         }
     }
-}
-
-#Preview("ChatModel") {
-    Text("ChatModel preview")
 }

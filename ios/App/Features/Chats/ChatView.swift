@@ -85,7 +85,6 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.m) {
-                    let visible = chat.visibleRows
                     ForEach(foldItems(visible), id: \.id) { item in
                         switch item {
                         case .row(let row):
@@ -116,6 +115,10 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    private var visible: [Row] {
+        chat?.visibleRows ?? []
     }
 
     private var lastRowIdentity: ([Row]) -> String {

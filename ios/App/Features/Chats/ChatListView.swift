@@ -23,7 +23,7 @@ struct ChatListView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.background)
         .refreshable {
-            guard let client = session.client else { return }
+            guard case .signedIn(let client) = session.state else { return }
             await model.reload(client: client)
         }
         .navigationTitle("Chats")
@@ -38,7 +38,7 @@ struct ChatListView: View {
             }
         }
         .sheet(isPresented: $showsCreateSheet) {
-            if let client = session.client {
+            if case .signedIn(let client) = session.state {
                 ChannelCreateSheet(client: client, onCreated: {
                     Task { await model.reload(client: client) }
                 })
@@ -103,7 +103,7 @@ private struct BotRow: View {
                     ProgressView()
                         .controlSize(.small)
                 }
-                Text(Formatted.relativeShort(bot.lastActivityAt))
+                Text(Formatting.relativeShort(bot.lastActivityAt))
                     .font(.caption)
                     .foregroundStyle(Theme.textTertiary)
                 if bot.unread > 0 {
