@@ -20,6 +20,12 @@
 
 /* approval card: a self ask shows the complete arguments, scrollable so a long action still fits */
 .approval-card__self { padding: 6px 16px 0; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); }
+/* the "Always allow…" confirmation: what the standing rule grants, before it is granted */
+.approval-card__always { padding: 8px 16px 0; }
+.approval-card__always-summary {
+  padding: 10px 12px; border-radius: 8px; background: var(--color-bg-tertiary);
+  font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary);
+}
 .approval-card__truncated { padding: 8px 16px 0; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-danger-text); }
 .approval-card__detail {
   margin: 8px 16px 0; padding: 10px 12px; max-height: 260px; overflow: auto;

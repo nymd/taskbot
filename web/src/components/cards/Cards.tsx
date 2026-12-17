@@ -28,11 +28,13 @@ const APPROVAL_OUTCOME: Record<string, string> = { allowed: 'Allowed once', alwa
 
 export function ApprovalCard({ body }: { body: Card<'approval'> }) {
   const { busy, error, run } = useBusy();
+  const [confirmingAlways, setConfirmingAlways] = useState(false);
   const pending = body.status === 'pending';
   const decide = (d: 'allow' | 'always' | 'deny') => run(d, () => api.approve(body.approvalId, d));
   const name = body.toolkit ? humanizeToolkit(body.toolkit) : prettyTool(body.tool);
   // A self ask shows the complete arguments and never grants a permanent permission.
   const self = body.origin === 'self';
+  const canAlways = !self && !body.truncated && body.tool !== 'delegate_coding_task';
   return (
     <div className={`card approval-card${pending ? '' : ' is-resolved'}`}>
       <div className="card__head">
@@ -45,15 +47,30 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
       {self && <div className="approval-card__self">Taskbot wants to do this on its own initiative</div>}
       {body.detail && <pre className="approval-card__detail">{body.detail}</pre>}
       {pending ? (
-        <>
-          {body.truncated && <div className="approval-card__truncated">This request is too long to show in full. Only allow it if you know what it does.</div>}
-          <div className="card__actions">
-            <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('deny')}>Don't allow</button>
-            {!self && !body.truncated && body.tool !== 'delegate_coding_task' && <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('always')}>Always allow</button>}
-            <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('allow')}>Allow</button>
-          </div>
-          {error && <div className="card__error">{error}</div>}
-        </>
+        confirmingAlways && canAlways ? (
+          <>
+            <div className="approval-card__always">
+              <div className="approval-card__always-summary">
+                This adds a standing rule for {name}: Taskbot will take actions like this one without asking again — in this chat, in routines and in other conversations. You can review or remove it under Settings → Permissions.
+              </div>
+            </div>
+            <div className="card__actions">
+              <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => setConfirmingAlways(false)}>Cancel</button>
+              <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('always')}>Always allow {name}</button>
+            </div>
+            {error && <div className="card__error">{error}</div>}
+          </>
+        ) : (
+          <>
+            {body.truncated && <div className="approval-card__truncated">This request is too long to show in full. Only allow it if you know what it does.</div>}
+            <div className="card__actions">
+              <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => decide('deny')}>Don't allow</button>
+              {canAlways && <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => setConfirmingAlways(true)}>Always allow…</button>}
+              <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('allow')}>Allow once</button>
+            </div>
+            {error && <div className="card__error">{error}</div>}
+          </>
+        )
       ) : (
         <div className={`card__outcome is-${body.status}`}>
           <Icon name={body.status === 'denied' || body.status === 'expired' ? 'close' : 'check'} size={12} opacity={0.7} />
