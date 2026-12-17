@@ -7,6 +7,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { db, now } from '../src/db.js';
 import { listRows, getLive, loadHistory } from '../src/store.js';
+import { inboxApi } from '../src/inbox.js';
+import { toolMap } from '../src/agent/tools.js';
 import {
   enqueue,
   isBotBusy,
@@ -211,6 +213,53 @@ test('a new message behind a held resume defers itself so the approved action ru
   assert.equal(modelCalls, 4, 'resume and the new message each made two model calls');
 });
 
+test('a message behind a held resume runs the approved action inline and keeps the queue order', async () => {
+  seed('bh_inline');
+  const botId = 'bh_inline';
+  const userId = 'u_bh_inline';
+  // A controlled shell impl that counts runs.
+  const savedImpl = toolMap.get('shell')!.impl;
+  let ran = 0;
+  toolMap.get('shell')!.impl = async () => { ran++; return { output: 'shell ok', summary: 'ok' }; };
+  try {
+    // Park a shell ask: the command names the coding CLI, so the gate always asks.
+    script([call('shell', { command: 'claude -p do the thing' }, 'c1')], [done]);
+    const turn = enqueue(botId, { type: 'user', text: 'park the batch' });
+    await waitFor(() => !!db.prepare('SELECT id FROM approvals WHERE bot_id=?').get(botId));
+    await turn.catch(() => undefined);
+    const approvalId = (db.prepare('SELECT id FROM approvals WHERE bot_id=?').get(botId) as any).id as string;
+    // Full pause, approve, unpause: the resume is held behind the pause.
+    setFullPause(userId, true);
+    resolveApproval(userId, approvalId, 'allow');
+    await botQueue(botId); // the resume's turn runs while paused and is held
+    assert.equal(readHeldForBot(botId).length, 1, 'the resume is held behind the pause');
+    setFullPause(userId, false);
+    const callsAfterPark = modelCalls;
+    // Two messages enqueued back to back: the first runs the held resume inline, then itself;
+    // the second runs after, in queue order.
+    await Promise.all([
+      enqueue(botId, { type: 'user', text: 'first' }),
+      enqueue(botId, { type: 'user', text: 'second' }),
+    ]);
+    await botQueue(botId);
+    // The approved tool ran exactly once, through the inline resume.
+    assert.equal(ran, 1, 'the approved tool ran exactly once');
+    const rows = listRows(botId);
+    const c1 = rows.find((r) => (r.body as any).callId === 'c1') as any;
+    assert.equal(c1.body.status, 'done', 'the approved call completed');
+    assert.ok(!rows.some((r) => (r.body as any).summary === 'Skipped'), 'nothing was closed as "Skipped"');
+    assert.ok(!db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId), 'the parked batch is closed by the resume');
+    // "first" is processed before "second".
+    const hist = historyText(botId);
+    assert.ok(hist.includes('first') && hist.includes('second'), 'both messages ran');
+    assert.ok(hist.indexOf('first') < hist.indexOf('second'), 'the first message ran before the second');
+    assert.equal(modelCalls, callsAfterPark + 3, 'the resume and each message made one model call');
+    assert.equal(readHeldForBot(botId).length, 0, 'no hold is left behind');
+  } finally {
+    toolMap.get('shell')!.impl = savedImpl;
+  }
+});
+
 test('an expired self approval releases the turns held behind it', async () => {
   seed('bh_exp');
   seedParked('bh_exp', 'ap_bh_exp', 'pending', 'self', 8);
@@ -268,27 +317,44 @@ test('a held turn keeps its subagent from being evicted', () => {
 test('a pause during a two-call batch stops the second call and shows "Stopped."', async () => {
   seed('bh_batch');
   const userId = 'u_bh_batch';
-  // First call returns a tool call, second would return another tool call.
-  script([call('GMAIL_SEND_EMAIL', { to: 'a@b.test', subject: 'hi', body: 'hello' }, 'c1')], [call('SHELL', { command: 'echo test' }, 'c2')], [done]);
-  const savedFetch = offlineCatalog();
-  let turnPromise: Promise<void>;
+  // One response carries both calls: the first runs while the second has not started yet.
+  script([call('shell', { command: 'echo one' }, 'c1'), call('GMAIL_SEND_EMAIL', { to: 'a@b.test', subject: 'hi', body: 'hello' }, 'c2')], [done]);
+  // A controlled shell impl: it signals that the first call started, then waits for the release.
+  const savedImpl = toolMap.get('shell')!.impl;
+  let markStarted!: () => void;
+  const started = new Promise<void>((r) => { markStarted = r; });
+  let releaseCall!: () => void;
+  const release = new Promise<void>((r) => { releaseCall = r; });
+  let ran = 0;
+  toolMap.get('shell')!.impl = async () => {
+    markStarted();
+    await release;
+    ran++;
+    return { output: 'shell one', summary: 'ok' };
+  };
+  modelCalls = 0;
+  const turn = enqueue('bh_batch', { type: 'user', text: 'start the batch' });
   try {
-    turnPromise = enqueue('bh_batch', { type: 'user', text: 'start the batch' });
-    // Wait for the first tool call to complete and the second to be about to run.
-    await waitFor(() => modelCalls >= 2);
-    // Pause during the batch.
-    setFullPause(userId, true);
-    await turnPromise;
+    await started; // the first call is running, the second has not started
+    setFullPause(userId, true); // pause mid-batch
+    releaseCall();
+    await turn;
     await botQueue('bh_batch');
   } finally {
-    globalThis.fetch = savedFetch;
+    toolMap.get('shell')!.impl = savedImpl;
   }
-  // The second call should not have run (no approval card for it).
-  const cards = (db.prepare("SELECT * FROM rows WHERE bot_id=? AND kind='card'").all('bh_batch') as any[]);
-  assert.ok(cards.length <= 1, 'at most one approval card was created');
-  // The notice should say "Stopped."
-  const notices = (db.prepare("SELECT * FROM rows WHERE bot_id=? AND kind='notice'").all('bh_batch') as any[]);
-  const stoppedNotice = notices.find((n: any) => JSON.parse(n.body).text?.includes('Stopped'));
+  assert.equal(ran, 1, 'the first call ran exactly once');
+  assert.equal(modelCalls, 1, 'the batch made exactly one model call before the stop');
+  const rows = listRows('bh_batch');
+  const c1 = rows.find((r) => (r.body as any).callId === 'c1') as any;
+  const c2 = rows.find((r) => (r.body as any).callId === 'c2') as any;
+  assert.ok(c1 && c2, 'both calls have rows');
+  assert.equal(c1.body.status, 'done', 'the first call completed');
+  assert.equal(c2.body.status, 'denied', 'the second call was stopped');
+  assert.equal(c2.body.summary, 'Not run', 'the second call reports "Not run"');
+  // The second call was an ask that would have created a card; the pause stopped it first.
+  assert.equal(rows.filter((r) => r.kind === 'card').length, 0, 'no approval card was created for the stopped batch');
+  const stoppedNotice = rows.find((r) => r.kind === 'notice' && String((r.body as any).text ?? '').includes('Stopped'));
   assert.ok(stoppedNotice, 'a "Stopped." notice was added');
 });
 
@@ -319,22 +385,34 @@ test('a turn queued behind a running one is held when pause starts', async () =>
 test('a bot message and an inbox dismiss are held during a full pause', async () => {
   seed('bh_bot_inbox');
   const userId = 'u_bh_bot_inbox';
+  // Park a real approval first: it files its own inbox item.
+  const approvalId = await parkAsk('bh_bot_inbox');
+  const item = db.prepare("SELECT * FROM inbox_items WHERE user_id=? AND source='approval' AND status='open'").get(userId) as any;
+  assert.ok(item, 'the approval filed an inbox item');
+  // An auth session so the real inbox route can act on the item.
+  const t = now();
+  db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * DAY);
+  const cookie = `taskbot_session=tok_${userId}`;
+  // Now pause everything.
   setFullPause(userId, true);
-  script([done]);
-  modelCalls = 0;
-  // Enqueue a bot message.
+  const callsAfterPark = modelCalls;
+  // A bot message, and an inbox dismiss of the approval.
   await enqueue('bh_bot_inbox', { type: 'bot', fromBotId: 'b_other', fromName: 'Other', text: 'hello from bot', depth: 0 });
-  // Create an inbox item with a dedupe_key that points to an approval.
-  db.prepare('INSERT INTO inbox_items(id,user_id,bot_id,kind,priority,title,status,source,dedupe_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .run('inbox_bh', userId, 'bh_bot_inbox', 'approval', 'normal', 'Test approval', 'open', 'approval', 'approval:test_approval', now(), now());
-  // The dismiss handler is set up by initInbox, which runs at startup. Deny the approval when the item is dismissed.
-  db.prepare("UPDATE inbox_items SET status='dismissed' WHERE id='inbox_bh'").run();
+  const res = await inboxApi.request(`/${item.id}`, {
+    method: 'PATCH',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'dismissed' }),
+  });
+  assert.equal(res.status, 200, 'the item was dismissed');
   await botQueue('bh_bot_inbox');
-  // The bot message should be held.
+  // Both are held: the bot message and the dismissed approval's resume.
   const held = readHeldForBot('bh_bot_inbox');
-  assert.equal(held.length, 1, 'the bot message is held');
-  assert.equal(held[0].trigger.type, 'bot');
-  assert.equal(modelCalls, 0, 'no model call was made');
+  assert.deepEqual(held.map((h) => h.trigger.type).sort(), ['bot', 'resume'], 'the bot message and the resume are held');
+  assert.ok(held.every((h) => h.reason === 'paused'), 'both are held by the pause');
+  assert.equal(modelCalls, callsAfterPark, 'neither made a model call');
+  // The dismissed approval is denied and its parked batch survives.
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(approvalId)!.status, 'denied');
+  assert.ok(db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('bh_bot_inbox'), 'the parked batch survives');
 });
 
 // ---------- the paused_all migration on an old database (subprocess: the test DB is :memory: at import time) ----------
