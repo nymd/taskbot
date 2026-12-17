@@ -2,7 +2,8 @@ import SwiftUI
 import GrokbotKit
 
 /// The approval review screen. The buttons live only in the loaded-and-pending branch; the full
-/// `detail` text is always shown before them, in a monospaced scrollable card with no truncation.
+/// `detail` text is always shown before them, in a monospaced card with no truncation, scrolling
+/// with the page.
 struct ApprovalDetailContainerView: View {
     @Environment(AppSession.self) private var session
     let item: InboxItem
@@ -91,14 +92,11 @@ struct ApprovalDetailView: View {
                     Text("Details")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Theme.textTertiary)
-                    ScrollView {
-                        Text(String(approval.detail.prefix(20_000)))
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Theme.textPrimary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 320)
+                    Text(approval.detail)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(Theme.textPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 outcomeOrButtons(approval)
