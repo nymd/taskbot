@@ -994,6 +994,10 @@ const RESTRICTED_ASK_TOOLS = new Map<string, string>([
   ['send_to_bot', 'Message a Bot'],
   ['spawn_subagent', 'Start a helper'],
   ['message_subagent', 'Message a helper'],
+  // A thread that read mail could otherwise put mail text into a URL: the web asks too.
+  ['read_webpage', 'Read a web page'],
+  ['read_pages', 'Read web pages'],
+  ['search_web', 'Search the web'],
 ]);
 
 /**

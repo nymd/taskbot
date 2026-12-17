@@ -318,6 +318,21 @@ test('update_task from a thread reaches the owning task, and an unknown id is re
   assert.equal(missing.output, 'No task with that id.');
 });
 
+test('web reads and searches ask on a restricted bot', () => {
+  seed('b_tt24', true);
+  const task = mkTask('u_b_tt24', 'Web gate');
+  const thread = ensureTaskThread(task.id);
+  for (const [tool, args] of [
+    ['read_webpage', { url: 'https://x.test/a' }],
+    ['search_web', { query: 'q' }],
+  ] as const) {
+    assert.equal(policyFor('u_b_tt24', tool, args, { origin: 'user', botId: thread }).decision, 'ask', tool);
+    assert.equal(policyFor('u_b_tt24', tool, args, { origin: 'user', botId: 'b_tt24' }).decision, 'allow', tool);
+  }
+  // read_pages is registered only with the reader on; the gate asks for it either way.
+  assert.equal(policyFor('u_b_tt24', 'read_pages', { urls: ['https://x.test/a'], question: 'q' }, { origin: 'user', botId: thread }).decision, 'ask');
+});
+
 test('startup recovery flips working thread tasks to needs_input and leaves others alone', () => {
   seed('b_tt10', true);
   const a = mkTask('u_b_tt10', 'Resumed work');
