@@ -90,8 +90,10 @@ public struct MessageBody: Codable, Sendable, Hashable, Equatable {
     public let citations: [MessageCitation]?
     /// Origin of the turn that wrote this row; `self` marks taskbot's own work.
     public let origin: TurnOrigin?
+    /// Files attached to this message, when it carries any.
+    public let attachments: [Attachment]?
 
-    public init(type: String = "message", role: Role, text: String, streaming: Bool? = nil, from: MessageFrom? = nil, citations: [MessageCitation]? = nil, origin: TurnOrigin? = nil) {
+    public init(type: String = "message", role: Role, text: String, streaming: Bool? = nil, from: MessageFrom? = nil, citations: [MessageCitation]? = nil, origin: TurnOrigin? = nil, attachments: [Attachment]? = nil) {
         self.type = type
         self.role = role
         self.text = text
@@ -99,6 +101,7 @@ public struct MessageBody: Codable, Sendable, Hashable, Equatable {
         self.from = from
         self.citations = citations
         self.origin = origin
+        self.attachments = attachments
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -109,6 +112,7 @@ public struct MessageBody: Codable, Sendable, Hashable, Equatable {
         case from
         case citations
         case origin
+        case attachments
     }
 
     public init(from decoder: any Decoder) throws {
@@ -120,6 +124,7 @@ public struct MessageBody: Codable, Sendable, Hashable, Equatable {
         from = try c.decodeIfPresent(MessageFrom.self, forKey: .from)
         citations = try c.decodeIfPresent([MessageCitation].self, forKey: .citations)
         origin = try c.decodeIfPresent(TurnOrigin.self, forKey: .origin)
+        attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -131,6 +136,7 @@ public struct MessageBody: Codable, Sendable, Hashable, Equatable {
         try c.encodeIfPresent(from, forKey: .from)
         try c.encodeIfPresent(citations, forKey: .citations)
         try c.encodeIfPresent(origin, forKey: .origin)
+        try c.encodeIfPresent(attachments, forKey: .attachments)
     }
 }
 

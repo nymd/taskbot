@@ -12,6 +12,9 @@ struct TaskDetailView: View {
 
     @State private var detail = TaskDetailModel()
     @State private var replyText = ""
+    @State private var attachments = AttachmentsModel()
+    @State private var showsPhotosPicker = false
+    @State private var showsFileImporter = false
     @State private var sendTapCount = 0
     @State private var startTapCount = 0
     @State private var isStarting = false
@@ -99,10 +102,20 @@ struct TaskDetailView: View {
         }
         .onAppear {
             Task { await detail.refreshTask() }
+            if let client = currentClient() {
+                attachments.configure(client: client)
+            }
+            attachments.resumePollingIfNeeded()
         }
         .onDisappear {
             detail.stopPolling()
+            attachments.stopPolling()
         }
+    }
+
+    private func currentClient() -> TaskbotClient? {
+        guard case .signedIn(let client) = session.state else { return nil }
+        return client
     }
 
     // MARK: - content
@@ -288,29 +301,67 @@ struct TaskDetailView: View {
     }
 
     private var replyComposer: some View {
-        HStack(alignment: .bottom, spacing: Spacing.s) {
-            TextField("Reply", text: $replyText, axis: .vertical)
-                .lineLimit(1...5)
-                .disabled(detail.isSendingReply)
-                .accessibilityLabel("Reply to task")
-            Button {
-                sendTapCount += 1
-                sendReply()
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(canSendReply ? Theme.link : Theme.textTertiary)
+        VStack(spacing: Spacing.xs) {
+            AttachmentsComposer(
+                model: attachments,
+                clientProvider: { currentClient() },
+                isSending: detail.isSendingReply,
+                showsPhotosPicker: $showsPhotosPicker,
+                showsFileImporter: $showsFileImporter
+            )
+            HStack(alignment: .bottom, spacing: Spacing.s) {
+                attachmentMenu
+                TextField("Reply", text: $replyText, axis: .vertical)
+                    .lineLimit(1...5)
+                    .disabled(detail.isSendingReply)
+                    .accessibilityLabel("Reply to task")
+                Button {
+                    sendTapCount += 1
+                    sendReply()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(canSendReply ? Theme.link : Theme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSendReply)
+                .accessibilityLabel("Send reply")
             }
-            .buttonStyle(.plain)
-            .disabled(!canSendReply)
-            .accessibilityLabel("Send reply")
         }
         .sensoryFeedback(.impact, trigger: sendTapCount)
     }
 
+    /// The paperclip menu: a sibling of the text field and the send button, styled borderless so
+    /// one tap fires one action. Its buttons only set `@State` flags; the pickers hang on the
+    /// `AttachmentsComposer`, outside any menu.
+    @ViewBuilder
+    private var attachmentMenu: some View {
+        Menu {
+            Button("Photos") {
+                showsPhotosPicker = true
+            }
+            Button("Files") {
+                showsFileImporter = true
+            }
+        } label: {
+            Image(systemName: "paperclip")
+                .font(.system(size: 24))
+                .foregroundStyle(canAttachAttachments ? Theme.link : Theme.textTertiary)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!canAttachAttachments)
+        .accessibilityLabel("Attach a file")
+    }
+
     private var canSendReply: Bool {
         !detail.isSendingReply
-            && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !attachments.hasLoadingChip
+            && !attachments.hasBlockingChip
+            && (!replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.fileIds.isEmpty)
+    }
+
+    private var canAttachAttachments: Bool {
+        !detail.isSendingReply && attachments.remainingRoom > 0
     }
 
     // MARK: - actions
@@ -333,9 +384,22 @@ struct TaskDetailView: View {
     }
 
     private func sendReply() {
+        guard !detail.isSendingReply, !attachments.hasLoadingChip, !attachments.hasBlockingChip else { return }
+        let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileIds = attachments.fileIds
+        guard !text.isEmpty || !fileIds.isEmpty else { return }
+        let sentChipIDs = Set(attachments.chips.compactMap { $0.attachment?.id != nil ? $0.id : nil })
+        attachments.message = nil
         Task {
-            if await detail.sendReply(replyText) {
+            switch await detail.sendReply(text, fileIds: fileIds) {
+            case .success:
                 replyText = ""
+                attachments.clearAfterSend(sentChipIDs: sentChipIDs)
+            case .possiblySent:
+                // The reply may or may not have been written: never delete the chips' files.
+                attachments.markPossiblySent(sentChipIDs: sentChipIDs)
+            case .failed, .refused:
+                break
             }
         }
     }

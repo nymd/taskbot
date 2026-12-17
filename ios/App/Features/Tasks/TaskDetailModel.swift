@@ -117,27 +117,61 @@ final class TaskDetailModel {
     // MARK: - reply
 
     @discardableResult
-    func sendReply(_ text: String) async -> Bool {
-        guard let client, let taskID, !isSendingReply else { return false }
+    func sendReply(_ text: String, fileIds: [String] = []) async -> SendOutcome {
+        guard let client, let taskID, !isSendingReply else { return .refused }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty || !fileIds.isEmpty else { return .refused }
         isSendingReply = true
         replyError = nil
         defer { isSendingReply = false }
         do {
-            let updated = try await client.replyTask(id: taskID, text: trimmed)
+            let updated = try await client.replyTask(id: taskID, text: trimmed, fileIds: fileIds)
             tasksModel?.replace(updated)
             if updated.state == .working {
                 setTaskWorking(true)
             }
             await loadAll()
-            return true
+            return .success
         } catch is CancellationError {
+            return .possiblySent
         } catch {
+            if Task.isCancelled { return .possiblySent }
             replyError = TasksModel.errorMessage(from: error, fallback: "Reply failed to send.")
             handleUnauthorizedIfNeeded(error)
+            if Self.isAmbiguousFailure(error) {
+                return .possiblySent
+            }
+            return .failed
+        }
+    }
+
+    /// A `.transport`, `.decoding` or 5xx server failure means the reply may or may not have been
+    /// written, so the sent chips must never be deleted afterwards.
+    static func isAmbiguousFailure(_ error: Error) -> Bool {
+        if let error = error as? TaskbotError {
+            switch error {
+            case .transport, .decoding:
+                return true
+            case .server(let code, _) where code >= 500:
+                return true
+            default:
+                return false
+            }
         }
         return false
+    }
+
+    /// The outcome of a reply send. The view clears exactly the sent chips on `.success`; it
+    /// marks the chips possibly sent (and never deletes them) on `.possiblySent`; `.failed`
+    /// keeps the chips deletable; `.refused` changed nothing.
+    enum SendOutcome {
+        case success
+        /// The chips may have been sent: keep them, but never delete their files.
+        case possiblySent
+        /// The reply failed with a message the model already showed; the chips stay deletable.
+        case failed
+        /// Nothing was attempted (no client, already sending, or nothing to send).
+        case refused
     }
 
     // MARK: - polling

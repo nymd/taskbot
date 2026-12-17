@@ -1,5 +1,14 @@
 import Foundation
 
+/// `POST /api/files` and `GET /api/files/:id` wrap the file in `{ file }`.
+public struct FileEnvelope: Codable, Sendable, Hashable, Equatable {
+    public let file: Attachment
+
+    public init(file: Attachment) {
+        self.file = file
+    }
+}
+
 /// The taskbot HTTP API. Every method sends `Authorization: Bearer <token>`; the token is never logged.
 public actor TaskbotClient {
     public nonisolated let baseURL: URL
@@ -40,13 +49,31 @@ public actor TaskbotClient {
         return try await send(path: "/bots/\(Self.escaped(botId))/rows?\(query)", method: "GET")
     }
 
-    /// `POST /api/bots/:id/messages` with `{ text }` -> `{ row }`.
-    public func sendMessage(botId: String, text: String) async throws -> Row {
-        struct Body: Encodable { let text: String }
+    /// `POST /api/bots/:id/messages` with `{ text, fileIds? }` -> `{ row }`. At most 10 file ids;
+    /// the text may be empty when a file is attached.
+    /// - Throws: `.conflict(_)` while an attached file is still `processing`; nothing is written then.
+    public func sendMessage(botId: String, text: String, fileIds: [String] = []) async throws -> Row {
+        struct Body: Encodable {
+            let text: String
+            let fileIds: [String]?
+
+            private enum CodingKeys: String, CodingKey {
+                case text
+                case fileIds
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(text, forKey: .text)
+                if let fileIds {
+                    try container.encode(fileIds, forKey: .fileIds)
+                }
+            }
+        }
         let response: MessageResponse = try await send(
             path: "/bots/\(Self.escaped(botId))/messages",
             method: "POST",
-            body: Body(text: text)
+            body: Body(text: text, fileIds: fileIds.isEmpty ? nil : fileIds)
         )
         return response.row
     }
@@ -90,13 +117,31 @@ public actor TaskbotClient {
         return response.task
     }
 
-    /// `POST /api/tasks/:id/reply` with `{ text }` -> `{ task }`.
-    public func replyTask(id: String, text: String) async throws -> TaskItem {
-        struct Body: Encodable { let text: String }
+    /// `POST /api/tasks/:id/reply` with `{ text, fileIds? }` -> `{ task }`. At most 10 file ids;
+    /// the text may be empty when a file is attached.
+    /// - Throws: `.conflict(_)` while an attached file is still `processing`; nothing is written then.
+    public func replyTask(id: String, text: String, fileIds: [String] = []) async throws -> TaskItem {
+        struct Body: Encodable {
+            let text: String
+            let fileIds: [String]?
+
+            private enum CodingKeys: String, CodingKey {
+                case text
+                case fileIds
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(text, forKey: .text)
+                if let fileIds {
+                    try container.encode(fileIds, forKey: .fileIds)
+                }
+            }
+        }
         let response: TaskEnvelope = try await send(
             path: "/tasks/\(Self.escaped(id))/reply",
             method: "POST",
-            body: Body(text: text)
+            body: Body(text: text, fileIds: fileIds.isEmpty ? nil : fileIds)
         )
         return response.task
     }
@@ -507,6 +552,44 @@ public actor TaskbotClient {
         return (data, fileName.isEmpty ? "download" : fileName)
     }
 
+    // MARK: - files
+
+    /// The upload size cap the server enforces (25 MB); over it the server answers 413.
+    public static let maxUploadBytes = 25 * 1024 * 1024
+
+    /// `POST /api/files` multipart with the `file` part -> `{ file }`; status `processing` on success.
+    /// - Throws: `.server(413, _)` over 25 MB, `.server(400, _)` on an empty file.
+    public func uploadFile(data: Data, fileName: String, mime: String) async throws -> Attachment {
+        let boundary = "TaskbotUpload-\(UUID().uuidString)"
+        var request = try makeRequest(path: "/files", method: "POST", timeout: 120)
+        // A quoted, CR or LF character in the file name would break the part header.
+        let safeName = fileName.replacingOccurrences(of: "\"", with: "")
+            .replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mime)\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let response: FileEnvelope = try await perform(request)
+        return response.file
+    }
+
+    /// `GET /api/files/:id` -> `{ file }`.
+    public func file(id: String) async throws -> Attachment {
+        let response: FileEnvelope = try await send(path: "/files/\(Self.escaped(id))", method: "GET")
+        return response.file
+    }
+
+    /// `DELETE /api/files/:id` -> `{ ok }`. Deletes the file even when it was already sent.
+    public func deleteFile(id: String) async throws {
+        let response: OkResponse = try await send(path: "/files/\(Self.escaped(id))", method: "DELETE")
+        _ = response
+    }
+
     // MARK: - request building
 
     /// Builds the URLRequest for a route without sending it. The bearer token is attached.
@@ -545,6 +628,12 @@ public actor TaskbotClient {
 
     func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil, timeout: TimeInterval? = nil) async throws -> Response {
         let request = try makeRequest(path: path, method: method, body: body, timeout: timeout)
+        return try await perform(request)
+    }
+
+    /// Sends an already-built request: the same status mapping and cancellation handling every
+    /// route shares, so uploads and plain calls fail identically.
+    private func perform<Response: Decodable & Sendable>(_ request: URLRequest) async throws -> Response {
         let data: Data
         let response: URLResponse
         do {
