@@ -4,7 +4,7 @@ import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import { appendHistory, appendRow, BotGoneError, clearLive, emitBot, getBotRow, getRow, loadHistory, scrubSelfHistory, scrubSelfItem, SELF_OMITTED_OUTPUT, setLive, updateRow } from '../store.js';
-import type { MessageBody, ToolCallBody } from '../types.js';
+import type { ExpiredApproval, HeldTurn, MessageBody, ToolCallBody } from '../types.js';
 import { composioTools, toolkitInfo } from '../composio.js';
 import { fileItem, resolveByKey } from '../inbox.js';
 import { notifyDevices } from '../apns.js';
@@ -18,7 +18,7 @@ import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isFullyPaused, isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
-import { addHold, claimHeld, readHeldForBot } from './held.js';
+import { addHold, claimHeld, deleteHeld, readHeld, readHeldForBot, relabelApprovalHolds } from './held.js';
 import { isAllowedUser } from '../lib/auth.js';
 import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
@@ -190,6 +190,9 @@ export async function withOverflowRecovery(call: () => Promise<any>, hooks: Over
 
 const queues = new Map<string, Promise<void>>();
 const aborts = new Map<string, AbortController>();
+/** The current epoch of each bot: `enqueue` records it with the turn, `supersedeTurns` bumps it, and a
+ *  turn whose epoch is older than the bot's now runs as superseded. */
+const turnEpochs = new Map<string, number>();
 /** How many turns are queued or running per bot: when a turn ends, more than this one means
  *  another turn already took its place, so the task thread stays working. */
 const turnDepth = new Map<string, number>();
@@ -203,7 +206,7 @@ export function enqueue(botId: string, trigger: Trigger): Promise<void> {
   if (trigger.type === 'user') clearCaptchaWait(botId);
   turnDepth.set(botId, (turnDepth.get(botId) ?? 0) + 1);
   const prev = queues.get(botId) ?? Promise.resolve();
-  const next = prev.then(() => runTurn(botId, trigger)).catch((e) => console.error('[agent] turn failed', botId, e));
+  const next = prev.then(() => runTurn(botId, trigger, turnEpochs.get(botId) ?? 0)).catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
   next.finally(() => {
     const left = Math.max(0, (turnDepth.get(botId) ?? 1) - 1);
@@ -396,7 +399,7 @@ export function releaseOrphanedHolds(): void {
   }
 }
 
-async function runTurn(botId: string, trigger: Trigger) {
+async function runTurn(botId: string, trigger: Trigger, epoch?: number) {
   const bot = getBotRow(botId);
   if (!bot) return;
   const userId: string = bot.user_id;
@@ -407,6 +410,15 @@ async function runTurn(botId: string, trigger: Trigger) {
     (trigger.type === 'system' || trigger.type === 'bot') && trigger.origin === 'self' && !(trigger.type === 'system' && trigger.continuation);
   if (droppableSelf) {
     if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId) || isPaused(userId)) return;
+  }
+  // Superseded (Stop on a conversation): this queued turn no longer runs. A non-resume trigger without a
+  // parked batch leaves its information in the history instead, so nothing a user asked for is lost.
+  if (epoch !== undefined && epoch !== (turnEpochs.get(botId) ?? 0)) {
+    if (trigger.type !== 'resume' && !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) {
+      const item = triggerItem(trigger);
+      if (item) appendTurnHistory(botId, [item], resolveOrigin(trigger, (bot.turn_origin as Origin) ?? 'user') === 'self');
+    }
+    return;
   }
   // The pause gate: a full pause holds every trigger (self continuations included; droppable self
   // turns were dropped above). A `defer` trigger never closes a parked approval: it waits behind it.
@@ -951,6 +963,194 @@ export async function expireStaleSelfApprovals(at: number): Promise<number> {
     }
   }
   return closed;
+}
+
+// ---------- pause controls: release, expire, supersede ----------
+
+/** What a paused run left in the history of a turn that never ran. */
+const PAUSE_INTERRUPT_TEXT = 'This turn was stopped by a pause. Check what already happened before repeating anything.';
+
+const oneLine = (s: string): string => s.replace(/[\r\n]+/g, ' ').trim();
+
+/** The one-line, max-120-character summary shown in the pause/release UI for a held trigger. */
+function heldSummary(t: Trigger, botId: string): string {
+  switch (t.type) {
+    case 'user': return oneLine(t.text);
+    case 'routine': return t.name;
+    case 'resume': return `approved: ${resumeTitle(botId)}`;
+    case 'bot': return `${t.fromName}: ${oneLine(t.text)}`;
+    case 'system': return oneLine(t.text);
+  }
+}
+
+/** The pending approval's card title, or a fallback built from the approval's id. */
+function approvalTitle(botId: string, approvalId: string): string {
+  const ap = db.prepare('SELECT row_seq FROM approvals WHERE id=?').get(approvalId) as any;
+  const card = ap ? getRow(botId, ap.row_seq) : null;
+  const title = card?.kind === 'card' ? String((card.body as any).title ?? '') : '';
+  return title || `Approval ${approvalId}`;
+}
+
+/** The card title of the approval a held resume is about: its bot's parked batch, or its newest approval card. */
+function resumeTitle(botId: string): string {
+  const state = (db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any)?.state;
+  if (state) {
+    try {
+      const st = JSON.parse(state) as PendingState;
+      if (st.approvalId) return approvalTitle(botId, st.approvalId);
+    } catch { /* unreadable state: fall through to the newest approval */ }
+  }
+  const ap = db.prepare('SELECT id FROM approvals WHERE bot_id=? ORDER BY created_at DESC, id DESC LIMIT 1').get(botId) as any;
+  return ap ? approvalTitle(botId, ap.id) : 'an approved action';
+}
+
+/** Every pending approval of the user's bots, oldest first. Read only: nothing is closed or changed. */
+export function pendingApprovals(userId: string): ExpiredApproval[] {
+  const rows = db.prepare(`SELECT a.id, a.bot_id, a.created_at, b.name
+    FROM approvals a JOIN bots b ON b.id=a.bot_id
+    WHERE b.user_id=? AND a.status='pending'
+    ORDER BY a.created_at, a.id`).all(userId) as any[];
+  const out: ExpiredApproval[] = [];
+  for (const r of rows) {
+    let title = '';
+    const state = (db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(r.bot_id) as any)?.state;
+    if (state) {
+      try {
+        const parsed = JSON.parse(state) as PendingState;
+        if (parsed.approvalId === r.id) title = approvalTitle(r.bot_id, r.id);
+      } catch { /* unreadable state: fall through to the fallback title */ }
+    }
+    if (!title) title = `Approval ${r.id}`;
+    out.push({ id: r.id, botId: r.bot_id, botName: r.name, title, createdAt: r.created_at });
+  }
+  return out;
+}
+
+/** Close the pending approvals of these bots: batches expired, held resumes dropped, holds relabelled. Enqueues nothing. */
+export async function expireApprovals(botIds: string[]): Promise<ExpiredApproval[]> {
+  const expired: ExpiredApproval[] = [];
+  for (const botId of botIds) {
+    const bot = getBotRow(botId);
+    if (!bot) continue;
+    const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any;
+    if (!pendingRow) continue;
+    let st: PendingState;
+    try { st = JSON.parse(pendingRow.state) as PendingState; } catch { continue; }
+    if (!st.approvalId) continue;
+    const fresh = db.prepare('SELECT status, created_at FROM approvals WHERE id=?').get(st.approvalId) as any;
+    if (!fresh || fresh.status !== 'pending') continue;
+    const title = approvalTitle(botId, st.approvalId);
+    const ctx: ToolCtx = { userId: bot.user_id, botId, enqueueBotMessage: () => false, depth: st.depth, origin: st.origin ?? 'user' };
+    await finishPending(ctx, st, 'expired', ctx.origin, 'Not run: this request expired. Ask again if it is still wanted.');
+    if (st.origin === 'self') scrubSelfHistory(botId);
+    // A held resume of this bot is dead with the expired request.
+    for (const h of readHeldForBot(botId)) {
+      if (h.trigger.type !== 'resume') continue;
+      if (claimHeld(h.id)) continue;
+    }
+    relabelApprovalHolds(botId);
+    setLive(botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(botId), startedAt: null });
+    emitBot(botId);
+    expired.push({ id: st.approvalId, botId, botName: bot.name, title, createdAt: fresh.created_at });
+  }
+  return expired;
+}
+
+/** Every held trigger of the user's bots, oldest first, with its kind and one-line summary. Read only. */
+export function listHeld(userId: string): HeldTurn[] {
+  const names = new Map((db.prepare('SELECT id, name FROM bots WHERE user_id=?').all(userId) as any[]).map((b) => [b.id, String(b.name)]));
+  const out: HeldTurn[] = [];
+  for (const h of readHeld(userId)) {
+    const t = h.trigger;
+    let kind: HeldTurn['kind'];
+    switch (t.type) {
+      case 'user': kind = 'message'; break;
+      case 'routine': kind = 'routine'; break;
+      case 'resume': kind = 'approved_action'; break;
+      case 'bot': kind = 'bot'; break;
+      default: kind = h.reason === 'interrupted' ? 'interrupted' : 'system';
+    }
+    out.push({ id: h.id, botId: h.botId, botName: names.get(h.botId) ?? '', kind, summary: heldSummary(t, h.botId).slice(0, 120), heldAt: h.heldAt });
+  }
+  return out;
+}
+
+/** Release held turns: discard some, run the rest (a bot's held resume before its other rows). The caller clears the pause first. */
+export async function releaseHeld(userId: string, runIds: string[], discardIds: string[]): Promise<void> {
+  const discard = new Set(discardIds);
+  const run = new Set(runIds);
+  const rows: { id: string; botId: string; trigger: Trigger }[] = [];
+  for (const id of new Set([...runIds, ...discardIds])) {
+    const claimed = claimHeld(id);
+    if (!claimed) continue; // unknown ids are ignored
+    if (discard.has(id)) {
+      // A discarded resume also closes the batch its approval parked.
+      if (claimed.trigger.type === 'resume' && db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(claimed.botId)) {
+        const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(claimed.botId) as any;
+        let st: PendingState | null = null;
+        try { st = JSON.parse(pendingRow.state) as PendingState; } catch { st = null; }
+        if (st) {
+          const ctx: ToolCtx = { userId, botId: claimed.botId, enqueueBotMessage: () => false, depth: st.depth, origin: st.origin ?? 'user' };
+          await finishPending(ctx, st, 'discarded', ctx.origin, 'Not run: this request was never run. Ask again if it is still wanted.');
+          setLive(claimed.botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(claimed.botId), startedAt: null });
+          emitBot(claimed.botId);
+        }
+      }
+      continue;
+    }
+    if (!run.has(id)) continue; // in both lists: discarded
+    rows.push({ id, botId: claimed.botId, trigger: claimed.trigger });
+  }
+  for (const botId of new Set(rows.map((r) => r.botId))) {
+    const ofBot = rows.filter((r) => r.botId === botId);
+    const ordered = [...ofBot.filter((r) => r.trigger.type === 'resume'), ...ofBot.filter((r) => r.trigger.type !== 'resume')];
+    for (const r of ordered) await enqueue(botId, r.trigger);
+  }
+}
+
+/** Supersede these bots' turns: abort the running one, drop its holds, supersede the queued ones. */
+export function supersedeTurns(botIds: string[]): void {
+  for (const botId of botIds) {
+    turnEpochs.set(botId, (turnEpochs.get(botId) ?? 0) + 1);
+    deleteHeld(botId);
+    interrupt(botId);
+    // No turn is running: a parked batch whose approval is already decided would otherwise be stranded
+    // by the superseded resume. Its text is kept as the resume's history note in the superseded turn.
+    if (!isBotBusy(botId)) {
+      const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any;
+      if (pendingRow) {
+        let st: PendingState | null = null;
+        try { st = JSON.parse(pendingRow.state) as PendingState; } catch { st = null; }
+        if (st?.approvalId) {
+          const ap = db.prepare('SELECT status FROM approvals WHERE id=?').get(st.approvalId) as any;
+          if (ap && ap.status !== 'pending') {
+            const bot = getBotRow(botId);
+            if (bot) {
+              const ctx: ToolCtx = { userId: bot.user_id, botId, enqueueBotMessage: () => false, depth: st.depth, origin: st.origin ?? 'user' };
+              void finishPending(ctx, st, 'superseded', ctx.origin, 'Not run: this request was superseded. Ask again if it is still wanted.');
+              setLive(botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(botId), startedAt: null });
+              emitBot(botId);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/** The pause switch on: stop the user's running turns (their triggers become `interrupted` holds) and
+ *  relabel the `approval` holds. The caller sets `setFullPause(userId, true)` first. */
+export function interruptForPause(userId: string): void {
+  for (const b of db.prepare('SELECT id, turn_origin FROM bots WHERE user_id=?').all(userId) as { id: string; turn_origin: Origin | null }[]) {
+    addHold(userId, b.id, {
+      type: 'system',
+      defer: true,
+      ...(b.turn_origin ? { origin: b.turn_origin } : {}),
+      text: PAUSE_INTERRUPT_TEXT,
+    }, 'interrupted');
+    relabelApprovalHolds(b.id);
+    interrupt(b.id);
+  }
 }
 
 // ---------- model call with streaming into a message row ----------
