@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { db } from './db.js';
 import { env } from './env.js';
 import { requireCookieUser, requireUser, type AuthVars } from './lib/auth.js';
-import { deviceUrl, listDevices, mintCode, pairDevice, revokeDevice } from './devices.js';
+import { deviceUrl, listDevices, mintCode, pairDevice, revokeDevice, setDeviceApns } from './devices.js';
 
 /** /api/devices: pairing and device management. Mounted before the /api catch-all in index.ts so
  *  pairing requests are not answered by the session guard in routes.ts. */
@@ -46,6 +46,21 @@ devicesApi.delete('/me', requireUser, (c) => {
   const t = c.req.header('authorization')!.slice('Bearer '.length).trim();
   const row = db.prepare('SELECT id, user_id FROM devices WHERE token_hash=?').get(crypto.createHash('sha256').update(t).digest('hex')) as { id: string; user_id: string } | undefined;
   if (!row || !revokeDevice(row.user_id, row.id)) return c.json({ error: 'not found' }, 404);
+  return c.json({ ok: true });
+});
+
+/** A paired device registers its APNs token: bearer-auth only, writing only to its own row. */
+devicesApi.put('/me/apns', requireUser, async (c) => {
+  if (c.get('authKind') !== 'device') return c.json({ error: 'forbidden' }, 403);
+  const body = (await c.req.json().catch(() => null)) as { token?: unknown; environment?: unknown } | null;
+  if (!body || typeof body !== 'object') return c.json({ error: 'invalid body' }, 400);
+  const { token, environment } = body;
+  if (typeof token !== 'string' || !/^[0-9a-fA-F]{32,200}$/.test(token)) return c.json({ error: 'token must be 32-200 hex characters' }, 400);
+  if (environment !== 'sandbox' && environment !== 'production') return c.json({ error: 'environment must be "sandbox" or "production"' }, 400);
+  const t = c.req.header('authorization')!.slice('Bearer '.length).trim();
+  const row = db.prepare('SELECT id FROM devices WHERE token_hash=?').get(crypto.createHash('sha256').update(t).digest('hex')) as { id: string } | undefined;
+  if (!row) return c.json({ error: 'not found' }, 404);
+  setDeviceApns(row.id, token.toLowerCase(), environment);
   return c.json({ ok: true });
 });
 

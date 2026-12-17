@@ -2,7 +2,8 @@ import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { appendRow, toTask, getLive } from './store.js';
-import { resolveByKey } from './inbox.js';
+import { resolveByKey, inWorkingHours } from './inbox.js';
+import { notifyDevices } from './apns.js';
 import { approvalKey, enqueue, interrupt, isBotBusy } from './agent/loop.js';
 
 /**
@@ -245,6 +246,7 @@ export function taskTurnSettled(botId: string, info: { lastText: string; errored
   if (!root) return;
   const t = db.prepare('SELECT id, bot_id, state FROM tasks WHERE thread_bot_id=?').get(root) as any;
   if (!t || t.state === 'done' || info.queued) return;
+  const wasReady = t.state === 'ready';
   // Only the thread's own settle may set the task ready, and only when nothing in the thread's
   // subtree holds a running or queued turn: a helper finishing early leaves the task working.
   if (botId === root && threadBusyBelow(root)) return;
@@ -256,11 +258,20 @@ export function taskTurnSettled(botId: string, info: { lastText: string; errored
   } else if (botId === root) {
     // The thread's own settle marks the task ready and writes the turn's last text as its summary.
     db.prepare('UPDATE tasks SET state=?, summary=?, updated_at=? WHERE id=?').run('ready', oneLine(info.lastText, 300), now(), t.id);
+    // Only a real transition into ready pushes, and only inside the owner's working hours.
+    if (!wasReady) {
+      const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(t.bot_id) as any;
+      if (owner && inWorkingHours(owner.user_id, now())) notifyDevices(owner.user_id, { kind: 'task', id: t.id });
+    }
   } else {
     // The last busy helper of the thread has finished and the root holds no running or queued turn:
     // settle once from the root instead of leaving the task working forever. The summary is left
     // untouched: only the thread's own settle writes it.
     db.prepare('UPDATE tasks SET state=?, updated_at=? WHERE id=?').run('ready', now(), t.id);
+    if (!wasReady) {
+      const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(t.bot_id) as any;
+      if (owner && inWorkingHours(owner.user_id, now())) notifyDevices(owner.user_id, { kind: 'task', id: t.id });
+    }
   }
   const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(t.bot_id) as any;
   if (owner) emitTasks(owner.user_id, t.bot_id);

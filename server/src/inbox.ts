@@ -4,6 +4,7 @@ import { hub } from './lib/hub.js';
 import { newId } from './lib/ids.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { notifyUser } from './push.js';
+import { notifyDevices } from './apns.js';
 import type { InboxItem, InboxKind, InboxPriority, InboxSettings, InboxStatus } from './types.js';
 import { parseArea, type Area } from './area.js';
 
@@ -165,7 +166,7 @@ function localHourMinute(at: number, tz: string): string {
 }
 
 /** True when `at` falls inside [workStart, workEnd) in the user's timezone; a window that wraps midnight. */
-function inWorkingHours(userId: string, at: number): boolean {
+export function inWorkingHours(userId: string, at: number): boolean {
   // A user who never set working hours has no restriction: urgent pushes are delivered right away.
   if (!db.prepare('SELECT 1 FROM inbox_settings WHERE user_id=?').get(userId)) return true;
   const s = settingsRow(userId);
@@ -198,9 +199,12 @@ const dismissalsOf = (userId: string, source: string): number =>
   ((db.prepare('SELECT dismissals FROM inbox_sources WHERE user_id=? AND source=?').get(userId, source) as any)?.dismissals ?? 0);
 
 /** An urgent item is pushed now inside the working window; outside it the tick sends it once the window opens. */
-function setPushPending(userId: string, itemId: string, at: number, defer: boolean): void {
+function setPushPending(userId: string, itemId: string, at: number, defer: boolean, source: string): void {
   if (inWorkingHours(userId, at)) {
     push(userId);
+    notifyDevices(userId, { kind: source === 'approval' ? 'approval' : 'inbox', id: itemId });
+    // The immediate send answers any earlier deferral flag, so the tick does not send the item again.
+    db.prepare('UPDATE inbox_items SET push_pending=0 WHERE id=?').run(itemId);
     return;
   }
   if (defer) db.prepare('UPDATE inbox_items SET push_pending=1 WHERE id=?').run(itemId);
@@ -243,7 +247,7 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
       if (prev.status === 'snoozed') {
         db.prepare('UPDATE inbox_items SET push_pending=1 WHERE id=?').run(prev.id); // a snoozed item waits for its window after it reopens
       } else {
-        setPushPending(userId, prev.id, t, !inWorkingHours(userId, t));
+        setPushPending(userId, prev.id, t, !inWorkingHours(userId, t), typeof prev.source === 'string' ? prev.source : '');
       }
     }
     hub.emit(userId, { type: 'inbox' });
@@ -268,7 +272,7 @@ export function fileItem(userId: string, input: NewInboxItem): { item: InboxItem
   // automatic writers only fill NULL.
   const storedArea = prev && prev.area != null ? prev.area : area;
   insertItem.run(id, userId, input.botId ?? null, kind, finalPriority, title, body, recommendation, source, dedupeKey, dueAt, storedArea, t, t);
-  if (finalPriority === 'urgent') setPushPending(userId, id, t, !inWorkingHours(userId, t));
+  if (finalPriority === 'urgent') setPushPending(userId, id, t, !inWorkingHours(userId, t), source);
   hub.emit(userId, { type: 'inbox' });
   return { item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(id)), created: true };
 }
@@ -316,7 +320,9 @@ export function inboxTick(): void {
     if (!inWorkingHours(row.user_id, t)) continue;
     // Only open items are pushed now; a snoozed item keeps its flag, and a later tick delivers its
     // push once the reopen made the item open.
+    const deferred = db.prepare("SELECT id, source FROM inbox_items WHERE user_id=? AND push_pending=1 AND status='open'").all(row.user_id) as any[];
     db.prepare("UPDATE inbox_items SET push_pending=0 WHERE user_id=? AND push_pending=1 AND status='open'").run(row.user_id);
+    for (const it of deferred) notifyDevices(row.user_id, { kind: it.source === 'approval' ? 'approval' : 'inbox', id: it.id });
     push(row.user_id);
   }
 }

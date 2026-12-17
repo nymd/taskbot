@@ -15,6 +15,14 @@ CREATE TABLE IF NOT EXISTS device_codes (
   expires_at INTEGER NOT NULL
 );`);
 
+// Idempotent APNs columns: a device's push token and its environment. Revoking a device deletes
+// its row, which clears both.
+{
+  const cols = db.prepare('PRAGMA table_info(devices)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'apns_token')) db.exec('ALTER TABLE devices ADD COLUMN apns_token TEXT');
+  if (!cols.some((c) => c.name === 'apns_env')) db.exec('ALTER TABLE devices ADD COLUMN apns_env TEXT');
+}
+
 export function deviceUrl(): string | null {
   const url = process.env.GROKBOT_DEVICE_URL;
   return url && url.startsWith('https://') ? url : null;
@@ -63,4 +71,13 @@ export function listDevices(userId: string): { id: string; name: string; created
 
 export function revokeDevice(userId: string, id: string): boolean {
   return db.prepare('DELETE FROM devices WHERE user_id=? AND id=?').run(userId, id).changes > 0;
+}
+
+/** Set one device's APNs token and environment. The same token is cleared from every other row
+ *  first: a token belongs to one device at a time. The token is stored and compared lower-case, so
+ *  one phone cannot sit on two rows through a case difference. */
+export function setDeviceApns(id: string, token: string, environment: 'sandbox' | 'production'): void {
+  const t = token.toLowerCase();
+  db.prepare('UPDATE devices SET apns_token=NULL, apns_env=NULL WHERE apns_token=? AND id<>?').run(t, id);
+  db.prepare('UPDATE devices SET apns_token=?, apns_env=? WHERE id=?').run(t, environment, id);
 }
