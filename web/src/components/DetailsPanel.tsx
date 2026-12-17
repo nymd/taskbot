@@ -177,11 +177,13 @@ function humanActivity(kind: string): string {
 
 export function DetailsPanel() {
   const bot = useSelectedBot();
-  const routines = useStore((s) => (bot ? s.routines[bot.id] : undefined));
+  const botId = bot?.id;
+  const routines = useStore((s) => (botId ? s.routines[botId] : undefined));
   const [tab, setTab] = useState<'activity' | 'tasks' | 'library'>('activity');
   const [hideSuggested, setHideSuggested] = useState(() => { try { return localStorage.getItem('taskbot.hideSuggested') === '1'; } catch { return false; } });
   const [voiceOpen, setVoiceOpen] = useState(false);
   const voiceRef = useRef<HTMLDivElement>(null);
+  const inCall = useVoice((s) => isCallActive(s) && s.botId === botId);
   const prevBot = useRef(bot?.id);
   useEffect(() => {
     if (prevBot.current !== bot?.id) { prevBot.current = bot?.id; setVoiceOpen(false); }
@@ -201,7 +203,6 @@ export function DetailsPanel() {
     try { const { redirectUrl } = await api.connect('slack'); if (popup) popup.location.href = redirectUrl; } catch { popup?.close(); }
   };
 
-  const inCall = useVoice((s) => isCallActive(s) && s.botId === bot.id);
   return (
     <aside className="details" style={botVars(bot.avatarColor)} aria-label="Conversation details">
       <div className="details__top">
