@@ -1,0 +1,126 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ApiError, req } from '../../lib/api';
+import { ConfirmButton, shortDate } from './ui';
+import { PageHead } from './AppSettings';
+
+interface PairCode { url: string; code: string; expiresAt: number }
+interface PairedDevice { id: string; name: string; createdAt: number }
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1200); } catch { /* ignore */ }
+  };
+  return <button type="button" className="cfg-btn cfg-btn--secondary" onClick={copy} aria-label={`Copy ${label}`} title={copied ? 'Copied' : 'Copy'}>{copied ? 'Copied' : 'Copy'}</button>;
+}
+
+function countdown(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function IPhoneSection() {
+  const [pair, setPair] = useState<PairCode | null>(null);
+  const [pairing, setPairing] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [devices, setDevices] = useState<PairedDevice[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  const loadDevices = useCallback(() => {
+    setLoadFailed(false);
+    req<{ devices: PairedDevice[] }>('GET', '/devices')
+      .then((r) => setDevices(r.devices))
+      .catch(() => setLoadFailed(true));
+  }, []);
+  useEffect(() => { loadDevices(); }, [loadDevices]);
+
+  useEffect(() => {
+    if (!pair) return;
+    const t = setInterval(() => {
+      const n = Date.now();
+      setNow(n);
+      if (pair.expiresAt <= n) setPair(null);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [pair]);
+
+  const connect = async () => {
+    setPairing(true); setPairError(null);
+    try { setPair(await req<PairCode>('POST', '/devices/codes')); }
+    catch (e) { setPairError(e instanceof ApiError ? e.message : 'Could not start pairing. Try again.'); }
+    finally { setPairing(false); }
+  };
+
+  const revoke = async (id: string) => {
+    try { await req<unknown>('DELETE', `/devices/${encodeURIComponent(id)}`); } finally { loadDevices(); }
+  };
+
+  return (
+    <>
+      <PageHead title="iPhone" sub="Pair your iPhone so your Bots can work on it." />
+      <section className="cfg-section">
+        <div className="cfg-card">
+          {!pair ? (
+            <div className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__title">Connect iPhone</div>
+                <div className="cfg-row__sub">Enter a pairing code on your iPhone to link it.</div>
+              </div>
+              <button type="button" className="cfg-btn cfg-btn--primary" disabled={pairing} onClick={connect}>{pairing ? 'Working…' : 'Connect iPhone'}</button>
+            </div>
+          ) : (
+            <>
+              <div className="cfg-row">
+                <div className="cfg-row__text">
+                  <div className="cfg-row__sub">Server URL</div>
+                  <div className="cfg-row__title cfg-row__title--wrap">{pair.url}</div>
+                </div>
+                <CopyButton text={pair.url} label="server URL" />
+              </div>
+              <div className="cfg-row">
+                <div className="cfg-row__text">
+                  <div className="cfg-row__sub">Pairing code</div>
+                  <div className="cfg-row__title cfg-row__title--wrap">{pair.code}</div>
+                </div>
+                <CopyButton text={pair.code} label="pairing code" />
+              </div>
+              <div className="cfg-row">
+                <div className="cfg-row__text">
+                  <div className="cfg-row__sub">Expires in {countdown(pair.expiresAt - now)}</div>
+                </div>
+              </div>
+            </>
+          )}
+          {pairError && <div className="cfg-error cfg-error--inset">{pairError}</div>}
+        </div>
+      </section>
+
+      <section className="cfg-section">
+        <div className="cfg-section__label">Paired devices</div>
+        <div className="cfg-card">
+          {loadFailed ? (
+            <div className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__sub">Couldn’t load paired devices.</div>
+              </div>
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={loadDevices}>Retry</button>
+            </div>
+          ) : devices === null ? (
+            <div className="cfg-empty cfg-empty--flat">Loading…</div>
+          ) : devices.length === 0 ? (
+            <div className="cfg-empty cfg-empty--flat">No devices yet.</div>
+          ) : devices.map((d) => (
+            <div key={d.id} className="cfg-row">
+              <div className="cfg-row__text">
+                <div className="cfg-row__title">{d.name}</div>
+                <div className="cfg-row__sub">Added {shortDate(d.createdAt)}</div>
+              </div>
+              <ConfirmButton className="cfg-btn cfg-btn--secondary" confirmLabel="Revoke" onConfirm={() => revoke(d.id)}>Revoke</ConfirmButton>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}

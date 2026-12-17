@@ -5,7 +5,7 @@ import { env } from './env.js';
 import { PRIMARY_BOT } from './bot-defaults.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
-import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireUser, userFromCookieHeader, type AuthVars } from './lib/auth.js';
+import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireCookieUser, requireUser, userFromBearer, userFromCookieHeader, type AuthVars } from './lib/auth.js';
 import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, toTask, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
@@ -48,7 +48,8 @@ function createBot(userId: string, b: { name: string; label?: string; descriptio
   return getBot(id)!;
 }
 
-function findOrCreateUser(email: string, name?: string, preferId?: string): { id: string; isNew: boolean } | null {
+function findOrCreateUser(rawEmail: string, name?: string, preferId?: string): { id: string; isNew: boolean } | null {
+  const email = rawEmail.trim().toLowerCase();
   if (!isAllowedEmail(email)) return null;
   const existing = db.prepare('SELECT * FROM users WHERE lower(email)=lower(?)').get(email) as any;
   if (existing) return { id: existing.id as string, isNew: false };
@@ -61,7 +62,7 @@ function findOrCreateUser(email: string, name?: string, preferId?: string): { id
 // ---------- auth ----------
 
 api.get('/auth/me', (c) => {
-  const user = userFromCookieHeader(c.req.header('cookie'));
+  const user = userFromCookieHeader(c.req.header('cookie')) ?? userFromBearer(c.req.header('authorization'));
   return c.json({ user, devLogin: env.devLogin });
 });
 
@@ -84,10 +85,14 @@ api.get('/auth/google/callback', async (c) => {
   try {
     const profile = await googleProfile(caId, attempt.provisional_user_id);
     const found = findOrCreateUser(profile.email, profile.name, attempt.provisional_user_id);
-    if (!found) return c.json({ error: PRIVATE_MSG }, 403);
+    if (!found) {
+      // Refused by the allowlist: drop the Gmail connection made for this sign-in so it does not linger.
+      try { await deleteConnection(caId); } catch { /* ignore */ }
+      return c.json({ error: PRIVATE_MSG }, 403);
+    }
     const { id, isNew } = found;
     // Existing user: the Gmail connection made for sign-in belongs to a throwaway id; remove it.
-    if (!isNew && id !== attempt.provisional_user_id) await deleteConnection(caId);
+    if (!isNew && id !== attempt.provisional_user_id) await deleteConnection(caId).catch(() => {});
     createSession(c, id);
     return c.redirect(`${env.appUrl}/`);
   } catch (e: any) {
@@ -98,7 +103,7 @@ api.get('/auth/google/callback', async (c) => {
 
 api.post('/auth/dev', async (c) => {
   for (const h of ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'tailscale-user-login']) {
-    if (c.req.header(h)) return c.json({ error: 'not found' }, 404);
+    if (c.req.header(h) !== undefined) return c.json({ error: 'not found' }, 404);
   }
   if (!env.devLogin) return c.json({ error: 'disabled' }, 403);
   const { email, name } = await c.req.json<{ email: string; name?: string }>();
@@ -113,7 +118,7 @@ api.post('/auth/logout', (c) => { destroySession(c); return c.json({ ok: true })
 
 // everything below requires a session
 api.use('/*', async (c, next) => {
-  if (c.req.path.startsWith('/api/auth/') || c.req.path.startsWith('/api/apps/callback') || c.req.path === '/api/health') return next();
+  if (c.req.path.startsWith('/api/auth/') || c.req.path === '/api/apps/callback' || c.req.path === '/api/health') return next();
   return requireUser(c, next);
 });
 
@@ -121,21 +126,47 @@ api.use('/*', async (c, next) => {
 
 api.get('/events', (c) => {
   const user = c.get('user');
+  // The stream authenticates once when it opens, so a device token revoked afterwards must be
+  // re-checked before every write and by a 1-second timer: when it no longer names the user the
+  // stream ends. Cookie streams are unchanged.
+  const bearer = c.get('authKind') === 'device' ? c.req.header('authorization') : undefined;
+  const tokenGone = () => bearer !== undefined && !userFromBearer(bearer);
   return streamSSE(c, async (stream) => {
     const queue: string[] = [];
     let wake: (() => void) | null = null;
     const unsub = hub.subscribe(user.id, (ev) => { queue.push(JSON.stringify(ev)); wake?.(); });
     stream.onAbort(() => { unsub(); wake?.(); });
-    await stream.writeSSE({ data: JSON.stringify({ type: 'hello', serverTime: now() }) });
-    while (!stream.aborted) {
-      if (!queue.length) {
-        await Promise.race([new Promise<void>((r) => (wake = r)), new Promise((r) => setTimeout(r, 20_000))]);
-        wake = null;
-        if (!queue.length) { await stream.writeSSE({ data: JSON.stringify({ type: 'ping' }) }); continue; }
+    const recheck = bearer !== undefined ? setInterval(() => { if (tokenGone()) wake?.(); }, 1000) : null;
+    // Every write goes through here so the token is re-checked before each one; once it is gone
+    // the write reports false and the loop ends, which closes the stream.
+    const write = async (data: string): Promise<boolean> => {
+      if (tokenGone()) return false;
+      await stream.writeSSE({ data });
+      return true;
+    };
+    let tickTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (await write(JSON.stringify({ type: 'hello', serverTime: now() }))) {
+        while (!stream.aborted && !tokenGone()) {
+          if (!queue.length) {
+            const tick = new Promise<void>((r) => { tickTimer = setTimeout(r, 20_000); });
+            await Promise.race([new Promise<void>((r) => (wake = r)), tick]);
+            clearTimeout(tickTimer);
+            wake = null;
+            if (!queue.length) {
+              if (!(await write(JSON.stringify({ type: 'ping' })))) break;
+              continue;
+            }
+          }
+          while (queue.length) {
+            if (!(await write(queue.shift()!))) break;
+          }
+        }
       }
-      while (queue.length) await stream.writeSSE({ data: queue.shift()! });
+    } finally {
+      if (recheck !== null) clearInterval(recheck);
+      unsub();
     }
-    unsub();
   });
 });
 
@@ -308,7 +339,9 @@ api.post('/approvals/:id', async (c) => {
   // Anything that is not an explicit allow is treated as allow downstream, so an unknown or missing value must not
   // silently approve a tool call the user never saw a decision for.
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') return c.json({ error: 'invalid decision' }, 400);
-  try { resolveApproval(c.get('user').id, c.req.param('id'), decision); } catch { return c.json({ error: 'not found' }, 404); }
+  // A device cannot manage standing rules, so its "always" answer is treated as a plain allow.
+  const resolved = decision === 'always' && c.get('authKind') === 'device' ? 'allow' : decision;
+  try { resolveApproval(c.get('user').id, c.req.param('id'), resolved); } catch { return c.json({ error: 'not found' }, 404); }
   return c.json({ ok: true });
 });
 
@@ -705,7 +738,7 @@ api.delete('/apps/:slug', async (c) => {
 });
 
 api.get('/policies', (c) => c.json({ policies: db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(c.get('user').id) }));
-api.delete('/policies/:tool', (c) => {
+api.delete('/policies/:tool', requireCookieUser, (c) => {
   db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(c.get('user').id, c.req.param('tool'));
   return c.json({ ok: true });
 });

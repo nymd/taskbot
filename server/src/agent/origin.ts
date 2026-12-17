@@ -1,4 +1,5 @@
 import { db, now } from '../db.js';
+import { isAllowedUser } from '../lib/auth.js';
 
 export type Origin = 'user' | 'routine' | 'self';
 
@@ -11,7 +12,10 @@ export function setSelfEnqueue(fn: SelfEnqueueFn | null): void {
 }
 
 export function enqueueSelf(botId: string, text: string, opts?: { manual?: boolean }): boolean {
-  return selfEnqueue ? selfEnqueue(botId, text, opts) : false;
+  if (!selfEnqueue) return false;
+  const userId = (db.prepare('SELECT user_id FROM bots WHERE id=?').get(botId) as any)?.user_id;
+  if (userId && !isAllowedUser(userId)) return false;
+  return selfEnqueue(botId, text, opts);
 }
 
 db.exec(`CREATE TABLE IF NOT EXISTS autonomy_settings (

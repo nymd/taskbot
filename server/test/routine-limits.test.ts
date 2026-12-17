@@ -150,6 +150,28 @@ test('the event buffer keeps payloads oldest first', () => {
   assert.ok(!bufferedRoutineIds().includes('rl_buf1'));
 });
 
+test('runRoutine skips a user who is not on the allowlist', () => {
+  db.prepare('DELETE FROM routines').run();
+  initRoutines(() => Promise.resolve());
+  env.routineMaxRunsPerDay = 0;
+  try {
+    addRoutine('rl_block', 'b1', '0 9 * * *', 0);
+    process.env.ALLOWED_EMAILS = 'someone@else.test';
+    try {
+      assert.deepEqual(runRoutine('rl_block'), { ok: false, reason: 'user not allowed' });
+      assert.equal(eventRows('b1', 'rl_block').filter((b) => b.event === 'routine-run').length, 0);
+      process.env.ALLOWED_EMAILS = 'u1@example.test';
+      assert.deepEqual(runRoutine('rl_block'), { ok: true });
+      assert.equal(eventRows('b1', 'rl_block').filter((b) => b.event === 'routine-run').length, 1);
+    } finally {
+      delete process.env.ALLOWED_EMAILS;
+      unscheduleRoutine('rl_block');
+    }
+  } finally {
+    restoreEnv();
+  }
+});
+
 test('runRoutine never overlaps itself', async () => {
   db.prepare('DELETE FROM routines').run();
   let releaseFirst!: () => void;

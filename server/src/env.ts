@@ -8,6 +8,19 @@ const str = (name: string, d: string) => (process.env[name] ?? '').trim() || d;
 const num = (v: string | undefined, d: number) => (v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : d);
 const url = (name: string, d = '') => (process.env[name] ?? '').trim().replace(/\/+$/, '') || d;
 
+/** Comma-separated emails allowed to sign in; empty or whitespace-only means everyone is allowed.
+ *  A non-blank value without a single address throws. Called at load so a bad value stops the
+ *  server before it listens, and on every read so tests can change the env var at runtime. */
+function parseAllowedEmails(): string[] {
+  const raw = process.env.ALLOWED_EMAILS ?? '';
+  if (!raw.trim()) return [];
+  const list = raw.split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@,\s]+@[^@,\s]+$/.test(s));
+  if (list.length === 0) throw new Error('ALLOWED_EMAILS is set but contains no email addresses');
+  return list;
+}
+
+parseAllowedEmails();
+
 const rawLlmBaseUrl = (process.env.LLM_BASE_URL ?? '').trim();
 let llmBaseUrl: string;
 let llmIsXai: boolean;
@@ -118,9 +131,8 @@ export const env = {
   modelLeaseHolder: str('MODEL_LEASE_HOLDER', 'grokbot'),
   sessionSecret: req('SESSION_SECRET'),
   devLogin: process.env.DEV_LOGIN === '1',
-  /** Comma-separated emails allowed to sign in; empty means everyone is allowed. */
   get allowedEmails(): string[] {
-    return (process.env.ALLOWED_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    return parseAllowedEmails();
   },
   dbPath: process.env.DB_PATH ?? new URL('../../data/grokbot.db', import.meta.url).pathname,
 };

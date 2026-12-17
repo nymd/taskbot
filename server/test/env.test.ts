@@ -14,6 +14,12 @@ function loadEnv(extra: Record<string, string>) {
   );
 }
 
+/** Imports env.ts without touching any property, so only load-time work can fail it. */
+function importEnv(extra: Record<string, string>) {
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...extra };
+  return spawnSync(process.execPath, ['--import', 'tsx', '-e', "import('./src/env.ts')"], { cwd: serverDir, env });
+}
+
 function okEnv(extra: Record<string, string>) {
   const r = loadEnv(extra);
   assert.equal(r.status, 0, `expected exit 0, got ${r.status}: ${r.stderr}`);
@@ -165,6 +171,24 @@ test('desktopTimezone default and override', () => {
   assert.equal(d.desktopTimezone, 'America/Vancouver');
   const o = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, DESKTOP_TIMEZONE: ' Europe/Paris ' });
   assert.equal(o.desktopTimezone, 'Europe/Paris');
+});
+
+test('ALLOWED_EMAILS parses to a normalised list', () => {
+  const e = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ALLOWED_EMAILS: ' A@B.test , c@d.test ' });
+  assert.deepEqual(e.allowedEmails, ['a@b.test', 'c@d.test']);
+});
+
+test('whitespace-only ALLOWED_EMAILS counts as unset', () => {
+  const e = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ALLOWED_EMAILS: '   ' });
+  assert.deepEqual(e.allowedEmails, []);
+});
+
+test('non-blank ALLOWED_EMAILS without any address fails at startup', () => {
+  for (const bad of [',,,', ', , ']) {
+    const r = importEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ALLOWED_EMAILS: bad });
+    assert.notEqual(r.status, 0, `expected failure for ${JSON.stringify(bad)}`);
+    assert.match(r.stderr.toString(), /ALLOWED_EMAILS/);
+  }
 });
 
 test('composio is optional', () => {

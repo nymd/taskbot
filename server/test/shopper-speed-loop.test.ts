@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pruneImages, parallelHeadCount, makeLimiter, SHELL_PARALLEL_LIMIT, nextSilentSteps, PROGRESS_NUDGE_STEPS } from '../src/agent/loop.js';
+import { pruneImages, gatedParallelHead, makeLimiter, SHELL_PARALLEL_LIMIT, nextSilentSteps, PROGRESS_NUDGE_STEPS } from '../src/agent/loop.js';
+
+const allowAll = () => ({ decision: 'allow' });
+const call = (name: string) => ({ name, arguments: '{}' });
 
 const shot = (id: string) => ({
   type: 'function_call_output',
@@ -20,13 +23,13 @@ const history = (n: number): any[] => {
 const inlineShots = (items: any[]) =>
   items.filter((it) => Array.isArray(it.output) && it.output.some((c: any) => c?.type === 'input_image')).length;
 
-test('parallelHeadCount', () => {
-  assert.equal(parallelHeadCount([]), 0);
-  assert.equal(parallelHeadCount([{ name: 'search_web' }, { name: 'read_webpage' }, { name: 'computer_click' }, { name: 'search_web' }]), 2);
-  assert.equal(parallelHeadCount([{ name: 'computer_click' }, { name: 'search_web' }]), 0);
-  assert.equal(parallelHeadCount([{ name: 'recall' }, { name: 'list_subagents' }, { name: 'read_webpage' }]), 3);
-  assert.equal(parallelHeadCount([{ name: 'shell' }, { name: 'search_web' }, { name: 'computer_click' }, { name: 'shell' }]), 2);
-  assert.equal(parallelHeadCount([{ name: 'shell' }]), 1);
+test('gatedParallelHead with an allow-all gate counts the parallel-safe head', () => {
+  assert.equal(gatedParallelHead([], allowAll), 0);
+  assert.equal(gatedParallelHead([call('search_web'), call('read_webpage'), call('computer_click'), call('search_web')], allowAll), 2);
+  assert.equal(gatedParallelHead([call('computer_click'), call('search_web')], allowAll), 0);
+  assert.equal(gatedParallelHead([call('recall'), call('list_subagents'), call('read_webpage')], allowAll), 3);
+  assert.equal(gatedParallelHead([call('shell'), call('search_web'), call('computer_click'), call('shell')], allowAll), 2);
+  assert.equal(gatedParallelHead([call('shell')], allowAll), 1);
 });
 
 test('makeLimiter caps concurrency and still runs every queued job', async () => {

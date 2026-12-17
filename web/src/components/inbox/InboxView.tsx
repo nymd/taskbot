@@ -4,7 +4,7 @@ import { relativeShort, clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useFormFactor, useStore } from '../../store';
 import { AreaTag, areaOf } from '../AreaTag';
-import { AREA_FILTER_LABEL, AreaFilterBar, matchesAreaFilter, useAreaFilter } from '../areaFilter';
+import { AREA_FILTER_LABEL, AreaFilter, AreaFilterBar, matchesAreaFilter, useAreaFilter } from '../areaFilter';
 import { Glyph } from '../config/glyphs';
 import { Icon } from '../Icon';
 import { Switch, shortDate } from '../config/ui';
@@ -27,6 +27,13 @@ const GROUPS: { priority: InboxPriority; label: string }[] = [
   { priority: 'normal', label: 'Normal' },
   { priority: 'low', label: 'Low' },
 ];
+
+/** Approval and decision items always pass the area filter: their area is null and would otherwise vanish. */
+function passesFilter(i: InboxItem, area: AreaFilter): boolean {
+  if (area === 'all') return true;
+  if (i.source === 'approval' || i.kind === 'decision') return true;
+  return matchesAreaFilter(areaOf(i), area);
+}
 
 function useInbox(): { items: InboxItem[] | null; error: string | null; retry: () => void } {
   const v = useVersion('inbox');
@@ -114,7 +121,7 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
             )}
             {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
             {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Dismiss</button>}
-            {(!approvalId || reviewing) && (
+            {!reviewing && (
               snoozeOpen ? (
                 snoozeTargets(new Date()).map((t) => (
                   <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
@@ -196,6 +203,7 @@ function SettingsSection() {
         <Icon name={open ? 'chev_down' : 'chev_right'} size={14} />
         <span>{open ? 'Hide settings' : 'Working hours and timezone'}</span>
       </button>
+      <PushToggle />
       {open && (
         <div className="inbox-settings__body">
           <div className="inbox-strip__row">
@@ -218,7 +226,6 @@ function SettingsSection() {
           </div>
           {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
           {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
-          <PushToggle />
         </div>
       )}
     </section>
@@ -307,7 +314,7 @@ export function InboxView() {
   const [area, setAreaFilter] = useAreaFilter('inbox');
   const botIds = new Set(bots.map((b) => b.id));
   const open = useMemo(() => (items ?? []).filter((i) => i.status === 'open'), [items]);
-  const shown = useMemo(() => open.filter((i) => matchesAreaFilter(areaOf(i), area)), [open, area]);
+  const shown = useMemo(() => open.filter((i) => passesFilter(i, area)), [open, area]);
   const hidden = open.length - shown.length;
   return (
     <main className="chat tasks-view">
@@ -337,14 +344,17 @@ export function InboxView() {
             </div>
           )}
           {items === null && !error && <div className="cfg-empty">Loading…</div>}
+          {items !== null && !error && area !== 'all' && hidden > 0 && (
+            <div className="inbox-filter-note">
+              <span>The {AREA_FILTER_LABEL[area]} filter is hiding {hidden === 1 ? 'an item' : `${hidden} items`} that need you.</span>
+              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => setAreaFilter('all')}>Show all</button>
+            </div>
+          )}
           {items !== null && shown.length === 0 && !error && (
             <div className="tasks-empty">
               <Icon name="star" size={28} opacity={0.35} />
               {area !== 'all' && hidden > 0 ? (
-                <>
-                  <div className="tasks-empty__title">No {AREA_FILTER_LABEL[area].toLowerCase()} items</div>
-                  <div className="tasks-empty__sub">The {AREA_FILTER_LABEL[area]} filter is hiding {hidden === 1 ? 'an item' : `${hidden} items`} that need you.</div>
-                </>
+                <div className="tasks-empty__title">No {AREA_FILTER_LABEL[area].toLowerCase()} items</div>
               ) : (
                 <div className="tasks-empty__title">Nothing needs you right now.</div>
               )}
