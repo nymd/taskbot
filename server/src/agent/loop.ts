@@ -15,7 +15,7 @@ import { contextBudget, isContextOverflow, type ContextBudget } from './context-
 import { fitStepOutputs } from './context-fit.js';
 import { moveToolImages } from './tool-images.js';
 import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
-import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
+import { activityFor, DELEGATE_CODING_TASK, functionSchemas, grantLabel, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isFullyPaused, isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
 import { addHold, claimHeld, deleteHeld, readHeld, readHeldForBot, relabelApprovalHolds } from './held.js';
@@ -838,6 +838,9 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: cardTool, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
       };
       if (pol.keys.length > 1) cardBody.keys = pol.keys;
+      // The card carries the label "Always allow" offers, ready to render: it names the tool and account
+      // exactly as the grant stores them, so no client has to guess how to read the key.
+      if (cardTool) cardBody.alwaysLabel = grantLabel(cardTool);
       const card = appendRow(botId, 'card', cardBody);
       // The origin lives on the approvals row, not on the card: a cleared conversation takes the card with it.
       // The row lists every key an "always" answer would write — the card's keys, or its single named key

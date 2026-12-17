@@ -150,6 +150,7 @@ test('an approval covering two tools names no single tool: its card carries ever
   const card = approvalCards('b_ac_batch').find((c) => c.approvalId === ap.id)!;
   assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL', 'SLACK_SEND_MESSAGE']);
   assert.equal(card.tool, '', 'a card covering two tools names neither: one tool of the batch would misdescribe the grant');
+  assert.equal(card.alwaysLabel, undefined, 'a card that names no single tool carries no grant label');
   assert.equal(ap.tool, 'GMAIL_SEND_EMAIL,SLACK_SEND_MESSAGE', 'the approval row lists every key the grant would store, so the resolve-time decision sees them all');
 });
 
@@ -159,6 +160,7 @@ test('a single-tool approval carries its one key and no keys list on its card', 
   const card = approvalCards('b_ac_single').find((c) => c.approvalId === ap.id)!;
   assert.equal(card.keys, undefined, 'one tool needs no key list: the card already names the tool');
   assert.equal(card.tool, 'GMAIL_SEND_EMAIL', 'the card names the single tool the grant would store');
+  assert.equal(card.alwaysLabel, 'Gmail send email', 'the card carries the label "Always allow" offers, ready to render');
   assert.equal(ap.tool, 'GMAIL_SEND_EMAIL');
 });
 
@@ -171,6 +173,7 @@ test('a card naming one tool and account stores exactly that key, so "Always all
   ]);
   const card = approvalCards('b_ac_named').find((c) => c.approvalId === ap.id)!;
   assert.equal(card.tool, 'GMAIL_SEND_EMAIL@work', 'the card names the tool and the account');
+  assert.equal(card.alwaysLabel, 'Gmail send email on the work account', 'the label names the tool and the account the grant stores');
   assert.equal(card.keys, undefined, 'one key needs no key list');
   assert.equal(ap.tool, 'GMAIL_SEND_EMAIL@work');
   resolveApproval(`u_b_ac_named`, ap.id, 'always');

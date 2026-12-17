@@ -1,7 +1,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { db } from '../src/db.js';
-import { humanizeSlug, policyFor } from '../src/agent/tools.js';
+import { grantLabel, humanizeSlug, policyFor } from '../src/agent/tools.js';
 
 before(() => {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES(?,?,?,?)').run('u1', 'u1@test.co', 'U1', Date.now());
@@ -78,4 +78,14 @@ test('known apps read with their proper names, never glued to the first token', 
   const r = policyFor('u1', 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT' }] });
   assert.equal(r.title, 'Google Calendar: create event');
   assert.equal(r.title.split(': ')[1], 'create event', 'the rendered part stays the action, with the app name intact');
+});
+
+test('grantLabel reads a key as the standing grant it stores, account included', () => {
+  assert.equal(grantLabel('GMAIL_SEND_EMAIL'), 'Gmail send email');
+  assert.equal(grantLabel('GMAIL_SEND_EMAIL@work'), 'Gmail send email on the work account');
+  assert.equal(grantLabel('GOOGLECALENDAR_CREATE_EVENT'), 'Google Calendar create event');
+  assert.equal(grantLabel('GOOGLECALENDAR_CREATE_EVENT@work'), 'Google Calendar create event on the work account');
+  assert.equal(grantLabel('shell'), 'Shell');
+  assert.equal(grantLabel('delegate_coding_task'), 'Delegate coding task');
+  assert.equal(grantLabel('remember'), 'Remember');
 });

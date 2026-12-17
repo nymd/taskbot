@@ -1385,6 +1385,19 @@ export function humanizeSlug(slug: string) {
   return action ? `${name}: ${action}` : name;
 }
 
+/**
+ * The label "Always allow" offers for one key: the tool's name as the user knows it, and the account
+ * the grant would be made on. "SLACK_SEND_MESSAGE@work" reads "Slack send message on the work account".
+ * The card sends this ready, so every client names the grant exactly as the card names its tool.
+ */
+export function grantLabel(key: string) {
+  const at = key.lastIndexOf('@');
+  const slug = at > 0 ? key.slice(0, at) : key;
+  const account = at > 0 ? key.slice(at + 1) : '';
+  const name = humanizeSlug(slug).replace(': ', ' ');
+  return account ? `${name} on the ${account} account` : name;
+}
+
 /** What the model sees when a Composio call fails: the summary plus each failed item's own error (the useful part). */
 export function composioFailure(r: { data?: unknown; error?: unknown; logId?: string }) {
   const results = (r.data as any)?.results;
