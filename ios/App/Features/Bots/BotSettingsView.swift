@@ -340,8 +340,8 @@ struct GeneralSection: View {
                 Spacer()
                 if hasChanges {
                     Button("Discard") {
-                        draft = BotsGeneralDraft(bot: bot)
-                        model.saveDraft(draft, for: bot.id)
+                        model.clearDraft(for: bot.id)
+                        draft = model.draft(for: bot)
                         saved = false
                     }
                     .font(.subheadline)
@@ -366,7 +366,7 @@ struct GeneralSection: View {
     }
 
     private var hasChanges: Bool {
-        !draft.changedKeys(for: bot).isEmpty
+        !draft.changedKeys(against: model.seed(for: bot.id) ?? draft).isEmpty
     }
 
     private var canSave: Bool {
@@ -374,7 +374,7 @@ struct GeneralSection: View {
     }
 
     private func save() {
-        let patch = draft.patch(for: bot)
+        let patch = draft.patch(against: model.seed(for: bot.id) ?? draft)
         guard !isSaving, !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         isSaving = true
         Task {
@@ -386,7 +386,9 @@ struct GeneralSection: View {
                 }
                 saved = true
             } catch {
-                onError(BotsModel.errorMessage(from: error, fallback: "Could not save the changes."))
+                if let message = BotsModel.errorMessage(from: error, fallback: "Could not save the changes.") {
+                    onError(message)
+                }
                 model.handleUnauthorizedIfNeeded(error)
             }
             isSaving = false
@@ -398,7 +400,9 @@ struct GeneralSection: View {
             do {
                 try await model.makePrimary(id: bot.id)
             } catch {
-                onError(BotsModel.errorMessage(from: error, fallback: "Could not make the Bot primary."))
+                if let message = BotsModel.errorMessage(from: error, fallback: "Could not make the Bot primary.") {
+                    onError(message)
+                }
                 model.handleUnauthorizedIfNeeded(error)
             }
         }
@@ -411,7 +415,9 @@ struct GeneralSection: View {
                 model.clearDraft(for: bot.id)
                 onDeleted()
             } catch {
-                onError(BotsModel.errorMessage(from: error, fallback: "Could not delete the Bot."))
+                if let message = BotsModel.errorMessage(from: error, fallback: "Could not delete the Bot.") {
+                    onError(message)
+                }
                 model.handleUnauthorizedIfNeeded(error)
             }
         }
@@ -747,7 +753,9 @@ struct MemoriesSection: View {
                 try await model.deleteMemory(id: memory.id)
                 onDeleted()
             } catch {
-                onError(BotsModel.errorMessage(from: error, fallback: "Could not forget the memory."))
+                if let message = BotsModel.errorMessage(from: error, fallback: "Could not forget the memory.") {
+                    onError(message)
+                }
                 model.handleUnauthorizedIfNeeded(error)
             }
         }

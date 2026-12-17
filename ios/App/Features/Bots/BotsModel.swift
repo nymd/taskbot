@@ -22,10 +22,10 @@ final class BotsModel {
 
     /// Whether a bot is primary: the fresh server value wins after a reload; otherwise the
     /// promotion just made in this session counts. `Bot.isPrimary` is a `let`, so the override
-    /// lives here, not in the model.
+    /// lives here, not in the model. With an override set, exactly the overridden bot is primary.
     func isPrimary(_ bot: Bot) -> Bool {
-        if let overrideID = primaryOverrideID, overrideID != bot.id {
-            return bot.isPrimary == false
+        if let overrideID = primaryOverrideID {
+            return overrideID == bot.id
         }
         return bot.isPrimary
     }
@@ -57,12 +57,18 @@ final class BotsModel {
     /// The General draft lives here, not in the view, so switching settings tabs does not drop it.
     var generalDrafts: [String: BotsGeneralDraft] = [:]
 
+    /// The values each draft was seeded with. A field still equal to its seeded value is one the
+    /// user has not touched: re-seeding may overwrite it, and the PATCH skips it, so a web edit
+    /// is never written back over by a stale draft.
+    private var seededDrafts: [String: BotsGeneralDraft] = [:]
+
     func draft(for bot: Bot) -> BotsGeneralDraft {
         if let existing = generalDrafts[bot.id] {
             return existing
         }
         let fresh = BotsGeneralDraft(bot: bot)
         generalDrafts[bot.id] = fresh
+        seededDrafts[bot.id] = fresh
         return fresh
     }
 
@@ -70,23 +76,34 @@ final class BotsModel {
         generalDrafts[botID] = draft
     }
 
+    /// The seeded baseline of a bot's draft; nil when no draft exists for the bot.
+    func seed(for botID: String) -> BotsGeneralDraft? {
+        seededDrafts[botID]
+    }
+
     /// Re-seeds a field the user never touched; keeps the user's edits on everything else.
+    /// The baseline is the last seeded values, not the bot: after a web edit the untouched
+    /// fields take the server's new values and the touched ones stay the user's.
     func reseedDraft(_ draft: BotsGeneralDraft, for bot: Bot) -> BotsGeneralDraft {
+        let seed = seededDrafts[bot.id] ?? draft
         var reseeded = draft
-        if draft.name == bot.name { reseeded.name = bot.name }
-        if draft.label == bot.label { reseeded.label = bot.label }
-        if draft.description == bot.description { reseeded.description = bot.description }
-        if draft.instructions == bot.instructions { reseeded.instructions = bot.instructions }
-        if draft.avatarShape == bot.avatarShape { reseeded.avatarShape = bot.avatarShape }
-        if draft.avatarColor == bot.avatarColor { reseeded.avatarColor = bot.avatarColor }
-        if draft.effort == bot.effort { reseeded.effort = bot.effort }
-        if draft.mode == bot.mode { reseeded.mode = bot.mode }
+        if reseeded.name == seed.name { reseeded.name = bot.name }
+        if reseeded.label == seed.label { reseeded.label = bot.label }
+        if reseeded.description == seed.description { reseeded.description = bot.description }
+        if reseeded.instructions == seed.instructions { reseeded.instructions = bot.instructions }
+        if reseeded.avatarShape == seed.avatarShape { reseeded.avatarShape = bot.avatarShape }
+        if reseeded.avatarColor == seed.avatarColor { reseeded.avatarColor = bot.avatarColor }
+        if reseeded.effort == seed.effort { reseeded.effort = bot.effort }
+        if reseeded.mode == seed.mode { reseeded.mode = bot.mode }
+        let freshSeed = BotsGeneralDraft(bot: bot)
+        seededDrafts[bot.id] = freshSeed
         generalDrafts[bot.id] = reseeded
         return reseeded
     }
 
     func clearDraft(for botID: String) {
         generalDrafts[botID] = nil
+        seededDrafts[botID] = nil
     }
 
     func replace(_ bot: Bot) {
@@ -216,7 +233,10 @@ final class BotsModel {
         }
     }
 
-    static func errorMessage(from error: Error, fallback: String) -> String {
+    /// Turns an error into a sentence. A cancelled request is not an error: with a
+    /// `CancellationError` (or a cancelled task) it returns nil, so no error text appears.
+    static func errorMessage(from error: Error, fallback: String) -> String? {
+        if error is CancellationError || Task.isCancelled { return nil }
         if let error = error as? BotDeleteError {
             switch error {
             case .primary: return "Make another Bot primary first."
@@ -265,33 +285,33 @@ struct BotsGeneralDraft: Equatable {
         mode = bot.mode
     }
 
-    /// The PATCH body: only fields that differ from the bot, never an empty name.
-    func patch(for bot: Bot) -> BotPatch {
+    /// The PATCH body: only fields that differ from the seeded values, never an empty name.
+    func patch(against seed: BotsGeneralDraft) -> BotPatch {
         var patch = BotPatch()
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedName.isEmpty, trimmedName != bot.name { patch.name = trimmedName }
-        if label != bot.label { patch.label = label }
-        if description != bot.description { patch.description = description }
-        if instructions != bot.instructions { patch.instructions = instructions }
-        if avatarShape != bot.avatarShape { patch.avatarShape = avatarShape }
-        if avatarColor != bot.avatarColor { patch.avatarColor = avatarColor }
-        if effort != bot.effort { patch.effort = effort }
-        if mode != bot.mode { patch.mode = mode }
+        if !trimmedName.isEmpty, trimmedName != seed.name { patch.name = trimmedName }
+        if label != seed.label { patch.label = label }
+        if description != seed.description { patch.description = description }
+        if instructions != seed.instructions { patch.instructions = instructions }
+        if avatarShape != seed.avatarShape { patch.avatarShape = avatarShape }
+        if avatarColor != seed.avatarColor { patch.avatarColor = avatarColor }
+        if effort != seed.effort { patch.effort = effort }
+        if mode != seed.mode { patch.mode = mode }
         return patch
     }
 
-    /// The fields that differ from the bot; drives the "Save" enablement.
-    func changedKeys(for bot: Bot) -> Set<String> {
+    /// The fields that differ from the seeded values; drives the "Save" enablement.
+    func changedKeys(against seed: BotsGeneralDraft) -> Set<String> {
         var keys = Set<String>()
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedName.isEmpty, trimmedName != bot.name { keys.insert("name") }
-        if label != bot.label { keys.insert("label") }
-        if description != bot.description { keys.insert("description") }
-        if instructions != bot.instructions { keys.insert("instructions") }
-        if avatarShape != bot.avatarShape { keys.insert("avatarShape") }
-        if avatarColor != bot.avatarColor { keys.insert("avatarColor") }
-        if effort != bot.effort { keys.insert("effort") }
-        if mode != bot.mode { keys.insert("mode") }
+        if !trimmedName.isEmpty, trimmedName != seed.name { keys.insert("name") }
+        if label != seed.label { keys.insert("label") }
+        if description != seed.description { keys.insert("description") }
+        if instructions != seed.instructions { keys.insert("instructions") }
+        if avatarShape != seed.avatarShape { keys.insert("avatarShape") }
+        if avatarColor != seed.avatarColor { keys.insert("avatarColor") }
+        if effort != seed.effort { keys.insert("effort") }
+        if mode != seed.mode { keys.insert("mode") }
         return keys
     }
 }
