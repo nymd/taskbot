@@ -40,7 +40,10 @@ final class TaskDetailModel {
     ) {
         self.client = client
         self.taskID = taskID
-        self.threadBotId = threadBotId
+        if self.threadBotId != threadBotId {
+            self.threadBotId = threadBotId
+            rows = []
+        }
         self.tasksModel = tasksModel
     }
 

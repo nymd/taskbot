@@ -71,7 +71,7 @@ struct TaskDetailView: View {
         } message: {
             Text($0)
         }
-        .task(id: task == nil) {
+        .task(id: task?.threadBotId) {
             await configureAndLoad()
         }
         .onChange(of: task?.state) { _, _ in
