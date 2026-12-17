@@ -672,6 +672,10 @@ export const TOOLS: ToolDef[] = [
       }
       if (!target) target = botByName(ctx.userId, a.bot_name);
       if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
+      // A Bot in a channel and a Bot in the main chat are not on the same team: channel content never
+      // crosses between them, so a name only resolves to a Bot in the sender's own scope.
+      if ((channelRootOf(target.id) ?? null) !== (channelRootOf(ctx.botId) ?? null) && target.id !== senderParent)
+        return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       if (target.id === ctx.botId) return { output: 'That is you.' };
       if (target.kind === 'room') return { output: `"${target.name}" is a group chat; use post_to_group instead.` };
       // A task thread is not a team member: only a helper reporting back to the thread that started it may target one.
