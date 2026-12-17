@@ -239,6 +239,29 @@ test('a huge xlsx row is capped and the crossing sheet is left out with a note',
   assert.deepEqual(parts.map((p) => p.ord), parts.map((_, i) => i));
 });
 
+test('a sheet starting in a far column near the cap still reports the limit note', async () => {
+  // Fill the first sheet to just under the cap, then add a second sheet whose only
+  // content starts at column AZ (52). The empty cells before AZ consume the budget, so
+  // eachCell stops early and lastNonEmpty stays -1; without recording that the row
+  // stopped early, capHit is never set and later rows vanish with no note.
+  const path = await buildXlsx((wb) => {
+    const first = wb.addWorksheet('First');
+    // Build a sheet just under the cap: ~2351 lines of ~80 chars each = ~199,916 chars,
+    // leaving only ~84 budget for the next sheet. The 51 empty cells before AZ consume
+    // all of it, so eachCell stops before reaching the content at column AZ.
+    for (let i = 1; i <= 2351; i++) first.getCell(`A${i}`).value = `r${i} ${'x'.repeat(73)}`;
+    const far = wb.addWorksheet('Far');
+    // Add rows with content at column AZ (52), leaving columns A-AY empty.
+    for (let i = 1; i <= 5; i++) {
+      far.getCell(i, 52).value = `row ${i} in AZ`;
+    }
+  });
+  const parts = await extractOffice(path, 'xlsx');
+  const skipped = parts.filter((p) => p.status === 'skipped');
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0].note, /200000-character limit/);
+});
+
 test('over 20 sheets are left out with a note naming the limit', async () => {
   const path = await buildXlsx((wb) => {
     for (let i = 1; i <= 23; i++) {

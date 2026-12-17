@@ -116,8 +116,9 @@ async function readXlsx(path: string): Promise<RawPart[]> {
       const budget = Math.max(0, MAX_TOTAL_CHARS - totalChars);
       const cells: string[] = [];
       let cellChars = 0;
+      let rowStoppedEarly = false;
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-        if (cellChars > budget) return;
+        if (cellChars > budget) { rowStoppedEarly = true; return; }
         if (cell.isMerged && cell.master && cell.master.address !== cell.address) return;
         const text = cellText(cell.value);
         cells[colNumber - 1] = text;
@@ -128,7 +129,12 @@ async function readXlsx(path: string): Promise<RawPart[]> {
       for (let i = cells.length - 1; i >= 0; i--) {
         if (cells[i] !== undefined && cells[i] !== '') { lastNonEmpty = i; break; }
       }
-      if (lastNonEmpty < 0) return;
+      // A row whose only non-empty cells were skipped by the budget must still count as
+      // hitting the cap: otherwise it returns here and every later row vanishes with no note.
+      if (lastNonEmpty < 0) {
+        if (rowStoppedEarly) capHit = true;
+        return;
+      }
       if (totalChars >= MAX_TOTAL_CHARS) { capHit = true; return; }
       const joined: string[] = [];
       for (let i = 0; i <= lastNonEmpty; i++) joined.push(cells[i] ?? '');
