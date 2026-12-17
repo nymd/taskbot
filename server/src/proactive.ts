@@ -158,14 +158,15 @@ export type CheckinResult = 'sent' | 'refused' | 'skipped';
 export function fireCheckin(userId: string, silentStreak = 0, force = false): CheckinResult {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
   if (!primary) return 'skipped';
-  // Don't interrupt an active conversation.
+  // Don't interrupt an active conversation. Counts messages in every Bot, channels included: chatting
+  // in a channel postpones the main check-in, which is timing only and left as is.
   const lastUser = db.prepare("SELECT MAX(created_at) t FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND kind='message' AND json_extract(body,'$.role')='user'").get(userId) as any;
   if (!force && lastUser?.t && clock() - lastUser.t < 20 * 60_000) return 'skipped';
 
   // Needs-input tasks of the main scope. The channel filter is part of the query, applied before the
   // limit, so a channel's tasks cannot crowd the main chat's tasks out of the check-in. Channel scope
   // is every Bot at or below a channel thread, plus every task thread whose task belongs to a channel.
-  const needsInput = (db.prepare(`
+  const chanCte = `
     WITH RECURSIVE chan(bot) AS (
       SELECT b.id FROM bots b
       WHERE b.parent_bot_id IS NULL AND COALESCE(b.hidden, 0) = 1 AND (
@@ -174,7 +175,8 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false): Ch
       )
       UNION ALL
       SELECT b.id FROM bots b JOIN chan c ON b.parent_bot_id = c.bot
-    )
+    )`;
+  const needsInput = (db.prepare(`${chanCte}
     SELECT b.name, t.title, t.thread_bot_id, t.bot_id FROM tasks t JOIN bots b ON b.id = t.bot_id
     WHERE b.user_id = ? AND t.state = 'needs_input'
       AND t.bot_id NOT IN (SELECT bot FROM chan)
@@ -182,7 +184,11 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false): Ch
     LIMIT 10
   `).all(userId) as any[]);
   const since = clock() - 12 * 3600_000;
-  const routineRuns = db.prepare("SELECT b.name bot, r.name FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ?").all(userId, since) as any[];
+  // The same channel scope, in the query: a channel's routine name is not the main chat's news.
+  const routineRuns = (db.prepare(`${chanCte}
+    SELECT b.name bot, r.name FROM routines r JOIN bots b ON b.id=r.bot_id
+    WHERE b.user_id=? AND r.last_run_at > ? AND b.id NOT IN (SELECT bot FROM chan)
+  `).all(userId, since) as any[]);
   const pendingApprovals = (db.prepare("SELECT b.name bot, b.id bot_id, a.tool FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending'").all(userId) as any[])
     .filter((a) => !channelRootOf(a.bot_id));
   const otherBots = db.prepare("SELECT name, label FROM bots WHERE user_id=? AND is_primary=0 AND COALESCE(hidden,0)=0").all(userId) as any[];

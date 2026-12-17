@@ -25,6 +25,7 @@ import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
 import { emailBlock, emailKeyBlocked, emailSendBlocked } from '../email-policy.js';
 import { isRestrictedBot, restrictedLabel, taskTurnPaused, taskTurnResumed, taskTurnSettled, threadBusyBelow } from '../task-threads.js';
+import { channelRootOf } from '../channels.js';
 
 const llm = llmClient(360_000);
 
@@ -264,12 +265,15 @@ export function finalAssistantText(output: any[]): string {
 }
 
 /** When a bot turn answered a bot's message in plain text, deliver that answer back to the asker. */
-export function autoReplyFor(trigger: Trigger, messagedBotIds: Set<string>, lastText: string, depth: number): { toBotId: string; text: string; depth: number } | null {
+export function autoReplyFor(trigger: Trigger, messagedBotIds: Set<string>, lastText: string, depth: number, replierBotId?: string | null): { toBotId: string; text: string; depth: number } | null {
   if (trigger.type !== 'bot') return null;
   if (trigger.reply) return null;
   if (messagedBotIds.has(trigger.fromBotId)) return null;
   if (lastText.trim() === '') return null;
   if (depth + 1 > 3) return null;
+  // A channel reply stays in its channel: the asker and the answering Bot must share a channel scope,
+  // so a helper's answer never lands in the main chat (or in another channel's).
+  if ((channelRootOf(replierBotId) ?? null) !== (channelRootOf(trigger.fromBotId) ?? null)) return null;
   return { toBotId: trigger.fromBotId, text: lastText.trim(), depth: depth + 1 };
 }
 
@@ -495,7 +499,7 @@ async function runTurn(botId: string, trigger: Trigger) {
       if (st.outputs.some((o: any) => o.__endTurn)) break;
     }
     if (trigger.type !== 'resume') {
-      const reply = autoReplyFor(trigger, messagedBotIds, lastText, depth);
+      const reply = autoReplyFor(trigger, messagedBotIds, lastText, depth, botId);
       if (reply) {
         const queued = autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
         // A reply that could not be queued (the target has a pending approval, is paused, the cap is

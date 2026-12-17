@@ -34,7 +34,9 @@ export function setScanItemsForTests(fn: ((userId: string) => { dedupeKey: strin
 /** The user's main-scope inbox items for the scan: items filed from a channel (by the item's Bot or
  * its "channel:" dedupe key) and due items whose commitment belongs to a channel are that channel's
  * own, so they never enter the main chat's scan. The channel filter is part of the query, applied
- * before the limit: a channel's items must not consume the scan's slots. */
+ * before the limit: a channel's items must not consume the scan's slots. The same goes for the kinds
+ * and key prefixes a scan never lists (below): they are dropped in the query too, so 30 approval cards
+ * cannot push the real findings past the limit. */
 export function mainScopeItems(userId: string): { dedupeKey: string; title: string; kind: string }[] {
   // Channel scope is every Bot at or below a channel thread, plus every task thread whose task belongs
   // to a channel and its helpers: a task thread's row has no parent, so its task's channel column is
@@ -52,6 +54,13 @@ export function mainScopeItems(userId: string): { dedupeKey: string; title: stri
     SELECT i.dedupe_key AS dedupeKey, i.title, i.kind FROM inbox_items i
     WHERE i.user_id = ? AND i.status = 'open'
       AND i.dedupe_key NOT GLOB 'channel:*'
+      AND trim(COALESCE(i.dedupe_key, '')) <> ''
+      AND COALESCE(i.kind, '') <> 'decision'
+      AND i.dedupe_key NOT GLOB 'approval:*'
+      AND i.dedupe_key NOT GLOB 'restart:*'
+      AND i.dedupe_key NOT GLOB 'stall:*'
+      AND i.dedupe_key NOT GLOB 'account:*'
+      AND i.dedupe_key NOT GLOB 'objective*'
       AND (i.bot_id IS NULL OR i.bot_id NOT IN (SELECT bot FROM chan))
       AND NOT EXISTS (
         SELECT 1 FROM commitments c
@@ -124,7 +133,9 @@ async function buildScanText(userId: string): Promise<string> {
     ? scanItemsFn(userId)
     : mainScopeItems(userId).map((i) => ({ dedupeKey: i.dedupeKey, title: i.title, kind: i.kind }));
 
-  // Filter items: omit empty key, kind 'decision', or keys starting with approval:, restart:, stall:, account:, or objective.
+  // Omit empty key, kind 'decision', or keys starting with approval:, restart:, stall:, account:, or
+  // objective. mainScopeItems already drops these before its limit; the seam above hands back raw rows,
+  // so the same rules are applied here.
   const filtered = items.filter((item) => {
     if (!item.dedupeKey || item.dedupeKey.trim() === '') return false;
     if (item.kind === 'decision') return false;
