@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
-import { taskDraftsApi, recoverTaskDrafts, setSendDeadlineForTests } from '../src/task-drafts.js';
+import { taskDraftsApi, recoverTaskDrafts, setSendDeadlineForTests, setSendInFlightCeilingForTests } from '../src/task-drafts.js';
 import { api } from '../src/routes.js';
 import type { AuthVars } from '../src/lib/auth.js';
 import { createTask, ensureTaskThread } from '../src/task-threads.js';
@@ -80,6 +80,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   setSendDeadlineForTests(null);
+  setSendInFlightCeilingForTests(null);
   setModelCallForTests(null);
   db.prepare("DELETE FROM task_drafts WHERE user_id IN ('u_td_a','u_td_b')").run();
   db.prepare("DELETE FROM tasks WHERE bot_id IN ('b_td_primary','b_td_primary_other')").run();
@@ -510,6 +511,38 @@ test('the send deadline marks the row unknown, and a late success still marks it
   const res = await inflight;
   assert.equal((await json(res)).draft.status, 'sent');
   assert.equal(draftRow(first.id).status, 'sent');
+});
+
+test('a send that never returns stops blocking after the in-flight ceiling: a checkedSent resend goes through', async () => {
+  setSendDeadlineForTests(30);
+  setSendInFlightCeilingForTests(80);
+  const taskId = mkTask('hung send');
+  const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
+  // The first Composio call never answers; the resend's call answers normally.
+  let calls = 0;
+  nextResponse = () => {
+    calls++;
+    return calls === 1 ? new Promise(() => {}) : Promise.resolve(sentResponse());
+  };
+  req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(draftRow(first.id).status, 'unknown');
+  assert.equal(executes.length, 1);
+
+  // Within the ceiling the resend is blocked, exactly as before: no second execute.
+  const blocked = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
+  assert.equal(blocked.status, 409);
+  assert.equal((await json(blocked)).error, 'the first send is still in progress');
+  assert.equal(executes.length, 1);
+  assert.equal(draftRow(first.id).attempt, 1, 'the row is untouched');
+
+  // Past the ceiling the unknown draft can be sent again with checkedSent.
+  await new Promise((r) => setTimeout(r, 60));
+  const again = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
+  assert.equal(again.status, 200);
+  assert.equal((await json(again)).draft.status, 'sent');
+  assert.equal(executes.length, 2, 'the resend executed');
+  assert.equal(draftRow(first.id).attempt, 2);
 });
 
 test('discard needs the current rev, refuses a sending draft and emits nothing to the provider', async () => {

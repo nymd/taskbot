@@ -26,9 +26,13 @@ import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
+<<<<<<< HEAD
 import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
 import { notifyDevices } from '../apns.js';
 import { inWorkingHours } from '../inbox.js';
+=======
+import { isRestrictedBot, isTaskThreadRow, taskBotFor, taskOfThread, threadRootOf } from '../task-threads.js';
+>>>>>>> harness/tw-z7-scope
 import { isChannelThreadRow } from '../channels.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { getBriefingSettings } from '../briefings.js';
@@ -110,6 +114,14 @@ function botByName(userId: string, name: string) {
   // A channel thread is not a team member: a name never resolves to one, even when it is named
   // like the user's primary Bot.
   return db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").get(userId, name.trim()) as any;
+}
+
+// A task records the thread that created it (create_task run from a task thread or a helper below
+// one): update_task scopes such a caller to its own task and the tasks created in its thread.
+// Idempotent, like the lineage columns in db.ts; every database needs it.
+{
+  const cols = db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'created_in_bot_id')) db.exec('ALTER TABLE tasks ADD COLUMN created_in_bot_id TEXT');
 }
 
 export const TOOLS: ToolDef[] = [
@@ -572,6 +584,8 @@ export const TOOLS: ToolDef[] = [
       }
       // A task made from a thread (or its helper) belongs to the thread's task: the owner's Bot.
       const homeBot = taskBotFor(ctx.botId);
+      // The thread that created the task, so update_task can scope the thread to its own work.
+      const createdIn = threadRootOf(ctx.botId);
       if (state === 'todo') {
         // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
         const want = title.trim().toLowerCase();
@@ -598,7 +612,7 @@ export const TOOLS: ToolDef[] = [
       }
       const id = newId('task');
       db.transaction(() => {
-        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,description,due_at,source,important,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, description, dueAt, source, important, now(), now());
+        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,description,due_at,source,important,created_in_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, description, dueAt, source, important, createdIn, now(), now());
         if (sourceKey !== '') {
           claim(sourceKey, id);
           // The base claim points at the new task even when it was claimed before (a legacy base
@@ -626,7 +640,17 @@ export const TOOLS: ToolDef[] = [
       const note = typeof a.note === 'string' && ctx.origin === 'self'
         ? a.note.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
         : a.note ?? null;
-      // A task from a thread lives on the thread's home Bot: the update is scoped to it.
+      // A task from a thread lives on the thread's home Bot: the update is scoped to it. A caller that
+      // is a task thread or a helper below one may only touch its own task and the tasks created in
+      // this thread; a main-chat Bot keeps today's whole-Bot scope.
+      const root = threadRootOf(ctx.botId);
+      if (root) {
+        const own = taskOfThread(root);
+        const made = db.prepare('SELECT id FROM tasks WHERE created_in_bot_id=?').all(root) as { id: string }[];
+        const allowed = new Set<string>(made.map((t) => t.id));
+        if (own) allowed.add(own.id);
+        if (!allowed.has(String(a.task_id))) return { output: 'No task with that id.' };
+      }
       const res = db.prepare('UPDATE tasks SET state=?, note=COALESCE(?, note), updated_at=? WHERE id=? AND bot_id=?').run(a.state, note, now(), a.task_id, taskBotFor(ctx.botId));
       if (!res.changes) return { output: 'No task with that id.' };
       hub.emit(ctx.userId, { type: 'tasks', botId: taskBotFor(ctx.botId) });
