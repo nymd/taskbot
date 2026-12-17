@@ -21,8 +21,8 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
     weak var session: AppSession? {
         didSet {
             guard let session else { return }
-            if let heldLink {
-                session.pendingLink = heldLink
+            if let link = heldLink {
+                session.pendingLink = link
                 heldLink = nil
             }
         }

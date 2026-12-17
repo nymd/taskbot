@@ -45,16 +45,15 @@ final class InboxStore {
     /// can never overwrite a newer one.
     func reload() async {
         guard client != nil else { return }
-        if isLoading {
+        if let running = runningReload {
             reloadAgain = true
+            await running.value
             return
         }
-        let task = Task { @MainActor [weak self] in
-            await self?.performReload()
-        }
+        let task = Task { @MainActor [weak self] () -> Void in await self?.performReload() }
         runningReload = task
         await task.value
-        runningReload = nil
+        if !reloadAgain { runningReload = nil }
     }
 
     private func performReload() async {
