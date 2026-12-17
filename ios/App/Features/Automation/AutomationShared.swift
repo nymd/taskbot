@@ -146,7 +146,9 @@ struct AutomationNumberField: View {
                 .frame(width: 90)
                 .disabled(!enabled)
                 .submitLabel(.done)
-                .onSubmit(commit)
+                .onSubmit {
+                    commit()
+                }
             Button("Save") {
                 commit()
             }

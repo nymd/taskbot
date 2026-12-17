@@ -14,7 +14,7 @@ enum AutomationLoadState<Value> {
 struct AutomationRoutineRow: Identifiable, Equatable {
     let botId: String
     let botName: String
-    let routine: AutomationRoutine
+    var routine: AutomationRoutine
     var isBusy = false
 
     var id: String { routine.id }
