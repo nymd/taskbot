@@ -10,7 +10,7 @@ import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireCook
 import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, toTask, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
-import { isPaused } from './agent/origin.js';
+import { isFullyPaused, isPaused } from './agent/origin.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
 import { orgo } from './orgo.js';
 import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, narrowAlwaysAllowForSecondAccount, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
@@ -256,6 +256,8 @@ api.post('/bots/:id/messages', sameOriginOnly, messageBodyLimit, async (c) => {
   if (!b) return c.json({ error: 'not found' }, 404);
   const userId = c.get('user').id;
   const body = await messageBody(c);
+  // A full pause stops every message before it is written or enqueued.
+  if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
   if (body?.text !== undefined && typeof body.text !== 'string') return c.json({ error: 'text must be a string' }, 400);
   const msg = String(body?.text ?? '').trim();
   if (msg.length > MESSAGE_TEXT_MAX) return c.json({ error: 'too long' }, 400);
@@ -372,9 +374,15 @@ api.post('/approvals/:id', async (c) => {
   // Anything that is not an explicit allow is treated as allow downstream, so an unknown or missing value must not
   // silently approve a tool call the user never saw a decision for.
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') return c.json({ error: 'invalid decision' }, 400);
+  const userId = c.get('user').id;
+  // Ownership is resolved before the pause gate: a foreign or missing approval is still a 404 first.
+  const ap = db.prepare('SELECT a.id, b.user_id FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE a.id=?').get(c.req.param('id')) as any;
+  if (!ap || ap.user_id !== userId) return c.json({ error: 'not found' }, 404);
+  // A full pause stops the decision: the card stays pending until the user resumes.
+  if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
   // A device cannot manage standing rules, so its "always" answer is treated as a plain allow.
   const resolved = decision === 'always' && c.get('authKind') === 'device' ? 'allow' : decision;
-  try { resolveApproval(c.get('user').id, c.req.param('id'), resolved); } catch { return c.json({ error: 'not found' }, 404); }
+  try { resolveApproval(userId, c.req.param('id'), resolved); } catch { return c.json({ error: 'not found' }, 404); }
   return c.json({ ok: true });
 });
 
@@ -385,6 +393,8 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   const { answer } = await c.req.json<{ answer: string }>();
   if (!row || row.body.type !== 'card' || row.body.card !== 'question') return c.json({ error: 'not a question' }, 400);
   const cardOrigin: Origin = (row.body as any).origin ?? 'user';
+  // A full pause stops every card answer, whatever the card's origin.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   if (cardOrigin === 'self' && isPaused(c.get('user').id)) {
     return c.json({ error: "Taskbot's own work is paused. Unpause it under Objectives, then answer." }, 409);
   }
@@ -403,6 +413,8 @@ api.post('/bots/:id/cards/:seq/dismiss', (c) => {
   if (!b) return c.json({ error: 'not found' }, 404);
   const row = getRow(b.id, Number(c.req.param('seq')));
   if (!row || row.body.type !== 'card') return c.json({ error: 'not a card' }, 400);
+  // A full pause stops every card dismissal before it is written or enqueued.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const body: any = { ...row.body, status: row.body.card === 'connect' ? 'skipped' : 'dismissed' };
   updateRow(b.id, row.seq, body);
   if (row.body.card === 'connect') {
@@ -438,6 +450,9 @@ api.patch('/routines/:id', async (c) => {
 api.post('/routines/:id/run', (c) => {
   const r = db.prepare('SELECT r.* FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
   if (!r) return c.json({ error: 'not found' }, 404);
+  // A full pause stops the run before it starts: no turn is enqueued and no missed run is recorded
+  // for a manual run the user asked for while paused.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const res = runRoutine(r.id, { manual: true });
   if (!res.ok) {
     return c.json({ error: res.reason === 'already running' ? 'This routine is already running.' : `Can't run now: ${res.reason}.` }, 409);
@@ -611,6 +626,8 @@ api.get('/computer', async (c) => c.json({ computer: await refreshComputer(c.get
 
 api.post('/computer/ensure', (c) => {
   const userId = c.get('user').id;
+  // A full pause stops the computer from being created or woken.
+  if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
   ensureComputer(userId).catch((e) => console.warn('[computer] ensure failed', e.message));
   return c.json({ computer: computerState(userId) });
 });

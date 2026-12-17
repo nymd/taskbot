@@ -10,6 +10,7 @@ import { newId } from './lib/ids.js';
 import type { AuthVars } from './lib/auth.js';
 import { appendRow, emitBot, getBotRow, getLive, listRoutines, listTasks, updateRow } from './store.js';
 import { enqueue } from './agent/loop.js';
+import { isFullyPaused } from './agent/origin.js';
 import { channelRootOf } from './channels.js';
 import { computerState } from './computer.js';
 import { sharedForPrompt } from './shared-memory.js';
@@ -249,6 +250,8 @@ voiceApi.post('/session', async (c) => {
   const { botId } = await c.req.json<{ botId: string }>().catch(() => ({ botId: '' }));
   const bot = ownBot(user.id, botId);
   if (!bot) return c.json({ error: 'not found' }, 404);
+  // A full pause stops a new voice session before the client secret is minted.
+  if (isFullyPaused(user.id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const s = settingsOf(bot);
 
   const r = await fetch(`${XAI}/realtime/client_secrets`, {
@@ -305,6 +308,8 @@ voiceApi.post('/tool', async (c) => {
   const { botId, callId, name, args } = await c.req.json<{ botId: string; callId?: string; name: string; args?: any }>();
   const bot = ownBot(user.id, botId);
   if (!bot) return c.json({ error: 'not found' }, 404);
+  // A full pause stops every relay tool before it writes or enqueues anything.
+  if (isFullyPaused(user.id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const a = args && typeof args === 'object' ? args : {};
   const call = callId ? calls.get(callId) : undefined;
 
@@ -415,10 +420,13 @@ voiceApi.post('/end', async (c) => {
   const row = appendRow(bot.id, 'event', callEvent(base, record));
   emitBot(bot.id);
 
-  // Summarise in the background and rewrite the row.
-  summarizeCall(bot.name, lines, call.tasks)
-    .then((summary) => { if (summary) updateRow(bot.id, row.seq, callEvent(`${base}. ${summary}`, { ...record, summary })); })
-    .catch((e) => console.warn('[voice] call summary failed:', e?.message));
+  // Summarise in the background and rewrite the row — unless the user is fully paused: the summary
+  // is a model call, and the row stays as the plain end record until the pause lifts.
+  if (!isFullyPaused(user.id)) {
+    summarizeCall(bot.name, lines, call.tasks)
+      .then((summary) => { if (summary) updateRow(bot.id, row.seq, callEvent(`${base}. ${summary}`, { ...record, summary })); })
+      .catch((e) => console.warn('[voice] call summary failed:', e?.message));
+  }
   return c.json({ ok: true, seq: row.seq });
 });
 
@@ -435,6 +443,8 @@ setInterval(() => {
 
 voiceApi.post('/preview', async (c) => {
   if (!voiceEnabled()) return c.json({ error: 'Voice needs XAI_API_KEY' }, 503);
+  // A full pause stops the TTS preview before it reaches xAI.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const user = c.get('user');
   const p = await c.req.json<{ botId?: string; voice?: string; speed?: number; language?: string; text?: string; codec?: 'mp3' | 'pcm' }>().catch(() => ({} as any));
   const bot = ownBot(user.id, p.botId);
@@ -461,6 +471,8 @@ voiceApi.post('/preview', async (c) => {
 
 voiceApi.post('/stt', async (c) => {
   if (!voiceEnabled()) return c.json({ error: 'Voice needs XAI_API_KEY' }, 503);
+  // A full pause stops transcription before it reaches xAI.
+  if (isFullyPaused(c.get('user').id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const form = await c.req.formData().catch(() => null);
   const file = form?.get('file');
   if (!file || typeof file === 'string') return c.json({ error: 'file required' }, 400);
