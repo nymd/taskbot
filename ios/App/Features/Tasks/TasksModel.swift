@@ -134,8 +134,8 @@ final class TasksModel {
                 guard let self else { return loaded }
                 self.reloadAgainRequested = false
                 loaded = await self.loadOnce()
-            } while self.reloadAgainRequested
-            self.reloadTask = nil
+            } while self?.reloadAgainRequested == true
+            self?.reloadTask = nil
             return loaded
         }
         reloadTask = task
