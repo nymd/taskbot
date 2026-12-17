@@ -20,6 +20,8 @@ final class ConnectionsModel {
     var onUnauthorized: (@MainActor () -> Void)?
 
     private var client: TaskbotClient?
+    private var isReloading = false
+    private var reloadQueued = false
 
     // MARK: - labels
 
@@ -70,8 +72,25 @@ final class ConnectionsModel {
     // MARK: - loading
 
     /// Loads the connected apps and the policies independently: each is applied as soon as it
-    /// arrives, and either failure is shown as `loadError`.
+    /// arrives, and either failure is shown as `loadError`. Concurrent reloads are coalesced: a
+    /// call that arrives while another is running only asks for one more pass after it finishes,
+    /// so two pulls or taps never run at once and an older answer cannot overwrite a newer one.
     func reload() async {
+        guard client != nil else { return }
+        guard !isReloading else {
+            reloadQueued = true
+            return
+        }
+        isReloading = true
+        defer { isReloading = false }
+        repeat {
+            reloadQueued = false
+            await loadOnce()
+        } while reloadQueued
+    }
+
+    /// One pass of `reload()`: fetches both endpoints and applies whatever arrived.
+    private func loadOnce() async {
         guard let client else { return }
         isLoading = true
         defer { isLoading = false }
@@ -128,11 +147,15 @@ final class ConnectionsModel {
     }
 
     /// Disconnects one account of an app. A failed disconnect still reloads, so the list agrees
-    /// with the server.
+    /// with the server. An account that is already gone — a second tap before the list updates —
+    /// is not a failure.
     func disconnectAccount(slug: String, accountID: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         do {
             try await client.disconnectConnectionAccount(slug: slug, accountID: accountID)
+        } catch TaskbotError.notFound {
+            await reload()
+            return
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -144,11 +167,15 @@ final class ConnectionsModel {
     }
 
     /// Disconnects every account of an app. A failed disconnect still reloads, so the list agrees
-    /// with the server.
+    /// with the server. An app that is already gone — a second tap before the list updates —
+    /// is not a failure.
     func disconnectApp(slug: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         do {
             try await client.disconnectConnection(slug: slug)
+        } catch TaskbotError.notFound {
+            await reload()
+            return
         } catch is CancellationError {
             throw CancellationError()
         } catch {

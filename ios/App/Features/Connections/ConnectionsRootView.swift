@@ -81,66 +81,64 @@ struct ConnectionsRootView: View {
 
     // MARK: - content
 
-    @ViewBuilder
+    /// One List stays mounted in every state, so there is a single refreshable container: a
+    /// pull from the failed or empty state no longer swaps containers mid-gesture and cancels
+    /// the second request.
     private var listContent: some View {
-        VStack(spacing: 0) {
+        List {
             if let error = actionError ?? model.loadError {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Spacing.l)
-                    .padding(.vertical, Spacing.s)
             }
             if !model.hasLoaded && model.loadError == nil {
                 ProgressView("Loading…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
             } else if model.loadError != nil && model.apps.isEmpty && model.policies.isEmpty {
                 failedState
             } else if model.apps.isEmpty && model.policies.isEmpty {
                 emptyState
             } else {
-                list
+                appsSection
+                policiesSection
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .background(Theme.background)
-    }
-
-    /// The first load failed and there is nothing to show: the error is in the banner above, so
-    /// this only offers a Retry and pull to refresh.
-    private var failedState: some View {
-        ScrollView {
-            VStack(spacing: Spacing.m) {
-                EmptyStateView(
-                    symbol: "exclamationmark.triangle",
-                    title: "Could not load connections.",
-                    message: nil
-                )
-                retryButton
-            }
-            .frame(maxWidth: .infinity)
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .refreshable {
             await connect()
         }
+    }
+
+    /// The first load failed and there is nothing to show: the error is above, so this only
+    /// offers a Retry.
+    private var failedState: some View {
+        VStack(spacing: Spacing.m) {
+            EmptyStateView(
+                symbol: "exclamationmark.triangle",
+                title: "Could not load connections.",
+                message: nil
+            )
+            retryButton
+        }
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
     }
 
     private var emptyState: some View {
-        ScrollView {
-            VStack(spacing: Spacing.m) {
-                EmptyStateView(
-                    symbol: "person.2",
-                    title: "No apps connected yet.",
-                    message: "Connect apps on the web."
-                )
-                retryButton
-            }
-            .frame(maxWidth: .infinity)
+        VStack(spacing: Spacing.m) {
+            EmptyStateView(
+                symbol: "person.2",
+                title: "No apps connected yet.",
+                message: "Connect apps on the web."
+            )
+            retryButton
         }
-        .refreshable {
-            await connect()
-        }
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
     }
 
     private var retryButton: some View {
@@ -150,53 +148,48 @@ struct ConnectionsRootView: View {
         .padding(.horizontal, Spacing.xl)
     }
 
-    private var list: some View {
-        List {
-            Section {
-                if model.apps.isEmpty {
-                    Text("No apps connected yet.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textSecondary)
-                } else {
-                    ForEach(model.apps, id: \.slug) { app in
-                        ConnectionsAppRow(
-                            app: app,
-                            onRenameAccount: { account in rename(app, account) },
-                            onDisconnectAccount: { account in disconnect(app, account) },
-                            onDisconnectApp: { confirm(app) }
-                        )
-                    }
+    private var appsSection: some View {
+        Section {
+            if model.apps.isEmpty {
+                Text("No apps connected yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                ForEach(model.apps, id: \.slug) { app in
+                    ConnectionsAppRow(
+                        app: app,
+                        onRenameAccount: { account in rename(app, account) },
+                        onDisconnectAccount: { account in disconnect(app, account) },
+                        onDisconnectApp: { confirm(app) }
+                    )
                 }
-            } header: {
-                SectionHeader(title: "Connected apps", count: model.apps.isEmpty ? nil : model.apps.count)
-            } footer: {
-                Text("Connect apps on the web.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textTertiary)
             }
-
-            Section {
-                if model.policies.isEmpty {
-                    Text("Nothing here yet. When you choose “Always allow” on an approval, it shows up here.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textSecondary)
-                } else {
-                    ForEach(model.policies, id: \.tool) { policy in
-                        policyRow(policy)
-                    }
-                }
-            } header: {
-                SectionHeader(title: "Always allowed tools", count: model.policies.isEmpty ? nil : model.policies.count)
-            } footer: {
-                Text("Read-only. Change these on the web.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textTertiary)
-            }
+        } header: {
+            SectionHeader(title: "Connected apps", count: model.apps.isEmpty ? nil : model.apps.count)
+        } footer: {
+            Text("Connect apps on the web.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textTertiary)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .refreshable {
-            await connect()
+    }
+
+    private var policiesSection: some View {
+        Section {
+            if model.policies.isEmpty {
+                Text("Nothing here yet. Choose “Always allow” on an approval on the web and it shows up here.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+            } else {
+                ForEach(model.policies, id: \.tool) { policy in
+                    policyRow(policy)
+                }
+            }
+        } header: {
+            SectionHeader(title: "Always allowed tools", count: model.policies.isEmpty ? nil : model.policies.count)
+        } footer: {
+            Text("Read-only. Change these on the web.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textTertiary)
         }
     }
 
