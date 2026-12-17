@@ -11,7 +11,7 @@ final class ChatModel {
 
     private(set) var rows: [Row] = []
     private(set) var live: LiveState?
-    private(set) var error: String?
+    var error: String?
     private(set) var isLoading = false
 
     private var generation: Int?
