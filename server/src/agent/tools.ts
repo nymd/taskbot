@@ -26,13 +26,9 @@ import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
-<<<<<<< HEAD
-import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
+import { isRestrictedBot, isTaskThreadRow, taskBotFor, taskOfThread, threadRootOf } from '../task-threads.js';
 import { notifyDevices } from '../apns.js';
 import { inWorkingHours } from '../inbox.js';
-=======
-import { isRestrictedBot, isTaskThreadRow, taskBotFor, taskOfThread, threadRootOf } from '../task-threads.js';
->>>>>>> harness/tw-z7-scope
 import { isChannelThreadRow } from '../channels.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { getBriefingSettings } from '../briefings.js';
