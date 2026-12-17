@@ -533,3 +533,26 @@ test('releaseHeld runs rows in held order, not resume-first and not the runIds o
     sh.restore();
   }
 });
+
+test('discarding a held resume releases the bot\'s approval holds instead of stranding them', async () => {
+  seed('hc_t13');
+  const botId = 'hc_t13';
+  const userId = 'u_hc_t13';
+  const approvalId = await parkShellAsk(botId);
+  // A defer:true message is held as an approval hold behind the parked batch.
+  script([done]);
+  modelCalls = 0;
+  await enqueue(botId, { type: 'user', text: 'deferred behind approval', defer: true });
+  await botQueue(botId);
+  assert.equal(readHeldForBot(botId).filter((h) => h.reason === 'approval').length, 1, 'the message is held as an approval hold');
+  setFullPause(userId, true);
+  resolveApproval(userId, approvalId, 'allow');
+  await botQueue(botId);
+  const resumeId = listHeld(userId).find((h) => h.kind === 'approved_action')!.id;
+  setFullPause(userId, false);
+  // Discard the resume: the approval hold must be released, not stranded behind a dead batch.
+  await releaseHeld(userId, [], [resumeId]);
+  await botQueue(botId);
+  assert.ok(historyText(botId).includes('deferred behind approval'), 'the deferred message ran');
+  assert.equal(readHeldForBot(botId).length, 0, 'no hold is left behind');
+});

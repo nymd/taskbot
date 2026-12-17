@@ -1118,6 +1118,10 @@ export async function releaseHeld(userId: string, runIds: string[], discardIds: 
           void finishPending(ctx, st, 'discarded', ctx.origin, 'Not run: this request was never run. Ask again if it is still wanted.');
           setLive(claimed.botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(claimed.botId), startedAt: null });
           emitBot(claimed.botId);
+          // The batch is closed, so the `approval` holds waiting behind it are orphaned: release them
+          // (a paused user keeps them) or relabel them `paused`.
+          releaseApprovalHolds(claimed.botId);
+          relabelApprovalHolds(claimed.botId);
         }
       }
       continue;
