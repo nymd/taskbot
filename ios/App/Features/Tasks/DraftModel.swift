@@ -79,6 +79,9 @@ final class DraftModel {
     private let onAdopt: (TaskDraft) -> Void
     private let onChanged: () async -> Void
 
+    /// True once a send of this card has succeeded.
+    private(set) var hasSent = false
+
     /// True when a 409 or a rev, attempt or accountId that changed since the last review blocks Send.
     var needsReview: Bool {
         conflictPending
@@ -108,6 +111,9 @@ final class DraftModel {
     /// A refetched draft replaces the typed fields only while not editing, so typing is never overwritten.
     func noteDraft(_ draft: TaskDraft) {
         currentDraft = draft
+        if draft.status == .sent {
+            hasSent = true
+        }
         if !isEditing {
             syncFields(draft)
         }
@@ -223,6 +229,7 @@ final class DraftModel {
                 accountId: snapshot.accountId,
                 checkedSent: snapshot.checkedSent
             )
+            hasSent = true
             onAdopt(updated)
             await onChanged()
         } catch let failure as GrokbotError {
@@ -244,18 +251,26 @@ final class DraftModel {
 
     // MARK: - discard
 
-    func discard() async {
+    /// Discards the draft at the rev the button was tapped against; a 409 reloads instead.
+    func discard(rev: Int) async {
         guard let draft = currentDraft, let client else { return }
         isBusy = true
         error = nil
         defer { isBusy = false }
         do {
-            let updated = try await client.discardDraft(id: draft.id, rev: draft.rev)
+            let updated = try await client.discardDraft(id: draft.id, rev: rev)
             onAdopt(updated)
             await onChanged()
         } catch let failure as GrokbotError {
-            self.error = TasksModel.errorMessage(from: failure, fallback: "Could not discard the draft.")
-            handleUnauthorizedIfNeeded(failure)
+            if case .conflict = failure {
+                conflictedReloadCount = reloadCount
+                conflictPending = true
+                await onChanged()
+                error = "This draft changed. Review it before discarding."
+            } else {
+                self.error = TasksModel.errorMessage(from: failure, fallback: "Could not discard the draft.")
+                handleUnauthorizedIfNeeded(failure)
+            }
         } catch {
             self.error = "Could not discard the draft."
         }

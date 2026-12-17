@@ -12,6 +12,7 @@ struct DraftCardView: View {
 
     @State private var model: DraftModel
     @State private var showDiscardConfirm = false
+    @State private var discardRev = 0
     @State private var sendSnapshot: DraftSendSnapshot?
     @State private var showSendConfirm = false
     @State private var sendTapCount = 0
@@ -52,7 +53,8 @@ struct DraftCardView: View {
                 titleVisibility: .visible
             ) {
                 Button("Discard", role: .destructive) {
-                    Task { await model.discard() }
+                    let rev = discardRev
+                    Task { await model.discard(rev: rev) }
                 }
                 Button("Cancel", role: .cancel) { }
             } message: {
@@ -79,6 +81,7 @@ struct DraftCardView: View {
                 }
             }
             .sensoryFeedback(.impact, trigger: sendTapCount)
+            .sensoryFeedback(.success, trigger: model.hasSent)
     }
 
     private func sendConfirmMessage(_ snapshot: DraftSendSnapshot) -> String {
@@ -150,6 +153,7 @@ struct DraftCardView: View {
             Spacer()
             if canDiscard {
                 Button {
+                    discardRev = draft.rev
                     showDiscardConfirm = true
                 } label: {
                     Image(systemName: "xmark")
