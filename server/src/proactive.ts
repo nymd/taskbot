@@ -158,7 +158,8 @@ export type CheckinResult = 'sent' | 'refused' | 'skipped';
 export function fireCheckin(userId: string, silentStreak = 0, force = false): CheckinResult {
   const primary = db.prepare('SELECT id FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any;
   if (!primary) return 'skipped';
-  // Don't interrupt an active conversation.
+  // Don't interrupt an active conversation. Counts messages in every Bot, channels included: chatting
+  // in a channel postpones the main check-in, which is timing only and left as is.
   const lastUser = db.prepare("SELECT MAX(created_at) t FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND kind='message' AND json_extract(body,'$.role')='user'").get(userId) as any;
   if (!force && lastUser?.t && clock() - lastUser.t < 20 * 60_000) return 'skipped';
 
