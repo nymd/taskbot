@@ -13,7 +13,8 @@ struct ChatView: View {
     @State private var chat: ChatModel?
     @State private var draft = ""
     @State private var isSending = false
-    @State private var answerTexts: [Int: String] = [:]
+    /// Counts send taps so the composer can give a light haptic on send.
+    @State private var sendTapCount = 0
     @State private var showsChannelEdit = false
     @State private var showsDeleteConfirmation = false
     @State private var showsConversations = false
@@ -46,6 +47,10 @@ struct ChatView: View {
         .onAppear {
             isOnScreen = true
             chat?.isVisible = true
+            // Fetch current live state: the bot may have finished while this chat was off screen.
+            if let chat {
+                Task { await refreshLive(chat) }
+            }
         }
         .onDisappear {
             isOnScreen = false
@@ -190,6 +195,9 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.m) {
+                    if chat.hasEarlier {
+                        loadEarlierButton(chat)
+                    }
                     ForEach(foldItems, id: \.id) { item in
                         switch item {
                         case .row(let row):
@@ -197,7 +205,6 @@ struct ChatView: View {
                                 row: row,
                                 chat: chat,
                                 session: session,
-                                answerText: answerBinding(for: row),
                                 isAnswering: $isAnswering,
                                 channel: chat.channel
                             )
@@ -223,16 +230,26 @@ struct ChatView: View {
         }
     }
 
-    private var visible: [Row] {
-        chat?.visibleRows ?? []
+    /// Fetches the page before the oldest loaded row.
+    @ViewBuilder
+    private func loadEarlierButton(_ chat: ChatModel) -> some View {
+        Button {
+            guard let client = currentClient() else { return }
+            Task {
+                await chat.loadEarlier(client: client)
+            }
+        } label: {
+            Text(chat.isLoadingEarlier ? "Loading…" : "Load earlier")
+                .font(.footnote)
+                .foregroundStyle(Theme.link)
+        }
+        .buttonStyle(.plain)
+        .disabled(chat.isLoadingEarlier)
+        .frame(maxWidth: .infinity)
     }
 
-    /// One answer field per question card, keyed by the row's seq.
-    private func answerBinding(for row: Row) -> Binding<String> {
-        Binding(
-            get: { answerTexts[row.seq] ?? "" },
-            set: { answerTexts[row.seq] = $0 }
-        )
+    private var visible: [Row] {
+        chat?.visibleRows ?? []
     }
 
     private var lastRowIdentity: ([Row]) -> String {
@@ -411,6 +428,7 @@ struct ChatView: View {
                         .stroke(Theme.border, lineWidth: 1)
                 )
             Button {
+                sendTapCount += 1
                 Task {
                     await send(chat: chat)
                 }
@@ -424,6 +442,7 @@ struct ChatView: View {
         }
         .padding(Spacing.l)
         .background(Theme.background)
+        .sensoryFeedback(.impact, trigger: sendTapCount)
     }
 
     @ViewBuilder
@@ -490,22 +509,54 @@ struct ChatView: View {
         if target.channelId != nil, resolvedChannel == nil {
             await model.reload(client: client)
         }
-        let newChat = ChatModel(botId: botId, channel: resolvedChannel)
-        newChat.onUnauthorized = { session.handleUnauthorized() }
+        // One model per chat: rebuilding it on every reappear blanks the transcript.
+        let existing = chat
+        let newChat: ChatModel
+        if let existing {
+            newChat = existing
+        } else {
+            let created = ChatModel(botId: botId, channel: resolvedChannel)
+            created.onUnauthorized = { session.handleUnauthorized() }
+            if let channelId = target.channelId {
+                created.seed(live: resolvedChannel?.thread.live)
+            } else {
+                created.seed(live: model.liveState(for: botId))
+            }
+            chat = created
+            newChat = created
+        }
         newChat.isVisible = isOnScreen
         newChat.isSceneActive = scenePhase == .active
-        if let channelId = target.channelId {
-            newChat.seed(live: resolvedChannel?.thread.live)
-        } else {
-            newChat.seed(live: model.liveState(for: botId))
+        if existing != nil {
+            await refreshLive(newChat)
         }
-        chat = newChat
         // Subscribe before loading: events yielded during the load are buffered by the
         // stream and applied below, so nothing between the two is missed.
         let events = session.events()
         await newChat.load(client: client)
         for await event in events {
             await newChat.apply(event, client: client)
+        }
+    }
+
+    /// Re-fetches the current live state from the server, so a bot that finished while this
+    /// chat was off screen no longer shows "Working…", and one that started does. The list
+    /// data can be stale; only the fresh response is authoritative.
+    private func refreshLive(_ chat: ChatModel) async {
+        guard let client = currentClient() else { return }
+        do {
+            if target.channelId != nil {
+                let channels = try await client.channels()
+                chat.seed(live: channels.first { $0.thread.id == botId }?.thread.live)
+            } else {
+                let response = try await client.bots()
+                chat.seed(live: response.live.first { $0.botId == botId })
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if Task.isCancelled { return }
+            // A failed refresh keeps the last known state; the next `live` event corrects it.
         }
     }
 
