@@ -1,9 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { Hono } from 'hono';
+import { createApp } from '../src/app.js';
 import { db, now } from '../src/db.js';
-import { api } from '../src/routes.js';
-import { devicesApi } from '../src/devices-routes.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { mintCode, pairDevice } from '../src/devices.js';
 
@@ -13,12 +11,9 @@ const DEVICE_URL = 'https://devices.example.com';
 let savedUrl: string | undefined;
 let savedAllowed: string | undefined;
 
-/** Same mount order as index.ts: /api/devices before the /api catch-all. */
-function makeApp(): Hono {
-  const a = new Hono();
-  a.route('/api/devices', devicesApi);
-  a.route('/api', api);
-  return a;
+/** The composed app from src/app.ts: the same mounts, in the same order, as index.ts. */
+function makeApp() {
+  return createApp();
 }
 
 function sessionCookie(userId: string): string {
