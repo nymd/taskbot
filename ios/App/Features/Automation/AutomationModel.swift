@@ -77,8 +77,9 @@ final class AutomationModel {
     /// never cancels the root's load and popping it never starts a second one.
     func startLoad() {
         guard client != nil, loadTask == nil else { return }
-        let task = Task { [weak self] in
-            await self?.reload()
+        let task: Task<Void, Never> = Task { [weak self] in
+            guard let self else { return }
+            await self.reload()
         }
         loadTask = task
         Task { [weak self] in
