@@ -146,7 +146,7 @@ export function QuestionCard({ row, body, noComposer }: { row: Row; body: Card<'
           <button type="button" className="link-btn" disabled={!!busy} onClick={() => run('dismiss', () => api.dismiss(row.botId, row.seq))}>Skip</button>
         </div>
       )}
-      {body.answer != null && !noComposer && <RefillButton botId={row.botId} text={`Ask again: ${body.question}`} label="Ask again" />}
+      {!pending && body.answer == null && !noComposer && <RefillButton botId={row.botId} text={`Ask again: ${body.question}`} label="Ask again" />}
       {error && <div className="card__error">{error}</div>}
     </div>
   );
@@ -297,13 +297,10 @@ export function LoginCard({ row, body, noComposer }: { row: Row; body: Card<'log
  *  this component keeps its state when a second card turns it into a series. */
 export function CardSeries({ rows, bot, noComposer }: { rows: Row[]; bot?: Bot; noComposer?: boolean }) {
   const cards = rows.map((r) => r.body).filter((b): b is Extract<CardBody, { type: 'card' }> => b.type === 'card');
-  const allResolved = cards.length > 0 && cards.every((b) => {
-    if (b.card === 'connect') return b.status !== 'pending';
-    return b.status !== 'pending';
-  });
+  const allResolved = cards.length > 0 && cards.every((b) => b.status !== 'pending');
   return (
     <div className="card-series">
-      {allResolved && <div className="card-series__head">{bot ? `${bot.name} needs your input` : 'Needs your input'}</div>}
+      {rows.length >= 2 && !allResolved && <div className="card-series__head">{bot ? `${bot.name} needs your input` : 'Needs your input'}</div>}
       {rows.map((r) => <CardRow key={r.seq} row={r} noComposer={noComposer} />)}
     </div>
   );
