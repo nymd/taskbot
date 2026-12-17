@@ -116,7 +116,7 @@ struct TaskThreadView: View {
     private func isTaskBrief(_ row: Row) -> Bool {
         guard case .message(let body) = row.body else { return false }
         return body.text.hasPrefix("Work on this task.")
-            && body.text.range(of: "^Task details[^\n]*\n```", options: .regularExpression) != nil
+            && body.text.range(of: "(?m)^Task details[^\n]*\n```", options: .regularExpression) != nil
     }
 
     @ViewBuilder
