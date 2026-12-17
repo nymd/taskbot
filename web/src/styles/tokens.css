@@ -8,10 +8,12 @@
   --color-bg-scrim: #00000080;
   --color-text-primary: #1C1C1C;
   --color-text-secondary: #1C1C1CAD;
-  --color-text-tertiary: #1C1C1C8F;
-  --color-text-quaternary: #1C1C1C66;
+  /* 4.5:1 or better on every surface, so timestamps and helper labels stay readable. */
+  --color-text-tertiary: #1C1C1CA6;
+  --color-text-quaternary: #1C1C1CA0;
   --color-icon-secondary: #1C1C1CA8;
-  --color-border-secondary: #1C1C1C1F;
+  /* 3:1 or better against pane and sidebar, so control boundaries stay visible. */
+  --color-border-secondary: #1C1C1C7F;
   --color-border-tertiary: #1C1C1C14;
   --color-primary: #1C1C1C;
   --color-link: #1F5FCC;
@@ -29,9 +31,11 @@
   --color-bot-gray: #999999;
   --text-xs: 12px;
   --text-sm: 13px;
-  --text-base: 14px;
+  --text-base: 15px;
   --text-message: 15px;
+  /* Section headings 16–18px, page titles 22–24px. */
   --text-lg: 17px;
+  --text-title: 22px;
   --font-weight-regular: 425;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
@@ -54,7 +58,8 @@
   --color-bg-scrim-heavy: #000000E5;
   --color-ink: #000000;
   --color-success: #10AB61;
-  --color-warn: #4F6BED;
+  /* Amber = waiting, red = failure, green = completion. */
+  --color-warn: #B45309;
   --color-danger: #E72E3B;
   --shadow-pill: #1C1C1C14 0px 4px 12px -1px, #1C1C1C0A 0px 1px 2px;
   --shadow-composer: #0000000D 0px 2px 8px -1px, #00000008 0px 1px 2px, #E4E4E40A 0px 0px 0px 1px;
@@ -68,15 +73,15 @@
   --color-bg-subtle: #1C1C1C08;
   --color-bg-primary-disabled: #1C1C1C26;
   --color-bg-active-solid: #E9E9E9;
-  --color-border-primary: #1C1C1C3D;
+  --color-border-primary: #1C1C1C99;
   --color-on-primary: #FCFCFC;
   --color-bubble-agent: #1C1C1C0F;
   --color-bubble-user: #1C1C1C;
   --color-danger-hover: #C82532;
   --color-danger-bg: #FB2B3E14;
   --color-danger-text: #CD2834;
-  --color-warn-bg: #4F6BED17;
-  --color-warn-text: #3550C8;
+  --color-warn-bg: #F59E0B1F;
+  --color-warn-text: #92400E;
   --color-success-bg: #14C16F17;
   --color-success-text: #00854A;
   --shadow-popover: #1C1C1C1A 0 10px 20px -3px, #1C1C1C14 0 4px 6px -4px;
@@ -94,9 +99,9 @@
   --color-text-primary: #F5F5F5;
   --color-text-secondary: #F5F5F5A8;
   --color-text-tertiary: #F5F5F58A;
-  --color-text-quaternary: #F5F5F561;
+  --color-text-quaternary: #F5F5F580;
   --color-icon-secondary: #F5F5F5A3;
-  --color-border-secondary: #F5F5F51A;
+  --color-border-secondary: #F5F5F559;
   --color-border-tertiary: #F5F5F50F;
   --color-primary: #F5F5F5;
   --color-link: #7AB0FF;
@@ -109,7 +114,7 @@
   --color-bg-scrim-heavy: #000000F2;
   --color-ink: #F5F5F5;
   --color-success: #0E9F5A;
-  --color-warn: #6E86FF;
+  --color-warn: #FBBF24;
   --color-danger: #CF2B35;
   --shadow-pill: #F5F5F51A 0 0 0 0.5px;
   --shadow-composer: #F5F5F51A 0 0 0 0.5px;
@@ -122,15 +127,15 @@
   --color-bg-subtle: #F5F5F505;
   --color-bg-primary-disabled: #F5F5F521;
   --color-bg-active-solid: #262626;
-  --color-border-primary: #F5F5F538;
+  --color-border-primary: #F5F5F573;
   --color-on-primary: #121212;
   --color-bubble-agent: #F5F5F50F;
   --color-bubble-user: #F5F5F52E;
   --color-danger-hover: #F73643;
   --color-danger-bg: #FC2C3E1F;
   --color-danger-text: #FF6463;
-  --color-warn-bg: #6E86FF1F;
-  --color-warn-text: #8FA2FF;
+  --color-warn-bg: #FBBF241F;
+  --color-warn-text: #FCD34D;
   --color-success-bg: #14C3701F;
   --color-success-text: #00BA69;
 }

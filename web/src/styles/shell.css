@@ -37,7 +37,8 @@
   transition: background-color 120ms var(--ease-out);
 }
 .bot-row:hover { background: var(--color-bg-hover); }
-.bot-row.is-selected { background: var(--color-bg-active); }
+/* Selection: one tinted background plus a clear edge, shared by every selectable row. */
+.bot-row.is-selected { background: var(--color-bg-active); box-shadow: inset 0 0 0 1px var(--color-border-primary); }
 .bot-row__avatar { position: relative; display: inline-flex; }
 .bot-row__avatar .status-dot { right: -1px; top: -1px; }
 .bot-row.is-selected .status-dot, .bot-row:hover .status-dot { box-shadow: 0 0 0 2.5px var(--color-bg-active-solid); }
@@ -49,7 +50,7 @@
 .bot-row__preview { font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); }
 .bot-rail-item { display: flex; align-items: center; justify-content: center; height: 54px; border-radius: 12px; }
 .bot-rail-item:hover { background: var(--color-bg-hover); }
-.bot-rail-item.is-selected { background: var(--color-bg-active); }
+.bot-rail-item.is-selected { background: var(--color-bg-active); box-shadow: inset 0 0 0 1px var(--color-border-primary); }
 .bot-list__empty { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; border: 0.5px dashed var(--color-border-secondary); }
 .bot-list__empty:hover { background: var(--color-bg-hover); }
 .bot-list__empty > span:last-child { display: flex; flex-direction: column; min-width: 0; }
@@ -115,7 +116,7 @@
   .chat__history { display: none; }
 }
 
-/* ---------- tablet: same shell, details become an overlay ---------- */
-@media (min-width: 701px) and (max-width: 1100px) {
+/* ---------- tablet and narrow desktop: same shell, details become an overlay ---------- */
+@media (min-width: 701px) and (max-width: 1279px) {
   .app { height: 100dvh; }
 }

@@ -5,7 +5,7 @@ import { api, openPopup } from '../lib/api';
 import { botVars } from '../lib/colors';
 import { nextRunLabel } from './config/ui';
 import { endCall, isCallActive, startCall, useVoice } from '../voice/call';
-import { displayName, setDetailsOpen, useSelectedBot, useStore } from '../store';
+import { displayName, setDetailsOpen, useSelectedBot, useStore, type DetailsTab } from '../store';
 import { Icon } from './Icon';
 import { ToolkitLogo } from './ToolkitLogo';
 import { VoiceSettings } from './VoiceSettings';
@@ -179,8 +179,9 @@ export function DetailsPanel() {
   const bot = useSelectedBot();
   const botId = bot?.id;
   const routines = useStore((s) => (botId ? s.routines[botId] : undefined));
-  const [tab, setTab] = useState<'activity' | 'tasks' | 'library'>('activity');
+  const [tab, setTab] = useState<DetailsTab>('activity');
   const [hideSuggested, setHideSuggested] = useState(() => { try { return localStorage.getItem('taskbot.hideSuggested') === '1'; } catch { return false; } });
+  const tabRequest = useStore((s) => s.detailsTabRequest);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const voiceRef = useRef<HTMLDivElement>(null);
   const inCall = useVoice((s) => isCallActive(s) && s.botId === botId);
@@ -188,6 +189,13 @@ export function DetailsPanel() {
   useEffect(() => {
     if (prevBot.current !== bot?.id) { prevBot.current = bot?.id; setVoiceOpen(false); }
   }, [bot?.id]);
+  // A view (e.g. Documents' "Browse saved files") asked for a specific tab: switch to it,
+  // then clear the request so a remount does not jump back to it.
+  useEffect(() => {
+    if (!tabRequest) return;
+    setTab(tabRequest.tab);
+    useStore.getState().set({ detailsTabRequest: null });
+  }, [tabRequest]);
   useEffect(() => {
     if (!voiceOpen) return;
     const onDown = (e: MouseEvent) => { if (voiceRef.current && !voiceRef.current.contains(e.target as Node)) setVoiceOpen(false); };

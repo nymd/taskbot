@@ -6,6 +6,9 @@ import { useChannels } from './components/channels/channelsStore';
 
 export type ModalKind = 'create' | 'search' | 'apps' | 'group' | 'conversations' | null;
 
+/** Tabs of the details panel. `detailsTabRequest` asks the panel to open on one of them. */
+export type DetailsTab = 'activity' | 'tasks' | 'library';
+
 interface Transcript { generation: number; bySeq: Record<number, Row>; loaded: boolean }
 
 interface State {
@@ -36,6 +39,8 @@ interface State {
   tabletSidebarCollapsed: boolean;
   /** How the next ComputerViewer opens. */
   viewerMode: 'watch' | 'control';
+  /** Asks the details panel to switch to a tab and come to the front. `seq` makes repeat requests fire again. */
+  detailsTabRequest: { tab: DetailsTab; seq: number } | null;
 
   checkAuth(): Promise<void>;
   loadBots(): Promise<void>;
@@ -46,6 +51,7 @@ interface State {
   upsertRows(botId: string, generation: number, rows: Row[]): void;
   handleEvent(ev: ServerEvent): void;
   setModal(m: ModalKind): void;
+  requestDetailsTab(tab: DetailsTab): void;
   set(p: Partial<State>): void;
 }
 
@@ -85,7 +91,8 @@ export function takePendingScreen(): string | null {
 
 export type FormFactor = 'phone' | 'tablet' | 'desktop';
 const MQ_PHONE = '(max-width: 700px)';
-const MQ_TABLET = '(min-width: 701px) and (max-width: 1100px)';
+// Matches the CSS: the details panel is an overlay from 701px up to 1279px.
+const MQ_TABLET = '(min-width: 701px) and (max-width: 1279px)';
 
 function currentFormFactor(): FormFactor {
   if (typeof window === 'undefined' || !window.matchMedia) return 'desktop';
@@ -157,6 +164,7 @@ export const useStore = create<State>((set, get) => ({
   overlayDetailsOpen: false,
   tabletSidebarCollapsed: true,
   viewerMode: 'watch',
+  detailsTabRequest: null,
 
   async checkAuth() {
     try {
@@ -309,6 +317,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setModal(modal) { set({ modal }); },
+
+  requestDetailsTab(tab) {
+    set({ detailsTabRequest: { tab, seq: (get().detailsTabRequest?.seq ?? 0) + 1 } });
+    // Bring the panel to the front, honouring the form factor like `setDetailsOpen` does.
+    get().set(currentFormFactor() === 'desktop' ? { detailsOpen: true } : { overlayDetailsOpen: true });
+  },
 
   set(p) {
     if (p.detailsOpen !== undefined) lsSet(LS_DETAILS, p.detailsOpen ? '1' : '0');

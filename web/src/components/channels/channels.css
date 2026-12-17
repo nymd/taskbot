@@ -13,7 +13,8 @@
   transition: background-color 120ms var(--ease-out);
 }
 .channel-row:hover { background: var(--color-bg-hover); }
-.channel-row.is-selected { background: var(--color-bg-active); }
+/* Selection: one tinted background plus a clear edge, shared by every selectable row. */
+.channel-row.is-selected { background: var(--color-bg-active); box-shadow: inset 0 0 0 1px var(--color-border-primary); }
 .channel-row__name { flex: 1 1 0; min-width: 0; font-size: 14px; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .channel-row__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-primary); flex-shrink: 0; }
 

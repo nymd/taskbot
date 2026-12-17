@@ -30,12 +30,12 @@ a { color: inherit; }
 }
 .icon-btn:hover { background: var(--color-bg-elevated-hover); }
 .icon-btn--bordered { border-width: 1px; }
-.icon-btn--plain { width: 24px; height: 24px; background: transparent; border: 0; border-radius: 6px; }
+.icon-btn--plain { width: 32px; height: 32px; background: transparent; border: 0; border-radius: var(--radius-sm); }
 .icon-btn--plain:hover { background: var(--color-bg-hover); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 36px; padding: 8px 16px; border-radius: var(--radius-full);
+  height: 36px; padding: 8px 16px; border-radius: var(--radius-sm);
   font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; white-space: nowrap; text-decoration: none;
   transition: background-color 120ms var(--ease-out), opacity 120ms;
 }
@@ -54,7 +54,7 @@ a { color: inherit; }
 .btn--bot { background: var(--bot-action, var(--color-primary)); color: var(--bot-on-action, #FFFFFF); height: 32px; padding: 6px 14px; }
 .btn--bot:hover { background: var(--bot-action-hover, var(--color-bg-primary-hover)); }
 
-.link-btn { color: var(--color-text-secondary); font-size: 13px; line-height: 18px; padding: 4px 6px; border-radius: 6px; }
+.link-btn { display: inline-flex; align-items: center; min-height: 32px; color: var(--color-text-secondary); font-size: 13px; line-height: 18px; padding: 4px 6px; border-radius: var(--radius-sm); }
 .link-btn:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .link-btn--small { font-size: 12px; line-height: 16px; letter-spacing: 0.12px; }
 
@@ -104,7 +104,7 @@ a { color: inherit; }
 .menu.is-center { left: 50%; transform: translateX(-50%); animation: none; }
 .menu__item {
   display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%;
-  height: 30px; padding: 0 10px; border-radius: 6px; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; white-space: nowrap;
+  height: 32px; padding: 0 10px; border-radius: var(--radius-sm); font-size: 13px; line-height: 18px; letter-spacing: 0.195px; white-space: nowrap;
 }
 .menu__item:hover { background: var(--color-bg-hover); }
 .menu__item.is-danger { color: var(--color-danger); }
