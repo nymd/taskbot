@@ -315,8 +315,9 @@ taskDraftsApi.patch('/task-drafts/:id', requireUser, async (c) => {
   if (r.thread_id && b.subject !== undefined && b.subject !== r.subject) {
     return c.json({ error: 'a threaded draft keeps its subject' }, 400);
   }
-  db.prepare('UPDATE task_drafts SET to_json=?, cc_json=?, bcc_json=?, subject=?, body=?, rev=?, updated_at=? WHERE id=?')
-    .run(to, cc, bcc, subject, body, r.rev + 1, now(), r.id);
+  const patched = db.prepare("UPDATE task_drafts SET to_json=?, cc_json=?, bcc_json=?, subject=?, body=?, rev=?, updated_at=? WHERE id=? AND rev=? AND status IN ('draft','failed')")
+    .run(to, cc, bcc, subject, body, r.rev + 1, now(), r.id, r.rev);
+  if (!patched.changes) return c.json({ error: 'the draft changed while you were editing it' }, 409);
   emitTasks(userId, r.task_id);
   const accounts = await gmailAccounts(userId);
   return c.json({ draft: draftJson(rowById(r.id), accounts) });

@@ -222,6 +222,17 @@ test('PATCH edits with the current rev, rejects a stale rev and cross-site reque
   assert.equal(missing.status, 404);
 });
 
+test('two concurrent PATCHes of the same rev: one wins, the loser gets 409', async () => {
+  const taskId = mkTask('patch race');
+  const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
+  const [a, b] = await Promise.all([
+    req('PATCH', `/task-drafts/${first.id}`, USER, {}, { rev: 1, subject: 'x' }),
+    req('PATCH', `/task-drafts/${first.id}`, USER, {}, { rev: 1, subject: 'y' }),
+  ]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  assert.equal(draftRow(first.id).rev, 2);
+});
+
 test('a draft of another user is 404 on every mutating route', async () => {
   const taskId = mkTask('foreign');
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
