@@ -39,9 +39,13 @@ export function isChannelThreadRow(r: { hidden?: number | null; parent_bot_id?: 
   return !!r && Number(r.hidden ?? 0) === 1 && !r.parent_bot_id && r.label === 'Channel';
 }
 
-/** The channel a thread Bot belongs to, or null. */
+/** The channel a thread Bot belongs to, or null. Tolerates a missing channels table (tests that never init). */
 export function channelOfThread(botId: string): any | null {
-  return (db.prepare('SELECT * FROM channels WHERE thread_bot_id=?').get(botId) as any) ?? null;
+  try {
+    return (db.prepare('SELECT * FROM channels WHERE thread_bot_id=?').get(botId) as any) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function channelJson(ch: any) {
