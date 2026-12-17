@@ -15,11 +15,11 @@ struct InboxItemDetailView: View {
         session.inbox.items.first(where: { $0.id == itemID })
     }
 
-    private var isApproval: Bool {
+    private func isApproval(_ item: InboxItem) -> Bool {
         InboxActions.isApproval(source: item.source)
     }
 
-    private var isUnreviewable: Bool {
+    private func isUnreviewable(_ item: InboxItem) -> Bool {
         InboxActions.isUnreviewable(source: item.source, body: item.body)
     }
 
@@ -38,7 +38,9 @@ struct InboxItemDetailView: View {
 
     @ViewBuilder
     private func content(for item: InboxItem) -> some View {
-        ScrollView {
+        let isApproval = isApproval(item)
+        let isUnreviewable = isUnreviewable(item)
+        return ScrollView {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 VStack(alignment: .leading, spacing: Spacing.s) {
                     Text(item.title)
