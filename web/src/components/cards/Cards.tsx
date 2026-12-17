@@ -89,7 +89,7 @@ export function ApprovalCard({ row, body, noComposer }: { row: Row; body: Approv
               </div>
               <div className="approval-card__always-actions">
                 <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => setConfirmingAlways(false)}>Cancel</button>
-                <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('always')}>Always allow {name}</button>
+                <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('always')}>Always allow {exactTool}{toolAccount ? ` on the ${toolAccount} account` : ''}</button>
               </div>
             </div>
           )}
@@ -146,7 +146,7 @@ export function QuestionCard({ row, body, noComposer }: { row: Row; body: Card<'
           <button type="button" className="link-btn" disabled={!!busy} onClick={() => run('dismiss', () => api.dismiss(row.botId, row.seq))}>Skip</button>
         </div>
       )}
-      {!pending && !noComposer && <RefillButton botId={row.botId} text={`Ask again: ${body.question}`} label="Ask again" />}
+      {!pending && body.answer == null && !noComposer && <RefillButton botId={row.botId} text={`Ask again: ${body.question}`} label="Ask again" />}
       {error && <div className="card__error">{error}</div>}
     </div>
   );
@@ -296,9 +296,11 @@ export function LoginCard({ row, body, noComposer }: { row: Row; body: Card<'log
  *  back to the bot the conversation is with. A single card gets no heading; rendering it through
  *  this component keeps its state when a second card turns it into a series. */
 export function CardSeries({ rows, bot, noComposer }: { rows: Row[]; bot?: Bot; noComposer?: boolean }) {
+  const cards = rows.map((r) => r.body).filter((b): b is Extract<CardBody, { type: 'card' }> => b.type === 'card');
+  const allResolved = cards.length > 0 && cards.every((b) => b.status !== 'pending');
   return (
     <div className="card-series">
-      {rows.length >= 2 && <div className="card-series__head">{bot ? `${bot.name} needs your input` : 'Needs your input'}</div>}
+      {rows.length >= 2 && !allResolved && <div className="card-series__head">{bot ? `${bot.name} needs your input` : 'Needs your input'}</div>}
       {rows.map((r) => <CardRow key={r.seq} row={r} noComposer={noComposer} />)}
     </div>
   );

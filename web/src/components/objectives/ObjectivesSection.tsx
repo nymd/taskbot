@@ -150,7 +150,7 @@ function ObjectiveRow({ o, blockerItem, onChanged }: { o: Objective; blockerItem
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLSpanElement | null>(null);
   const done = o.steps.filter((s) => s.done).length;
-  const hasDetail = Boolean(o.detail) || o.steps.length > 0 || Boolean(o.evidence);
+  const hasDetail = Boolean(o.detail) || o.steps.length > 0 || Boolean(o.evidence) || (o.status === 'blocked' && Boolean(o.blocker));
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     if (!menuOpen) return;

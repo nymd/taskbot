@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Row } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
+import { plainPreview } from '../../lib/plainPreview';
 import { useConfigUI, useVersion } from '../../configStore';
 import { sortedRows, useStore } from '../../store';
 import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
@@ -233,7 +234,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           </div>
         )}
         <h1 className="task-detail__title">{task.title}</h1>
-        {desc && <p className="task-detail__desc">{desc}</p>}
+        {desc && <p className="task-detail__desc">{plainPreview(desc)}</p>}
         <div className="task-detail__meta">
           <span className={`task-detail__status${statusLine.cls ? ` ${statusLine.cls}` : ''}`}>{statusLine.text}</span>
           {meta.map((p) => (

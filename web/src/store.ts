@@ -93,6 +93,9 @@ export type FormFactor = 'phone' | 'tablet' | 'desktop';
 const MQ_PHONE = '(max-width: 700px)';
 // Matches the CSS: the details panel is an overlay from 701px up to 1279px.
 const MQ_TABLET = '(min-width: 701px) and (max-width: 1279px)';
+// The sidebar collapses to icons only on the narrower tablet range (up to 1100px);
+// 1101-1279px keeps the full sidebar while the details panel is still an overlay.
+const MQ_SIDEBAR_TABLET = '(min-width: 701px) and (max-width: 1100px)';
 
 function currentFormFactor(): FormFactor {
   if (typeof window === 'undefined' || !window.matchMedia) return 'desktop';
@@ -114,6 +117,22 @@ export function useFormFactor(): FormFactor {
   return useSyncExternalStore(subscribeFormFactor, currentFormFactor, () => 'desktop');
 }
 
+function currentSidebarTablet(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia(MQ_SIDEBAR_TABLET).matches;
+}
+
+function subscribeSidebarTablet(onChange: () => void) {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+  const mq = window.matchMedia(MQ_SIDEBAR_TABLET);
+  mq.addEventListener('change', onChange);
+  return () => mq.removeEventListener('change', onChange);
+}
+
+export function useSidebarTablet(): boolean {
+  return useSyncExternalStore(subscribeSidebarTablet, currentSidebarTablet, () => false);
+}
+
 /** Details visibility: the overlay field on phone and tablet, the persisted column field on desktop. */
 export function useDetailsOpen(): boolean {
   const ff = useFormFactor();
@@ -129,17 +148,17 @@ export function toggleDetailsOpen() {
   setDetailsOpen(!(currentFormFactor() === 'desktop' ? s.detailsOpen : s.overlayDetailsOpen));
 }
 
-/** Sidebar visibility: never collapsed on a phone, its own field on a tablet. */
+/** Sidebar visibility: never collapsed on a phone; its own field on the tablet sidebar range. */
 export function useSidebarCollapsed(): boolean {
-  const ff = useFormFactor();
-  return useStore((s) => (ff === 'phone' ? false : ff === 'tablet' ? s.tabletSidebarCollapsed : s.sidebarCollapsed));
+  const phone = useFormFactor() === 'phone';
+  const tabletSidebar = useSidebarTablet();
+  return useStore((s) => (phone ? false : tabletSidebar ? s.tabletSidebarCollapsed : s.sidebarCollapsed));
 }
 
 export function toggleSidebar() {
-  const ff = currentFormFactor();
-  if (ff === 'phone') return;
+  if (currentFormFactor() === 'phone') return;
   const s = useStore.getState();
-  if (ff === 'tablet') s.set({ tabletSidebarCollapsed: !s.tabletSidebarCollapsed });
+  if (currentSidebarTablet()) s.set({ tabletSidebarCollapsed: !s.tabletSidebarCollapsed });
   else s.set({ sidebarCollapsed: !s.sidebarCollapsed });
 }
 
