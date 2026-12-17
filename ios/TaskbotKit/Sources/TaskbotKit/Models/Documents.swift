@@ -4,7 +4,7 @@ import Foundation
 public enum DeliverableOrigin: String, Codable, Sendable, Hashable {
     case user
     case routine
-    case self
+    case `self` = "self"
     case unknown
 
     public init(from decoder: Decoder) throws {
