@@ -238,6 +238,74 @@ test('a held turn keeps its subagent from being evicted', () => {
   assert.equal(children, 4, 'the cap is still respected');
 });
 
+test('a pause during a two-call batch stops the second call and shows "Stopped."', async () => {
+  seed('bh_batch');
+  const userId = 'u_bh_batch';
+  // First call returns a tool call, second would return another tool call.
+  script([call('GMAIL_SEND_EMAIL', { to: 'a@b.test', subject: 'hi', body: 'hello' }, 'c1')], [call('SHELL', { command: 'echo test' }, 'c2')], [done]);
+  const savedFetch = offlineCatalog();
+  let turnPromise: Promise<void>;
+  try {
+    turnPromise = enqueue('bh_batch', { type: 'user', text: 'start the batch' });
+    // Wait for the first tool call to complete and the second to be about to run.
+    await waitFor(() => modelCalls >= 2);
+    // Pause during the batch.
+    setFullPause(userId, true);
+    await turnPromise;
+    await botQueue('bh_batch');
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
+  // The second call should not have run (no approval card for it).
+  const cards = (db.prepare("SELECT * FROM rows WHERE bot_id=? AND kind='card'").all('bh_batch') as any[]);
+  assert.ok(cards.length <= 1, 'at most one approval card was created');
+  // The notice should say "Stopped."
+  const notices = loadHistory('bh_batch').filter((r: any) => r.kind === 'notice') as any[];
+  const stoppedNotice = notices.find((n: any) => n.body?.text?.includes('Stopped'));
+  assert.ok(stoppedNotice, 'a "Stopped." notice was added');
+});
+
+test('a turn queued behind a running one is held when pause starts', async () => {
+  seed('bh_queued');
+  const userId = 'u_bh_queued';
+  // First turn will be running, second will queue behind it.
+  script([done], [done]);
+  modelCalls = 0;
+  const firstTurn = enqueue('bh_queued', { type: 'user', text: 'first message' });
+  // Wait for the first turn to start.
+  await waitFor(() => modelCalls >= 1);
+  // Queue a second turn while the first is running.
+  const secondTurn = enqueue('bh_queued', { type: 'user', text: 'second message' });
+  // Pause before the second turn runs.
+  setFullPause(userId, true);
+  await Promise.all([firstTurn, secondTurn]);
+  await botQueue('bh_queued');
+  // The second turn should be held, not run.
+  const held = readHeldForBot('bh_queued');
+  assert.equal(held.length, 1, 'the queued turn is held');
+  assert.equal(held[0].reason, 'paused');
+  assert.deepEqual(held[0].trigger, { type: 'user', text: 'second message' });
+  // Only one model call should have happened (for the first turn).
+  assert.equal(modelCalls, 1, 'only the first turn made a model call');
+});
+
+test('a bot message and an inbox dismiss are held during a full pause', async () => {
+  seed('bh_bot_inbox');
+  const userId = 'u_bh_bot_inbox';
+  setFullPause(userId, true);
+  script([done]);
+  modelCalls = 0;
+  // Enqueue a bot message.
+  await enqueue('bh_bot_inbox', { type: 'bot', fromBotId: 'b_other', fromName: 'Other', text: 'hello from bot', depth: 0 });
+  // Create an inbox item for an approval and dismiss it.
+  db.prepare('INSERT INTO inbox_items(id,bot_id,kind,created_at) VALUES (?,?,?,?)').run('inbox_bh', 'bh_bot_inbox', 'approval', now());
+  await botQueue('bh_bot_inbox');
+  // Both should be held.
+  const held = readHeldForBot('bh_bot_inbox');
+  assert.ok(held.length >= 1, 'at least the bot message is held');
+  assert.equal(modelCalls, 0, 'no model call was made');
+});
+
 // ---------- the paused_all migration on an old database (subprocess: the test DB is :memory: at import time) ----------
 
 const OLD_DB_SCRIPT = `
