@@ -125,7 +125,7 @@ final class MemoryModel {
         // `kind: "unknown"` would pin it to unknown on the server.
         let kindWasKnown = memory.kind != .unknown
         var changes = SharedMemoryPatch()
-        if kindWasKnown && kind != memory.kind {
+        if (kindWasKnown || kind != .unknown) && kind != memory.kind {
             changes.kind = kind
         }
         if subject != memory.subject {
