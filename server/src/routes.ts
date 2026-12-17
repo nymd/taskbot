@@ -310,7 +310,9 @@ api.post('/approvals/:id', async (c) => {
   // Anything that is not an explicit allow is treated as allow downstream, so an unknown or missing value must not
   // silently approve a tool call the user never saw a decision for.
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') return c.json({ error: 'invalid decision' }, 400);
-  try { resolveApproval(c.get('user').id, c.req.param('id'), decision); } catch { return c.json({ error: 'not found' }, 404); }
+  // A device cannot manage standing rules, so its "always" answer is treated as a plain allow.
+  const resolved = decision === 'always' && c.get('authKind') === 'device' ? 'allow' : decision;
+  try { resolveApproval(c.get('user').id, c.req.param('id'), resolved); } catch { return c.json({ error: 'not found' }, 404); }
   return c.json({ ok: true });
 });
 

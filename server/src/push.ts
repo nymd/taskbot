@@ -2,7 +2,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyO
 import { Hono } from 'hono';
 import { db, now } from './db.js';
 import { env } from './env.js';
-import { requireUser, type AuthVars } from './lib/auth.js';
+import { requireCookieUser, type AuthVars } from './lib/auth.js';
 
 /**
  * Web Push, payload-less: the browser is told only that something landed, the service worker fetches
@@ -194,7 +194,7 @@ async function bodyObject(c: { req: { json: () => Promise<unknown> } }): Promise
 
 /** /api/push: web push subscriptions and the VAPID public key. */
 export const pushApi = new Hono<AuthVars>();
-pushApi.use('*', requireUser);
+pushApi.use('*', requireCookieUser);
 
 pushApi.get('/key', (c) => {
   try {
