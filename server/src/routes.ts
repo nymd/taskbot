@@ -125,21 +125,47 @@ api.use('/*', async (c, next) => {
 
 api.get('/events', (c) => {
   const user = c.get('user');
+  // The stream authenticates once when it opens, so a device token revoked afterwards must be
+  // re-checked before every write and by a 1-second timer: when it no longer names the user the
+  // stream ends. Cookie streams are unchanged.
+  const bearer = c.get('authKind') === 'device' ? c.req.header('authorization') : undefined;
+  const tokenGone = () => bearer !== undefined && !userFromBearer(bearer);
   return streamSSE(c, async (stream) => {
     const queue: string[] = [];
     let wake: (() => void) | null = null;
     const unsub = hub.subscribe(user.id, (ev) => { queue.push(JSON.stringify(ev)); wake?.(); });
     stream.onAbort(() => { unsub(); wake?.(); });
-    await stream.writeSSE({ data: JSON.stringify({ type: 'hello', serverTime: now() }) });
-    while (!stream.aborted) {
-      if (!queue.length) {
-        await Promise.race([new Promise<void>((r) => (wake = r)), new Promise((r) => setTimeout(r, 20_000))]);
-        wake = null;
-        if (!queue.length) { await stream.writeSSE({ data: JSON.stringify({ type: 'ping' }) }); continue; }
+    const recheck = bearer !== undefined ? setInterval(() => { if (tokenGone()) wake?.(); }, 1000) : null;
+    // Every write goes through here so the token is re-checked before each one; once it is gone
+    // the write reports false and the loop ends, which closes the stream.
+    const write = async (data: string): Promise<boolean> => {
+      if (tokenGone()) return false;
+      await stream.writeSSE({ data });
+      return true;
+    };
+    let tickTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (await write(JSON.stringify({ type: 'hello', serverTime: now() }))) {
+        while (!stream.aborted && !tokenGone()) {
+          if (!queue.length) {
+            const tick = new Promise<void>((r) => { tickTimer = setTimeout(r, 20_000); });
+            await Promise.race([new Promise<void>((r) => (wake = r)), tick]);
+            clearTimeout(tickTimer);
+            wake = null;
+            if (!queue.length) {
+              if (!(await write(JSON.stringify({ type: 'ping' })))) break;
+              continue;
+            }
+          }
+          while (queue.length) {
+            if (!(await write(queue.shift()!))) break;
+          }
+        }
       }
-      while (queue.length) await stream.writeSSE({ data: queue.shift()! });
+    } finally {
+      if (recheck !== null) clearInterval(recheck);
+      unsub();
     }
-    unsub();
   });
 });
 
