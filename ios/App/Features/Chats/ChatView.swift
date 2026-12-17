@@ -47,6 +47,10 @@ struct ChatView: View {
         .onAppear {
             isOnScreen = true
             chat?.isVisible = true
+            // Re-seed live state: the bot may have finished while this chat was off screen.
+            if let chat {
+                refreshLive(chat)
+            }
         }
         .onDisappear {
             isOnScreen = false
@@ -524,12 +528,26 @@ struct ChatView: View {
         }
         newChat.isVisible = isOnScreen
         newChat.isSceneActive = scenePhase == .active
+        if existing != nil {
+            refreshLive(newChat)
+        }
         // Subscribe before loading: events yielded during the load are buffered by the
         // stream and applied below, so nothing between the two is missed.
         let events = session.events()
         await newChat.load(client: client)
         for await event in events {
             await newChat.apply(event, client: client)
+        }
+    }
+
+    /// Re-applies live state from the list/channel data, which keeps updating in the
+    /// background: without this, "Working…" and the Stop button would survive the bot
+    /// finishing while the chat was off screen.
+    private func refreshLive(_ chat: ChatModel) {
+        if target.channelId != nil {
+            chat.seed(live: resolvedChannel?.thread.live)
+        } else {
+            chat.seed(live: model.liveState(for: botId))
         }
     }
 
