@@ -68,9 +68,14 @@ function triggerFor(botId: string, origin: 'user' | 'routine'): any {
  * pending. The tool is only a known slug, so the Composio catalog is served offline.
  */
 async function askUntil(botId: string, origin: 'user' | 'routine', args: any) {
+  return askTool(botId, origin, 'GMAIL_SEND_EMAIL', args);
+}
+
+/** Run one turn of `origin` that asks for one `name` call, and return the approval it leaves pending. */
+async function askTool(botId: string, origin: 'user' | 'routine', name: string, args: any) {
   const before = new Set(approvalsOf(botId).map((r) => r.id));
   const fresh = () => approvalsOf(botId).find((r) => !before.has(r.id));
-  script([call('GMAIL_SEND_EMAIL', args, 'c1')], [done]);
+  script([call(name, args, 'c1')], [done]);
   const savedFetch = offlineCatalog();
   try {
     await botQueue(botId);
@@ -125,6 +130,23 @@ test('an over-limit user ask stays pending with a truncated card showing the fir
   assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'pending', 'the approval stays pending');
   const item = approvalItems('u_b_ac_big')[0];
   assert.ok(item.body.includes('too large to show here'), 'the item body tells the user to open the chat');
+});
+
+test('an approval covering two tools carries every key an "always" grant would store on its card', async () => {
+  seed('b_ac_batch');
+  const ap = await askTool('b_ac_batch', 'user', 'COMPOSIO_MULTI_EXECUTE_TOOL', {
+    tools: [{ tool_slug: 'GMAIL_SEND_EMAIL' }, { tool_slug: 'SLACK_SEND_MESSAGE' }],
+  });
+  const card = approvalCards('b_ac_batch').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.keys?.length, 2, `the card names both keys: ${JSON.stringify(card.keys)}`);
+  assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL', 'SLACK_SEND_MESSAGE']);
+});
+
+test('a single-tool approval carries no keys list on its card', async () => {
+  seed('b_ac_single');
+  const ap = await askUntil('b_ac_single', 'user', { to: 'a@b.test', subject: 'hi', body: 'x' });
+  const card = approvalCards('b_ac_single').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.keys, undefined, 'one tool needs no key list: the card already names the tool');
 });
 
 for (const origin of ['user', 'routine'] as const) {
