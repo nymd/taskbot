@@ -85,6 +85,13 @@
   box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset;
 }
 .ws-row__start:hover { background: var(--color-bg-secondary-hover); }
+/* Same chip, success tint: a draft is the action to lead with on a to-do that has one. */
+.ws-row__review {
+  flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: var(--radius-full);
+  background: var(--color-bg-tertiary); color: var(--color-success-text); font-size: 12px; line-height: 16px;
+  box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset;
+}
+.ws-row__review:hover { background: var(--color-bg-secondary-hover); }
 .ws-row .area-tag-wrap { flex-shrink: 0; margin-right: 4px; }
 /* the tag sits at the row's right edge: open its menu leftward so it is never clipped */
 .ws-row .area-menu { left: auto; right: 0; }
@@ -206,7 +213,7 @@
   .tasks-screen__list { width: 100%; border-right: 0; }
   .tasks-screen__detail { width: 100%; }
   .ws-search-toggle, .ws-section__head, .ws-more, .task-detail__navbtn { min-height: 32px; }
-  .ws-row__start { min-height: 32px; }
+  .ws-row__start, .ws-row__review { min-height: 32px; }
   .ws-row .area-tag--btn { min-height: 32px; }
   .task-detail__check, .task-detail__menu-btn, .task-detail__open-chat { min-width: 32px; min-height: 32px; }
   .task-detail .btn, .task-detail .area-tag--btn { min-height: 32px; }

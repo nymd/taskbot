@@ -91,11 +91,13 @@ function errorMessage(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.message ? e.message : fallback;
 }
 
-function TaskRow({ t, selected, onSelect, onStart }: {
+function TaskRow({ t, selected, onSelect, onStart, hasReadyDraft }: {
   t: WorkspaceTask;
   selected: boolean;
   onSelect: (id: string) => void;
   onStart: (t: WorkspaceTask) => void;
+  /** The task has an email draft waiting to be sent or reviewed. */
+  hasReadyDraft: boolean;
 }) {
   const area = areaOf(t as RowWithArea);
   const sub = subLine(t);
@@ -116,8 +118,11 @@ function TaskRow({ t, selected, onSelect, onStart }: {
           )}
         </span>
       </button>
-      {t.state === 'todo' && (
+      {t.state === 'todo' && !hasReadyDraft && (
         <button type="button" className="ws-row__start" onClick={() => onStart(t)} title="Start this task">Start</button>
+      )}
+      {t.state === 'todo' && hasReadyDraft && (
+        <button type="button" className="ws-row__review" onClick={() => onSelect(t.id)} title="Open the task to review the draft">Review draft</button>
       )}
       {area !== null && <AreaTag row={t as RowWithArea} target={{ kind: 'task', id: t.id }} value={area} size="sm" />}
     </div>
@@ -209,6 +214,24 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
       setStartErr({ id: t.id, message: "Couldn't start the task." });
     }
   };
+
+  // Which to-dos have an email draft waiting. Fetched once per list render cycle for the visible
+  // rows; the row that has one leads with "Review draft" instead of "Start".
+  const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
+  const draftFetchKey = (tasks ?? []).filter((t) => t.state === 'todo').map((t) => t.id).join(',');
+  useEffect(() => {
+    const ids = draftFetchKey ? draftFetchKey.split(',') : [];
+    if (ids.length === 0) { setDraftIds(new Set()); return; }
+    let alive = true;
+    Promise.all(ids.map(async (id) => {
+      try {
+        const { drafts } = await tasksApi.drafts(id);
+        return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown') ? id : null;
+      } catch { return null; }
+    }))
+      .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });
+    return () => { alive = false; };
+  }, [draftFetchKey]);
 
   // An active search overrides a user-collapsed section and expands everything.
   const isCollapsed = (s: TaskSection): boolean => searching ? false : collapsed[s.key] ?? (s.key === 'resolved' && s.items.length > 4);
@@ -318,7 +341,7 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
                   <div className="ws-section__rows">
                     {shown.map((t) => (
                       <div key={t.id} className="ws-section__item">
-                        <TaskRow t={t} selected={selectedId === t.id} onSelect={onSelect} onStart={start} />
+                        <TaskRow t={t} selected={selectedId === t.id} onSelect={onSelect} onStart={start} hasReadyDraft={draftIds.has(t.id)} />
                         {startErr && startErr.id === t.id && <div className="ws-error ws-error--row" role="alert">{startErr.message}</div>}
                       </div>
                     ))}
