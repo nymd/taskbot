@@ -165,7 +165,7 @@ function localHourMinute(at: number, tz: string): string {
 }
 
 /** True when `at` falls inside [workStart, workEnd) in the user's timezone; a window that wraps midnight. */
-function inWorkingHours(userId: string, at: number): boolean {
+export function inWorkingHours(userId: string, at: number): boolean {
   // A user who never set working hours has no restriction: urgent pushes are delivered right away.
   if (!db.prepare('SELECT 1 FROM inbox_settings WHERE user_id=?').get(userId)) return true;
   const s = settingsRow(userId);
