@@ -33,6 +33,8 @@ final class InboxStore {
         items = []
         loadError = nil
         reloadGeneration += 1
+        runningReload = nil
+        reloadAgain = false
         setClient(nil)
     }
 
