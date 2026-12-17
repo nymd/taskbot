@@ -490,16 +490,25 @@ struct ChatView: View {
         if target.channelId != nil, resolvedChannel == nil {
             await model.reload(client: client)
         }
-        let newChat = ChatModel(botId: botId, channel: resolvedChannel)
-        newChat.onUnauthorized = { session.handleUnauthorized() }
+        // One model per chat: rebuilding it on every reappear blanks the transcript.
+        let existing = chat
+        let newChat: ChatModel
+        if let existing {
+            newChat = existing
+        } else {
+            let created = ChatModel(botId: botId, channel: resolvedChannel)
+            created.onUnauthorized = { session.handleUnauthorized() }
+            created.onReset = { answerTexts = [:] }
+            if let channelId = target.channelId {
+                created.seed(live: resolvedChannel?.thread.live)
+            } else {
+                created.seed(live: model.liveState(for: botId))
+            }
+            chat = created
+            newChat = created
+        }
         newChat.isVisible = isOnScreen
         newChat.isSceneActive = scenePhase == .active
-        if let channelId = target.channelId {
-            newChat.seed(live: resolvedChannel?.thread.live)
-        } else {
-            newChat.seed(live: model.liveState(for: botId))
-        }
-        chat = newChat
         // Subscribe before loading: events yielded during the load are buffered by the
         // stream and applied below, so nothing between the two is missed.
         let events = session.events()

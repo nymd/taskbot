@@ -10,7 +10,14 @@ struct ChatRowView: View {
     @Binding var isAnswering: Bool
     let channel: Channel?
 
+    @Environment(\.openURL) private var openURL
     @State private var isResolvingLogin = false
+
+    /// The server addresses cards by seq, so a card from an older conversation would act on
+    /// whatever row holds that seq now. Its controls stay disabled until the generations match.
+    private var isStale: Bool {
+        chat.generation != row.generation
+    }
 
     var body: some View {
         switch row.body {
@@ -23,7 +30,7 @@ struct ChatRowView: View {
         case .questionCard(let card):
             questionCard(card)
         case .connectCard(let card):
-            secondaryLabel("Connect \(card.toolkitName)")
+            connectCard(card)
         case .draftCard(let card):
             secondaryLabel("Draft \(card.channel.rawValue) to \(card.to)")
         case .loginCard(let card):
@@ -82,25 +89,59 @@ struct ChatRowView: View {
         }
     }
 
+    /// Assistant messages are Markdown with their citations; the user's own text stays plain.
     @ViewBuilder
     private func bubbleContent(_ body: MessageBody) -> some View {
-        if let streaming = body.streaming, streaming {
+        let streaming = body.streaming == true
+        VStack(alignment: .leading, spacing: Spacing.s) {
             HStack(spacing: Spacing.xs) {
-                Text(body.text)
+                Text(inlineMarkdown(body.text))
                     .font(.body)
                     .foregroundStyle(Theme.textPrimary)
-                Text("…")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textTertiary)
+                    .textSelection(.enabled)
+                if streaming {
+                    Text("…")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textTertiary)
+                }
             }
-            .padding(Spacing.m)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
-        } else {
-            Text(body.text)
-                .font(.body)
-                .foregroundStyle(Theme.textPrimary)
-                .padding(Spacing.m)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+            if !streaming, let citations = body.citations, !citations.isEmpty {
+                citationsView(citations)
+            }
+        }
+        .padding(Spacing.m)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+    }
+
+    /// Inline Markdown only, so a message's line breaks survive; text that will not parse is
+    /// shown as it is.
+    private func inlineMarkdown(_ text: String) -> AttributedString {
+        if let attributed = try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return attributed
+        }
+        return AttributedString(text)
+    }
+
+    /// The sources an assistant message cites; each opens in the browser.
+    @ViewBuilder
+    private func citationsView(_ citations: [MessageCitation]) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            ForEach(Array(citations.enumerated()), id: \.offset) { _, citation in
+                Button {
+                    if let url = URL(string: citation.url) {
+                        openURL(url)
+                    }
+                } label: {
+                    Text(citation.title?.isEmpty == false ? citation.title! : citation.url)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.link)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -136,6 +177,33 @@ struct ChatRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// A connect card: the app is linked on the web, and a pending card can be dismissed.
+    @ViewBuilder
+    private func connectCard(_ card: ConnectCard) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            Text("Connect \(card.toolkitName)")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.textPrimary)
+            Text("Connect apps on the web.")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+            if card.status == .pending {
+                Button("Dismiss") {
+                    guard let client else { return }
+                    Task {
+                        await chat.dismiss(client: client, seq: row.seq)
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.textTertiary)
+                .disabled(isStale)
+            }
+        }
+        .padding(Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+    }
+
     /// A login wait card: open waits offer Done and Cancel, closed waits show their outcome.
     @ViewBuilder
     private func loginCard(_ card: LoginCard) -> some View {
@@ -150,12 +218,12 @@ struct ChatRowView: View {
             }
             if card.status == .open {
                 HStack(spacing: Spacing.s) {
-                    SecondaryButton(title: "Cancel", enabled: !isResolvingLogin) {
+                    SecondaryButton(title: "Cancel", enabled: !isResolvingLogin && !isStale) {
                         Task {
                             await resolveLogin(card, done: false)
                         }
                     }
-                    PrimaryButton(title: "Done", enabled: !isResolvingLogin) {
+                    PrimaryButton(title: "Done", enabled: !isResolvingLogin && !isStale) {
                         Task {
                             await resolveLogin(card, done: true)
                         }
@@ -182,7 +250,7 @@ struct ChatRowView: View {
     }
 
     private func resolveLogin(_ card: LoginCard, done: Bool) async {
-        guard !isResolvingLogin else { return }
+        guard !isResolvingLogin, !isStale else { return }
         guard case .signedIn(let client) = session.state else { return }
         isResolvingLogin = true
         defer { isResolvingLogin = false }
@@ -216,7 +284,7 @@ struct ChatRowView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.textPrimary)
                 Button("Review in Needs you") {
-                    session.pendingLink = PushLink(kind: .inbox, id: "")
+                    session.selectedTab = .needsYou
                 }
                 .font(.footnote)
                 .foregroundStyle(Theme.link)
@@ -246,14 +314,14 @@ struct ChatRowView: View {
                             }
                             .font(.footnote)
                             .foregroundStyle(Theme.link)
-                            .disabled(isAnswering)
+                            .disabled(isAnswering || isStale)
                         }
                     }
                 }
                 HStack(spacing: Spacing.s) {
                     TextField("Your answer", text: $answerText)
                         .textFieldStyle(.plain)
-                        .disabled(isAnswering)
+                        .disabled(isAnswering || isStale)
                         .padding(Spacing.s)
                         .background(Theme.background, in: RoundedRectangle(cornerRadius: Radii.small))
                         .overlay(
@@ -267,7 +335,7 @@ struct ChatRowView: View {
                     }
                     .font(.footnote)
                     .foregroundStyle(Theme.link)
-                    .disabled(isAnswering || answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isAnswering || isStale || answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Button("Dismiss") {
                     guard let client else { return }
@@ -277,6 +345,7 @@ struct ChatRowView: View {
                 }
                 .font(.footnote)
                 .foregroundStyle(Theme.textTertiary)
+                .disabled(isStale)
             } else {
                 Text(card.answer ?? card.question)
                     .font(.footnote)
@@ -289,7 +358,7 @@ struct ChatRowView: View {
     }
 
     private func answerQuestion(_ card: QuestionCard, with answer: String) async {
-        guard !isAnswering else { return }
+        guard !isAnswering, !isStale else { return }
         guard case .signedIn(let client) = session.state else { return }
         isAnswering = true
         defer { isAnswering = false }
