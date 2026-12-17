@@ -10,7 +10,7 @@ import '../config/ui';
 import { ConfirmButton } from '../config/ui';
 import './documents.css';
 import { documentsApi } from './api';
-import type { DeliverableDetail, DeliverableOrigin, DeliverableSummary } from './api';
+import type { DeliverableDetail, DeliverableOrigin, DeliverableSummary, DeliverableVersion } from './api';
 import { DocActions } from './DocActions';
 import { DocDiff, DocPreview } from './DocPreview';
 
@@ -80,8 +80,10 @@ interface EditorState {
   fromTitle: string;
   fromText: string;
   preview: boolean;
-  /** Set after a 409 and a successful reload: the latest version now shown, read only. */
-  conflict: number | null;
+  /** Set after a 409 and a successful reload: the new latest version, shown read only under the editor. */
+  conflictVersion: DeliverableVersion | null;
+  /** True once the conflict version has rendered, so Save over it is only offered after it is seen. */
+  conflictShown: boolean;
   conflictBusy: boolean;
   conflictError: string | null;
 }
@@ -124,19 +126,28 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
   const newestAccepted = versions.find((v) => v.status === 'accepted') ?? null;
   const dirty = editor !== null && (editor.title !== editor.fromTitle || editor.text !== editor.fromText);
 
+  /** The Save-over button stays disabled until the 409 conflict version has rendered under the editor. */
+  useEffect(() => {
+    if (editor !== null && editor.conflictVersion !== null && !editor.conflictShown) {
+      setEditor((ed) => (ed === null || ed.conflictShown ? ed : { ...ed, conflictShown: true }));
+    }
+  }, [editor]);
+
   const run = useCallback((fn: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setActionError(null);
     return fn().catch((e: unknown) => { setActionError(errorMessage(e)); }).finally(() => setBusy(false));
   }, []);
 
-  /** After a 409: read the document again so the user sees the new latest version. */
+  /** After a 409: read the document again so the new latest version can be shown read only under the editor. */
   const reloadConflict = useCallback(async () => {
-    setEditor((ed) => (ed === null ? ed : { ...ed, conflict: null, conflictBusy: true, conflictError: null }));
+    const unreadable = { conflictBusy: false, conflictError: 'The document changed, but the new latest version could not be read. Press Retry to look again.' };
+    setEditor((ed) => (ed === null ? ed : { ...ed, conflictVersion: null, conflictShown: false, conflictBusy: true, conflictError: null }));
     const fresh = await load();
-    setEditor((ed) => (ed === null ? ed : fresh === null
-      ? { ...ed, conflictBusy: false, conflictError: 'The document changed, but the new latest version could not be read. Press Retry to look again.' }
-      : { ...ed, conflictBusy: false, conflict: fresh.item.latestVersion, conflictError: null }));
+    const cv = fresh === null ? null : fresh.versions.find((v) => v.version === fresh.item.latestVersion) ?? null;
+    setEditor((ed) => (ed === null ? ed : cv === null
+      ? { ...ed, ...unreadable }
+      : { ...ed, conflictBusy: false, conflictVersion: cv, conflictShown: false, conflictError: null }));
   }, [load]);
 
   const accept = () => {
@@ -150,15 +161,15 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
 
   const save = () => {
     if (editor === null) return;
-    const base = editor.conflict ?? editor.baseVersion;
+    const base = editor.conflictVersion?.version ?? editor.baseVersion;
     const { title, text } = editor;
     void run(async () => {
       try {
         const r = await documentsApi.edit(id, base, title, text);
         setEditor(null);
         setComparing(false);
-        await load();
-        setSelected(r.version);
+        const fresh = await load();
+        if (fresh !== null) setSelected(r.version);
         onChanged();
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) await reloadConflict();
@@ -172,8 +183,8 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
       const r = await documentsApi.restore(id, v, latest);
       setEditor(null);
       setComparing(false);
-      await load();
-      setSelected(r.version);
+      const fresh = await load();
+      if (fresh !== null) setSelected(r.version);
       onChanged();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -195,7 +206,8 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
       fromTitle: version.title,
       fromText: version.text,
       preview: false,
-      conflict: null,
+      conflictVersion: null,
+      conflictShown: false,
       conflictBusy: false,
       conflictError: null,
     });
@@ -205,7 +217,7 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
     setEditor((ed) => (ed === null ? ed : { ...ed, ...patch }));
   };
 
-  const saveDisabled = !ready || busy || (editor !== null && (editor.conflictBusy || editor.conflictError !== null));
+  const saveDisabled = !ready || busy || (editor !== null && (editor.conflictBusy || editor.conflictError !== null || (editor.conflictVersion !== null && !editor.conflictShown)));
 
   return (
     <section className="docs-detail">
@@ -252,7 +264,7 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
                 className="text-input docs-detail__select"
                 value={selected ?? ''}
                 disabled={busy}
-                onChange={(e) => setSelected(Number(e.target.value))}
+                onChange={(e) => { setSelected(Number(e.target.value)); setActionError(null); }}
               >
                 {versions.map((v) => (
                   <option key={v.version} value={v.version}>{`v${v.version} — ${v.title}${v.status === 'proposed' ? ' (proposed)' : ''}`}</option>
@@ -293,11 +305,15 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
                 />
               </div>
               {editor.preview && <DocPreview format={version.format} text={editor.text} />}
-              {editor.conflict !== null && (
-                <div className="docs-conflict" role="status">
-                  <span>The document changed while you were editing. The latest version is </span>
-                  <span className="docs-conflict__version">v{editor.conflict}</span>
-                  <span>, read only. Saving again writes over it.</span>
+              {editor.conflictVersion !== null && (
+                <div className="docs-conflict-stack">
+                  <div className="docs-conflict" role="status">
+                    <span>{`The document changed while you were editing. The latest version is v${editor.conflictVersion.version}, read only. Saving again writes over it.`}</span>
+                  </div>
+                  <div className="docs-conflict__content">
+                    <div className="docs-detail__version-label">{`v${editor.conflictVersion.version} — ${editor.conflictVersion.title}`}</div>
+                    <DocPreview format={editor.conflictVersion.format} text={editor.conflictVersion.text} />
+                  </div>
                 </div>
               )}
               {editor.conflictError !== null && (
@@ -308,7 +324,7 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
               )}
               <div className="docs-detail__actions">
                 <button type="button" className="cfg-btn cfg-btn--primary docs-detail__act" disabled={saveDisabled} onClick={save}>
-                  {editor.conflict !== null ? `Save over v${editor.conflict}` : 'Save'}
+                  {editor.conflictVersion !== null ? `Save over v${editor.conflictVersion.version}` : 'Save'}
                 </button>
                 <button type="button" className="cfg-btn cfg-btn--secondary docs-detail__act" disabled={busy} onClick={() => setEditor((ed) => (ed === null ? ed : { ...ed, preview: !ed.preview }))}>
                   {editor.preview ? 'Hide preview' : 'Preview'}
@@ -319,12 +335,12 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
                     confirmLabel="Discard changes"
                     title="Close the editor without saving"
                     disabled={busy}
-                    onConfirm={() => { setEditor(null); }}
+                    onConfirm={() => { setEditor(null); setActionError(null); }}
                   >
                     Cancel
                   </ConfirmButton>
                 ) : (
-                  <button type="button" className="cfg-btn cfg-btn--secondary docs-detail__act" disabled={busy} onClick={() => setEditor(null)}>Cancel</button>
+                  <button type="button" className="cfg-btn cfg-btn--secondary docs-detail__act" disabled={busy} onClick={() => { setEditor(null); setActionError(null); }}>Cancel</button>
                 )}
               </div>
             </div>
@@ -354,6 +370,7 @@ function DocumentDetail({ id, onChanged, onBack }: { id: string; onChanged: () =
                 </button>
                 {version.version !== latest && (
                   <ConfirmButton
+                    key={`restore-${version.version}`}
                     className="cfg-btn cfg-btn--secondary docs-detail__act"
                     confirmLabel={`Restore over v${latest}`}
                     title={`Copy v${version.version} over the latest version`}
@@ -410,7 +427,7 @@ export function DocumentsView() {
 
   const bump = useCallback(() => { useConfigUI.getState().bump('documents'); }, []);
   const list = items ?? [];
-  const searching = query.trim().length > 0;
+  const searching = debounced.length > 0;
 
   return (
     <main className="chat tasks-view">
@@ -452,7 +469,7 @@ export function DocumentsView() {
                 </div>
               ) : list.length === 0 ? (
                 searching ? (
-                  <div className="cfg-empty cfg-empty--flat">{`No matches for “${query.trim()}”.`}</div>
+                  <div className="cfg-empty cfg-empty--flat">{`No matches for “${debounced}”.`}</div>
                 ) : (
                   <div className="docs-empty">
                     <div className="tasks-empty__title">No documents or files yet</div>

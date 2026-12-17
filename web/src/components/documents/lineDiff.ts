@@ -72,6 +72,7 @@ export function diffLines(oldText: string, newText: string): LineDiff {
   if (midA.length * midB.length > DIFF_MAX_CELLS) {
     for (const text of midA) lines.push({ kind: 'removed', text });
     for (const text of midB) lines.push({ kind: 'added', text });
+    for (let i = endA; i < a.length; i += 1) lines.push({ kind: 'same', text: a[i] });
     return { lines, truncated: true };
   }
   for (const line of lcsLines(midA, midB)) lines.push(line);

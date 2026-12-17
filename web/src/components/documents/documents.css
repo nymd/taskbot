@@ -40,8 +40,9 @@ a.docs-row { text-decoration: none; color: inherit; }
 .docs-editor { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 
 .docs-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 10px; border-radius: 10px; background: var(--color-warn-bg); color: var(--color-warn-text); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
-.docs-conflict__version { font-weight: 600; white-space: nowrap; }
 .docs-conflict--error { background: var(--color-danger-bg); color: var(--color-danger-text); }
+.docs-conflict-stack { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.docs-conflict__content { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--color-bg-pane); box-shadow: inset 0 0 0 0.5px var(--color-border-tertiary); }
 
 .docs-compare { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .docs-compare__title { font-size: 12px; line-height: 17px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
