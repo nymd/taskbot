@@ -100,17 +100,17 @@ final class MemoryModel {
 
     /// Edits a memory; fields that did not change are omitted from the patch.
     func edit(_ memory: SharedMemory, kind: MemoryKind, subject: String, text: String) async {
-        var patch = SharedMemoryPatch()
+        var changes = SharedMemoryPatch()
         if kind != memory.kind && kind != .unknown {
-            patch.kind = kind
+            changes.kind = kind
         }
         if subject != memory.subject {
-            patch.subject = subject
+            changes.subject = subject
         }
         if text != memory.text {
-            patch.text = text
+            changes.text = text
         }
-        await patch(memory.id, patch: patch, fallback: "Could not save this.")
+        await patch(memory.id, patch: changes, fallback: "Could not save this.")
     }
 
     func delete(_ memory: SharedMemory) async {

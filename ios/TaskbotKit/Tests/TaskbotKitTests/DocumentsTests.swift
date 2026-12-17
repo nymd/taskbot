@@ -7,7 +7,7 @@ import Testing
 extension StubbedTests {
     private static let summaryJSON = #"{"id":"dlv_1","title":"Plan","latestVersion":2,"latestStatus":"proposed","updatedAt":1734600000000}"#
 
-    private static let versionJSON = #"{"version":2,"title":"Plan","text":"# Plan\n\n- one","origin":"routine","status":"proposed","createdAt":1734500000000}"#
+    private static let versionJSON = ##"{"version":2,"title":"Plan","text":"# Plan\n\n- one","origin":"routine","status":"proposed","createdAt":1734500000000}"##
 
     @Test func documentsDecodesList() async throws {
         let response = try decodeFixture(
