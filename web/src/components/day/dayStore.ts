@@ -17,6 +17,8 @@ interface DayStore {
   askError: string | null;
   refresh(date?: string): void;
   move(id: string, when: string): void;
+  reset(): void;
+  clearAsked(): void;
 }
 
 export const useDay = create<DayStore>((set, get) => ({
@@ -39,4 +41,8 @@ export const useDay = create<DayStore>((set, get) => ({
       .then(() => { if (get().moving?.id === id) set({ moving: null, moveAsked: id }); })
       .catch((e: unknown) => { if (get().moving?.id === id) set({ moving: null, askError: e instanceof Error ? e.message : String(e) }); });
   },
+  /** Leaving the view forgets the success note and the error; a pending ask itself keeps running. */
+  reset: () => set({ moveAsked: null, askError: null }),
+  /** A new plan came in, so an old success note no longer applies. */
+  clearAsked: () => set({ moveAsked: null }),
 }));

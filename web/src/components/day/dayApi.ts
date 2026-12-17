@@ -22,6 +22,17 @@ async function call<T>(p: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Refresh and move answer only after the Bot's turn ends. A dropped connection says nothing about what the
+ *  Bot did, so a raw network failure ("Failed to fetch") is replaced; GET and PATCH keep their own errors. */
+async function ask<T>(p: () => Promise<T>): Promise<T> {
+  try {
+    return await p();
+  } catch (e) {
+    if (e instanceof ApiError) throw gatewayFailure(e);
+    throw new ApiError(0, BOT_MAYBE_WORKING);
+  }
+}
+
 /** Where a plan item sits. Shown in the order they are read. */
 export const BUCKETS: DayPlanItem['bucket'][] = ['today', 'focus', 'move', 'delegate', 'later'];
 
@@ -48,7 +59,7 @@ export function getPlan(): Promise<{ plan: DayPlan | null }> {
 
 /** Ask the Bot to build the plan for a date. Answers only after the Bot's turn ends. */
 export function refreshPlan(date?: string): Promise<{ ok: true }> {
-  return call(() => req<{ ok: true }>('POST', '/day-plan/refresh', date ? { date } : {}));
+  return ask(() => req<{ ok: true }>('POST', '/day-plan/refresh', date ? { date } : {}));
 }
 
 /** Move one item between buckets, or mark it done. Returns the whole plan. */
@@ -58,5 +69,5 @@ export function patchItem(id: string, change: { bucket?: DayPlanItem['bucket']; 
 
 /** Ask the Bot to move a calendar appointment. `when` is free text; the Bot proposes the change and the user approves it. */
 export function moveItem(id: string, when: string): Promise<{ ok: true }> {
-  return call(() => req<{ ok: true }>('POST', `/day-plan/items/${encodeURIComponent(id)}/move`, { when }));
+  return ask(() => req<{ ok: true }>('POST', `/day-plan/items/${encodeURIComponent(id)}/move`, { when }));
 }

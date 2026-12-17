@@ -34,8 +34,8 @@ function timeLabel(item: DayPlanItem): string {
 
 /** A reply is applied only when it is not older than what is shown, so a slow poll cannot undo a PATCH. */
 function notOlder(next: DayPlan | null, shown: DayPlan | null): boolean {
-  if (!next) return shown === null;
   if (!shown) return true;
+  if (!next) return true;
   if (next.date > shown.date) return true;
   if (next.date < shown.date) return false;
   return next.rev >= shown.rev;
@@ -62,6 +62,8 @@ export function DayView() {
   /** Bumped by every load, so an answer that a newer load or an unmount superseded changes nothing. */
   const seq = useRef(0);
   const alive = useRef(true);
+  /** A GET is in flight, so a poll tick skips and does not supersede the slow load. */
+  const inflight = useRef(false);
 
   const refreshing = useDay((s) => s.refreshing);
   const moving = useDay((s) => s.moving);
@@ -69,26 +71,39 @@ export function DayView() {
   const askError = useDay((s) => s.askError);
   const askRefresh = useDay((s) => s.refresh);
   const askMove = useDay((s) => s.move);
+  const clearAsked = useDay((s) => s.clearAsked);
+
+  useEffect(() => () => { useDay.getState().reset(); }, []);
 
   const load = useCallback(() => {
     const id = ++seq.current;
-    getPlan()
-      .then((r) => {
-        // An aborted or superseded load answers nothing, quietly.
-        if (!alive.current || id !== seq.current) return;
-        if (!notOlder(r.plan, planRef.current)) return;
-        setPlan(r.plan);
-        setLoadError(null);
-        setLoaded(true);
-      })
-      .catch((e: unknown) => { if (alive.current && id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
+    const p = getPlan();
+    const done = () => { inflight.current = false; };
+    inflight.current = true;
+    p.then((r) => {
+      done();
+      // An aborted or superseded load answers nothing, quietly.
+      if (!alive.current || id !== seq.current) return;
+      if (!notOlder(r.plan, planRef.current)) return;
+      setPlan(r.plan);
+      setLoadError(null);
+      setLoaded(true);
+      // A new plan arrived, so an old "approved the move" note no longer applies.
+      if (r.plan) clearAskedRef.current();
+    })
+      .catch((e: unknown) => { done(); if (alive.current && id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
   }, []);
+
+  // Clearing the note when a plan arrives must not re-run the mount load, so load reads it from a ref.
+  const clearAskedRef = useRef(clearAsked);
+  clearAskedRef.current = clearAsked;
 
   useEffect(() => {
     alive.current = true;
     let timer: number | null = null;
     const tick = () => {
-      load();
+      // A slow load (over POLL_MS) is still in flight; a new poll would supersede it forever.
+      if (!inflight.current) load();
       // Poll only while the page is visible; coming back loads at once.
       if (document.visibilityState === 'visible') timer = window.setTimeout(tick, POLL_MS);
     };
@@ -158,23 +173,28 @@ export function DayView() {
           {!loaded && !loadError ? (
             <div className="cfg-empty cfg-empty--flat">Loading…</div>
           ) : !plan ? (
-            <div className="day-empty">
-              {loadError && (
+            loadError ? (
+              // The first load failed: show its error, not "No plan for today" beside a Make button.
+              <div className="day-empty">
                 <div className="day-error">
                   <div className="cfg-error">{loadError}</div>
                   <button type="button" className="link-btn link-btn--small" onClick={load}>Retry</button>
                 </div>
-              )}
-              <div className="tasks-empty__title">No plan for today</div>
-              <p className="day-empty__text">
-                Your Bot reads the calendar events, commitments and tasks that fall on today and puts them here, sorted into
-                what to do today, what to give your attention to, what to hand to someone else and what can wait. It changes
-                nothing on its own — moving an appointment is a proposal you approve.
-              </p>
-              <button type="button" className="cfg-btn cfg-btn--primary" disabled={refreshing} onClick={() => askRefresh()}>
-                {refreshing ? 'Asked your Bot…' : 'Make today’s plan'}
-              </button>
-            </div>
+              </div>
+            ) : (
+              <div className="day-empty">
+                {askError && <div className="cfg-error">{askError}</div>}
+                <div className="tasks-empty__title">No plan for today</div>
+                <p className="day-empty__text">
+                  Your Bot reads the calendar events, commitments and tasks that fall on today and puts them here, sorted into
+                  what to do today, what to give your attention to, what to hand to someone else and what can wait. It changes
+                  nothing on its own — moving an appointment is a proposal you approve.
+                </p>
+                <button type="button" className="cfg-btn cfg-btn--primary" disabled={refreshing} onClick={() => askRefresh()}>
+                  {refreshing ? 'Asked your Bot…' : 'Make today’s plan'}
+                </button>
+              </div>
+            )
           ) : (
             <>
               <div className="day-head">
@@ -200,7 +220,7 @@ export function DayView() {
                           item={item}
                           patching={patching === item.id}
                           movingOpen={movingOpen === item.id}
-                          movePending={moving?.id === item.id}
+                          moveBusy={moving !== null}
                           onToggleMove={() => setMovingOpen((o) => (o === item.id ? null : item.id))}
                           onPatch={(change) => patch(item, change)}
                           onMove={(when) => askMove(item.id, when)}
@@ -218,11 +238,11 @@ export function DayView() {
   );
 }
 
-function PlanRow({ item, patching, movingOpen, movePending, onToggleMove, onPatch, onMove }: {
+function PlanRow({ item, patching, movingOpen, moveBusy, onToggleMove, onPatch, onMove }: {
   item: DayPlanItem;
   patching: boolean;
   movingOpen: boolean;
-  movePending: boolean;
+  moveBusy: boolean;
   onToggleMove: () => void;
   onPatch: (change: { bucket?: DayPlanItem['bucket']; status?: DayPlanItem['status'] }) => void;
   onMove: (when: string) => void;
@@ -272,9 +292,8 @@ function PlanRow({ item, patching, movingOpen, movePending, onToggleMove, onPatc
               onSubmit={(e) => {
                 e.preventDefault();
                 const text = when.trim();
-                if (!text || movePending) return;
+                if (!text || moveBusy) return;
                 onMove(text);
-                setWhen('');
               }}
             >
               <input
@@ -284,12 +303,12 @@ function PlanRow({ item, patching, movingOpen, movePending, onToggleMove, onPatc
                 maxLength={200}
                 placeholder="When should it be? For example “tomorrow at 3”"
                 aria-label="When to move this appointment"
-                disabled={movePending}
+                disabled={moveBusy}
               />
-              <button type="submit" className="cfg-btn cfg-btn--secondary day-move__send" disabled={movePending || when.trim().length === 0}>
-                {movePending ? 'Asked your Bot…' : 'Ask your Bot'}
+              <button type="submit" className="cfg-btn cfg-btn--secondary day-move__send" disabled={moveBusy || when.trim().length === 0}>
+                {moveBusy ? 'Asked your Bot…' : 'Ask your Bot'}
               </button>
-              <button type="button" className="link-btn link-btn--small day-move__cancel" onClick={onToggleMove} disabled={movePending}>Cancel</button>
+              <button type="button" className="link-btn link-btn--small day-move__cancel" onClick={onToggleMove} disabled={moveBusy}>Cancel</button>
             </form>
           ) : (
             <button type="button" className="link-btn link-btn--small day-move__open" onClick={onToggleMove}>Move…</button>
