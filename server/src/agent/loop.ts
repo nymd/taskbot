@@ -161,6 +161,7 @@ export type OverflowHooks = {
   budget: () => Promise<ContextBudget>;                              // refreshed budget
   compact: (limit: number, transcriptChars: number) => Promise<boolean>; // true when history got shorter
   notice: (text: string) => void;                                     // info notice
+  isPaused: () => boolean;                                            // full pause check before retry
 };
 
 /** Retry a model call after forcing a smaller compaction when the prompt overflows the context. */
@@ -173,6 +174,8 @@ export async function withOverflowRecovery(call: () => Promise<any>, hooks: Over
     } catch (e) {
       if (signal.aborted || !isContextOverflow(e)) throw e;
       if (attempt === 2) throw new Error(`the conversation no longer fits the model's context (${b?.contextTokens ?? 'unknown'} tokens) even after compacting. Older detail is kept: ask me to continue and I will search it.`);
+      // A full pause may have started while the model call ran: stop before retrying.
+      if (hooks.isPaused()) throw new Error('stopped');
       attempt++;
       hooks.notice(CONTEXT_FULL_NOTICE);
       b = await hooks.budget();
@@ -513,9 +516,12 @@ async function runTurn(botId: string, trigger: Trigger) {
           compact: async (limit, transcriptChars) => {
             const before = loadHistory(botId);
             const after = await maybeCompact(botId, before, { force: true, limit, transcriptChars });
+            // A full pause may have started while compaction ran: stop the retry.
+            if (isFullyPaused(userId)) throw new Error('stopped');
             return after !== before;
           },
           notice: (text) => appendRow(botId, 'notice', { type: 'notice', text, tone: 'info' }),
+          isPaused: () => isFullyPaused(userId),
         },
         ctrl.signal,
       );
