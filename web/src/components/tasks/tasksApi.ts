@@ -1,5 +1,5 @@
 import type { Task } from '@shared/types';
-import { req } from '../../lib/api';
+import { req, type AttachmentIds } from '../../lib/api';
 
 /**
  * A task as the two-pane workspace shows it. `area` and the rest are fields the server
@@ -53,7 +53,7 @@ export interface TaskDraftPatch {
 export const tasksApi = {
   create: (title: string) => req<{ task: WorkspaceTask }>('POST', '/tasks', { title }),
   start: (id: string) => req<{ task: WorkspaceTask }>('POST', `/tasks/${encodeURIComponent(id)}/start`),
-  reply: (id: string, text: string) => req<{ task: WorkspaceTask }>('POST', `/tasks/${encodeURIComponent(id)}/reply`, { text }),
+  reply: (id: string, text: string, extra?: AttachmentIds) => req<{ task: WorkspaceTask }>('POST', `/tasks/${encodeURIComponent(id)}/reply`, { text, ...extra }),
   drafts: (taskId: string) => req<{ drafts: TaskDraft[] }>('GET', `/tasks/${encodeURIComponent(taskId)}/drafts`),
   updateDraft: (id: string, rev: number, patch: TaskDraftPatch) => req<{ draft: TaskDraft }>('PATCH', `/task-drafts/${encodeURIComponent(id)}`, { rev, ...patch }),
   sendDraft: (draft: TaskDraft, checkedSent?: true) => req<{ draft: TaskDraft }>('POST', `/task-drafts/${encodeURIComponent(draft.id)}/send`, checkedSent ? { rev: draft.rev, accountId: draft.accountId, attempt: draft.attempt, checkedSent: true } : { rev: draft.rev, accountId: draft.accountId, attempt: draft.attempt }),

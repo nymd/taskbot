@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import type { Row } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
 import { plainPreview } from '../../lib/plainPreview';
@@ -8,8 +8,11 @@ import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
 import { Menu } from '../Menu';
 import { Icon } from '../Icon';
 import { TranscriptBody } from '../Transcript';
+import { AttachmentBar } from '../files/AttachmentBar';
+import { chipsBlock, sendIds, useAttachments } from '../files/attachments';
 import { draftReady, tasksApi, type WorkspaceTask, type TaskDraft } from './tasksApi';
 import { DraftCard } from './DraftCard';
+import { TaskTimeline } from './TaskTimeline';
 import { updatedLabel } from '../config/TasksView';
 
 /** Turns rows into grouped items for TranscriptBody. Copied from Transcript.tsx buildItems. */
@@ -35,7 +38,7 @@ function buildItems(rows: Row[]): Item[] {
       continue;
     }
     if (b.type === 'message') {
-      if (!b.text && !b.streaming) continue;
+      if (!b.text && !b.streaming && !(b.attachments && b.attachments.length > 0)) continue;
       const side = b.role === 'user' && (!b.from || b.from.kind === 'voice') ? 'right' : 'left';
       const sender = b.from ? `${b.from.kind}:${b.from.id}` : b.role;
       const lastRow = last?.kind === 'group' ? last.rows[last.rows.length - 1] : null;
@@ -88,6 +91,14 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const [draftsErr, setDraftsErr] = useState<string | null>(null);
   const [draftsRev, setDraftsRev] = useState(0);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const target = `task:${task.id}`;
+  const chips = useAttachments((s) => s.byTarget[target]);
+  const addUploads = useAttachments((s) => s.addUploads);
+  /** The task this detail currently shows. A reply that returns after switching tasks must not
+   *  touch the other task's text: compare against this ref, not the captured id. */
+  const currentTask = useRef(task.id);
+
+  useEffect(() => { currentTask.current = task.id; }, [task.id]);
 
   // Reload rows on mount, when the task changes, and when SSE reconnects.
   useEffect(() => {
@@ -115,18 +126,29 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const running = !!live?.isRunning || task.state === 'working';
 
   const send = async () => {
+    const list = useAttachments.getState().byTarget[target] ?? [];
     const t = reply.trim();
-    if (!t || sending) return;
+    if (sending || chipsBlock(list) || (!t && list.length === 0)) return;
+    const sentId = task.id;
+    const keys = list.map((c) => c.key);
+    const ids = sendIds(list);
+    const store = useAttachments.getState();
+    store.markSending(target, keys, true);
     setSending(true);
     setReplyErr(null);
     try {
-      await tasksApi.reply(task.id, t);
-      setReply('');
+      await tasksApi.reply(sentId, t, list.length > 0 ? ids : undefined);
+      // The sent chips go with the reply; only the text of the task that was replied to is
+      // cleared, and only while that task is still on screen.
+      useAttachments.getState().dropSent(target, keys);
+      if (currentTask.current === sentId) setReply('');
     } catch (e) {
-      setReplyErr(errorMessage(e, 'Reply failed to send.'));
+      if (e instanceof ApiError) useAttachments.getState().markSending(target, keys, false);
+      else useAttachments.getState().markSent(target, keys);
+      if (currentTask.current === sentId) setReplyErr(errorMessage(e, 'Reply failed to send.'));
     } finally {
       setSending(false);
-      composerRef.current?.focus();
+      if (currentTask.current === sentId) composerRef.current?.focus();
     }
   };
 
@@ -164,6 +186,24 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
 
   const area = areaOf(task as RowWithArea);
   const desc = task.description || task.note || '';
+
+  const chipList = chips ?? [];
+  const canSend = reply.trim().length > 0 || chipList.length > 0;
+  const blocked = chipsBlock(chipList);
+
+  // Drag-and-drop onto the composer adds files; dropping anything else is refused so the browser
+  // does not navigate away with the file.
+  const onDragOver = (e: DragEvent) => { e.preventDefault(); };
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length) addUploads(target, files);
+  };
+  // Pasting files adds them; pasting plain text is left to the textarea.
+  const onPaste = (e: ClipboardEvent) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length) { e.preventDefault(); addUploads(target, files); }
+  };
 
   const hasReadyDraft = task.state === 'todo' && draftReady(drafts ?? []);
 
@@ -251,6 +291,8 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           )}
         </div>
 
+        <TaskTimeline taskId={task.id} />
+
         {hasReadyDraft && (
           <div className="task-detail__lead task-detail__lead--draft">
             <span className="task-detail__lead-title">Review draft</span>
@@ -279,8 +321,9 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
         ))}
       </div>
 
-      <div className="task-detail__composer">
+      <div className="task-detail__composer" onDragOver={onDragOver} onDrop={onDrop}>
         {replyErr && <div className="task-detail__composer-err" role="alert">{replyErr}</div>}
+        <AttachmentBar target={target} />
         <div className="task-detail__composer-box">
           <textarea
             ref={composerRef}
@@ -289,6 +332,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
             aria-label="Reply to task"
             value={reply}
             onChange={(e) => setReply(e.target.value)}
+            onPaste={onPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
@@ -298,7 +342,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
             type="button"
             className="task-detail__composer-send"
             onClick={send}
-            disabled={!reply.trim() || sending}
+            disabled={!canSend || sending || blocked}
             aria-label="Send reply"
             title="Send (Enter)"
           >

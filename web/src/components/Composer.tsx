@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import type { Bot } from '@shared/types';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { displayName, useStore } from '../store';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
 import { endCall, isCallActive, startCall, useVoice } from '../voice/call';
 import { useDictation } from '../voice/dictation';
+import { AttachmentBar } from './files/AttachmentBar';
+import { chipsBlock, sendIds, useAttachments } from './files/attachments';
 
 const MAX_H = 200;
 const drafts = new Map<string, string>();
@@ -26,9 +28,15 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   const [menu, setMenu] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const setModal = useStore((s) => s.setModal);
+  const target = `bot:${bot.id}`;
+  const chips = useAttachments((s) => s.byTarget[target]);
+  const addUploads = useAttachments((s) => s.addUploads);
+  /** The bot this composer currently shows. A send that returns after a bot switch must not
+   *  clear the other bot's text: compare against this ref, not the captured id. */
+  const currentBot = useRef(bot.id);
 
   // Per-bot drafts.
-  useEffect(() => { setText(drafts.get(bot.id) ?? ''); setError(null); ref.current?.focus(); }, [bot.id]);
+  useEffect(() => { currentBot.current = bot.id; setText(drafts.get(bot.id) ?? ''); setError(null); ref.current?.focus(); }, [bot.id]);
   useEffect(() => { drafts.set(bot.id, text); }, [bot.id, text]);
 
   // A card can ask for a fresh action: its button appends to the composer here, without sending
@@ -67,15 +75,26 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   }, []);
 
   const send = async () => {
+    const list = useAttachments.getState().byTarget[target] ?? [];
     const t = text.trim();
-    if (!t || sending) return;
+    if (sending || chipsBlock(list) || (!t && list.length === 0)) return;
+    const sentId = bot.id;
+    const keys = list.map((c) => c.key);
+    const ids = sendIds(list);
+    const store = useAttachments.getState();
+    store.markSending(target, keys, true);
     setSending(true); setError(null);
     try {
-      await api.send(bot.id, t);
-      setText('');
-      drafts.delete(bot.id);
+      await api.send(sentId, t, list.length > 0 ? ids : undefined);
+      // The sent chips go with the message, whatever this composer shows now; only the text of
+      // the bot that was sent to is cleared, and only while that bot is still on screen.
+      useAttachments.getState().dropSent(target, keys);
+      drafts.delete(sentId);
+      if (currentBot.current === sentId) setText('');
     } catch (e) {
-      setError((e as Error).message || 'Message failed to send');
+      if (e instanceof ApiError) useAttachments.getState().markSending(target, keys, false);
+      else useAttachments.getState().markSent(target, keys);
+      if (currentBot.current === sentId) setError((e as Error).message || 'Message failed to send');
     } finally {
       setSending(false);
       ref.current?.focus();
@@ -103,11 +122,29 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   const inCall = useVoice((s) => isCallActive(s) && s.botId === bot.id);
 
   const hasText = text.trim().length > 0;
+  const chipList = chips ?? [];
+  const canSend = hasText || chipList.length > 0;
+  const blocked = chipsBlock(chipList);
   const multiline = text.includes('\n') || (ref.current?.scrollHeight ?? 0) > 30;
 
+  // Drag-and-drop onto the composer adds files; dropping anything else is refused so the browser
+  // does not navigate away with the file.
+  const onDragOver = (e: DragEvent) => { e.preventDefault(); };
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length) addUploads(target, files);
+  };
+  // Pasting files adds them; pasting plain text is left to the textarea.
+  const onPaste = (e: ClipboardEvent) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length) { e.preventDefault(); addUploads(target, files); }
+  };
+
   return (
-    <div className="composer-area">
+    <div className="composer-area" onDragOver={onDragOver} onDrop={onDrop}>
       {error && <div className="composer__error">{error} <button type="button" className="link-btn" onClick={() => setError(null)}>Dismiss</button></div>}
+      <AttachmentBar target={target} />
       <div className={`composer${multiline ? ' is-multiline' : ''}`}>
         <div className="composer__left">
           <span className="composer__plus-anchor">
@@ -132,6 +169,7 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
             value={text}
             placeholder={placeholder ?? `Message ${displayName(bot)}`}
             onChange={(e) => setText(e.target.value)}
+            onPaste={onPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
@@ -153,11 +191,11 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
           >
             <Icon name="mic" opacity={0.56} />
           </button>
-          {inCall && !hasText ? (
+          {inCall && !canSend ? (
             <button type="button" className="composer__cta is-in-call" onClick={endCall} aria-label="End voice call" title="End voice call">
               <Icon name="voice_a" size={16} />
             </button>
-          ) : running && !hasText ? (
+          ) : running && !canSend ? (
             <button type="button" className="composer__cta" onClick={stop} aria-label="Stop" title="Stop">
               <Icon name="stop" size={14} />
             </button>
@@ -165,12 +203,12 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
             <button
               type="button"
               className="composer__cta"
-              onClick={hasText ? send : () => startCall(bot.id)}
-              disabled={hasText && sending}
-              aria-label={hasText ? 'Send' : `Start voice chat with ${bot.name}`}
-              title={hasText ? 'Send (Enter)' : 'Start voice chat'}
+              onClick={canSend ? send : () => startCall(bot.id)}
+              disabled={canSend && (sending || blocked)}
+              aria-label={canSend ? 'Send' : `Start voice chat with ${bot.name}`}
+              title={canSend ? 'Send (Enter)' : 'Start voice chat'}
             >
-              <Icon name={hasText ? 'arrow_up' : 'voice_a'} size={16} />
+              <Icon name={canSend ? 'arrow_up' : 'voice_a'} size={16} />
             </button>
           )}
         </div>
