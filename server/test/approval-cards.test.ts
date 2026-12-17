@@ -233,16 +233,17 @@ test('a multi-key card answered "always" becomes a one-off allow that writes no 
   assert.deepEqual(policyRowsWritten('u_b_ac_multikey'), [], 'no standing row is written for a card that names no single tool');
 });
 
-test('a coding-agent shell ask names the one tool it asks about, and its "always" stores exactly that key', async () => {
+test('a coding-agent shell ask names no tool: its "always" is a one-off allow that stores nothing', async () => {
   seed('b_ac_shell');
   const ap = await askTool('b_ac_shell', 'user', 'shell', { command: 'claude -p "fix the tests"' });
   const card = approvalCards('b_ac_shell').find((c) => c.approvalId === ap.id)!;
-  assert.equal(card.tool, 'shell', 'the gate has no key list: the card names the one tool it asks about');
-  assert.equal(card.keys, undefined, 'one tool needs no key list');
-  assert.equal(ap.tool, 'shell', 'the approval row stores the key the grant would write');
+  assert.equal(card.tool, '', 'the gate asks again whatever a stored row says: the card names no tool a grant could store');
+  assert.equal(card.keys, undefined, 'a card that names no tool carries no keys list');
+  assert.equal(card.alwaysLabel, undefined, 'a card that names no tool carries no grant label');
+  assert.equal(ap.tool, '', 'the approval row stores no key, so "always" can never write one');
   resolveApproval('u_b_ac_shell', ap.id, 'always');
-  assert.deepEqual(policyRowsWritten('u_b_ac_shell'), ['shell'], 'the standing permission covers exactly what the card named');
-  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'always');
+  assert.deepEqual(policyRowsWritten('u_b_ac_shell'), [], 'no standing row is written: the gate would ask again whatever the row said');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'allowed', 'the "always" is downgraded to a one-off allow');
 });
 
 test('a coding delegation ask names the one tool it asks about', async () => {
@@ -268,20 +269,22 @@ test('a self ask names the tool it asks about while its row stays empty', async 
   assert.equal(ap.tool, '', 'a self approval never grants, so its row stays empty as it always was');
 });
 
-test('a rule ask over a read-only slug names the slug, and its "always" stores exactly it', async () => {
+test('a rule ask over a read-only slug names no tool: its "always" is a one-off allow that stores nothing', async () => {
   seed('b_ac_rule_ro');
-  // A needs_approval rule over a read-only slug: the base policy has no key list, so the rule ask has
-  // none either; the card still names the one slug the rule is over.
+  // A needs_approval rule over a read-only slug: the base policy already allows it and the rule keeps
+  // asking whatever a stored row says, so the card names no tool and the approval stores no key.
   const rid = `pr_ux22ro_${Math.random().toString(36).slice(2)}`;
   db.prepare('INSERT INTO permission_rules(id,user_id,slug,account,recipient,mode,unattended,created_at) VALUES (?,?,?,?,?,?,?,?)')
     .run(rid, 'u_b_ac_rule_ro', 'GMAIL_FETCH_EMAILS', '*', '*', 'needs_approval', 0, now());
   const ap = await askTool('b_ac_rule_ro', 'user', 'GMAIL_FETCH_EMAILS', {});
   const card = approvalCards('b_ac_rule_ro').find((c) => c.approvalId === ap.id)!;
-  assert.equal(card.tool, 'GMAIL_FETCH_EMAILS', 'the rule ask names the one slug the rule is over');
-  assert.equal(card.keys, undefined, 'one slug needs no key list');
-  assert.equal(ap.tool, 'GMAIL_FETCH_EMAILS', 'the approval row stores the key the grant would write');
+  assert.equal(card.tool, '', 'the rule asks again whatever a stored row says: the card names no tool a grant could store');
+  assert.equal(card.keys, undefined, 'a card that names no tool carries no keys list');
+  assert.equal(card.alwaysLabel, undefined, 'a card that names no tool carries no grant label');
+  assert.equal(ap.tool, '', 'the approval row stores no key, so "always" can never write one');
   resolveApproval('u_b_ac_rule_ro', ap.id, 'always');
-  assert.deepEqual(policyRowsWritten('u_b_ac_rule_ro'), ['GMAIL_FETCH_EMAILS'], 'the standing permission covers exactly what the card named');
+  assert.deepEqual(policyRowsWritten('u_b_ac_rule_ro'), [], 'no standing row is written: the rule would ask again whatever the row said');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'allowed', 'the "always" is downgraded to a one-off allow');
   db.prepare('DELETE FROM permission_rules WHERE id=?').run(rid);
 });
 

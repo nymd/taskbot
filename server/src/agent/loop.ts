@@ -15,7 +15,7 @@ import { contextBudget, isContextOverflow, type ContextBudget } from './context-
 import { fitStepOutputs } from './context-fit.js';
 import { moveToolImages } from './tool-images.js';
 import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
-import { activityFor, DELEGATE_CODING_TASK, functionSchemas, grantLabel, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
+import { activityFor, DELEGATE_CODING_TASK, functionSchemas, grantLabel, humanizeSlug, mentionsCodingAgentCli, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isFullyPaused, isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
 import { addHold, claimHeld, deleteHeld, readHeld, readHeldForBot, relabelApprovalHolds } from './held.js';
@@ -827,12 +827,18 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       // A restricted bot (a task thread or its helper) shows the task it works on, not its bot name.
       const who = restrictedLabel(botId) ?? getBotRow(botId)?.name ?? 'the bot';
       const title = origin === 'self' ? `Allow ${who} to ${pol.title}?` : `Allow ${who} to ${pol.title.split(': ')[1] ?? pol.title}?`;
-      // The card names exactly what "Always allow" would store: a card covering more than one key never
-      // names a single one of them (the UI hides "Always allow" for such a card), so the stored tool is
-      // empty there and every key lives in the card's keys list. A card with no key list at all (a
-      // delegation, a coding-agent shell, a rule ask) keeps the one key it names, so the grant stores
-      // exactly what the card names and never offers a grant that stores nothing.
-      const cardTool = pol.keys.length > 1 ? '' : pol.key;
+      // A coding-agent shell ask and a read-only rule ask never grant: the gate asks again whatever a
+      // stored policy row says — the coding-CLI check and the standing rule both precede any row lookup —
+      // so "Always allow" would offer a row that changes nothing. Those cards name no tool and store no
+      // key, and their "always" is downgraded at resolve time. A restricted bot keeps naming its tool:
+      // resolveApproval downgrades its "always" server-side whatever the card names.
+      const codingAgentShell = c.name === 'shell' && origin !== 'self' && mentionsCodingAgentCli(args?.command);
+      const ruleAskNoKeys = pol.key !== '' && pol.keys.length === 0 && !codingAgentShell && c.name !== DELEGATE_CODING_TASK && !isRestrictedBot(botId);
+      const noGrant = origin !== 'self' && (codingAgentShell || ruleAskNoKeys);
+      // Every other card names exactly what "Always allow" would store. A card covering more than one
+      // key never names a single one of them (the UI hides "Always allow" for such a card), so its
+      // stored tool is empty there and every key lives in the card's keys list.
+      const cardTool = noGrant || pol.keys.length > 1 ? '' : pol.key;
       const cardBody: any = {
         type: 'card', card: 'approval', approvalId, title,
         detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: cardTool, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
@@ -845,8 +851,8 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       // The origin lives on the approvals row, not on the card: a cleared conversation takes the card with it.
       // The row lists every key an "always" answer would write — the card's keys, or its single named key
       // when the gate has no key list — so the resolve-time decision sees exactly what the card names;
-      // a self approval never grants, so its row stays empty.
-      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' ? '' : pol.keys.length > 0 ? pol.keys.join(',') : pol.key, 'pending', now(), origin);
+      // a self approval never grants, and a card that names no tool never grants either, so both stay empty.
+      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' || noGrant ? '' : pol.keys.length > 0 ? pol.keys.join(',') : pol.key, 'pending', now(), origin);
       updateRow(botId, c.rowSeq, { ...body, status: 'awaiting-approval' });
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
@@ -1327,12 +1333,15 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   // A truncated card hides "Always allow" in the UI: the user could not read the whole request, so a
   // POST of "always" (however it arrived) is downgraded to a one-off allow, like self and delegations.
   // A multi-key card names no single tool and the UI never offers it, so its "always" is downgraded
-  // too: there is no single grant the card could describe. A restricted bot (a task thread or its
-  // helper) never gets a standing permission either.
+  // too: there is no single grant the card could describe. A card that stores no key at all — a
+  // coding-agent shell or a read-only rule ask, where the gate asks again whatever a row says — has
+  // nothing to grant either. A restricted bot (a task thread or its helper) never gets a standing
+  // permission either.
   const row = getRow(ap.bot_id, ap.row_seq);
   const truncated = row?.kind === 'card' && (row.body as any)?.card === 'approval' && (row.body as any)?.truncated === true && (row.body as any)?.approvalId === approvalId;
-  const multiKey = String(ap.tool).split(',').filter((s) => s.trim()).length > 1;
-  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated || multiKey || isRestrictedBot(ap.bot_id)) ? 'allow' : decision;
+  const apKeys = String(ap.tool).split(',').filter((s) => s.trim());
+  const multiKey = apKeys.length > 1;
+  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated || multiKey || apKeys.length === 0 || isRestrictedBot(ap.bot_id)) ? 'allow' : decision;
   const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
   if (effective === 'always') {

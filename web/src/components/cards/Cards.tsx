@@ -65,8 +65,12 @@ export function ApprovalCard({ row, body, noComposer }: { row: Row; body: Approv
   // An "always" grant stores every key of the approval, not only the named tool, so a batch that
   // covers more than one key offers no "Always allow": one tool's summary would misdescribe it.
   const batched = (body.keys?.length ?? 1) > 1;
+  // A card that names no tool offers no "Always allow": a coding-agent shell ask or a read-only
+  // rule ask, where the gate asks again whatever a stored row says, so there is no standing grant
+  // the card could describe.
+  const namesNoTool = !body.tool;
   // In a task thread the server downgrades "always" to a one-off allow, so the card does not offer it.
-  const canAlways = !self && !batched && !body.truncated && body.tool !== 'delegate_coding_task' && !noComposer;
+  const canAlways = !self && !batched && !namesNoTool && !body.truncated && body.tool !== 'delegate_coding_task' && !noComposer;
   // The policy key names the exact tool, and may name the account it is granted on: "SLUG@account".
   const [toolSlug, toolAccount] = String(body.tool ?? '').split('@');
   // The server sends the label "Always allow" offers, ready to render: it names the tool and account
