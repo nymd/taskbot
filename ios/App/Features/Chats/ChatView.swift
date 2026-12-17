@@ -5,6 +5,7 @@ import TaskbotKit
 /// and the channel extras (greeting, rename, delete).
 struct ChatView: View {
     @Environment(AppSession.self) private var session
+    @Environment(\.dismiss) private var dismiss
     let target: ChatTarget
     let model: ChatsModel
 
@@ -432,6 +433,7 @@ struct ChatView: View {
         do {
             try await client.deleteChannel(id: channel.id)
             await model.reload(client: client)
+            dismiss()
         } catch let error as TaskbotError {
             if case .conflict(let message) = error {
                 channelError = message
