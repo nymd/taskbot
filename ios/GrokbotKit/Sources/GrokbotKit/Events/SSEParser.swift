@@ -27,23 +27,30 @@ public struct SSEMessage: Sendable, Hashable, Equatable {
 public struct SSEParser: Sendable {
     public init() {}
 
-    private var buffer = Data()
+    private var buffer: [UInt8] = []
     private var pendingEvent: String?
     private var pendingID: String?
     private var dataLines: [String] = []
-    private var lastLineWasCR = false
+    private var sawCR = false
     private var prefixResolved = false
 
     /// Feeds one network chunk; returns every complete message the chunk finished.
     public mutating func feed(_ data: Data) -> [SSEMessage] {
         guard !data.isEmpty else { return [] }
-        buffer.append(data)
         var messages: [SSEMessage] = []
-        while let line = consumeLine() {
-            if process(line: line) {
-                if let message = emitMessage() {
-                    messages.append(message)
-                }
+        for byte in data {
+            if sawCR && byte == 10 {
+                sawCR = false
+                continue
+            }
+            sawCR = false
+            if byte == 13 {
+                finishLine(into: &messages)
+                sawCR = true
+            } else if byte == 10 {
+                finishLine(into: &messages)
+            } else {
+                buffer.append(byte)
             }
         }
         return messages
@@ -55,49 +62,22 @@ public struct SSEParser: Sendable {
         pendingEvent = nil
         pendingID = nil
         dataLines = []
-        lastLineWasCR = false
+        sawCR = false
         prefixResolved = false
     }
 
     // MARK: - line reading
 
-    /// Consumes and returns the next complete line (without its ending), or nil when the buffer
-    /// still holds an unterminated tail that must wait for the next chunk. A trailing lone CR is
-    /// left in the buffer: it may turn out to be the first half of a CRLF split across chunks.
-    private mutating func consumeLine() -> String? {
+    /// Decodes the buffered bytes as one UTF-8 line and runs the per-line logic on it.
+    private mutating func finishLine(into messages: inout [SSEMessage]) {
         consumeBOMIfNeeded()
-        if lastLineWasCR {
-            // The previous line ended with CR. One more byte decides: CRLF consumes both, anything
-            // else (including nothing yet) starts a new line and the CR stands alone.
-            if buffer.isEmpty { return nil }
-            if buffer.first == UInt8(0x0D) {
-                buffer.removeFirst(2)
-                lastLineWasCR = false
-                return ""
+        let line = String(decoding: buffer, as: UTF8.self)
+        buffer.removeAll(keepingCapacity: true)
+        if process(line: line) {
+            if let message = emitMessage() {
+                messages.append(message)
             }
-            lastLineWasCR = false
         }
-        guard let index = buffer.firstIndex(where: { $0 == UInt8(0x0A) || $0 == UInt8(0x0D) }) else { return nil }
-        let isLF = buffer[index] == UInt8(0x0A)
-        let line = buffer.subdata(in: buffer.startIndex..<index)
-        if isLF {
-            buffer.removeSubrange(buffer.startIndex...index)
-            lastLineWasCR = false
-        } else {
-            let hasFollowUp = buffer.index(after: index) < buffer.endIndex
-            if hasFollowUp && buffer[buffer.index(after: index)] == UInt8(0x0A) {
-                buffer.removeSubrange(buffer.startIndex...buffer.index(after: index))
-            } else {
-                buffer.removeSubrange(buffer.startIndex...index)
-                if !hasFollowUp {
-                    // The buffer ended right at the CR: it may be half of a CRLF split across chunks.
-                    lastLineWasCR = true
-                    return String(decoding: line, as: UTF8.self)
-                }
-            }
-            lastLineWasCR = false
-        }
-        return String(decoding: line, as: UTF8.self)
     }
 
     /// Strips a leading UTF-8 BOM, once per stream. A BOM split across chunks is held until enough
@@ -107,11 +87,11 @@ public struct SSEParser: Sendable {
         if buffer.count < 3 {
             let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
             let prefix = Array(bom.prefix(buffer.count))
-            if buffer.starts(with: Data(prefix)) { return } // inconclusive: wait for more bytes
+            if buffer.starts(with: prefix) { return } // inconclusive: wait for more bytes
             prefixResolved = true
             return
         }
-        if buffer.starts(with: Data([0xEF, 0xBB, 0xBF])) {
+        if buffer.starts(with: [0xEF, 0xBB, 0xBF]) {
             buffer.removeFirst(3)
         }
         prefixResolved = true
