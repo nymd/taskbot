@@ -21,17 +21,11 @@ struct NeedsYouProvider: TimelineProvider {
         completion(.data(sample))
     }
 
-    func getTimeline(
-        in context: Context,
-        completion: @escaping @Sendable (Timeline<NeedsYouEntry>, Date?) -> Void
-    ) {
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<NeedsYouEntry>) -> Void) {
         let refreshDate = Date().addingTimeInterval(15 * 60)
         Task {
             guard let client = SessionKeychain.client() else {
-                completion(
-                    Timeline(entries: [.notPaired], policy: .after(refreshDate)),
-                    nil
-                )
+                completion(Timeline(entries: [.notPaired], policy: .after(refreshDate)))
                 return
             }
             let entry: NeedsYouEntry
@@ -41,7 +35,7 @@ struct NeedsYouProvider: TimelineProvider {
             } catch {
                 entry = .failed
             }
-            completion(Timeline(entries: [entry], policy: .after(refreshDate)), nil)
+            completion(Timeline(entries: [entry], policy: .after(refreshDate)))
         }
     }
 }
@@ -121,6 +115,7 @@ struct NeedsYouWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: NeedsYouProvider()) { entry in
             WidgetContent(entry: entry)
+                .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Needs you")
         .description("What needs your attention.")
@@ -166,9 +161,6 @@ private struct WidgetContent: View {
             }
         }
         .privacySensitive()
-        .containerBackground(for: .widget) {
-            Color.clear
-        }
     }
 }
 
