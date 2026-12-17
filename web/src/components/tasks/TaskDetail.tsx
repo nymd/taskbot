@@ -132,6 +132,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   // "Mark done" only moves the task to the Resolved group; the server has no undo for it, so the
   // UI says it stays in the list. "Delete" removes it for good, after confirmation.
   const complete = () => {
+    setFailed(null);
     api.completeTask(task.id).then(() => {
       // The list refetches via the tasks version; the task moves to Resolved.
     }).catch((e) => {
@@ -141,6 +142,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
 
   const remove = () => {
     if (!confirm('Delete this task? It is removed for good and cannot be recovered.')) return;
+    setFailed(null);
     api.deleteTask(task.id).catch((e) => {
       setFailed({ label: 'Delete task', message: errorMessage(e, 'Could not delete the task.'), retry: remove });
     });
@@ -202,7 +204,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           </button>
           {menu && <Menu align="right" onClose={() => setMenu(false)} items={[
             { label: 'Mark done', hint: 'Stays in the list under Resolved', onSelect: complete },
-            { label: 'Delete', hint: 'Removed for good', danger: true, onSelect: remove },
+            { label: 'Delete', hint: 'Removed for good — it cannot come back', danger: true, onSelect: remove },
           ]} />}
         </span>
         <div className="task-detail__nav">
@@ -247,16 +249,16 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
         {hasReadyDraft && (
           <div className="task-detail__lead task-detail__lead--draft">
             <span className="task-detail__lead-title">Review draft</span>
-            <p className="task-detail__lead-text">The email below is written and ready. Review it below, then send it from the draft card.</p>
+            <p className="task-detail__lead-text">The email below is written and ready. Review it below, then send it from the draft card. Starting this task now would hand it to the bot for more work while the draft waits.</p>
           </div>
         )}
 
-        {task.state === 'todo' && !task.threadBotId && !hasReadyDraft && activeDrafts.length > 0 && (
+        {task.state === 'todo' && !task.threadBotId && (
           <div className="task-detail__lead">
             <button type="button" className="btn btn--primary task-detail__start" onClick={start}>
               Start
             </button>
-            <p className="task-detail__lead-text">Starting hands this to the bot and it begins working right away; the draft below stays untouched until you send it.</p>
+            <p className="task-detail__lead-text">Starting hands this to the bot and it begins working right away.{hasReadyDraft ? ' The draft below stays untouched until you send it.' : ''}</p>
           </div>
         )}
 
