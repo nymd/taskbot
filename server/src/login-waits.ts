@@ -14,7 +14,7 @@ import './p2-schema.js';
 /** The built-ins that touch the computer or reach the logged-in browser; gated while a login wait is open. */
 export const LOGIN_WAIT_GATED_TOOLS = new Set([
   'computer_screenshot', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_drag',
-  'open_browser', 'shell', 'save_file', 'request_captcha_help', 'delegate_coding_task',
+  'open_browser', 'shell', 'save_file', 'keep_file', 'request_captcha_help', 'delegate_coding_task',
   'search_web', 'read_webpage', 'read_pages',
 ]);
 
