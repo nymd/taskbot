@@ -22,7 +22,7 @@ import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
 import { emailBlock, emailKeyBlocked, emailSendBlocked } from '../email-policy.js';
-import { isRestrictedBot, restrictedLabel, taskTurnResumed, taskTurnSettled } from '../task-threads.js';
+import { isRestrictedBot, restrictedLabel, taskTurnPaused, taskTurnResumed, taskTurnSettled } from '../task-threads.js';
 
 const llm = llmClient(360_000);
 
@@ -675,6 +675,8 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
       setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key || c.name), since: now() } });
+      // A paused turn is waiting on the user: a task thread's task says so until the card is answered.
+      taskTurnPaused(botId);
       hub.emit(userId, { type: 'tasks', botId });
       // Every origin files an inbox item so the request can be answered from a phone. Self shows the
       // arguments; user and routine get fixed text that never leaks them.

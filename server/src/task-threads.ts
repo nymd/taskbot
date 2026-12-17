@@ -225,13 +225,13 @@ export function taskTurnSettled(botId: string, info: { lastText: string; errored
 
 /**
  * Whether the thread or one of its helpers is waiting on the user right now: a pending approval, an
- * open question card, an open login wait or a paused turn.
+ * open question card or an open login wait. A queued turn is not a wait: a thread with a turn in
+ * flight (or parked) keeps working until its turn really ends.
  */
 export function taskWaitingOnUser(botId: string): boolean {
   for (const id of subtreeOf(botId)) {
     if (db.prepare("SELECT 1 FROM approvals WHERE bot_id=? AND status='pending' LIMIT 1").get(id)) return true;
     if (db.prepare("SELECT 1 FROM login_waits WHERE bot_id=? AND status='open' LIMIT 1").get(id)) return true;
-    if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(id)) return true;
     if (endsWithPendingQuestion(id)) return true;
   }
   return false;
@@ -266,7 +266,18 @@ function endsWithPendingQuestion(botId: string): boolean {
 export function taskTurnResumed(botId: string): void {
   const t = db.prepare("SELECT id, bot_id FROM tasks WHERE thread_bot_id=? AND state IN ('needs_input','ready')").get(botId) as any;
   if (!t) return;
-  db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE id=?").run(now(), t.id);
+  setTaskState(t, 'working');
+}
+
+/** A thread's turn paused on an approval: its task is waiting on the user until the card is answered. */
+export function taskTurnPaused(botId: string): void {
+  const t = db.prepare("SELECT id, bot_id FROM tasks WHERE thread_bot_id=? AND state='working'").get(botId) as any;
+  if (!t) return;
+  setTaskState(t, 'needs_input');
+}
+
+function setTaskState(t: { id: string; bot_id: string }, state: string): void {
+  db.prepare('UPDATE tasks SET state=?, updated_at=? WHERE id=?').run(state, now(), t.id);
   const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(t.bot_id) as any;
   if (owner) emitTasks(owner.user_id, t.bot_id);
 }

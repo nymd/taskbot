@@ -955,6 +955,8 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
   // rule or a blocked row the wider lookup finds stays a block on a task thread too.
   if (rd && (base.keys.some((k) => isBlockedKey(userId, k)) || rd.decision === 'block')) return { decision: 'block', key: '', keys: [], title: toolName };
   if (rd && widerBlock(userId, toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
+  // A blocked row for the tool is a block whatever the gate below would ask for.
+  if (isBlockedKey(userId, toolName)) return { decision: 'block', key: '', keys: [], title: toolName };
   // The restricted gate for task threads (and any bot under one): every call a thread must not run
   // unwatched asks, decided before any policy row, permission rule or Always-allow can lift it.
   if (isRestrictedBot(opts?.botId)) {
@@ -1013,12 +1015,13 @@ function widerBlock(userId: string, toolName: string, args: any): boolean {
 
 function isBlockedKey(userId: string, key: string): boolean {
   const at = key.lastIndexOf('@');
-  if (at > 0) {
-    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
-    if (p) return p.mode === 'blocked';
-  }
-  const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, at > 0 ? key.slice(0, at) : key) as any;
-  return p2?.mode === 'blocked';
+  const slug = at > 0 ? key.slice(0, at) : key;
+  const exact = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
+  if (exact) return exact.mode === 'blocked';
+  // A policy row is stored in the slug's own casing, so the name is also read case-insensitively: a
+  // blocked row can never be missed by a lookup that used another spelling of the same slug.
+  const any = db.prepare("SELECT mode FROM policies WHERE user_id=? AND upper(tool)=upper(?)").all(userId, slug) as any[];
+  return any.some((r) => r.mode === 'blocked');
 }
 
 function basePolicyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
