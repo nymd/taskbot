@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { Cron } from 'croner';
 import { db, now } from '../src/db.js';
 import { initRoutines, cronFireForTests, handleRoutineEvent, lastFlushDelay, runRoutine, unscheduleRoutine } from '../src/routines.js';
-import { beat, listPausedMissed, missedApi, startMissedWork } from '../src/missed.js';
+import { beat, listPausedMissed, missedApi, recordPausedMissed, startMissedWork } from '../src/missed.js';
 import { setFullPause } from '../src/agent/origin.js';
 import { fileItem } from '../src/inbox.js';
+import { env } from '../src/env.js';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const T0 = Date.parse('2026-06-01T00:00:00Z');
 const MIN = 60_000;
@@ -253,6 +256,23 @@ test('a paused event run re-buffers the event with a 30s floor', () => {
     assert.equal(missedRows('u_pa3').length, 0);
   } finally {
     setFullPause('u_pa3', false);
+  }
+});
+
+test('event runs count toward the daily run cap', async () => {
+  seedUser('u_cap'); seedBot('b_cap', 'u_cap'); seedRoutine('r_cap', 'b_cap', 'event:GMAIL_CAP');
+  initRoutines(async () => {});
+  db.prepare('DELETE FROM routine_runs').run();
+  const prevCap = env.routineMaxRunsPerDay;
+  env.routineMaxRunsPerDay = 2;
+  try {
+    assert.deepEqual(runRoutine('r_cap'), { ok: true });
+    await sleep(5); // let the in-flight promise settle
+    assert.deepEqual(runRoutine('r_cap'), { ok: true });
+    await sleep(5);
+    assert.deepEqual(runRoutine('r_cap'), { ok: false, reason: 'daily limit of 2 runs reached' });
+  } finally {
+    env.routineMaxRunsPerDay = prevCap;
   }
 });
 

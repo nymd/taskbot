@@ -137,7 +137,7 @@ export function runRoutine(id: string, opts: { manual?: boolean; prompt?: string
   }
   db.prepare('UPDATE routines SET last_run_at=? WHERE id=?').run(now(), id);
   appendRow(r.bot_id, 'event', { type: 'event', event: 'routine-run', text: `Running routine: ${r.name}`, ref: id });
-  if (!(isEventSchedule(r.schedule) && !opts.manual)) recordRun(r.user_id, id);
+  recordRun(r.user_id, id); // every started run counts toward the daily cap, event runs included
   const p = enqueueFn(r.bot_id, { type: 'routine', routineId: id, name: r.name, prompt: opts.prompt ?? r.prompt });
   markInFlight(id, p);
   p.then(() => scheduleFlush(id), () => scheduleFlush(id));
