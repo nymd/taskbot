@@ -136,7 +136,7 @@ function RoutineRow({ r, bot }: { r: Routine; bot: Bot }) {
   );
 }
 
-export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea, search, onSearch, selectedId, onSelect, onAdded, onPatched }: {
+export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea, search, onSearch, selectedId, onSelect, onAdded, onPatched, addRef }: {
   tasks: WorkspaceTask[] | null;
   loadError: string | null;
   sections: TaskSection[];
@@ -150,6 +150,8 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
   onSelect: (id: string) => void;
   onAdded: (t: WorkspaceTask) => void;
   onPatched: (t: WorkspaceTask) => void;
+  /** Ref to the add-a-task form; the empty detail pane focuses it via "Add a task". */
+  addRef?: React.MutableRefObject<HTMLFormElement | null>;
 }) {
   const formFactor = useFormFactor();
   const bots = useStore((s) => s.bots);
@@ -261,7 +263,7 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
           onChange={(e) => onSearch(e.target.value)}
         />
       )}
-      <form className="ws-add" onSubmit={submitAdd}>
+      <form className="ws-add" onSubmit={submitAdd} ref={addRef}>
         <span className="ws-add__plus" aria-hidden>+</span>
         <input
           type="text"

@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
-import { useVersion } from '../../configStore';
-import { useFormFactor } from '../../store';
+import { useConfigUI, useVersion } from '../../configStore';
+import { useStore, useFormFactor } from '../../store';
 import { useAreaFilter } from '../../components/areaFilter';
 import { TaskDetail } from './TaskDetail';
 import { TaskList, buildSections, type TasksTab } from './TaskList';
 import type { WorkspaceTask } from './tasksApi';
 import './tasks.css';
+
+const LS_LAST_TASK = 'taskbot.lastSelectedTask';
 
 /** Two-pane tasks workspace: the list on the left, the selected task on the right.
  *  On a phone the list is full screen and selecting a task shows the detail with a back button. */
@@ -19,7 +21,20 @@ export function TasksScreen() {
   const [tab, setTab] = useState<TasksTab>('all');
   const [area, setArea] = useAreaFilter('tasks');
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    try { return localStorage.getItem(LS_LAST_TASK); } catch { return null; }
+  });
+  const addRef = useRef<HTMLFormElement>(null);
+
+  // Restore the last selection when it still exists; drop it once it does not.
+  useEffect(() => {
+    if (tasks === null) return;
+    if (selectedId && !tasks.some((t) => t.id === selectedId)) setSelectedId(null);
+  }, [tasks, selectedId]);
+
+  useEffect(() => {
+    try { if (selectedId) localStorage.setItem(LS_LAST_TASK, selectedId); else localStorage.removeItem(LS_LAST_TASK); } catch { /* ignore */ }
+  }, [selectedId]);
 
   useEffect(() => {
     let alive = true;
@@ -39,6 +54,8 @@ export function TasksScreen() {
   const flat = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const selected = selectedId ? (tasks ?? []).find((t) => t.id === selectedId) ?? null : null;
   const index = selected ? flat.findIndex((t) => t.id === selected.id) : -1;
+  const searching = search.trim() !== '';
+  const filtered = area !== 'all' || searching;
 
   const move = (dir: 1 | -1) => {
     if (flat.length === 0) return;
@@ -70,6 +87,7 @@ export function TasksScreen() {
       onSelect={setSelectedId}
       onAdded={addTask}
       onPatched={patchTask}
+      addRef={addRef}
     />
   );
 
@@ -98,8 +116,23 @@ export function TasksScreen() {
       <div className="tasks-screen__detail">
         {selected ? (
           <TaskDetail key={selected.id} task={selected} index={index} count={flat.length} onPrev={() => move(-1)} onNext={() => move(1)} />
+        ) : tasks === null ? (
+          <div className="tasks-screen__empty">Loading…</div>
+        ) : tab === 'scheduled' ? (
+          <div className="tasks-screen__empty">Pick a routine on the left to see its details.</div>
+        ) : filtered && tasks.length > 0 ? (
+          <div className="tasks-screen__empty">
+            <div className="tasks-screen__empty-title">No tasks match</div>
+            <p className="tasks-screen__empty-sub">Nothing in {area !== 'all' ? `the ${area} area` : 'your search'} matches right now.</p>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setArea('all'); setSearch(''); }}>Clear filters</button>
+          </div>
         ) : (
-          <div className="tasks-screen__empty">Select a task</div>
+          <div className="tasks-screen__empty">
+            <div className="tasks-screen__empty-title">No tasks yet</div>
+            <p className="tasks-screen__empty-sub">Add one here, or ask a bot for a few things at once and they’ll show up in this list.</p>
+            <button type="button" className="btn btn--primary btn--sm" onClick={() => addRef.current?.querySelector<HTMLInputElement>('input')?.focus()}>Add a task</button>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => useConfigUI.getState().openBotSettings(useStore.getState().selectedBotId ?? '', 'routines')}>Create a routine</button>
+          </div>
         )}
       </div>
     </main>
