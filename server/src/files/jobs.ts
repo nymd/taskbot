@@ -69,7 +69,26 @@ function succeed(id: string, result: Extraction): void {
   db.prepare('UPDATE files SET attempts=0 WHERE id=?').run(id);
 }
 
+/** The whole job including its bookkeeping. A database throw outside the extractor (SQLITE_BUSY, a
+ *  full disk) is logged, frees the running slot and keeps the queue pumping instead of escaping as
+ *  an unhandled rejection that ends the process. */
 async function runJob(id: string): Promise<void> {
+  const gen = generation;
+  try {
+    await runJobOnce(id);
+  } catch (err: any) {
+    console.warn(`[files] extraction job bookkeeping for ${id} failed: ${err?.message ?? err}`);
+    if (generation !== gen) return;
+    running = null;
+    try {
+      pump();
+    } catch (err2: any) {
+      console.warn(`[files] pump after the failed bookkeeping for ${id}: ${err2?.message ?? err2}`);
+    }
+  }
+}
+
+async function runJobOnce(id: string): Promise<void> {
   const gen = generation;
   const row = db.prepare('SELECT user_id,name,attempts FROM files WHERE id=?').get(id) as { user_id: string; name: string; attempts: number } | undefined;
   // A missing row drops the job; a row already at 2 attempts is finished as failed without running.

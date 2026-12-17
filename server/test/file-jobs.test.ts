@@ -315,3 +315,49 @@ test('a new unreadable result keeps readable old parts and sets the file partial
   assert.equal(rows.length, 1);
   assert.equal(rows[0].text, 'old text');
 });
+
+test('a database failure in the job bookkeeping is logged and the queue keeps pumping', async () => {
+  resetJobsForTests();
+  // A slow recheck means only the job's own recovery can start the next job.
+  setJobTimingsForTests({ recheckMs: 30_000, pollMs: 20, timeoutMs: 30_000 });
+  const { fn, gates } = gatedExtractor();
+  setExtractorForTests(fn);
+  const pausedUid = user('fjDbPaused');
+  const otherUid = user('fjDbOther');
+  const a = create(pausedUid, 'a.txt');
+  const b = create(otherUid, 'b.txt');
+  enqueueExtraction(a.id);
+  enqueueExtraction(b.id);
+  startExtractionJobs();
+  assert.equal(isExtracting(a.id), true);
+  // The pause aborts the running job and its catch block refunds the attempt; that write fails.
+  const origPrepare = db.prepare.bind(db);
+  (db as any).prepare = (sql: string) => {
+    if (sql.includes('attempts=attempts-1')) throw new Error('disk full');
+    return origPrepare(sql);
+  };
+  try {
+    setFullPause(pausedUid, true);
+    await new Promise<void>((resolve, reject) => {
+      let tries = 0;
+      const check = () => {
+        if (gates.length >= 2) {
+          gates[1].settle();
+          resolve();
+        } else if (++tries > 200) {
+          reject(new Error('the next job never started after the failed bookkeeping'));
+        } else {
+          setTimeout(check, 5);
+        }
+      };
+      check();
+    });
+    await waitForJobsForTests();
+    assert.equal(getFile(otherUid, b.id)!.status, 'ready');
+    assert.equal(isExtracting(a.id), false);
+    assert.equal(getFile(pausedUid, a.id)!.status, 'processing');
+  } finally {
+    (db as any).prepare = origPrepare;
+    setFullPause(pausedUid, false);
+  }
+});
