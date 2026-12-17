@@ -37,6 +37,8 @@ struct NeedsYouProvider: TimelineProvider {
             do {
                 let items = try await client.inbox()
                 state = .data(NeedsSummary(items: items))
+            } catch TaskbotError.unauthorized {
+                state = .notPaired
             } catch {
                 state = .failed
             }
