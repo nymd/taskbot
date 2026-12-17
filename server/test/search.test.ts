@@ -1,4 +1,4 @@
-import { test, afterEach } from 'node:test';
+import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { db, now } from '../src/db.js';
@@ -143,6 +143,17 @@ test('context reads the rows around a message and nothing else', async () => {
   assert.equal(badGen.status, 400);
   const noBot = await get(a.cookie, `/api/search/context?generation=1&seq=1`);
   assert.equal(noBot.status, 404);
+});
+
+test('context keeps the newlines of message text', async () => {
+  const a = seed('a');
+  message(a.botId, 1, 'first line\n\nsecond line', T + 1);
+  message(a.botId, 2, 'a third line', T + 2);
+  const res = await get(a.cookie, `/api/search/context?botId=${a.botId}&generation=1&seq=1`);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { rows: any[] };
+  const first = body.rows.find((r) => r.seq === 1);
+  assert.equal(first.text, 'first line\n\nsecond line', 'the context text is not flattened');
 });
 
 test('the scope is the channel, and all=1 opens every scope', async () => {
@@ -394,6 +405,49 @@ test('settings match on their title and keywords', async () => {
   assert.deepEqual(memory.map((h) => h.target.section), ['memory']);
   const none = await hits(a.cookie, { q: 'qqqqzzzz', kinds: 'setting' });
   assert.deepEqual(none, []);
+});
+
+test('settings match whole words only, from the start, with at least 3 characters', async () => {
+  const a = seed('a');
+  // "in" and "co" are substrings of many keywords but not words of their own.
+  const short = await hits(a.cookie, { q: 'in co', kinds: 'setting' });
+  assert.deepEqual(short, [], 'a two-character fragment matches nothing');
+  // A word that starts inside another word does not match: "brief" is a substring of "briefings".
+  const inside = await hits(a.cookie, { q: 'rief', kinds: 'setting' });
+  assert.deepEqual(inside, [], 'a mid-word fragment matches nothing');
+  // A word at the start of a keyword still matches: "pause" starts "paused", "bot" starts "bots".
+  const pause = await hits(a.cookie, { q: 'pause', kinds: 'setting' });
+  assert.deepEqual(pause.map((h) => h.target.section), ['autonomy']);
+  const bot = await hits(a.cookie, { q: 'bot', kinds: 'setting' });
+  assert.deepEqual(bot.map((h) => h.target.section), ['bot']);
+  // A longer query still works word by word: one whole word is enough.
+  const mixed = await hits(a.cookie, { q: 'in permissions', kinds: 'setting' });
+  assert.deepEqual(mixed.map((h) => h.target.section), ['permissions']);
+});
+
+test('a meeting-search failure is logged without the query and other kinds still come back', async () => {
+  const a = seed('a');
+  task(a.userId, a.botId, 't_ok', { description: 'quokka plan' });
+  const warn = mock.method(console, 'warn', () => {});
+  try {
+    // Drop the meeting index table: the meeting search then fails inside searchMeetings.
+    db.prepare('DROP TABLE meeting_text_fts').run();
+    const res = await get(a.cookie, `/api/search?q=${encodeURIComponent('quokka')}&kinds=task,meeting`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { hits: any[] };
+    assert.deepEqual(body.hits.map((h) => h.kind), ['task'], 'the other kinds still come back');
+    assert.ok(warn.mock.calls.length >= 1, 'the failure is logged');
+    for (const call of warn.mock.calls) {
+      const logged = call.arguments.map(String).join(' ');
+      assert.ok(!logged.includes('quokka'), 'the log carries no query text');
+    }
+  } finally {
+    mock.restoreAll();
+    db.prepare(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS meeting_text_fts USING fts5(text, content='meeting_text', content_rowid='id', tokenize='porter unicode61')`,
+    ).run();
+    db.prepare(`INSERT INTO meeting_text_fts(rowid, text) SELECT id, text FROM meeting_text`).run();
+  }
 });
 
 test('an unknown kind is a 400 and every kind at once is the default', async () => {

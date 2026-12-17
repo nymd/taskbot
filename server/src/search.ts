@@ -307,11 +307,11 @@ function fileHits(userId: string, q: string, scope: string | null, all: boolean)
 // ---------- settings ----------
 
 function settingHits(q: string): SearchHit[] {
-  const words = (q.match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.toLowerCase());
+  const words = (q.match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => w.length >= 3);
   const out: SearchHit[] = [];
   for (const s of SECTIONS) {
     const haystack = `${s.title} ${s.keywords}`.toLowerCase();
-    if (!words.some((w) => haystack.includes(w))) continue;
+    if (!words.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}(\\s|$)`).test(haystack))) continue;
     out.push({ kind: 'setting', title: s.title, snippet: s.keywords, at: null, channelId: null, target: { section: s.section } });
   }
   return out.slice(0, PER_KIND);
@@ -325,6 +325,7 @@ function meetingHits(userId: string, q: string): SearchHit[] {
   try {
     found = searchMeetings(userId, { query: q, limit: PER_KIND });
   } catch {
+    console.warn('[search] meeting search failed');
     return [];
   }
   const out: SearchHit[] = [];
@@ -417,6 +418,6 @@ searchApi.get('/context', (c) => {
   const after = db.prepare(`${contextSql} AND seq>? ORDER BY seq ASC LIMIT ?`).all(bot.id, gen, seq, CONTEXT_EACH) as any[];
   const rows = [...before.reverse(), ...anchor, ...after];
   return c.json({
-    rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: oneLine(r.text).slice(0, CONTEXT_TEXT) })),
+      rows: rows.map((r) => ({ seq: Number(r.seq), createdAt: Number(r.created_at), role: String(r.role ?? ''), text: String(r.text ?? '').slice(0, CONTEXT_TEXT) })),
   });
 });
