@@ -533,8 +533,11 @@ async function runTurn(botId: string, trigger: Trigger) {
       if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
       const run = modelCallForTests ?? callModel;
+      // A full pause may have started while buildPreparedInput (which compacts) ran: stop before the model call.
+      const prepared = await buildPreparedInput(botId, system, origin);
+      if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
       const result = await withOverflowRecovery(
-        async () => run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined, await buildPreparedInput(botId, system, origin)),
+        async () => run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined, prepared),
         {
           budget: () => contextBudget(botId, { refresh: true }),
           compact: async (limit, transcriptChars) => {
