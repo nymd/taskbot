@@ -85,7 +85,7 @@ export function ChannelView() {
   };
 
   const deleteChannel = async () => {
-    if (!window.confirm(`Delete #${channel.slug}?`)) return;
+    if (!window.confirm(`Delete #${channel.name}?`)) return;
     setError(null);
     try {
       await channelsApi.del(channel.id);
@@ -115,7 +115,7 @@ export function ChannelView() {
           </button>
         )}
         <ChannelIcon icon={channel.icon} color={channel.color} size={24} />
-        <span className="channel-view__title" title={channel.name}>{channel.slug}</span>
+        <span className="channel-view__title" title={channel.name}>{channel.name}</span>
         <span className="channel-view__menu-anchor">
           <button
             type="button"
@@ -167,7 +167,7 @@ export function ChannelView() {
           </div>
         ) : undefined}
       />
-      <Composer bot={thread} running={!!live?.isRunning} placeholder={`Message #${channel.slug}`} />
+      <Composer bot={thread} running={!!live?.isRunning} placeholder={`Message #${channel.name}`} />
       {error && <div className="toast" role="status">{error}</div>}
     </main>
   );
