@@ -15,6 +15,7 @@ struct TaskbotApp: App {
                 .environment(session)
                 .preferredColorScheme(nil)
                 .task {
+                    session.start()
                     pushController.session = session
                 }
         }

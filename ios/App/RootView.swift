@@ -14,7 +14,6 @@ enum Tab: Hashable {
 struct RootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab: Tab = .needsYou
 
     var body: some View {
         Group {
@@ -26,9 +25,6 @@ struct RootView: View {
             }
         }
         .tint(Theme.link)
-        .task {
-            session.start()
-        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 session.sceneBecameActive()
@@ -37,15 +33,17 @@ struct RootView: View {
     }
 
     private var signedInShell: some View {
-        TabView(selection: $selectedTab) {
-            NeedsYouRootView(selectedTab: $selectedTab)
+        @Bindable var session = session
+        
+        return TabView(selection: $session.selectedTab) {
+            NeedsYouRootView(selectedTab: $session.selectedTab)
                 .tabItem {
                     Label("Needs you", systemImage: "tray")
                 }
                 .badge(session.inbox.badge)
                 .tag(Tab.needsYou)
 
-            TasksRootView(selectedTab: $selectedTab)
+            TasksRootView(selectedTab: $session.selectedTab)
                 .tabItem {
                     Label("Tasks", systemImage: "checklist")
                 }
@@ -82,11 +80,11 @@ struct RootView: View {
             guard let link else { return }
             switch link.kind {
             case .approval, .inbox:
-                selectedTab = .needsYou
+                session.selectedTab = .needsYou
             case .task:
-                selectedTab = .tasks
+                session.selectedTab = .tasks
             case .question:
-                selectedTab = .chats
+                session.selectedTab = .chats
             }
         }
     }
