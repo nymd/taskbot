@@ -311,3 +311,31 @@ test('main-scope scan excludes channel-filed and channel-commitment items', () =
   db.prepare("DELETE FROM bots WHERE id='b_scope'").run();
   db.prepare("DELETE FROM users WHERE id='u_scope'").run();
 });
+
+test('the scan limit counts main-scope items only: a busy channel cannot hide them', () => {
+  initChannels();
+  const t = now();
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_limit', 'u_limit@test.com', 'L', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_limit', 'u_limit', 'Primary', 1, t, t);
+  db.prepare("INSERT OR REPLACE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_limit_ch', 'u_limit', 'Channel', 'Channel', 1, t, t);
+  db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,greeting_pending,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run('chn_limit', 'u_limit', 'Channel', 'ch-limit', 'topic', 'blue', '', 'b_limit_ch', 0, t, t);
+
+  const insertItem = (id: string, key: string, botId: string, priority: string, at: number) =>
+    db.prepare("INSERT OR REPLACE INTO inbox_items(id,user_id,bot_id,kind,priority,title,body,recommendation,source,dedupe_key,status,created_at,updated_at) VALUES (?,'u_limit',?,'finding',?,?, '','','',?,'open',?,?)")
+      .run(id, botId, priority, `Item ${id}`, key, at, at);
+  // 35 channel findings, urgent and the newest: they fill any list that filters after the limit.
+  for (let i = 0; i < 35; i++) insertItem(`inb_ch_${i}`, `ch:${i}`, 'b_limit_ch', 'urgent', t + 200 + i);
+  // Three main-scope findings: one urgent, two normal.
+  insertItem('inb_main_first', 'main-first', 'b_limit', 'urgent', t + 100);
+  insertItem('inb_main_2', 'main-2', 'b_limit', 'normal', t + 1);
+  insertItem('inb_main_3', 'main-3', 'b_limit', 'normal', t + 2);
+
+  const keys = mainScopeItems('u_limit').map((i) => i.dedupeKey);
+  assert.deepEqual(keys, ['main-first', 'main-3', 'main-2'], 'the limit counts main-scope items, not the channel backlog');
+
+  db.prepare("DELETE FROM inbox_items WHERE user_id='u_limit'").run();
+  db.prepare("DELETE FROM channels WHERE id='chn_limit'").run();
+  db.prepare("DELETE FROM bots WHERE id IN ('b_limit_ch','b_limit')").run();
+  db.prepare("DELETE FROM users WHERE id='u_limit'").run();
+});
