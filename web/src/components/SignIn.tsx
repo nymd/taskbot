@@ -28,17 +28,23 @@ export function SignIn() {
         </div>
         <h1 className="signin__title">Taskbot</h1>
         <p className="signin__sub">Agents with their own computers. Hand them a task and they get it done.</p>
-        <a className="btn btn--primary signin__google" href="/api/auth/google/start">
-          <GoogleG /> Sign in with Google
-        </a>
         {devLogin && (
-          <form className="signin__dev" onSubmit={dev}>
-            <div className="signin__divider"><span>Dev sign-in</span></div>
+          <form className="signin__dev signin__dev--first" onSubmit={dev}>
+            <div className="signin__divider"><span>Sign in with email</span></div>
             <input className="text-input" type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
             <input className="text-input" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" />
-            <button type="submit" className="btn btn--secondary" disabled={busy}>{busy ? 'Signing in…' : 'Continue with email'}</button>
+            <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Signing in…' : 'Continue'}</button>
           </form>
         )}
+        <a className="btn btn--secondary signin__google" href="/api/auth/google/start">
+          <GoogleG /> Sign in with Google
+        </a>
+        <p className="signin__note">
+          {devLogin
+            ? 'Email sign-in stays on this server. '
+            : 'This installation signs in through Google. '}
+          Google sign-in and connected apps are optional and run through outside services (Google, Composio); everything else stays here.
+        </p>
         {error && <div className="card__error signin__error">{error}</div>}
         <p className="signin__foot">Open source. Not affiliated with xAI.</p>
       </div>

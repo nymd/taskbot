@@ -140,6 +140,9 @@
 .signin__google { width: 100%; gap: 10px; }
 .signin__google svg { background: #FFFFFF; border-radius: 50%; padding: 1px; width: 18px; height: 18px; }
 .signin__dev { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 20px; }
+.signin__dev--first { margin-top: 0; }
+.signin__dev--first + .signin__google { margin-top: 12px; }
+.signin__note { margin: 16px 0 0; font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); text-align: center; }
 .signin__divider { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 .signin__divider::before, .signin__divider::after { content: ''; flex: 1; height: 0.5px; background: var(--color-border-secondary); }
 .signin__error { padding: 12px 0 0; text-align: center; }
