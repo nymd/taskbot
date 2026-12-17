@@ -142,40 +142,40 @@ const PROPOSE_NOT_A_TASK = 'Only available while working on a task.';
 
 const proposeEmailDraftImpl = async (a: any, ctx: { userId: string; botId: string }) => {
   const t = taskOfThread(ctx.botId);
-    if (!t) return { output: PROPOSE_NOT_A_TASK, summary: 'No task' };
-    const to = parseRecipients(a?.to);
-    if (!to) return { output: 'propose_email_draft needs "to" as a list of addresses without control characters', summary: 'Nothing proposed' };
-    const cc = parseRecipients(a?.cc);
-    if (!cc) return { output: 'propose_email_draft needs "cc" as a list of addresses without control characters', summary: 'Nothing proposed' };
-    const bcc = parseRecipients(a?.bcc);
-    if (!bcc) return { output: 'propose_email_draft needs "bcc" as a list of addresses without control characters', summary: 'Nothing proposed' };
-    const subjectErr = checkSubject(a?.subject);
-    if (subjectErr) return { output: `propose_email_draft: ${subjectErr}`, summary: 'Nothing proposed' };
-    if (typeof a?.body !== 'string') return { output: 'propose_email_draft needs a body string', summary: 'Nothing proposed' };
-    const account = typeof a?.account === 'string' && a.account.trim() ? a.account.trim() : null;
+  if (!t) return { output: PROPOSE_NOT_A_TASK, summary: 'No task' };
+  const to = parseRecipients(a?.to);
+  if (!to) return { output: 'propose_email_draft needs "to" as a list of addresses without control characters', summary: 'Nothing proposed' };
+  const cc = parseRecipients(a?.cc);
+  if (!cc) return { output: 'propose_email_draft needs "cc" as a list of addresses without control characters', summary: 'Nothing proposed' };
+  const bcc = parseRecipients(a?.bcc);
+  if (!bcc) return { output: 'propose_email_draft needs "bcc" as a list of addresses without control characters', summary: 'Nothing proposed' };
+  const subjectErr = checkSubject(a?.subject);
+  if (subjectErr) return { output: `propose_email_draft: ${subjectErr}`, summary: 'Nothing proposed' };
+  if (typeof a?.body !== 'string') return { output: 'propose_email_draft needs a body string', summary: 'Nothing proposed' };
+  const account = typeof a?.account === 'string' && a.account.trim() ? a.account.trim() : null;
 
-    const busy = rowsOfTask(t.id).some((r) => r.status === 'sending' || r.status === 'unknown');
-    if (busy) return { output: 'The task already has an email being sent or awaiting confirmation. Wait for it to settle before proposing another.', summary: 'Nothing proposed' };
+  const busy = rowsOfTask(t.id).some((r) => r.status === 'sending' || r.status === 'unknown');
+  if (busy) return { output: 'The task already has an email being sent or awaiting confirmation. Wait for it to settle before proposing another.', summary: 'Nothing proposed' };
 
-    const ts = now();
-    const existing = rowsOfTask(t.id).find((r) => r.status === 'draft' || r.status === 'failed');
-    let id: string;
-    let rev: number;
-    if (existing) {
+  const ts = now();
+  const existing = rowsOfTask(t.id).find((r) => r.status === 'draft' || r.status === 'failed');
+  let id: string;
+  let rev: number;
+  if (existing) {
       id = existing.id;
       rev = existing.rev + 1;
       db.prepare(
         'UPDATE task_drafts SET account=?, to_json=?, cc_json=?, bcc_json=?, subject=?, body=?, thread_id=?, rev=?, status=?, error=?, updated_at=? WHERE id=?',
       ).run(account, JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), a.subject, a.body, existing.thread_id ?? null, rev, 'draft', null, ts, id);
-    } else {
+  } else {
       id = newId('tdraft');
       rev = 1;
       db.prepare(
         'INSERT INTO task_drafts(id,task_id,user_id,account,to_json,cc_json,bcc_json,subject,body,thread_id,rev,status,error,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)',
       ).run(id, t.id, ctx.userId, account, JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), a.subject, a.body, null, rev, 'draft', ts, ts);
-    }
-    emitTasks(ctx.userId, t.id);
-    return { output: JSON.stringify({ ok: true, id, rev, status: 'draft' }), summary: 'Proposed an email draft' };
+  }
+  emitTasks(ctx.userId, t.id);
+  return { output: JSON.stringify({ ok: true, id, rev, status: 'draft' }), summary: 'Proposed an email draft' };
 };
 
 /** The propose implementation, wrapped as a ToolDef by agent/tools-task-drafts.ts. */
