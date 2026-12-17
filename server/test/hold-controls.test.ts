@@ -260,25 +260,38 @@ test('interruptForPause leaves an interrupted item and relabels approval holds',
   assert.deepEqual(listHeld(userId).map((h) => h.kind).sort(), ['interrupted', 'message'], 'kinds map through listHeld');
 });
 
-test('supersedeTurns stops the queued turns of a running one: no model call, their text is in history', async () => {
+test('supersedeTurns stops the turns queued behind a running one, counted from before the queued turns could run', async () => {
   seed('hc_t5');
-  script([done], [done]);
+  // The running turn's model call blocks until the test releases it, so the queued turns cannot run
+  // before that: the model-call baseline is taken while they are still only queued.
+  let markStarted!: () => void;
+  const started = new Promise<void>((r) => { markStarted = r; });
+  let releaseCall!: () => void;
+  const release = new Promise<void>((r) => { releaseCall = r; });
   modelCalls = 0;
+  setModelCallForTests(async () => {
+    modelCalls++;
+    markStarted();
+    await release;
+    return { output: [done] };
+  });
   const firstTurn = enqueue('hc_t5', { type: 'user', text: 'running first' });
-  await waitFor(() => modelCalls >= 1);
+  await started;
   // A bot message and its helper queue up behind the running turn.
-  enqueue('hc_t5', { type: 'bot', fromBotId: 'hc_t5_other', fromName: 'Helper', text: 'queued helper text', depth: 0 });
+  const queuedHelper = enqueue('hc_t5', { type: 'bot', fromBotId: 'hc_t5_other', fromName: 'Helper', text: 'queued helper text', depth: 0 });
   const queued = enqueue('hc_t5', { type: 'user', text: 'queued turn text' });
+  assert.equal(modelCalls, 1, 'the baseline: only the running turn has called the model so far');
   supersedeTurns(['hc_t5']);
-  await Promise.all([firstTurn, queued]);
+  releaseCall();
+  await Promise.all([firstTurn, queuedHelper, queued]);
   await botQueue('hc_t5');
-  const callsAfterSupersede = modelCalls;
+  assert.equal(modelCalls, 1, 'the queued turns never called the model');
   // A turn enqueued afterwards runs normally.
-  script([done]);
+  setModelCallForTests(async () => { modelCalls++; return { output: [done] }; });
   await enqueue('hc_t5', { type: 'user', text: 'fresh after supersede' });
   await botQueue('hc_t5');
   const hist = historyText('hc_t5');
-  assert.equal(modelCalls, callsAfterSupersede + 1, 'only the fresh turn called the model');
+  assert.equal(modelCalls, 2, 'only the fresh turn called the model');
   assert.ok(hist.includes('queued turn text'), 'the superseded turn left its text in history');
   assert.ok(hist.includes('queued helper text'), 'the superseded bot message left its text in history');
   assert.ok(hist.includes('fresh after supersede'), 'the fresh turn ran');

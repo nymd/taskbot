@@ -205,8 +205,11 @@ export function turnDepthForTests(botId: string): number | undefined {
 export function enqueue(botId: string, trigger: Trigger): Promise<void> {
   if (trigger.type === 'user') clearCaptchaWait(botId);
   turnDepth.set(botId, (turnDepth.get(botId) ?? 0) + 1);
+  // The epoch is recorded now, when the turn joins the queue: a supersede that lands while the turn
+  // waits must still supersede it, so the turn is compared against the epoch it was queued under.
+  const epoch = turnEpochs.get(botId) ?? 0;
   const prev = queues.get(botId) ?? Promise.resolve();
-  const next = prev.then(() => runTurn(botId, trigger, turnEpochs.get(botId) ?? 0)).catch((e) => console.error('[agent] turn failed', botId, e));
+  const next = prev.then(() => runTurn(botId, trigger, epoch)).catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
   next.finally(() => {
     const left = Math.max(0, (turnDepth.get(botId) ?? 1) - 1);
