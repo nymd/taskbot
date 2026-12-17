@@ -15,7 +15,7 @@ devicesApi.post('/codes', requireCookieUser, (c) => {
   if (env.devLogin) return c.json({ error: 'pairing is off while DEV_LOGIN is on' }, 409);
   if (env.allowedEmails.length === 0) return c.json({ error: 'pairing needs a non-empty ALLOWED_EMAILS allowlist' }, 409);
   const { code, expiresAt } = mintCode(c.get('user').id);
-  return c.json({ url: `${url}?code=${encodeURIComponent(code)}`, code, expiresAt });
+  return c.json({ url, code, expiresAt });
 });
 
 devicesApi.post('/pair', async (c) => {

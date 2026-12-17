@@ -29,7 +29,9 @@ function sessionCookie(userId: string): string {
 async function pair(userId: string): Promise<string> {
   const codes = await makeApp().request('/api/devices/codes', { method: 'POST', headers: { cookie: sessionCookie(userId) } });
   assert.equal(codes.status, 200);
-  const { code } = (await codes.json()) as { code: string };
+  const { url, code } = (await codes.json()) as { url: string; code: string };
+  assert.equal(url, DEVICE_URL);
+  assert.ok(code);
   const paired = await makeApp().request('/api/devices/pair', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
