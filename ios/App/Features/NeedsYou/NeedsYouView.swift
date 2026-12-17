@@ -4,9 +4,11 @@ import TaskbotKit
 /// The Needs you list: open items grouped by priority, decisions first within a group.
 struct NeedsYouView: View {
     @Environment(AppSession.self) private var session
+    @Binding var notFoundMessage: String?
 
     @State private var actionError: String?
     @State private var declineTarget: InboxItem?
+    @State private var snoozeTarget: InboxItem?
 
     var body: some View {
         List {
@@ -16,6 +18,17 @@ struct NeedsYouView: View {
                         Text(actionError)
                             .font(.subheadline)
                             .foregroundStyle(Theme.danger)
+                        Spacer()
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+            if let notFoundMessage {
+                Section {
+                    HStack {
+                        Text(notFoundMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textSecondary)
                         Spacer()
                     }
                     .listRowBackground(Color.clear)
@@ -88,6 +101,27 @@ struct NeedsYouView: View {
                 Text(item.title)
             }
         }
+        .confirmationDialog(
+            "Snooze until when?",
+            isPresented: Binding(get: { snoozeTarget != nil }, set: { if !$0 { snoozeTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            ForEach(InboxActions.snoozeTargets(), id: \.label) { target in
+                Button(target.label) {
+                    if let item = snoozeTarget {
+                        snoozeTarget = nil
+                        update(item.id, status: .snoozed, snoozedUntil: target.at)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                snoozeTarget = nil
+            }
+        } message: {
+            if let item = snoozeTarget {
+                Text(item.title)
+            }
+        }
         .task {
             await session.inbox.reload()
         }
@@ -126,12 +160,8 @@ struct NeedsYouView: View {
     }
 
     private func snoozeActions(for item: InboxItem) -> some View {
-        Menu {
-            ForEach(InboxActions.snoozeTargets(), id: \.label) { target in
-                Button(target.label) {
-                    update(item.id, status: .snoozed, snoozedUntil: target.at)
-                }
-            }
+        Button {
+            snoozeTarget = item
         } label: {
             Label("Snooze", systemImage: "clock")
         }
@@ -223,7 +253,7 @@ struct InboxItemRow: View {
 
 #Preview {
     NavigationStack {
-        NeedsYouView()
+        NeedsYouView(notFoundMessage: .constant(nil))
             .environment(AppSession())
     }
 }

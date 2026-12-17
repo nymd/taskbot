@@ -18,6 +18,9 @@ final class TasksModel {
     private(set) var tasks: [TaskItem] = []
     private(set) var isLoading = false
     var loadError: String?
+    /// Shown when a push link's task is missing after a successful load; kept apart from `loadError`
+    /// so a failed load never re-triggers link resolution.
+    var linkMessage: String?
 
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?

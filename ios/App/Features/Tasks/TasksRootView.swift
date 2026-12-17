@@ -67,13 +67,14 @@ struct TasksRootView: View {
     private func openLinkedTask(_ id: String) async {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
+        model.linkMessage = nil
         let loaded = await model.reload()
         path = NavigationPath()
         guard session.pendingLink == PushLink(kind: .task, id: id), loaded else { return }
         if model.task(id: id) != nil {
             linkedTask = LinkedTask(id: id)
         } else {
-            model.loadError = "Could not find that item."
+            model.linkMessage = "Could not find that item."
         }
         session.pendingLink = nil
     }

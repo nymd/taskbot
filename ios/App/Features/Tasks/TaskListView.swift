@@ -38,7 +38,7 @@ struct TaskListView: View {
             .padding(.top, Spacing.s)
             .padding(.bottom, Spacing.xs)
 
-            if let error = actionError ?? model.loadError {
+            if let error = actionError ?? model.loadError ?? model.linkMessage {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)

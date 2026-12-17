@@ -6,11 +6,12 @@ struct NeedsYouRootView: View {
     @Environment(AppSession.self) private var session
     @Binding var selectedTab: Tab
     @State private var linkedItem: InboxItem?
+    @State private var notFoundMessage: String?
     @State private var path = NavigationPath()
 
     var body: some View {
         NavigationStack(path: $path) {
-            NeedsYouView()
+            NeedsYouView(notFoundMessage: $notFoundMessage)
                 .navigationDestination(item: $linkedItem) { item in
                     InboxItemDetailView(itemID: item.id)
                         .id(item.id)
@@ -31,7 +32,7 @@ struct NeedsYouRootView: View {
         if let item = session.inbox.items.first(where: { $0.id == link.id }) {
             linkedItem = item
         } else {
-            session.inbox.loadError = "Could not find that item."
+            notFoundMessage = "Could not find that item."
         }
         session.pendingLink = nil
     }
