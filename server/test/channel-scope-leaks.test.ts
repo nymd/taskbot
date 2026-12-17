@@ -159,3 +159,19 @@ test('the scan limit counts findings, not the approval cards that bury them', ()
 
   assert.deepEqual(mainScopeItems(userId).map((i) => i.dedupeKey), ['finding-4', 'finding-3', 'finding-2', 'finding-1', 'finding-0']);
 });
+
+test('a channel cannot make a group, and the main chat still can', async () => {
+  const userId = seed('b_leak4');
+  const ch = await createChannel(userId, 'Research Ops');
+  const ctx = { userId, depth: 0, origin: 'user' as const, enqueueBotMessage: () => true };
+  const roomsOf = () => (db.prepare("SELECT id FROM bots WHERE user_id=? AND kind='room'").all(userId) as any[]).length;
+
+  const fromChannel = await toolMap.get('create_group')!.impl({ name: 'Vendor group', bot_names: ['B', 'Other'] }, { ...ctx, botId: ch.thread.id } as any);
+  assert.equal(fromChannel.output, "Groups can't be created from a channel.");
+  assert.equal(fromChannel.summary, 'Not allowed');
+  assert.equal(roomsOf(), 0, 'no group was made');
+
+  const fromMain = await toolMap.get('create_group')!.impl({ name: 'Vendor group', bot_names: ['B', 'Other'] }, { ...ctx, botId: 'b_leak4' } as any);
+  assert.equal(JSON.parse(fromMain.output).ok, true, String(fromMain.output));
+  assert.equal(roomsOf(), 1, 'the main chat makes its group');
+});

@@ -774,6 +774,9 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Setting up a group',
     impl: async (a, ctx) => {
+      // A group is a place the user visits from the main chat, so a Bot living in a channel cannot make
+      // one: its members and its own posts would belong to two places at once.
+      if (channelRootOf(ctx.botId)) return { output: "Groups can't be created from a channel.", summary: 'Not allowed' };
       const ids: string[] = [];
       const missing: string[] = [];
       for (const n of (a.bot_names ?? []) as string[]) {
