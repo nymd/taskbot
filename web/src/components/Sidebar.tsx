@@ -84,7 +84,7 @@ export function Sidebar() {
           )}
           {!collapsed && (
             <>
-              <button type="button" className="icon-btn" onClick={() => setModal('search')} aria-label="Search" title="Search (⌘K)">
+              <button type="button" className="icon-btn" onClick={() => setModal('search')} aria-label="Find a bot" title="Find a bot (⌘K)">
                 <Icon name="search" opacity={0.66} />
               </button>
               <button type="button" className="icon-btn" onClick={() => setModal('create')} aria-label="New Bot" title="New Bot">
