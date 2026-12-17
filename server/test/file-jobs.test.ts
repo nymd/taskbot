@@ -315,3 +315,95 @@ test('a new unreadable result keeps readable old parts and sets the file partial
   assert.equal(rows.length, 1);
   assert.equal(rows[0].text, 'old text');
 });
+
+test('a database failure in the job bookkeeping is logged and the queue keeps pumping', async () => {
+  resetJobsForTests();
+  // A slow recheck means only the job's own recovery can start the next job.
+  setJobTimingsForTests({ recheckMs: 30_000, pollMs: 20, timeoutMs: 30_000 });
+  const { fn, gates } = gatedExtractor();
+  setExtractorForTests(fn);
+  const pausedUid = user('fjDbPaused');
+  const otherUid = user('fjDbOther');
+  const a = create(pausedUid, 'a.txt');
+  const b = create(otherUid, 'b.txt');
+  enqueueExtraction(a.id);
+  enqueueExtraction(b.id);
+  startExtractionJobs();
+  assert.equal(isExtracting(a.id), true);
+  // The pause aborts the running job and its catch block refunds the attempt; that write fails.
+  const origPrepare = db.prepare.bind(db);
+  (db as any).prepare = (sql: string) => {
+    if (sql.includes('attempts=attempts-1')) throw new Error('disk full');
+    return origPrepare(sql);
+  };
+  try {
+    setFullPause(pausedUid, true);
+    await new Promise<void>((resolve, reject) => {
+      let tries = 0;
+      const check = () => {
+        if (gates.length >= 2) {
+          gates[1].settle();
+          resolve();
+        } else if (++tries > 200) {
+          reject(new Error('the next job never started after the failed bookkeeping'));
+        } else {
+          setTimeout(check, 5);
+        }
+      };
+      check();
+    });
+    await waitForJobsForTests();
+    assert.equal(getFile(otherUid, b.id)!.status, 'ready');
+    assert.equal(isExtracting(a.id), false);
+    assert.equal(getFile(pausedUid, a.id)!.status, 'processing');
+  } finally {
+    (db as any).prepare = origPrepare;
+    setFullPause(pausedUid, false);
+    // The failed refund leaves the file processing; clear it so later tests do not re-queue it.
+    deleteFile(pausedUid, a.id);
+    deleteFile(otherUid, b.id);
+  }
+});
+
+test('two overall timeouts end the file unreadable', async () => {
+  resetJobsForTests();
+  setJobTimingsForTests({ recheckMs: 20, pollMs: 20, timeoutMs: 50 });
+  let runs = 0;
+  // The extractor never settles on its own; only the job timeout aborts it.
+  setExtractorForTests((_p, _n, signal) =>
+    new Promise((_resolve, reject) => {
+      runs++;
+      const onAbort = () => reject(new Error('timed out'));
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener('abort', onAbort, { once: true });
+    })
+  );
+  const uid = user('fjTimeout');
+  const info = create(uid, 't.txt');
+  startExtractionJobs();
+  await waitForJobsForTests();
+  assert.equal(runs, 2);
+  const f = getFile(uid, info.id)!;
+  assert.equal(f.status, 'unreadable');
+  assert.deepEqual(f.parts, [{ ord: 0, label: 'document', kind: 'text', status: 'skipped', note: 'This file could not be read.' }]);
+  assert.equal(attemptsOf(info.id), 2);
+});
+
+test('a row already at attempts=2 is finished without running the extractor', async () => {
+  resetJobsForTests();
+  fastTimings();
+  let runs = 0;
+  setExtractorForTests(async () => {
+    runs++;
+    return readyResult();
+  });
+  const uid = user('fjStale');
+  const info = create(uid, 's.txt');
+  db.prepare('UPDATE files SET attempts=2 WHERE id=?').run(info.id);
+  startExtractionJobs();
+  await waitForJobsForTests();
+  assert.equal(runs, 0);
+  const f = getFile(uid, info.id)!;
+  assert.equal(f.status, 'unreadable');
+  assert.equal(attemptsOf(info.id), 2);
+});
