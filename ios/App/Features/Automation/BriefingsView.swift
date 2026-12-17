@@ -100,7 +100,8 @@ struct BriefingsView: View {
                             title: "",
                             placeholder: "5–240",
                             text: prepLeadTextBinding,
-                            enabled: isReady
+                            enabled: isReady,
+                            initialValue: model.briefings?.prepLeadMin
                         ) { value in
                             Task { await model.updateBriefings(prepLeadMin: value) }
                         }

@@ -32,7 +32,8 @@ struct ScannerView: View {
                         title: "",
                         placeholder: "15–1440",
                         text: intervalBinding,
-                        enabled: isReady
+                        enabled: isReady,
+                        initialValue: model.scanner?.intervalMin
                     ) { value in
                         Task { await model.setScannerInterval(intervalMin: value) }
                     }
