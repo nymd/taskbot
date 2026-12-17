@@ -190,7 +190,8 @@ struct BotsGeneralDraft: Equatable {
 
     /// The effort as the picker's enum, so an unknown server value still shows somewhere.
     var effortOption: BotsEffort {
-        BotsEffort(kit: effort)
+        get { BotsEffort(kit: effort) }
+        set { effort = newValue.kit }
     }
 
     init(bot: Bot) {

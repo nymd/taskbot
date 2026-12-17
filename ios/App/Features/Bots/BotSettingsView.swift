@@ -89,7 +89,7 @@ struct BotSettingsView: View {
 
                 switch section {
                 case .general:
-                    GeneralSection(bot: bot, model: model, onDeleted: dismiss, onError: { message in actionError = message })
+                    GeneralSection(bot: bot, model: model, onDeleted: { dismiss() }, onError: { message in actionError = message })
                 case .skills:
                     SkillsSection(
                         bot: bot,
@@ -243,9 +243,6 @@ struct GeneralSection: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .onChange(of: draft.effortOption) { _, option in
-                    draft.effort = option.kit
-                }
                 Picker("Used as", selection: $draft.mode) {
                     Text("Private").tag(BotMode.personal)
                     Text("Shared").tag(BotMode.teammate)
@@ -416,7 +413,7 @@ enum BotsEffort: CaseIterable, Hashable {
         case .medium: self = .medium
         case .high: self = .high
         case .xhigh: self = .xhigh
-        case unknown: self = .medium
+        case .unknown: self = .medium
         }
     }
 }
@@ -547,7 +544,7 @@ struct SkillEditorSheet: View {
 
     @State private var name: String
     @State private var skillDescription: String
-    @State private var body: String
+    @State private var skillBody: String
     @State private var isSaving = false
     @State private var error: String?
 
@@ -558,7 +555,7 @@ struct SkillEditorSheet: View {
         self.onDone = onDone
         _name = State(initialValue: skill?.name ?? "")
         _skillDescription = State(initialValue: skill?.description ?? "")
-        _body = State(initialValue: skill?.body ?? "")
+        _skillBody = State(initialValue: skill?.body ?? "")
     }
 
     var body: some View {
@@ -569,7 +566,7 @@ struct SkillEditorSheet: View {
                     TextField("When to use it (optional)", text: $skillDescription)
                 }
                 Section("Steps") {
-                    TextField("Write the steps to follow", text: $body, axis: .vertical)
+                    TextField("Write the steps to follow", text: $skillBody, axis: .vertical)
                         .lineLimit(6...12)
                 }
                 if let error {
@@ -601,7 +598,7 @@ struct SkillEditorSheet: View {
     private var canSave: Bool {
         !isSaving
             && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !skillBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func save() {
@@ -610,9 +607,9 @@ struct SkillEditorSheet: View {
         Task {
             do {
                 if let skill {
-                    _ = try await model.updateSkill(id: skill.id, name: name, description: skillDescription, body: body)
+                    _ = try await model.updateSkill(id: skill.id, name: name, description: skillDescription, body: skillBody)
                 } else {
-                    _ = try await model.createSkill(botId: botID, name: name, description: skillDescription, body: body)
+                    _ = try await model.createSkill(botId: botID, name: name, description: skillDescription, body: skillBody)
                 }
                 onDone()
             } catch {
