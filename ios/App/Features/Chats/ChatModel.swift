@@ -111,6 +111,9 @@ final class ChatModel {
                 if !hasPagedEarlier {
                     hasEarlier = response.rows.count >= Self.pageSize
                 }
+            } else if let current = generation, response.generation < current {
+                // Stale answer: an older generation must not replace the held rows.
+                return
             } else {
                 rows = response.rows
                 generation = response.generation
