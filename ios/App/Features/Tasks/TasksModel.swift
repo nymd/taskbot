@@ -1,0 +1,212 @@
+import Foundation
+import Observation
+import GrokbotKit
+
+/// Which section of the task list a task belongs to, following the web's rule.
+enum TaskSectionKey: Hashable {
+    case important
+    case suggested
+    case resolved
+}
+
+/// The app's task list state: the fetched tasks, the actions and the polling loop.
+/// The detail screen reads its task through `task(id:)` and every action result replaces the
+/// task here, so the list and the detail always agree.
+@MainActor
+@Observable
+final class TasksModel {
+    private(set) var tasks: [TaskItem] = []
+    private(set) var isLoading = false
+    var loadError: String?
+
+    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    var onUnauthorized: (@MainActor () -> Void)?
+
+    private var client: GrokbotClient?
+    private var pollTask: Task<Void, Never>?
+
+    // MARK: - classification (the web's rule)
+
+    /// Done -> resolved; todo and not important -> suggested; everything else -> important.
+    static func sectionKey(of task: TaskItem) -> TaskSectionKey {
+        if task.state == .done { return .resolved }
+        if task.state == .todo && !task.important { return .suggested }
+        return .important
+    }
+
+    /// Search matches title, summary and note, case-insensitively; an empty query matches all.
+    static func matchesSearch(_ task: TaskItem, _ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return true }
+        return task.title.lowercased().contains(q)
+            || task.summary.lowercased().contains(q)
+            || task.note.lowercased().contains(q)
+    }
+
+    /// Sections in display order: Important, Suggested, Resolved; newest `updatedAt` first.
+    static func sections(from tasks: [TaskItem], tab: TaskListTab, area: TaskAreaFilter, search: String) -> [TaskSection] {
+        var result: [TaskSection] = [
+            TaskSection(key: .important, title: "Important", items: []),
+            TaskSection(key: .suggested, title: "Suggested", items: []),
+            TaskSection(key: .resolved, title: "Resolved", items: []),
+        ]
+        for task in tasks {
+            if !matchesArea(task, area) { continue }
+            if !matchesSearch(task, search) { continue }
+            if let index = result.firstIndex(where: { $0.key == sectionKey(of: task) }) {
+                result[index].items.append(task)
+            }
+        }
+        for i in result.indices {
+            result[i].items.sort { $0.updatedAt > $1.updatedAt }
+        }
+        if tab == .suggested {
+            result = result.filter { $0.key == .suggested }
+        }
+        return result
+    }
+
+    private static func matchesArea(_ task: TaskItem, _ filter: TaskAreaFilter) -> Bool {
+        switch filter {
+        case .all: return true
+        case .work: return task.area == .work
+        case .personal: return task.area == .personal
+        }
+    }
+
+    /// A task matching the search is shown even inside a collapsed section.
+    static func isSearching(_ search: String) -> Bool {
+        !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - client
+
+    func setClient(_ client: GrokbotClient?) {
+        self.client = client
+    }
+
+    func task(id: String) -> TaskItem? {
+        tasks.first { $0.id == id }
+    }
+
+    func replace(_ task: TaskItem) {
+        if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+            tasks[index] = task
+        } else {
+            tasks.append(task)
+        }
+    }
+
+    // MARK: - loading and polling
+
+    func reload() async {
+        guard let client else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            tasks = try await client.tasks()
+            loadError = nil
+        } catch {
+            loadError = Self.errorMessage(from: error, fallback: "Could not load tasks.")
+            handleUnauthorizedIfNeeded(error)
+        }
+        startPollingIfNeeded()
+    }
+
+    /// Hands a `GrokbotError.unauthorized` to the session; every other error is shown as-is.
+    func handleUnauthorizedIfNeeded(_ error: Error) {
+        if case GrokbotError.unauthorized = error {
+            onUnauthorized?()
+        }
+    }
+
+    /// Polls every 5 s while any task is `.working`; stops itself when the state settles.
+    private func startPollingIfNeeded() {
+        guard pollTask == nil, tasks.contains(where: { $0.state == .working }) else { return }
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                if Task.isCancelled { return }
+                guard let self else { return }
+                await self.reload()
+                if !self.tasks.contains(where: { $0.state == .working }) {
+                    self.pollTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    // MARK: - actions
+
+    /// Starts a task; the updated task replaces the stored one and polling begins.
+    func start(id: String) async throws -> TaskItem {
+        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        let task = try await client.startTask(id: id)
+        replace(task)
+        startPollingIfNeeded()
+        return task
+    }
+
+    func create(title: String) async throws -> TaskItem {
+        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        let task = try await client.createTask(title: title)
+        replace(task)
+        return task
+    }
+
+    func complete(id: String) async throws {
+        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        try await client.completeTask(id: id)
+        await reload()
+    }
+
+    func delete(id: String) async throws {
+        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        try await client.deleteTask(id: id)
+        tasks.removeAll { $0.id == id }
+    }
+
+    func setArea(id: String, area: Area?) async throws {
+        guard let client else { throw GrokbotError.transport("Not signed in.") }
+        try await client.setTaskArea(id: id, area: area)
+        await reload()
+    }
+
+    static func errorMessage(from error: Error, fallback: String) -> String {
+        guard let error = error as? GrokbotError else { return fallback }
+        switch error {
+        case .conflict(let message), .server(_, let message), .decoding(let message), .transport(let message):
+            return message.isEmpty ? fallback : message
+        case .unauthorized, .notFound:
+            return fallback
+        }
+    }
+}
+
+/// One section of the task list with its tasks.
+struct TaskSection: Identifiable {
+    let key: TaskSectionKey
+    let title: String
+    var items: [TaskItem]
+
+    var id: TaskSectionKey { key }
+}
+
+/// The list's segmented control: All shows every section, Suggested only the Suggested one.
+enum TaskListTab: Hashable {
+    case all
+    case suggested
+}
+
+/// The list's area filter.
+enum TaskAreaFilter: Hashable {
+    case all
+    case work
+    case personal
+}
