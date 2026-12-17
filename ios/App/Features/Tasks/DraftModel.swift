@@ -176,6 +176,9 @@ final class DraftModel {
                 body: body
             )
             onAdopt(updated)
+            reviewedRev = updated.rev
+            reviewedAttempt = updated.attempt
+            reviewedAccountId = updated.accountId
             isEditing = false
             await onChanged()
         } catch let failure as TaskbotError {
