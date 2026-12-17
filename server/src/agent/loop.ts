@@ -187,6 +187,11 @@ const aborts = new Map<string, AbortController>();
  *  another turn already took its place, so the task thread stays working. */
 const turnDepth = new Map<string, number>();
 
+/** Test seam: the turn depth recorded for a bot, or undefined when the map holds no entry for it. */
+export function turnDepthForTests(botId: string): number | undefined {
+  return turnDepth.get(botId);
+}
+
 export function enqueue(botId: string, trigger: Trigger): Promise<void> {
   if (trigger.type === 'user') clearCaptchaWait(botId);
   turnDepth.set(botId, (turnDepth.get(botId) ?? 0) + 1);
@@ -194,7 +199,10 @@ export function enqueue(botId: string, trigger: Trigger): Promise<void> {
   const next = prev.then(() => runTurn(botId, trigger)).catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
   next.finally(() => {
-    turnDepth.set(botId, Math.max(0, (turnDepth.get(botId) ?? 1) - 1));
+    const left = Math.max(0, (turnDepth.get(botId) ?? 1) - 1);
+    // Drop the map entry at zero: otherwise a deleted Bot leaves an entry behind forever.
+    if (left > 0) turnDepth.set(botId, left);
+    else turnDepth.delete(botId);
     if (queues.get(botId) === next) queues.delete(botId);
   });
   return next;
