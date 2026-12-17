@@ -374,7 +374,7 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
     );
     return <div className="meeting-detail__empty">Loading…</div>;
   }
-  const hasNotes = !!meeting.notes && (meeting.notes.decisions.length > 0 || meeting.notes.actionItems.length > 0);
+  const hasNotes = !!meeting.notes;
   const active: MeetingTab = picked ? tab : hasNotes ? 'notes' : 'transcript';
   const tabs: { id: MeetingTab; label: string }[] = [
     { id: 'notes', label: 'Notes' },
@@ -425,10 +425,12 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
             aria-labelledby={`meeting-tab-${active}`}
             className="meeting-tabpanel"
           >
-            {active === 'transcript' ? <Transcript meeting={meeting} /> : !hasNotes ? (
-              <div className="cfg-empty cfg-empty--flat">No decisions or actions were noted for this meeting yet.</div>
+            {active === 'transcript' ? <Transcript meeting={meeting} /> : active === 'notes' ? (
+              hasNotes ? <Notes notes={meeting.notes as MeetingNotes} /> : <div className="cfg-empty cfg-empty--flat">No notes were written for this meeting yet.</div>
             ) : (
-              active === 'notes' ? <Notes notes={meeting.notes as MeetingNotes} /> : <ActionItems notes={meeting.notes as MeetingNotes} />
+              hasNotes && (meeting.notes as MeetingNotes).decisions.length + (meeting.notes as MeetingNotes).actionItems.length > 0
+                ? <ActionItems notes={meeting.notes as MeetingNotes} />
+                : <div className="cfg-empty cfg-empty--flat">No decisions or actions were noted for this meeting yet.</div>
             )}
           </div>
           {meeting.attendees.length > 0 && <Attendees attendees={meeting.attendees} />}
