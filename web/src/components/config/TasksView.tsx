@@ -9,7 +9,7 @@ import { Glyph } from './glyphs';
 import { Menu } from '../Menu';
 import { Icon } from '../Icon';
 import { PENDING_TASK_KEY } from '../tasks/TasksScreen';
-import { tasksApi } from '../tasks/tasksApi';
+import { draftReady, tasksApi } from '../tasks/tasksApi';
 import './ui';
 
 const STATE_LABEL: Record<Task['state'], string> = { todo: 'Not started', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting for you', done: 'Done' };
@@ -55,7 +55,7 @@ function useReadyDrafts(tasks: Task[] | null): Set<string> {
     Promise.all(ids.map(async (id) => {
       try {
         const { drafts } = await tasksApi.drafts(id);
-        return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown') ? id : null;
+        return draftReady(drafts) ? id : null;
       } catch { return null; }
     }))
       .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });

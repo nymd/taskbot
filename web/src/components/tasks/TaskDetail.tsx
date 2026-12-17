@@ -8,7 +8,7 @@ import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
 import { Menu } from '../Menu';
 import { Icon } from '../Icon';
 import { TranscriptBody } from '../Transcript';
-import { tasksApi, type WorkspaceTask, type TaskDraft } from './tasksApi';
+import { draftReady, tasksApi, type WorkspaceTask, type TaskDraft } from './tasksApi';
 import { DraftCard } from './DraftCard';
 import { updatedLabel } from '../config/TasksView';
 
@@ -165,8 +165,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const area = areaOf(task as RowWithArea);
   const desc = task.description || task.note || '';
 
-  const activeDrafts = (drafts ?? []).filter((d) => d.status !== 'discarded' && d.status !== 'sent');
-  const hasReadyDraft = task.state === 'todo' && activeDrafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown');
+  const hasReadyDraft = task.state === 'todo' && draftReady(drafts ?? []);
 
   const statusLine = useMemo(() => {
     if (task.state === 'ready') return { text: 'Ready for review', cls: 'is-ready' };
