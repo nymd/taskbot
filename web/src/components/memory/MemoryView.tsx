@@ -41,11 +41,9 @@ function dateLabel(ts: number): string {
 /** Clusters entries saved around the same moment (e.g. one meeting) into one expandable card. */
 function MemoryCluster({ items, byId, openIds, onToggle, onChanged }: { items: SharedMemory[]; byId: Map<string, SharedMemory>; openIds: Set<string>; onToggle: (id: string) => void; onChanged: () => void }) {
   const id = items[0].id;
+  const row = <MemoryRow key={id} m={items[0]} replacedBy={items[0].replacesId ? byId.get(items[0].replacesId) ?? null : null} onChanged={onChanged} />;
+  if (items.length === 1) return <div className="mem-cluster">{row}</div>;
   const open = openIds.has(id);
-  if (items.length === 1) {
-    const m = items[0];
-    return <MemoryRow m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />;
-  }
   const dates = items.map((m) => m.createdAt);
   const newest = Math.max(...dates);
   const oldest = Math.min(...dates);
@@ -58,7 +56,7 @@ function MemoryCluster({ items, byId, openIds, onToggle, onChanged }: { items: S
       </button>
       {open && (
         <div className="mem-cluster__list">
-          {items.map((m) => <MemoryRow key={m.id} m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />)}
+          {items.slice(1).map((m) => <MemoryRow key={m.id} m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />)}
         </div>
       )}
     </div>
@@ -67,15 +65,17 @@ function MemoryCluster({ items, byId, openIds, onToggle, onChanged }: { items: S
 
 const CLUSTER_WINDOW_MS = 30 * 60 * 1000;
 
+/** Entries saved within the window of one another (e.g. a single meeting) can share an expandable header. */
 function clusterItems(items: SharedMemory[]): SharedMemory[][] {
-  const sorted = items.slice().sort((a, b) => a.createdAt - b.createdAt);
+  const sorted = items.slice().sort((a, b) => b.createdAt - a.createdAt);
   const groups: SharedMemory[][] = [];
+  let last: SharedMemory[] | null = null;
   for (const m of sorted) {
-    const last = groups[groups.length - 1];
-    if (last && m.createdAt - last[last.length - 1].createdAt <= CLUSTER_WINDOW_MS) last.push(m);
-    else groups.push([m]);
+    const cur = last?.[last.length - 1] ?? null;
+    if (last && cur && cur.createdAt - m.createdAt <= CLUSTER_WINDOW_MS) last.push(m);
+    else { last = [m]; groups.push(last); }
   }
-  return groups.reverse();
+  return groups;
 }
 
 function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: SharedMemory | null; onChanged: () => void }) {
@@ -250,8 +250,8 @@ export function MemoryView() {
             <div className="cfg-empty cfg-empty--flat">Nothing remembered yet.</div>
           ) : (
             <>
-              <MemoryGroup title="Waiting for you" items={proposed} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
-              <MemoryGroup title="Check this" items={stale} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
+              <MemoryGroup title="Proposed by a Bot" items={proposed} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
+              <MemoryGroup title="Worth checking" items={stale} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
               <MemoryGroup title="Remembered" items={active} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
               <MemoryGroup title="Outdated" items={outdated} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
             </>

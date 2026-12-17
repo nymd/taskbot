@@ -357,7 +357,8 @@ type MeetingTab = 'notes' | 'actions' | 'transcript';
 function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; onBack?: () => void; onNotFound: () => void; onDeleted: () => void }) {
   const { meeting, error, notFound, refetch } = useMeeting(id);
   const [tab, setTab] = useState<MeetingTab>('notes');
-  useEffect(() => { setTab('notes'); }, [id]);
+  const [picked, setPicked] = useState(false);
+  useEffect(() => { setPicked(false); }, [id]);
   if (!meeting) {
     if (notFound) return (
       <div className="meeting-detail__empty">
@@ -373,8 +374,10 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
     );
     return <div className="meeting-detail__empty">Loading…</div>;
   }
+  const hasNotes = !!meeting.notes && (meeting.notes.decisions.length > 0 || meeting.notes.actionItems.length > 0);
+  const active: MeetingTab = picked ? tab : hasNotes ? 'notes' : 'transcript';
   const tabs: { id: MeetingTab; label: string }[] = [
-    { id: 'notes', label: meeting.notes ? 'Notes' : 'Decisions and actions' },
+    { id: 'notes', label: 'Notes' },
     { id: 'actions', label: `Actions${meeting.notes?.actionItems.length ? ` (${meeting.notes.actionItems.length})` : ''}` },
     { id: 'transcript', label: 'Transcript' },
   ];
@@ -405,10 +408,10 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
             type="button"
             role="tab"
             id={`meeting-tab-${t.id}`}
-            aria-selected={tab === t.id}
+            aria-selected={active === t.id}
             aria-controls={`meeting-panel-${t.id}`}
-            className={`meeting-tabs__item${tab === t.id ? ' is-active' : ''}`}
-            onClick={() => setTab(t.id)}
+            className={`meeting-tabs__item${active === t.id ? ' is-active' : ''}`}
+            onClick={() => { setTab(t.id); setPicked(true); }}
           >
             {t.label}
           </button>
@@ -418,12 +421,14 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
         <div className="meeting-detail__inner">
           <div
             role="tabpanel"
-            id={`meeting-panel-${tab}`}
-            aria-labelledby={`meeting-tab-${tab}`}
+            id={`meeting-panel-${active}`}
+            aria-labelledby={`meeting-tab-${active}`}
             className="meeting-tabpanel"
           >
-            {meeting.notes ? (tab === 'notes' ? <Notes notes={meeting.notes} /> : tab === 'actions' ? <ActionItems notes={meeting.notes} /> : <Transcript meeting={meeting} />) : tab === 'transcript' ? <Transcript meeting={meeting} /> : (
-              <div className="cfg-empty cfg-empty--flat">No notes for this meeting yet.</div>
+            {active === 'transcript' ? <Transcript meeting={meeting} /> : !hasNotes ? (
+              <div className="cfg-empty cfg-empty--flat">No decisions or actions were noted for this meeting yet.</div>
+            ) : (
+              active === 'notes' ? <Notes notes={meeting.notes as MeetingNotes} /> : <ActionItems notes={meeting.notes as MeetingNotes} />
             )}
           </div>
           {meeting.attendees.length > 0 && <Attendees attendees={meeting.attendees} />}

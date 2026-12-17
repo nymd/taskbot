@@ -62,8 +62,8 @@
   padding: 8px 20px; background: var(--color-bg-chrome); border-bottom: 0.5px solid var(--color-border-tertiary);
 }
 @media (min-width: 801px) {
-  .meeting-tabs { padding: 8px calc((100% - 720px) / 2 + 20px); }
-  .meeting-detail__head { padding: 12px calc((100% - 720px) / 2 + 20px); }
+  .meeting-tabs { padding: 8px max(20px, calc((100% - 760px) / 2 + 20px)); }
+  .meeting-detail__head { padding: 12px max(20px, calc((100% - 760px) / 2 + 20px)); }
 }
 .meeting-tabs__item {
   min-height: 32px; padding: 0 12px; border-radius: var(--radius-full); border: 0;

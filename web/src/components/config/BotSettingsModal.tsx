@@ -337,7 +337,7 @@ function MemoriesTab({ bot, data, onChange }: { bot: Bot; data: BotSettingsBundl
     <div className="cfg-page">
       <div className="cfg-page__head">
         <div>
-          <div className="cfg-page__title">Memories</div>
+          <div className="cfg-page__title">Only this bot</div>
           <div className="cfg-page__sub">What {bot.name} remembers about you. It saves things when you share them, and picks up more on its own once a chat goes quiet.</div>
         </div>
       </div>
