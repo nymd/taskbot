@@ -392,7 +392,8 @@ extension StubbedTests {
             let object = try JSONSerialization.jsonObject(with: body)
             let map = object as? [String: String]
             #expect(map?["answer"] == "yes")
-            #expect(Set((object as? [String: Any])?.keys ?? [:]) == ["answer"])
+            let dict = (object as? [String: Any]) ?? [:]
+            #expect(Set(dict.keys) == ["answer"])
         }
     }
 
