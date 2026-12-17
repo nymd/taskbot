@@ -19,6 +19,7 @@ struct MoreRootView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.background)
+        .navigationTitle("More")
     }
 }
 
