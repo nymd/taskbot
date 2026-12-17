@@ -484,7 +484,7 @@ public actor TaskbotClient {
 
     // MARK: - sending
 
-    private func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil) async throws -> Response {
+    func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil) async throws -> Response {
         let request = try makeRequest(path: path, method: method, body: body)
         let data: Data
         let response: URLResponse
@@ -522,7 +522,7 @@ public actor TaskbotClient {
     }
 
     /// Percent-encodes a path segment (bot ids, task ids, approval ids, inbox item ids).
-    private static func escaped(_ id: String) -> String {
+    static func escaped(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
     }
 }
