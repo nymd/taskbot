@@ -13,8 +13,14 @@ final class ChatModel {
 
     private(set) var rows: [Row] = []
     private(set) var live: LiveState?
+    private(set) var generation: Int?
+    /// True while an older page of the conversation may still exist.
+    private(set) var hasEarlier = false
+    private(set) var isLoadingEarlier = false
     var error: String?
     var onUnauthorized: (@MainActor () -> Void)?
+    /// Called when a reset dropped the rows, so the view clears its per-row state with them.
+    var onReset: (@MainActor () -> Void)?
     private(set) var isLoading = false
 
     /// Whether the chat is on screen; read marks only fire while it is.
@@ -22,8 +28,12 @@ final class ChatModel {
     /// Whether the app's scene is active; read marks never fire in the background.
     var isSceneActive = false
 
-    private var generation: Int?
     private var lastReadSeq: Int?
+    /// Rows per page, matching the server's default; a short page means no earlier history.
+    private static let pageSize = 200
+    /// Counts every `load` call, so a fetch issued after a reset always wins over one already
+    /// in flight: the older load's answer is dropped instead of restoring the old conversation.
+    private var loadCount = 0
 
     init(botId: String, channel: Channel? = nil) {
         self.botId = botId
@@ -66,19 +76,30 @@ final class ChatModel {
     }
 
     func load(client: TaskbotClient) async {
-        guard !isLoading else { return }
+        loadCount += 1
+        let myLoad = loadCount
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if myLoad == loadCount { isLoading = false }
+        }
         do {
-            let response = try await client.rows(botId: botId)
-            generation = response.generation
-            rows = response.rows
+            let response = try await client.rows(botId: botId, limit: Self.pageSize)
+            guard myLoad == loadCount else { return }
+            if let current = generation, current == response.generation {
+                // Same conversation: merge by seq so a newer streamed row is not dropped.
+                merge(response.rows)
+            } else {
+                rows = response.rows
+                generation = response.generation
+            }
+            hasEarlier = response.rows.count >= Self.pageSize
             error = nil
             await markReadIfNeeded(client: client)
         } catch is CancellationError {
             return
         } catch let error as TaskbotError {
             if Task.isCancelled { return }
+            guard myLoad == loadCount else { return }
             if case .unauthorized = error {
                 self.error = "Session expired."
                 onUnauthorized?()
@@ -87,7 +108,28 @@ final class ChatModel {
             }
         } catch {
             if Task.isCancelled { return }
+            guard myLoad == loadCount else { return }
             self.error = "Could not load the conversation."
+        }
+    }
+
+    /// Loads the page before the oldest row on screen, for "Load earlier".
+    func loadEarlier(client: TaskbotClient) async {
+        guard !isLoadingEarlier, let oldest = visibleRows.first?.seq else { return }
+        isLoadingEarlier = true
+        defer { isLoadingEarlier = false }
+        do {
+            let response = try await client.rows(botId: botId, beforeSeq: oldest, limit: Self.pageSize)
+            guard generation == response.generation else { return }
+            hasEarlier = response.rows.count >= Self.pageSize
+            merge(response.rows)
+            error = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            if Task.isCancelled { return }
+            self.error = ChatErrorText.describe(error)
+            handleUnauthorizedIfNeeded(error)
         }
     }
 
@@ -98,10 +140,14 @@ final class ChatModel {
         }
     }
 
-    /// Reloads after a `cleared` or `switched` event: drop the rows, then fetch again.
+    /// Reloads after a `cleared` or `switched` event: drop the rows, then fetch again. The fetch
+    /// is always issued after the reset, so a load already in flight cannot bring the old
+    /// conversation back.
     func reset(client: TaskbotClient) async {
         rows = []
         generation = nil
+        hasEarlier = false
+        onReset?()
         await load(client: client)
     }
 
@@ -173,7 +219,24 @@ final class ChatModel {
     }
 
     func send(client: TaskbotClient, text: String) async throws {
-        _ = try await client.sendMessage(botId: botId, text: text)
+        let row = try await client.sendMessage(botId: botId, text: text)
+        // Show the message at once: while the connection is down no `rows` event will bring it.
+        insert(row)
+    }
+
+    /// Adds one row the server just created, honouring generation boundaries.
+    private func insert(_ row: Row) {
+        guard row.botId == botId else { return }
+        if let current = generation {
+            if row.generation < current { return }
+            if row.generation > current {
+                rows = []
+                generation = row.generation
+            }
+        } else {
+            generation = row.generation
+        }
+        merge([row])
     }
 
     func interrupt(client: TaskbotClient) async {
