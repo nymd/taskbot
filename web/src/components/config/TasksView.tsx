@@ -4,10 +4,12 @@ import { api } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
 import { plainPreview } from '../../lib/plainPreview';
 import { useConfigUI, useVersion } from '../../configStore';
+import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
 import { Glyph } from './glyphs';
 import { Menu } from '../Menu';
 import { Icon } from '../Icon';
 import { PENDING_TASK_KEY } from '../tasks/TasksScreen';
+import { tasksApi } from '../tasks/tasksApi';
 import './ui';
 
 const STATE_LABEL: Record<Task['state'], string> = { todo: 'Not started', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting for you', done: 'Done' };
@@ -43,7 +45,27 @@ export function dueLabel(ts: number, now = Date.now()): string {
   return ts < now ? `Was due ${label.replace(/^Due\s*/, '')}` : `Due ${label}`;
 }
 
-function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
+/** Which to-dos (by id) have an email draft waiting to be sent or reviewed, as on the Tasks screen. */
+function useReadyDrafts(tasks: Task[] | null): Set<string> {
+  const ids = tasks?.filter((t) => t.state === 'todo').map((t) => t.id);
+  const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!ids || ids.length === 0) { setDraftIds(new Set()); return; }
+    let alive = true;
+    Promise.all(ids.map(async (id) => {
+      try {
+        const { drafts } = await tasksApi.drafts(id);
+        return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown') ? id : null;
+      } catch { return null; }
+    }))
+      .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });
+    return () => { alive = false; };
+    // The task array identity is stable per load; the ids string covers the draft-relevant membership.
+  }, [tasks === null ? null : ids?.join(',')]);
+  return draftIds;
+}
+
+function TaskRow({ t, bot, hasReadyDraft = false }: { t: Task; bot?: Bot; hasReadyDraft?: boolean }) {
   const [menu, setMenu] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [retry, setRetry] = useState<(() => Promise<void>) | null>(null);
@@ -83,10 +105,10 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
   };
 
   const done = t.state === 'done';
+  const area = areaOf(t as RowWithArea);
   const meta: string[] = [];
-  if (t.area === 'work' || t.area === 'personal') meta.push(t.area === 'work' ? 'Work' : 'Personal');
   if (t.dueAt) meta.push(dueLabel(t.dueAt));
-  meta.push(STATE_LABEL[t.state]);
+  meta.push(t.state === 'todo' && hasReadyDraft ? 'Draft ready to review' : STATE_LABEL[t.state]);
 
   return (
     <div className={`task-row is-${t.state}${t.area === 'work' || t.area === 'personal' ? ` is-${t.area}` : ''}`}>
@@ -122,6 +144,7 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
       </div>
       <div className="task-row__line2">
         <span className="task-row__meta">{meta.join(' · ')}</span>
+        <AreaTag row={t as RowWithArea} target={{ kind: 'task', id: t.id }} value={area} size="sm" />
         {done && (
           <span className="task-row__complete is-done" role="img" aria-label="Done" title="Done">
             <Glyph name="check_circle" size={18} />
@@ -172,6 +195,7 @@ export function TasksIsland() {
 export function BotTasks({ bot }: { bot: Bot }) {
   const tasks = useTasks(bot.id);
   const sorted = useMemo(() => sortTasks(tasks ?? []), [tasks]);
+  const draftIds = useReadyDrafts(tasks);
   return (
     <div className="details__sections">
       <section>
@@ -189,7 +213,7 @@ export function BotTasks({ bot }: { bot: Bot }) {
           <div className="panel-card task-list task-list--compact task-list--panel">
             {sorted.map((t) => (
               <div key={t.id} className="task-list__row-anchor">
-                <TaskRow t={t} bot={bot} />
+                <TaskRow t={t} bot={bot} hasReadyDraft={draftIds.has(t.id)} />
               </div>
             ))}
           </div>
