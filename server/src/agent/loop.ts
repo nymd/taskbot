@@ -700,6 +700,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       const card = appendRow(botId, 'card', {
         type: 'card', card: 'approval', approvalId, title,
         detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
+        ...(pol.keys.length > 1 ? { keys: pol.keys } : {}),
       });
       // The origin lives on the approvals row, not on the card: a cleared conversation takes the card with it.
       db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' ? '' : pol.keys.join(','), 'pending', now(), origin);
