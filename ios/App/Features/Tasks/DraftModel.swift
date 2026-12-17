@@ -9,7 +9,9 @@ struct DraftSendSnapshot: Equatable, Sendable {
     let attempt: Int
     let accountId: String?
     let checkedSent: Bool
-    let recipients: [String]
+    let to: [String]
+    let cc: [String]
+    let bcc: [String]
 }
 
 /// Makes invisible format characters visible, so a draft can't hide text with control codes.
@@ -206,7 +208,9 @@ final class DraftModel {
             attempt: draft.attempt,
             accountId: draft.accountId,
             checkedSent: checkedSent,
-            recipients: draft.to + draft.cc + draft.bcc
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc
         )
     }
 
@@ -233,7 +237,7 @@ final class DraftModel {
                 accountId: snapshot.accountId,
                 checkedSent: snapshot.checkedSent
             )
-            hasSent = true
+            hasSent = updated.status == .sent
             onAdopt(updated)
             await onChanged()
         } catch is CancellationError {

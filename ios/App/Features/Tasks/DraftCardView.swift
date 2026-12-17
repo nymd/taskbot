@@ -89,17 +89,17 @@ struct DraftCardView: View {
         if snapshot.checkedSent {
             lines.append("This may send the email twice.")
         }
-        if draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty {
+        if snapshot.to.isEmpty && snapshot.cc.isEmpty && snapshot.bcc.isEmpty {
             lines.append("No recipients.")
         } else {
-            if !draft.to.isEmpty {
-                lines.append("To: \(draft.to.map { draftSafeText($0) }.joined(separator: ", "))")
+            if !snapshot.to.isEmpty {
+                lines.append("To: \(snapshot.to.map { draftSafeText($0) }.joined(separator: ", "))")
             }
-            if !draft.cc.isEmpty {
-                lines.append("Cc: \(draft.cc.map { draftSafeText($0) }.joined(separator: ", "))")
+            if !snapshot.cc.isEmpty {
+                lines.append("Cc: \(snapshot.cc.map { draftSafeText($0) }.joined(separator: ", "))")
             }
-            if !draft.bcc.isEmpty {
-                lines.append("Bcc: \(draft.bcc.map { draftSafeText($0) }.joined(separator: ", "))")
+            if !snapshot.bcc.isEmpty {
+                lines.append("Bcc: \(snapshot.bcc.map { draftSafeText($0) }.joined(separator: ", "))")
             }
         }
         return lines.joined(separator: "\n")
@@ -134,10 +134,10 @@ struct DraftCardView: View {
                         displayForm
                     }
                     if let error = model.error {
-                        Text(error)
+                        Text(draftSafeText(error))
                             .font(.footnote)
                             .foregroundStyle(Theme.danger)
-                            .accessibilityLabel(error)
+                            .accessibilityLabel(draftSafeText(error))
                     }
                     actionRow
                 }
