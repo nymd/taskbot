@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
 import { MeetingsIsland } from './meetings/MeetingsView';
@@ -39,15 +39,18 @@ function previewFor(bot: Bot, running: boolean, awaiting: string | null) {
 
 const BotRow = memo(function BotRow({ bot, selected, running, awaiting, onSelect }: { bot: Bot; selected: boolean; running: boolean; awaiting: string | null; onSelect: (id: string) => void }) {
   return (
-    <button type="button" className={`bot-row${selected ? ' is-selected' : ''}`} onClick={() => onSelect(bot.id)} aria-current={selected || undefined}>
+    <button type="button" className={`bot-row${selected ? ' is-selected' : ''}`} onClick={() => onSelect(bot.id)} aria-current={selected || undefined} title={bot.isPrimary ? `${displayName(bot)} · primary bot` : bot.pinned ? `${displayName(bot)} · pinned` : displayName(bot)}>
       <span className="bot-row__avatar">
-        <BotAvatarFor bot={bot} size={36} />
+        <BotAvatarFor bot={bot} size={36} star={bot.isPrimary || bot.pinned} />
         {(running || awaiting || bot.unread > 0) && (
           <span className={`status-dot ${awaiting ? 'is-attention' : running ? 'is-working' : 'is-unread'}`} aria-label={awaiting ? 'Needs attention' : running ? 'Working' : 'Unread activity'} />
         )}
       </span>
       <span className="bot-row__text">
-        <span className="bot-row__name">{displayName(bot)}</span>
+        <span className="bot-row__name">
+          <span className="bot-row__name-text">{displayName(bot)}</span>
+          {(bot.isPrimary || bot.pinned) && <span className="bot-row__pin" aria-hidden><Icon name="star" size={11} opacity={0.55} /></span>}
+        </span>
         <span className="bot-row__preview">{previewFor(bot, running, awaiting)}</span>
       </span>
     </button>
@@ -70,8 +73,11 @@ export function Sidebar() {
   const [accountMenu, setAccountMenu] = useState(false);
   const logout = async () => { await dropPushSubscription(); await api.logout().catch(() => {}); location.reload(); };
 
-  const primary = bots.find((b) => b.isPrimary);
-  const others = bots.filter((b) => !b.isPrimary).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  // Pinned and primary bots lead the list; the rest follow their latest activity.
+  const ordered = useMemo(
+    () => [...bots].sort((a, b) => Number(b.isPrimary || b.pinned) - Number(a.isPrimary || a.pinned) || b.lastActivityAt - a.lastActivityAt),
+    [bots],
+  );
 
   return (
     <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
@@ -104,29 +110,23 @@ export function Sidebar() {
         <DocumentsIsland />
         <MeetingsIsland />
         <ChannelsSection />
-        {primary && (
-          <div className="pinned">
-            <button type="button" className={`pinned__tile${selectedBotId === primary.id ? ' is-selected' : ''}`} onClick={() => selectBot(primary.id)} title={displayName(primary)}>
-              <span className="pinned__avatar">
-                <BotAvatarFor bot={primary} size={collapsed ? 44 : 60} star />
-                {live[primary.id]?.isRunning && <span className="status-dot is-working pinned__dot" />}
-              </span>
-              {!collapsed && <span className="pinned__label">{displayName(primary)}</span>}
-            </button>
+        {!collapsed && (
+          <div className="bot-section__head">
+            <span className="bot-section__title">Bots</span>
           </div>
         )}
         <div className="bot-list">
-          {others.map((b) =>
+          {ordered.map((b) =>
             collapsed ? (
-              <button key={b.id} type="button" className={`bot-rail-item${selectedBotId === b.id ? ' is-selected' : ''}`} onClick={() => selectBot(b.id)} title={displayName(b)}>
-                <BotAvatarFor bot={b} size={36} />
+              <button key={b.id} type="button" className={`bot-rail-item${selectedBotId === b.id ? ' is-selected' : ''}`} onClick={() => selectBot(b.id)} title={displayName(b)} aria-label={displayName(b)}>
+                <BotAvatarFor bot={b} size={36} star={b.isPrimary || b.pinned} />
               </button>
             ) : (
               <BotRow key={b.id} bot={b} selected={selectedBotId === b.id} running={!!live[b.id]?.isRunning} awaiting={live[b.id]?.awaiting?.reason ?? null} onSelect={selectBot} />
             ),
           )}
-          {!collapsed && others.length === 0 && (
-            <button type="button" className="bot-list__empty" onClick={() => setModal('create')}>
+          {!collapsed && ordered.length === 0 && (
+            <button type="button" className="bot-list__empty" onClick={() => setModal('create')} aria-label="Create a Bot" title="Create a Bot">
               <span className="bot-list__empty-plus"><Icon name="plus" size={14} opacity={0.66} /></span>
               <span>
                 <span className="bot-row__name">Create a Bot</span>

@@ -126,6 +126,9 @@ export function ChatView() {
             />
           )}
         </span>
+        <button type="button" className="chat__history" onClick={() => setModal('conversations')} aria-label="Conversation history" title="Conversation history">
+          <Icon name="clock" opacity={0.66} />
+        </button>
         <div className="chat__header-right">
           {!detailsOpen && (
             <button type="button" className="icon-btn icon-btn--bordered" onClick={() => setDetailsOpen(true)} aria-label="Show details" title="Show details">
