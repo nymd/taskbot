@@ -133,9 +133,10 @@ const localDateOf = (tz: string, at: number): string => {
 };
 
 function conflictText(a: CalEvent, b: CalEvent, slotKey: string, dates: string[]): string {
-  const planPart = dates.length === 0
+  const distinct = [...new Set(dates)];
+  const planPart = distinct.length === 0
     ? ''
-    : `After filing the finding, also call save_day_plan with mode "merge" for ${dates.map((d) => `the plan of ${d}`).join(' and ')} (${dates.length > 1 ? 'one call per date' : 'the date these events fall on'} in the user's timezone), ` +
+    : `After filing the finding, also call save_day_plan with mode "merge" — one call per date (${distinct.join(', ')} in the user's timezone) — ` +
       `with one item per event (kind "appointment", ref "event:<the event id>", title short and generic, start and end from the times above) and bucket "move" for the one you propose to move. ` +
       `save_day_plan only writes Taskbot's own plan for the user and is allowed; the calendars stay read-only. `;
   return (
