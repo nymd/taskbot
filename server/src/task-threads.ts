@@ -48,6 +48,24 @@ export function taskOfThread(botId: string): any | null {
   return (db.prepare('SELECT * FROM tasks WHERE thread_bot_id=?').get(botId) as any) ?? null;
 }
 
+/**
+ * The task thread at the top of a Bot's parent chain: walking parent_bot_id up from any Bot (the
+ * thread itself or a helper below it) returns the Bot whose row is a task thread, or null when
+ * there is none above.
+ */
+export function threadRootOf(botId: string | null | undefined): string | null {
+  let cur: string | null = botId ?? null;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (isTaskThreadRow(db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(cur) as any)) return cur;
+    const b = db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(cur) as any;
+    if (!b) return null;
+    cur = b.parent_bot_id ?? null;
+  }
+  return null;
+}
+
 function oneLine(s: unknown, max = 80): string {
   return String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
@@ -212,9 +230,13 @@ export function deleteTaskThread(botId: string): void {
  * Another turn already queued keeps the task working.
  */
 export function taskTurnSettled(botId: string, info: { lastText: string; errored: boolean; queued: boolean }): void {
-  const t = db.prepare('SELECT id, bot_id, state FROM tasks WHERE thread_bot_id=?').get(botId) as any;
+  const root = threadRootOf(botId);
+  if (!root) return;
+  const t = db.prepare('SELECT id, bot_id, state FROM tasks WHERE thread_bot_id=?').get(root) as any;
   if (!t || t.state === 'done' || info.queued) return;
-  if (info.errored || taskWaitingOnUser(botId)) {
+  if (info.errored || taskWaitingOnUser(root)) {
+    db.prepare("UPDATE tasks SET state='needs_input', updated_at=? WHERE id=?").run(now(), t.id);
+  } else if (botId !== root && taskWaitingOnUser(botId)) {
     db.prepare("UPDATE tasks SET state='needs_input', updated_at=? WHERE id=?").run(now(), t.id);
   } else {
     db.prepare('UPDATE tasks SET state=?, summary=?, updated_at=? WHERE id=?').run('ready', oneLine(info.lastText, 300), now(), t.id);
@@ -264,14 +286,18 @@ function endsWithPendingQuestion(botId: string): boolean {
  * its waiting task goes back to working.
  */
 export function taskTurnResumed(botId: string): void {
-  const t = db.prepare("SELECT id, bot_id FROM tasks WHERE thread_bot_id=? AND state IN ('needs_input','ready')").get(botId) as any;
+  const root = threadRootOf(botId);
+  if (!root) return;
+  const t = db.prepare("SELECT id, bot_id FROM tasks WHERE thread_bot_id=? AND state IN ('needs_input','ready')").get(root) as any;
   if (!t) return;
   setTaskState(t, 'working');
 }
 
 /** A thread's turn paused on an approval: its task is waiting on the user until the card is answered. */
 export function taskTurnPaused(botId: string): void {
-  const t = db.prepare("SELECT id, bot_id FROM tasks WHERE thread_bot_id=? AND state='working'").get(botId) as any;
+  const root = threadRootOf(botId);
+  if (!root) return;
+  const t = db.prepare("SELECT id, bot_id FROM tasks WHERE thread_bot_id=? AND state='working'").get(root) as any;
   if (!t) return;
   setTaskState(t, 'needs_input');
 }

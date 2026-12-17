@@ -22,6 +22,7 @@ import {
   restrictedLabel,
   taskBotFor,
   taskTurnSettled,
+  taskTurnPaused,
 } from '../src/task-threads.js';
 
 initSubagents();
@@ -331,6 +332,19 @@ test('deleteTaskThread removes the thread and every helper under it', () => {
   // The task itself stays; starting it again re-attaches a fresh thread.
   assert.ok(taskRow(task.id));
   assert.equal(isRestrictedBot('b_tt11_grand'), true);
+});
+
+test('a helper waiting on an approval makes the idle task needs_input', () => {
+  seed('b_tt21', true);
+  const task = mkTask('u_b_tt21', 'Helper wait');
+  const thread = ensureTaskThread(task.id);
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_tt21_child', 'u_b_tt21', 'H', thread, t, t);
+  db.prepare("UPDATE tasks SET state='working' WHERE id=?").run(task.id);
+  const apId = `ap_${Math.random().toString(36).slice(2)}`;
+  db.prepare("INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)").run(apId, 'b_tt21_child', 1, 'call1', 'shell', 'pending', now());
+  taskTurnPaused('b_tt21_child');
+  assert.equal(taskRow(task.id).state, 'needs_input');
 });
 
 test('taskTurnSettled leaves done tasks and queued turns alone', () => {
