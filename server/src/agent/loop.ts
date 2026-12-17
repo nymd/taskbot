@@ -23,7 +23,7 @@ import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
 import { emailBlock, emailKeyBlocked, emailSendBlocked } from '../email-policy.js';
-import { isRestrictedBot, restrictedLabel, taskTurnPaused, taskTurnResumed, taskTurnSettled } from '../task-threads.js';
+import { isRestrictedBot, restrictedLabel, taskTurnPaused, taskTurnResumed, taskTurnSettled, threadBusyBelow } from '../task-threads.js';
 
 const llm = llmClient(360_000);
 
@@ -518,7 +518,9 @@ async function runTurn(botId: string, trigger: Trigger) {
     emitBot(botId);
     // A task thread's turn ends here: the task goes ready, or back to the user when the turn
     // stopped, errored or ended on a pending question. A turn that paused waits on its approval.
-    if (!stillPending) taskTurnSettled(botId, { lastText, errored, queued: (turnDepth.get(botId) ?? 0) > 1 });
+    // The settle also waits while another Bot of the thread (the thread itself or a helper) still
+    // holds a running or queued turn, so a finisher never marks the task ready mid-flight.
+    if (!stillPending && !threadBusyBelow(botId)) taskTurnSettled(botId, { lastText, errored, queued: (turnDepth.get(botId) ?? 0) > 1 });
   }
 }
 
