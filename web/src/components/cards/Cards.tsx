@@ -48,8 +48,11 @@ export function ApprovalCard({ row, body, noComposer }: { row: Row; body: Card<'
   const name = body.toolkit ? humanizeToolkit(body.toolkit) : prettyTool(body.tool);
   // A self ask shows the complete arguments and never grants a permanent permission.
   const self = body.origin === 'self';
+  // An "always" grant stores every key of the approval, not only the named tool, so a batch that
+  // covers more than one key offers no "Always allow": one tool's summary would misdescribe it.
+  const batched = (body.keys?.length ?? 1) > 1;
   // In a task thread the server downgrades "always" to a one-off allow, so the card does not offer it.
-  const canAlways = !self && !body.truncated && body.tool !== 'delegate_coding_task' && !noComposer;
+  const canAlways = !self && !batched && !body.truncated && body.tool !== 'delegate_coding_task' && !noComposer;
   // The policy key names the exact tool, and may name the account it is granted on: "SLUG@account".
   const [toolSlug, toolAccount] = String(body.tool ?? '').split('@');
   const exactTool = describeToolKey(toolSlug || body.tool);
