@@ -43,6 +43,7 @@ fileprivate final class HelloThenFailProtocol: URLProtocol, @unchecked Sendable 
             // Deliver the failure only after a short delay. URLSession can surface an error before
             // the hello bytes are consumed if both callbacks fire synchronously; the delay lets the
             // stream read and parse the hello first, which is what the test under test relies on.
+            let client = self.client
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
                 client?.urlProtocol(protocolSelf, didFailWithError: URLError(.networkConnectionLost))
             }
