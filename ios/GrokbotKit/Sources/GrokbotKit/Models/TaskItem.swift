@@ -140,7 +140,7 @@ public struct TasksResponse: Codable, Sendable, Hashable, Equatable {
     }
 }
 
-public struct TaskResponse: Codable, Sendable, Hashable, Equatable {
+public struct TaskEnvelope: Codable, Sendable, Hashable, Equatable {
     public let task: TaskItem
 
     public init(task: TaskItem) {
