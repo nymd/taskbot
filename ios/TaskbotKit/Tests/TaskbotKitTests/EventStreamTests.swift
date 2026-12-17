@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import GrokbotKit
+@testable import TaskbotKit
 
 /// Parent suite for every test that goes through `StubURLProtocol`: the stub keeps its recorded
 /// state in statics and Swift Testing runs tests in parallel, so all stub-using tests are members
@@ -46,7 +46,7 @@ extension StubbedTests {
             do {
                 for try await _ in stream.events() {}
                 Issue.record("Expected the stream to fail")
-            } catch GrokbotError.unauthorized {
+            } catch TaskbotError.unauthorized {
                 // expected
             }
         }

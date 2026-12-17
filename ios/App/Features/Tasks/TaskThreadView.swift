@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// Read-only rendering of the task thread: messages, tool calls, cards, events and notices.
 struct TaskThreadView: View {

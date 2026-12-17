@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import GrokbotKit
+@testable import TaskbotKit
 
 /// Request building and error mapping through a URLProtocol stub. These tests share the stub's
 /// static state with the event-stream tests, so they are members of the same `.serialized`
@@ -23,7 +23,7 @@ extension StubbedTests {
         try await withStub {
             StubURLProtocol.enqueue(status: 401, json: #"{"error":"unauthenticated"}"#)
             let client = makeStubClient()
-            await #expect(throws: GrokbotError.unauthorized) {
+            await #expect(throws: TaskbotError.unauthorized) {
                 _ = try await client.tasks()
             }
             let request = try #require(StubURLProtocol.requests.first)
@@ -35,7 +35,7 @@ extension StubbedTests {
         try await withStub {
             StubURLProtocol.enqueue(status: 404, json: #"{"error":"not found"}"#)
             let client = makeStubClient()
-            await #expect(throws: GrokbotError.notFound) {
+            await #expect(throws: TaskbotError.notFound) {
                 _ = try await client.approval(id: "apr_missing")
             }
         }
@@ -45,7 +45,7 @@ extension StubbedTests {
         try await withStub {
             StubURLProtocol.enqueue(status: 409, json: #"{"error":"already running"}"#)
             let client = makeStubClient()
-            await #expect(throws: GrokbotError.conflict("already running")) {
+            await #expect(throws: TaskbotError.conflict("already running")) {
                 _ = try await client.completeTask(id: "tsk_1")
             }
         }
@@ -55,7 +55,7 @@ extension StubbedTests {
         try await withStub {
             StubURLProtocol.enqueue(status: 503, json: #"{"error":"down"}"#)
             let client = makeStubClient()
-            await #expect(throws: GrokbotError.server(503, "down")) {
+            await #expect(throws: TaskbotError.server(503, "down")) {
                 _ = try await client.bots()
             }
         }
@@ -68,7 +68,7 @@ extension StubbedTests {
             do {
                 _ = try await client.bots()
                 Issue.record("Expected a decoding error")
-            } catch GrokbotError.decoding {
+            } catch TaskbotError.decoding {
                 // expected
             }
         }
@@ -145,14 +145,14 @@ extension StubbedTests {
             do {
                 _ = try await client.bots()
                 Issue.record("Expected a transport error")
-            } catch GrokbotError.transport {
+            } catch TaskbotError.transport {
                 // expected
             }
         }
     }
 
     @Test func makeRequestExposesPathAndHeader() throws {
-        let client = GrokbotClient(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok")
+        let client = TaskbotClient(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok")
         let request = try client.makeRequest(path: "/bots/bot_1/rows", method: "GET")
         #expect(request.url?.absoluteString == "https://office.example.ts.net/api/bots/bot_1/rows")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok")
@@ -161,7 +161,7 @@ extension StubbedTests {
 
     private static let taskJSON = #"{"id":"tsk_1","botId":"bot_1","title":"T","state":"ready","note":"","area":null,"updatedAt":1}"#
 
-    private static let channelJSON = #"{"id":"ch_1","name":"Team","slug":"team","icon":"star","color":"blue","purpose":"","unread":false,"greetingPending":true,"createdAt":1,"thread":{"id":"bot_1","name":"Grok","label":"","description":"","instructions":"","avatarShape":"blob","avatarColor":"black","mode":"personal","isPrimary":true,"kind":"agent","pinned":false,"effort":"high","voice":"eve","voiceSpeed":1.0,"voiceLanguage":"en","generation":1,"unread":0,"lastPreview":null,"lastActivityAt":1,"createdAt":1,"live":{"botId":"bot_1","isRunning":true,"activity":{"kind":"working","detail":null,"since":1},"awaiting":null,"startedAt":1}}}"#
+    private static let channelJSON = #"{"id":"ch_1","name":"Team","slug":"team","icon":"star","color":"blue","purpose":"","unread":false,"greetingPending":true,"createdAt":1,"thread":{"id":"bot_1","name":"Taskbot","label":"","description":"","instructions":"","avatarShape":"blob","avatarColor":"black","mode":"personal","isPrimary":true,"kind":"agent","pinned":false,"effort":"high","voice":"eve","voiceSpeed":1.0,"voiceLanguage":"en","generation":1,"unread":0,"lastPreview":null,"lastActivityAt":1,"createdAt":1,"live":{"botId":"bot_1","isRunning":true,"activity":{"kind":"working","detail":null,"since":1},"awaiting":null,"startedAt":1}}}"#
 
     private static let draftJSON = #"{"id":"dft_1","taskId":"tsk_1","account":null,"accountId":"acc_1","from":null,"to":["a@b.c"],"cc":[],"bcc":[],"subject":"S","body":"B","threadId":null,"rev":3,"attempt":1,"status":"draft","error":null,"updatedAt":5}"#
 
@@ -401,7 +401,7 @@ extension StubbedTests {
         try await withStub {
             StubURLProtocol.enqueue(status: 409, json: #"{"error":"bot paused"}"#)
             let client = makeStubClient()
-            await #expect(throws: GrokbotError.conflict("bot paused")) {
+            await #expect(throws: TaskbotError.conflict("bot paused")) {
                 try await client.answerQuestion(botId: "bot_1", seq: 7, answer: "yes")
             }
         }
@@ -465,7 +465,7 @@ extension StubbedTests {
     @Test func pairSendsCodeAndNameWithoutAuthorization() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"token":"tok_1"}"#)
-            let token = try await GrokbotClient.pair(
+            let token = try await TaskbotClient.pair(
                 baseURL: URL(string: "https://office.example.ts.net")!,
                 code: "PAIR-CODE",
                 name: "Phone",

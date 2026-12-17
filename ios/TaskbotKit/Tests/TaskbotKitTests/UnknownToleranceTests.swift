@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import GrokbotKit
+@testable import TaskbotKit
 
 /// Tolerance cases: a new server enum value, row type or card kind must never fail decoding.
 @Suite(.timeLimit(.minutes(1)))

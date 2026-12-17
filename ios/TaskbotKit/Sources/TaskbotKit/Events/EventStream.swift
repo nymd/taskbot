@@ -60,15 +60,15 @@ public struct EventStream: Sendable {
             } catch {
                 if Task.isCancelled { break }
                 // Permanent failures do not deserve a retry storm.
-                if case GrokbotError.unauthorized = error {
+                if case TaskbotError.unauthorized = error {
                     continuation.finish(throwing: error)
                     return
                 }
-                if case GrokbotError.notFound = error {
+                if case TaskbotError.notFound = error {
                     continuation.finish(throwing: error)
                     return
                 }
-                if case GrokbotError.server(let status, _) = error, status == 401 || status == 404 {
+                if case TaskbotError.server(let status, _) = error, status == 401 || status == 404 {
                     continuation.finish(throwing: error)
                     return
                 }
@@ -84,17 +84,17 @@ public struct EventStream: Sendable {
         let request = makeRequest()
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw GrokbotError.transport("Not an HTTP response")
+            throw TaskbotError.transport("Not an HTTP response")
         }
         switch http.statusCode {
         case 200...299:
             break
         case 401:
-            throw GrokbotError.unauthorized
+            throw TaskbotError.unauthorized
         case 404:
-            throw GrokbotError.notFound
+            throw TaskbotError.notFound
         default:
-            throw GrokbotError.server(http.statusCode, "Event stream failed with status \(http.statusCode)")
+            throw TaskbotError.server(http.statusCode, "Event stream failed with status \(http.statusCode)")
         }
         var parser = SSEParser()
         for try await byte in bytes {

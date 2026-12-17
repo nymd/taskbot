@@ -1,6 +1,6 @@
 import SwiftUI
 import UIKit
-import GrokbotKit
+import TaskbotKit
 
 /// The app's palette: dark-first surfaces, soft borders, quiet text. All colours adapt to light mode.
 enum Theme {

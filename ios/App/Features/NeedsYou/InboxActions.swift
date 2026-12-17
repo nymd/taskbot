@@ -1,5 +1,5 @@
 import Foundation
-import GrokbotKit
+import TaskbotKit
 
 /// The server's exact body for an approval too large to display here.
 let tooLargeApprovalBody = "Waiting for your answer. This request is too large to show here: open the chat to answer it."
@@ -37,7 +37,7 @@ enum InboxActions {
     }
 
     /// Kind label like the web's KIND_LABEL table.
-    static func kindLabel(_ kind: GrokbotKit.InboxKind) -> String {
+    static func kindLabel(_ kind: TaskbotKit.InboxKind) -> String {
         switch kind {
         case .decision: return "Decision"
         case .finding: return "Finding"

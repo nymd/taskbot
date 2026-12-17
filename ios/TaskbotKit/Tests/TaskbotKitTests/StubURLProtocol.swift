@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import GrokbotKit
+@testable import TaskbotKit
 
 /// A URLProtocol stub that records every request it sees and answers with a canned response.
 /// Register it on a dedicated `URLSessionConfiguration` before building the client.
@@ -86,8 +86,8 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 }
 
 /// Builds a client whose session routes through `StubURLProtocol`.
-func makeStubClient(token: String = "test-token-123") -> GrokbotClient {
-    GrokbotClient(baseURL: URL(string: "https://office.example.ts.net")!, token: token, session: StubURLProtocol.makeSession())
+func makeStubClient(token: String = "test-token-123") -> TaskbotClient {
+    TaskbotClient(baseURL: URL(string: "https://office.example.ts.net")!, token: token, session: StubURLProtocol.makeSession())
 }
 
 /// Decodes JSON inline in the test file into `T`.

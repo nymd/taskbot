@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// The app's root: a pairing gate around the tab shell.
 struct RootView: View {

@@ -1,6 +1,6 @@
 import Foundation
 
-public enum GrokbotError: Error, Equatable {
+public enum TaskbotError: Error, Equatable {
     /// The token is missing, rejected or expired (HTTP 401).
     case unauthorized
     /// The bot, task, approval or item does not exist (HTTP 404).

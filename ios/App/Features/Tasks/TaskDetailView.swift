@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// The task detail screen: header, thread, draft cards and the reply composer.
 struct TaskDetailView: View {

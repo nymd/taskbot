@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// The Tasks tab: the task list, with the detail pushed through `navigationDestination`.
 /// The shell wraps this in a `NavigationStack`, so no stack is added here.

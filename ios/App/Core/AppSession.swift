@@ -1,12 +1,12 @@
 import Foundation
 import Observation
 import UIKit
-import GrokbotKit
+import TaskbotKit
 
 /// Where the session stands: signed out shows pairing, signed in owns a live client.
 enum SessionState {
     case signedOut
-    case signedIn(GrokbotClient)
+    case signedIn(TaskbotClient)
 }
 
 /// The app's single session: credentials, the event stream and the shared inbox.
@@ -18,7 +18,7 @@ final class AppSession {
     var isOffline = false
     var lastEventAt: Date?
 
-    /// Kept because `GrokbotClient.token` is private and `EventStream` needs both values.
+    /// Kept because `TaskbotClient.token` is private and `EventStream` needs both values.
     private var token: String?
     private var baseURL: URL?
 
@@ -53,13 +53,13 @@ final class AppSession {
         signIn(token: saved.token, baseURLString: saved.baseURL)
     }
 
-    /// Validates the URL, pairs with the code and becomes `.signedIn`. Throws a `GrokbotError` on
+    /// Validates the URL, pairs with the code and becomes `.signedIn`. Throws a `TaskbotError` on
     /// failure; the pairing screen maps it to a sentence.
     func pair(urlString: String, code: String) async throws {
         guard let url = URL(string: urlString), url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
-            throw GrokbotError.transport("Enter the full https address from the QR code.")
+            throw TaskbotError.transport("Enter the full https address from the QR code.")
         }
-        let token = try await GrokbotClient.pair(baseURL: url, code: code, name: UIDevice.current.name, session: .shared)
+        let token = try await TaskbotClient.pair(baseURL: url, code: code, name: UIDevice.current.name, session: .shared)
         guard KeychainStore.save(token: token, baseURL: url.absoluteString) else {
             throw KeychainSaveFailure()
         }
@@ -84,7 +84,7 @@ final class AppSession {
         reloadInbox()
     }
 
-    /// Signs out after a `GrokbotError.unauthorized` from a call or the event stream.
+    /// Signs out after a `TaskbotError.unauthorized` from a call or the event stream.
     func handleUnauthorized() {
         signOut()
     }
@@ -93,7 +93,7 @@ final class AppSession {
         guard let url = URL(string: baseURLString) else { return }
         self.token = token
         self.baseURL = url
-        let client = GrokbotClient(baseURL: url, token: token)
+        let client = TaskbotClient(baseURL: url, token: token)
         state = .signedIn(client)
         inbox.setClient(client)
         inbox.onUnauthorized = { [weak self] in
@@ -121,7 +121,7 @@ final class AppSession {
                 }
             } catch {
                 if Task.isCancelled { return }
-                if let e = error as? GrokbotError, case .unauthorized = e {
+                if let e = error as? TaskbotError, case .unauthorized = e {
                     self?.signOut()
                     return
                 }

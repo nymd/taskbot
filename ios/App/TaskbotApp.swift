@@ -1,8 +1,8 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 @main
-struct GrokbotApp: App {
+struct TaskbotApp: App {
     /// `AppSession.init` has no side effects; `RootView` calls `session.start()` once from its
     /// `.task`, so re-evaluating this view cannot create a second session.
     @State private var session = AppSession()

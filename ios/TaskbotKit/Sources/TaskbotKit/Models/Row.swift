@@ -88,7 +88,7 @@ public struct MessageBody: Codable, Sendable, Hashable, Equatable {
     public let streaming: Bool?
     public let from: MessageFrom?
     public let citations: [MessageCitation]?
-    /// Origin of the turn that wrote this row; `self` marks grokbot's own work.
+    /// Origin of the turn that wrote this row; `self` marks taskbot's own work.
     public let origin: TurnOrigin?
 
     public init(type: String = "message", role: Role, text: String, streaming: Bool? = nil, from: MessageFrom? = nil, citations: [MessageCitation]? = nil, origin: TurnOrigin? = nil) {

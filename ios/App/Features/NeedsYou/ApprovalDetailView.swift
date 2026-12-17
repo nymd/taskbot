@@ -1,5 +1,5 @@
 import SwiftUI
-import GrokbotKit
+import TaskbotKit
 
 /// The approval review screen. The buttons live only in the loaded-and-pending branch; the full
 /// `detail` text is always shown before them, in a monospaced card with no truncation, scrolling
@@ -32,7 +32,7 @@ struct ApprovalDetailContainerView: View {
 }
 
 struct ApprovalDetailView: View {
-    let client: GrokbotClient
+    let client: TaskbotClient
     let approvalId: String
     let onInboxChanged: @MainActor () async -> Void
     let onUnauthorized: @MainActor () -> Void
@@ -45,7 +45,7 @@ struct ApprovalDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onUnauthorized: @escaping @MainActor () -> Void, onDecline: @escaping @MainActor () async throws -> Void) {
+    init(client: TaskbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onUnauthorized: @escaping @MainActor () -> Void, onDecline: @escaping @MainActor () async throws -> Void) {
         self.client = client
         self.approvalId = approvalId
         self.onInboxChanged = onInboxChanged
@@ -157,7 +157,7 @@ struct ApprovalDetailView: View {
                     }
                 }
                 if approval.paused {
-                    Text("grokbot is paused: resume it on the web")
+                    Text("taskbot is paused: resume it on the web")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                 }
