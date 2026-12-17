@@ -203,7 +203,7 @@ struct AutomationRootView: View {
 
 /// The subscreens of the Automation screen. `Hashable` so the shell can push one through
 /// `navigationDestination(for:)`.
-enum AutomationScreen: String, Hashable {
+enum AutomationScreen: String, Hashable, CaseIterable {
     case pause
     case activity
     case budget

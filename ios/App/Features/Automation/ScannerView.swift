@@ -50,10 +50,10 @@ struct ScannerView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.link)
                     .buttonStyle(.borderless)
-                    .disabled(!isReady || model.isActing)
+                    .disabled(!isReady || model.isActing(.scanner))
                 }
             }
-            if let error = model.actionError {
+            if let error = model.actionError(for: .scanner) {
                 AutomationFooterText(text: error, tone: .danger)
             }
         }
@@ -66,7 +66,7 @@ struct ScannerView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .scanner)
             seed()
         }
         .onChange(of: model.scanner?.intervalMin) { _, _ in

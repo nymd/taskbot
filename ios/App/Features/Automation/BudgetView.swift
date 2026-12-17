@@ -30,7 +30,7 @@ struct BudgetView: View {
                     }
                 }
             }
-            if let error = model.actionError {
+            if let error = model.actionError(for: .budget) {
                 AutomationFooterText(text: error, tone: .danger)
             }
         }
@@ -43,7 +43,7 @@ struct BudgetView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .budget)
             seed()
         }
         .onChange(of: model.budget?.perDay) { _, _ in

@@ -41,7 +41,7 @@ struct ActivityView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .activity)
         }
     }
 }

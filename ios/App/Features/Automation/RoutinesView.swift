@@ -36,7 +36,10 @@ struct RoutinesView: View {
                     }
                 }
             }
-            if let error = model.actionError {
+            if let note = model.routinesLoadNote {
+                AutomationFooterText(text: note, tone: .danger)
+            }
+            if let error = model.actionError(for: .routines) {
                 AutomationFooterText(text: error, tone: .danger)
             }
         }
@@ -68,7 +71,7 @@ struct RoutinesView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .routines)
         }
     }
 }

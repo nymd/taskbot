@@ -22,6 +22,16 @@ enum AutomationShared {
 
     /// The IANA zone of this iPhone.
     static var deviceTimezone: String { TimeZone.current.identifier }
+
+    /// The zone the server answers with when it has no saved row yet: a placeholder, not a
+    /// choice, and the first save replaces it.
+    static let placeholderTimezone = "UTC"
+
+    /// The device's zone to send with the first save while the server still shows the
+    /// placeholder; nil once a real zone is saved, so it is never overwritten again.
+    static func firstSaveTimezone(current: String) -> String? {
+        current == placeholderTimezone ? deviceTimezone : nil
+    }
 }
 
 /// A titled row: title, optional subtitle, and whatever control sits at the trailing edge.
@@ -127,12 +137,15 @@ struct AutomationTimeField: View {
 
 /// A numeric row that keeps the typed text and hands a valid integer to its screen.
 /// Empty or non-numeric text never leaves the screen, so a 0 cap is never sent by accident.
+/// While the field is focused a Done button saves the value and puts the number pad away.
 struct AutomationNumberField: View {
     let title: String
     let placeholder: String
     @Binding var text: String
     var enabled: Bool = true
     var onSubmit: (Int) -> Void
+
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack {
@@ -145,6 +158,7 @@ struct AutomationNumberField: View {
                 .multilineTextAlignment(.trailing)
                 .frame(width: 90)
                 .disabled(!enabled)
+                .focused($isFocused)
                 .submitLabel(.done)
                 .onSubmit {
                     commit()
@@ -155,7 +169,16 @@ struct AutomationNumberField: View {
             .font(.subheadline.weight(.medium))
             .foregroundStyle(Theme.link)
             .buttonStyle(.borderless)
-            .disabled(!isValid)
+            .disabled(!isValid || !enabled)
+            if isFocused {
+                Button("Done") {
+                    isFocused = false
+                    commit()
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.link)
+                .buttonStyle(.borderless)
+            }
         }
     }
 
@@ -171,6 +194,7 @@ struct AutomationNumberField: View {
     }
 
     private func commit(_ value: String? = nil) {
+        guard enabled else { return }
         guard let parsed = parsedValue else { return }
         onSubmit(parsed)
     }
