@@ -27,7 +27,10 @@ function abortError(signal: AbortSignal | undefined): Error {
 }
 
 function isMissingBinary(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+  const e = err as { code?: string | number; stderr?: string } | undefined;
+  if (e?.code === 'ENOENT') return true;
+  // prlimit itself starts fine, then exits 127 with "failed to execute" when the tool is not on PATH.
+  return e?.code === 127 && /failed to execute/i.test(String(e.stderr));
 }
 
 /** Runs one poppler tool under prlimit. Never goes through a shell: the file name is an argument. */

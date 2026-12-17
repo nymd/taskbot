@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -538,4 +538,29 @@ test('a missing poppler binary is reported as a server problem, not a bad file',
   assert.equal(res.status, 'unreadable');
   assert.equal(res.parts.length, 1);
   assert.equal(res.parts[0].note, 'Poppler is not installed on this server.');
+});
+
+test('a poppler tool missing under a present prlimit is a server problem, not a bad file', async () => {
+  const prlimit = spawnSync('which', ['prlimit'], { encoding: 'utf8' }).stdout?.trim();
+  assert.ok(prlimit, 'prlimit must be installed for this test');
+  const binDir = join(dir, 'only-prlimit');
+  await mkdir(binDir, { recursive: true });
+  await symlink(prlimit, join(binDir, 'prlimit'));
+  const pdf = await fixture('no-tool.pdf', buildPdf(['Hello page one']));
+  const r = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', '-e',
+      "import('./src/files/extract.ts').then(async (m) => { console.log(JSON.stringify(await m.extract(process.argv[1], 'x.pdf'))); })",
+      pdf],
+    {
+      cwd: serverDir,
+      env: { PATH: binDir, HOME: process.env.HOME, SESSION_SECRET: 'test-secret', LLM_BASE_URL: 'http://127.0.0.1:9/v1' },
+    },
+  );
+  assert.equal(r.status, 0, `expected exit 0, got ${r.status}: ${r.stderr}`);
+  const res = JSON.parse(r.stdout.toString().trim());
+  assert.equal(res.status, 'unreadable');
+  assert.equal(res.parts.length, 1);
+  assert.equal(res.parts[0].note, 'Poppler is not installed on this server.');
+  assert.match(r.stderr.toString(), /pdfinfo was not found on PATH/);
 });
