@@ -170,6 +170,8 @@
   padding: 16px; border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-card);
 }
 .draft-card__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.draft-card__top-actions { display: inline-flex; align-items: center; gap: 2px; }
+.draft-card--dismissed { opacity: 0.85; }
 .draft-card__title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-primary); }
 .draft-card__close { flex-shrink: 0; }
 

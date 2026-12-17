@@ -27,6 +27,7 @@ function splitRecipients(s: string): string[] {
 
 export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
   const [to, setTo] = useState(draft.to.join(', '));
   const [cc, setCc] = useState(draft.cc.join(', '));
   const [bcc, setBcc] = useState(draft.bcc.join(', '));
@@ -86,7 +87,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   };
 
   const discard = async () => {
-    if (!confirm('Discard this draft?')) return;
+    if (!confirm('Discard this draft? It cannot be undone.')) return;
     setBusy(true);
     setErr(null);
     try {
@@ -98,6 +99,18 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       setBusy(false);
     }
   };
+
+  if (dismissed && draft.status === 'draft' && !editing) {
+    return (
+      <div className="draft-card draft-card--dismissed">
+        <div className="draft-card__top">
+          <div className="draft-card__title">Email — hidden</div>
+          <button type="button" className="link-btn link-btn--small" onClick={() => setDismissed(false)}>Show draft</button>
+        </div>
+        <div className="draft-card__thread">Hidden for now. It is still here — nothing was sent or discarded.</div>
+      </div>
+    );
+  }
 
   const save = async () => {
     setBusy(true);
@@ -166,11 +179,16 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   return (
     <div className="draft-card">
       <div className="draft-card__top">
-        <div className="draft-card__title">Email</div>
+        <div className="draft-card__title">{draft.status === 'sent' ? 'Email — sent' : 'Email'}</div>
         {!editing && draft.status !== 'sent' && (
-          <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard" title="Discard">
-            <Icon name="close" size={14} opacity={0.66} />
-          </button>
+          <span className="draft-card__top-actions">
+            <button type="button" className="link-btn link-btn--small draft-card__hide" onClick={() => setDismissed(true)} aria-label="Hide this draft" title="Hide it from the task for now — nothing is deleted">
+              Hide
+            </button>
+            <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard draft" title="Discard this draft for good">
+              <Icon name="close" size={14} opacity={0.66} />
+            </button>
+          </span>
         )}
       </div>
 
