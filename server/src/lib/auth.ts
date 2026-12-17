@@ -55,12 +55,13 @@ export function userFromCookieHeader(cookieHeader: string | undefined): User | n
   return userFromToken(t);
 }
 
-/** The user behind an `Authorization: Bearer <device token>` header, or null: the token must name a
- *  device whose user row exists and passes the allowlist. */
+/** The user behind an `Authorization: Bearer <device token>` header, or null: pairing needs a
+ *  non-empty allowlist, and the token must name a device whose user row exists and passes it. */
 export function userFromBearer(header: string | undefined): User | null {
   if (!header?.startsWith('Bearer ')) return null;
   const t = header.slice('Bearer '.length).trim();
   if (!t) return null;
+  if (env.allowedEmails.length === 0) return null;
   const userId = userIdForDeviceToken(t);
   if (!userId) return null;
   if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(userId)) return null;

@@ -5,6 +5,7 @@ import { db, now } from '../src/db.js';
 import { api } from '../src/routes.js';
 import { devicesApi } from '../src/devices-routes.js';
 import { initSubagents } from '../src/agent/subagents.js';
+import { mintCode, pairDevice } from '../src/devices.js';
 
 initSubagents();
 
@@ -100,6 +101,18 @@ test('a bearer gets 403 on DELETE /api/policies/:tool', async () => {
   const token = await pair('dr_u1');
   const res = await makeApp().request('/api/policies/shell', { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
   assert.equal(res.status, 403);
+});
+
+test('device tokens are refused while ALLOWED_EMAILS is empty', async () => {
+  process.env.ALLOWED_EMAILS = '';
+  try {
+    const { code } = mintCode('dr_u1');
+    const token = pairDevice(code, 'Phone')!.token;
+    const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(res.status, 401);
+  } finally {
+    process.env.ALLOWED_EMAILS = 'owner@ok.test,other@ok.test';
+  }
 });
 
 test('POST /api/devices/pair answers 429 after 20 failures and a valid code still succeeds', async () => {
