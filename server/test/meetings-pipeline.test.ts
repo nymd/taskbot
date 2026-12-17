@@ -49,7 +49,7 @@ function login(userId: string, name = 'Ada'): string {
   const t = now();
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, name, t);
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, t, t + 30 * DAY);
-  return `grokbot_session=tok_${userId}`;
+  return `taskbot_session=tok_${userId}`;
 }
 
 function makeBot(userId: string, id: string, primary = 1) {
@@ -599,7 +599,7 @@ test('pickLink matches the registrable label only, http(s) results only', () => 
   assert.equal(pickLink('Cursor', [{ url: 'javascript://cursor.com/x' }]), null);
   assert.equal(pickLink('Google Docs', [{ url: 'https://docs.google.com/' }]), 'https://docs.google.com/');
   assert.equal(pickLink('BBC', [{ url: 'https://bbc.co.uk/' }]), 'https://bbc.co.uk/');
-  assert.equal(pickLink('GrokBot', [{ url: 'https://grok.com/' }]), null);
+  assert.equal(pickLink('TaskBot', [{ url: 'https://task.com/' }]), null);
   assert.equal(pickLink('Cursor', [{ url: 'https://cursor.com/' }]), 'https://cursor.com/');
   assert.equal(pickLink('Claude / Opus / Sonnet', [{ url: 'https://claude.com/' }]), 'https://claude.com/');
 });
@@ -959,7 +959,7 @@ function leaseOn(): void {
   env.modelLeaseUrl = 'http://127.0.0.1:8091';
   env.modelLeaseToken = 'tok';
   env.modelLeaseProfile = 'shop-inkling';
-  env.modelLeaseHolder = 'grokbot';
+  env.modelLeaseHolder = 'taskbot';
   env.llmModel = LEASE_MODEL;
   env.llmIsXai = false;
 }
@@ -1082,7 +1082,7 @@ test('lease: naming waits for the model, then completes once it is served', asyn
     assert.match(parked.wait_reason, /waiting/);
     assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 1, 'exactly one lease request');
 
-    leaseView = { state: 'held', holders: ['grokbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
+    leaseView = { state: 'held', holders: ['taskbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
     modelsBody = { data: [{ id: LEASE_MODEL }] };
     assert.ok(await waitLease(() => meetingRow(id).status === 'done'), 'the held lease runs the meeting');
     assert.equal(meetingRow(id).wait_reason, null);
@@ -1155,7 +1155,7 @@ test('lease: two meetings waiting on the model share one request and one release
     assert.ok(await waitLease(() => meetingRow(first).wait_reason !== null && meetingRow(second).wait_reason !== null), 'both meetings park');
     assert.equal(leaseCalls(f, 'POST', isLeaseUrl), 1, 'one lease request for both meetings');
 
-    leaseView = { state: 'held', holders: ['grokbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
+    leaseView = { state: 'held', holders: ['taskbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
     modelsBody = { data: [{ id: LEASE_MODEL }] };
     assert.ok(await waitLease(() => meetingRow(first).status === 'done' && meetingRow(second).status === 'done'), 'both meetings finish');
     assert.ok(await waitLease(() => leaseCalls(f, 'DELETE', isLeaseDelete) === 1), 'exactly one release');
@@ -1421,7 +1421,7 @@ test('lease: a lease already held under our holder is adopted without a second r
   const id = seedNaming('mtg_20260305-180015', 'u_ls12', { wait_reason: 'the model was switched away' });
   const f = makeLeaseFetch();
   f.on('GET', isModelsUrl, () => jsonReply(200, NOT_SERVED));
-  f.on('GET', isLeaseUrl, () => jsonReply(200, { state: 'requested', holders: ['grokbot'], model: LEASE_MODEL, idle_seconds: 5, idle_needed: 60 }));
+  f.on('GET', isLeaseUrl, () => jsonReply(200, { state: 'requested', holders: ['taskbot'], model: LEASE_MODEL, idle_seconds: 5, idle_needed: 60 }));
   f.on('POST', isLeaseUrl, () => jsonReply(200, WAITING_VIEW));
   setModelLeaseForTests({ fetch: f.fetch, pollMs: 100000, heartbeatMs: 100000, modelsTtlMs: 0 });
   setMeetingsLlmForTests(leaseLlm(NAMING_ANSWER, NOTES));
@@ -1487,7 +1487,7 @@ test('lease: poll ticks alone resume a parked meeting when the held listener nev
   makeBot('u_ls13', 'b_ls13', 1);
   const id = seedNaming('mtg_20260305-180021', 'u_ls13');
   let modelsBody: unknown = NOT_SERVED;
-  const heldView = { state: 'held', holders: ['grokbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
+  const heldView = { state: 'held', holders: ['taskbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
   let leaseView: Record<string, unknown> = { state: 'none', ...PROFILE_MAPS };
   const f = makeLeaseFetch();
   f.on('GET', isModelsUrl, () => jsonReply(200, modelsBody));
@@ -1543,7 +1543,7 @@ test('lease: a poll tick re-requests the lease for a meeting parked on a switche
   f.on('GET', isModelsUrl, () => jsonReply(200, modelsBody));
   f.on('GET', isLeaseUrl, () => jsonReply(200, leaseView));
   f.on('POST', isLeaseUrl, () => {
-    leaseView = { state: 'held', holders: ['grokbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
+    leaseView = { state: 'held', holders: ['taskbot'], model: LEASE_MODEL, idle_seconds: 1, idle_needed: 1 };
     return jsonReply(200, leaseView);
   });
   f.on('DELETE', isLeaseDelete, () => jsonReply(200, {}));
