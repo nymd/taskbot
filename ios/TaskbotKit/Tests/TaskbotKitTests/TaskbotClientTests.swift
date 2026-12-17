@@ -293,6 +293,16 @@ extension StubbedTests {
         }
     }
 
+    @Test func sendDraftUsesNinetySecondTimeout() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"draft":\#(Self.draftJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.sendDraft(id: "dft_1", rev: 3, attempt: 1)
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.timeoutInterval == 90)
+        }
+    }
+
     @Test func channelsListsChannels() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: #"{"channels":[\#(Self.channelJSON)]}"#)

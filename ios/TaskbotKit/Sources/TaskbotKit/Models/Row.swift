@@ -671,6 +671,40 @@ public struct Row: Codable, Sendable, Hashable, Equatable {
         self.body = body
         self.createdAt = createdAt
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case botId
+        case generation
+        case seq
+        case updatedSeq
+        case kind
+        case body
+        case createdAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        botId = try c.decode(String.self, forKey: .botId)
+        generation = try c.decode(Int.self, forKey: .generation)
+        seq = try c.decode(Int.self, forKey: .seq)
+        updatedSeq = try c.decode(Int.self, forKey: .updatedSeq)
+        kind = try c.decode(RowKind.self, forKey: .kind)
+        // A body the server wrote from model arguments can miss a field or carry a wrong type;
+        // that becomes this row's unknown-card case instead of failing the whole list.
+        body = (try? c.decode(RowBody.self, forKey: .body)) ?? .unknownCard
+        createdAt = try c.decode(Int.self, forKey: .createdAt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(botId, forKey: .botId)
+        try c.encode(generation, forKey: .generation)
+        try c.encode(seq, forKey: .seq)
+        try c.encode(updatedSeq, forKey: .updatedSeq)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(body, forKey: .body)
+        try c.encode(createdAt, forKey: .createdAt)
+    }
 }
 
 public struct RowsResponse: Codable, Sendable, Hashable, Equatable {

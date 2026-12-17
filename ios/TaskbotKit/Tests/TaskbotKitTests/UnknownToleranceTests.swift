@@ -44,6 +44,68 @@ struct UnknownToleranceTests {
         }
     }
 
+    @Test func questionCardMissingQuestionBecomesUnknownCard() throws {
+        let json = """
+        {"botId":"bot_1","generation":1,"seq":4,"updatedSeq":4,"kind":"card",
+         "body":{"type":"card","card":"question","options":["yes","no"],"status":"pending"},"createdAt":1}
+        """
+        let row = try decodeFixture(json, as: Row.self)
+        guard case .unknownCard = row.body else {
+            Issue.record("Expected unknownCard, got \(row.body)")
+            return
+        }
+    }
+
+    @Test func questionCardNonStringOptionBecomesUnknownCard() throws {
+        let json = """
+        {"botId":"bot_1","generation":1,"seq":5,"updatedSeq":5,"kind":"card",
+         "body":{"type":"card","card":"question","question":"Pick one","options":["yes",{"maybe":true}],"status":"pending"},"createdAt":1}
+        """
+        let row = try decodeFixture(json, as: Row.self)
+        guard case .unknownCard = row.body else {
+            Issue.record("Expected unknownCard, got \(row.body)")
+            return
+        }
+    }
+
+    @Test func connectCardMissingReasonBecomesUnknownCard() throws {
+        let json = """
+        {"botId":"bot_1","generation":1,"seq":6,"updatedSeq":6,"kind":"card",
+         "body":{"type":"card","card":"connect","toolkit":"gmail","toolkitName":"Gmail","status":"pending"},"createdAt":1}
+        """
+        let row = try decodeFixture(json, as: Row.self)
+        guard case .unknownCard = row.body else {
+            Issue.record("Expected unknownCard, got \(row.body)")
+            return
+        }
+    }
+
+    @Test func badCardBodyDoesNotFailTheRowsList() throws {
+        let json = """
+        {"generation":1,"rows":[
+          {"botId":"bot_1","generation":1,"seq":1,"updatedSeq":1,"kind":"message","body":{"type":"message","role":"user","text":"hi"},"createdAt":1},
+          {"botId":"bot_1","generation":1,"seq":2,"updatedSeq":2,"kind":"card","body":{"type":"card","card":"question","options":["a"]},"createdAt":2},
+          {"botId":"bot_1","generation":1,"seq":3,"updatedSeq":3,"kind":"card","body":{"type":"card","card":"connect","toolkit":"t","toolkitName":"T","reason":"because","status":"pending"},"createdAt":3}
+        ]}
+        """
+        let response = try decodeFixture(json, as: RowsResponse.self)
+        #expect(response.rows.count == 3)
+        guard case .message(let message) = response.rows[0].body else {
+            Issue.record("Expected a message body, got \(response.rows[0].body)")
+            return
+        }
+        #expect(message.text == "hi")
+        guard case .unknownCard = response.rows[1].body else {
+            Issue.record("Expected unknownCard, got \(response.rows[1].body)")
+            return
+        }
+        guard case .connectCard(let connect) = response.rows[2].body else {
+            Issue.record("Expected a connect card, got \(response.rows[2].body)")
+            return
+        }
+        #expect(connect.toolkit == "t")
+    }
+
     @Test func messageBodyUnknownRoleAndOrigin() throws {
         let json = """
         {"type":"message","role":"narrator","text":"once upon","origin":"dream"}

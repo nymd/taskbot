@@ -225,10 +225,13 @@ public actor TaskbotClient {
                 }
             }
         }
+        // The server's own send deadline is 60 s, so the session default would time out first;
+        // give this call 90 s.
         let response: TaskDraftResponse = try await send(
             path: "/task-drafts/\(Self.escaped(id))/send",
             method: "POST",
-            body: Body(rev: rev, attempt: attempt, accountId: accountId, checkedSent: checkedSent)
+            body: Body(rev: rev, attempt: attempt, accountId: accountId, checkedSent: checkedSent),
+            timeout: 90
         )
         return response.draft
     }
