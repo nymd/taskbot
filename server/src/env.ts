@@ -45,6 +45,10 @@ const computerProvider = (rawProvider === 'orgo' ? 'orgo' : rawProvider === 'loc
 
 const readerConcurrency = Math.max(1, Math.trunc(num(process.env.READER_CONCURRENCY, 8)));
 
+// num() accepts "0" and negatives; the upload limit must be positive, so anything not > 0 falls back to 25.
+const rawFileMaxMb = num(process.env.FILE_MAX_MB, 25);
+const fileMaxMb = rawFileMaxMb > 0 ? rawFileMaxMb : 25;
+
 export const env = {
   port,
   appUrl: str('APP_URL', 'http://localhost:5180'),
@@ -118,6 +122,10 @@ export const env = {
   meetingsToken: (process.env.MEETINGS_TOKEN ?? '').trim(),
   meetingsUserEmail: (process.env.MEETINGS_USER_EMAIL ?? '').trim().toLowerCase(),
   meetingsDir: str('MEETINGS_DIR', new URL('../../data/meetings', import.meta.url).pathname),
+  /** Where uploaded files are kept. */
+  filesDir: str('FILES_DIR', new URL('../../data/files', import.meta.url).pathname),
+  /** Largest upload in megabytes; "", non-numbers, "0" and negatives all mean 25. */
+  fileMaxMb: fileMaxMb,
   transcriberUrl: url('TRANSCRIBER_URL', 'http://127.0.0.1:8772'),
   meetingsNotesAccount: str('MEETINGS_NOTES_ACCOUNT', ''),
   meetingsNotesFolder: str('MEETINGS_NOTES_FOLDER', 'Meeting notes'),
