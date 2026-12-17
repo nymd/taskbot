@@ -447,6 +447,20 @@ test('run and skip 404 on unknown or foreign rows', async () => {
   assert.equal(rowStatus('msr_g5'), 'pending');
 });
 
+test('rows whose routine was deleted are hidden from the lists', async () => {
+  seedUser('u_gone'); seedBot('b_gone', 'u_gone');
+  seedRoutine('r_gone', 'b_gone', '0 9 * * *');
+  seedRoutine('r_kept', 'b_gone', '0 10 * * *');
+  insertMissed('msr_gone1', 'u_gone', 'r_gone', { reason: 'paused', lastAt: T0 });
+  insertMissed('msr_gone2', 'u_gone', 'r_gone', { lastAt: T0 + MIN });
+  insertMissed('msr_kept', 'u_gone', 'r_kept', { reason: 'paused', lastAt: T0 + 2 * MIN });
+  db.prepare('DELETE FROM routines WHERE id=?').run('r_gone');
+  assert.deepEqual(listPausedMissed('u_gone').map((r) => r.id), ['msr_kept']);
+  const res = await call('GET', '/', seedSession('u_gone'));
+  const body = await res.json() as any;
+  assert.deepEqual(body.items.map((i: any) => i.id), ['msr_kept']);
+});
+
 test('POST /:id/run while the user is paused 409s and writes nothing', async () => {
   seedUser('u_g7'); seedBot('b_g7', 'u_g7'); seedRoutine('r_g7', 'b_g7', '0 9 * * *');
   insertMissed('msr_g7', 'u_g7', 'r_g7');

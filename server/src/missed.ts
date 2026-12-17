@@ -59,10 +59,10 @@ const toMissed = (r: any): MissedRun => ({
   reason: r.reason,
 });
 
-/** The user's pending paused rows, newest first — what a resume preview shows. */
+/** The user's pending paused rows whose routine still exists, newest first — what a resume preview shows. */
 export function listPausedMissed(userId: string): MissedRun[] {
   const rows = db.prepare(
-    "SELECT * FROM missed_runs WHERE user_id=? AND reason='paused' AND status='pending' ORDER BY last_at DESC, rowid DESC",
+    "SELECT m.* FROM missed_runs m JOIN routines r ON r.id=m.ref_id WHERE m.user_id=? AND m.reason='paused' AND m.status='pending' ORDER BY m.last_at DESC, m.rowid DESC",
   ).all(userId) as any[];
   return rows.map(toMissed);
 }
@@ -236,7 +236,7 @@ const ownMissed = (userId: string, id: string) =>
 
 missedApi.get('/', (c) => {
   const userId = c.get('user').id;
-  const rows = db.prepare('SELECT * FROM missed_runs WHERE user_id=? ORDER BY last_at DESC, rowid DESC LIMIT ?').all(userId, LIST_LIMIT) as any[];
+  const rows = db.prepare('SELECT m.* FROM missed_runs m JOIN routines r ON r.id=m.ref_id WHERE m.user_id=? ORDER BY m.last_at DESC, m.rowid DESC LIMIT ?').all(userId, LIST_LIMIT) as any[];
   const routines = db.prepare(
     "SELECT r.id, COALESCE(rc.mode,'ask') AS mode FROM routines r JOIN bots b ON b.id=r.bot_id LEFT JOIN routine_catch_up rc ON rc.routine_id=r.id WHERE b.user_id=?",
   ).all(userId) as any[];
