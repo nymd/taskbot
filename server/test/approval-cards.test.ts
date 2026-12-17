@@ -203,7 +203,7 @@ test('a batch of a read-only and a write item names the write item, the one the 
   assert.ok(!card.title.toLowerCase().includes('fetch'), `the card title must not name the read item as if it were the grant: ${card.title}`);
 });
 
-test('a rule ask over a batch stores its keys and names no single tool, so a later "always" stores every key', async () => {
+test('a rule ask over a batch names no single tool, and a later "always" is a one-off allow that stores nothing', async () => {
   seed('b_ac_rule');
   // A needs_approval rule over one slug makes the card a rule ask whose base keys span both tools.
   const rid = `pr_ux22_${Math.random().toString(36).slice(2)}`;
@@ -215,9 +215,19 @@ test('a rule ask over a batch stores its keys and names no single tool, so a lat
   assert.equal(card.tool, '', 'a multi-key card names no single tool');
   assert.equal(ap.tool, 'GMAIL_SEND_EMAIL@work,SLACK_SEND_MESSAGE', 'the approval row lists every key the grant would store');
   resolveApproval('u_b_ac_rule', ap.id, 'always');
-  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'always', 'the row keeps every key, so "always" can store every key');
-  assert.deepEqual(policyRowsWritten('u_b_ac_rule'), ['GMAIL_SEND_EMAIL@work', 'SLACK_SEND_MESSAGE'], 'a later "always" stores every key the card carried');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'allowed', 'a multi-key card names no single tool: its "always" is a one-off allow');
+  assert.deepEqual(policyRowsWritten('u_b_ac_rule'), [], 'no standing row is written for a card that names no single tool');
   db.prepare('DELETE FROM permission_rules WHERE id=?').run(rid);
+});
+
+test('a multi-key card answered "always" becomes a one-off allow that writes no standing row', async () => {
+  seed('b_ac_multikey');
+  const ap = await askBatch('b_ac_multikey', [{ tool_slug: 'GMAIL_SEND_EMAIL' }, { tool_slug: 'SLACK_SEND_MESSAGE' }]);
+  const card = approvalCards('b_ac_multikey').find((c) => c.approvalId === ap.id)!;
+  assert.equal(card.tool, '', 'the card names no single tool, so the UI never offers it a grant');
+  resolveApproval('u_b_ac_multikey', ap.id, 'always');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'allowed', 'the "always" is downgraded: there is no single grant the card could describe');
+  assert.deepEqual(policyRowsWritten('u_b_ac_multikey'), [], 'no standing row is written for a card that names no single tool');
 });
 
 test('a coding-agent shell ask names the one tool it asks about, and its "always" stores exactly that key', async () => {

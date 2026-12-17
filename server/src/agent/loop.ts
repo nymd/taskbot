@@ -1323,16 +1323,19 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   }
   // A truncated card hides "Always allow" in the UI: the user could not read the whole request, so a
   // POST of "always" (however it arrived) is downgraded to a one-off allow, like self and delegations.
-  // A restricted bot (a task thread or its helper) never gets a standing permission either.
+  // A multi-key card names no single tool and the UI never offers it, so its "always" is downgraded
+  // too: there is no single grant the card could describe. A restricted bot (a task thread or its
+  // helper) never gets a standing permission either.
   const row = getRow(ap.bot_id, ap.row_seq);
   const truncated = row?.kind === 'card' && (row.body as any)?.card === 'approval' && (row.body as any)?.truncated === true && (row.body as any)?.approvalId === approvalId;
-  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated || isRestrictedBot(ap.bot_id)) ? 'allow' : decision;
+  const multiKey = String(ap.tool).split(',').filter((s) => s.trim()).length > 1;
+  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated || multiKey || isRestrictedBot(ap.bot_id)) ? 'allow' : decision;
   const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
   if (effective === 'always') {
     const ins = db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')");
-    // Only a single-key card can be answered with a real "always" (a multi-key card names no tool and
-    // the UI never offers it), and its stored tool column is exactly that one key.
+    // Only a single-key card reaches here — a multi-key one was downgraded above — so the stored tool
+    // column is exactly the one key the grant writes.
     const keys = String(ap.tool).split(',').map((s) => s.trim()).filter(Boolean);
     // A send or a code-running tool never gets a standing row while the email rule is on: it is
     // blocked whatever the row says. A batch key keeps its row: a pure-draft batch is not blocked.
