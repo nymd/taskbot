@@ -67,8 +67,7 @@ struct MemoryRootView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 AddMemorySheetButton { kind, subject, text in
                     await model.add(kind: kind, subject: subject, text: text)
-                }
-            }
+                }            }
         }
         .overlay(alignment: .bottom) {
             if let error = model.actionError {
@@ -303,7 +302,7 @@ private struct MemoryRowView: View {
 
 /// The "Add a memory" toolbar button and its sheet.
 private struct AddMemorySheetButton: View {
-    let onAdd: (MemoryKind, String, String) async -> Bool
+    let onAdd: (MemoryKind, String, String) async -> String?
     @State private var showing = false
     @State private var isAdding = false
 
@@ -316,7 +315,7 @@ private struct AddMemorySheetButton: View {
         .accessibilityLabel("Add a memory")
         .sheet(isPresented: $showing) {
             AddMemorySheet { kind, subject, text in
-                guard !isAdding else { return false }
+                guard !isAdding else { return "Adding a memory is already in progress." }
                 isAdding = true
                 defer { isAdding = false }
                 return await onAdd(kind, subject, text)
@@ -328,7 +327,7 @@ private struct AddMemorySheetButton: View {
 /// The add form: kind, optional subject and the text. The sheet stays open with the typed text
 /// until the memory was actually added, and shows its own failure inside the sheet.
 private struct AddMemorySheet: View {
-    let onAdd: (MemoryKind, String, String) async -> Bool
+    let onAdd: (MemoryKind, String, String) async -> String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var kind: MemoryKind = .fact
@@ -374,13 +373,13 @@ private struct AddMemorySheet: View {
                     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !isSubmitting else { return }
                     isSubmitting = true
+                    submitError = nil
                     Task {
                         defer { isSubmitting = false }
-                        let ok = await onAdd(kind, trimmedSubject, trimmedText)
-                        if ok {
-                            dismiss()
+                        if let message = await onAdd(kind, trimmedSubject, trimmedText) {
+                            submitError = message
                         } else {
-                            submitError = "Could not add the memory. Please try again."
+                            dismiss()
                         }
                     }
                 }

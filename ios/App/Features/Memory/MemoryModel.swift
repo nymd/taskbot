@@ -90,19 +90,20 @@ final class MemoryModel {
 
     // MARK: - actions
 
-    /// Adds a memory; returns whether it succeeded so the add sheet can close on success.
+    /// Adds a memory; returns the error to show in the sheet, or nil when it succeeded.
     @discardableResult
-    func add(kind: MemoryKind, subject: String, text: String) async -> Bool {
-        guard let client else { return false }
+    func add(kind: MemoryKind, subject: String, text: String) async -> String? {
+        guard let client else { return "Not signed in." }
         actionError = nil
         do {
             _ = try await client.createMemory(kind: kind, subject: subject, text: text)
             await reload()
-            return true
+            return nil
         } catch {
-            actionError = Self.errorMessage(from: error, fallback: "Could not add the memory.")
+            let message = Self.errorMessage(from: error, fallback: "Could not add the memory.")
+            actionError = message
             handleUnauthorizedIfNeeded(error)
-            return false
+            return message
         }
     }
 

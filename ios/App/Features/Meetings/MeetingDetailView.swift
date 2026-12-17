@@ -15,6 +15,7 @@ struct MeetingDetailView: View {
     @State private var showDeleteConfirm = false
     @State private var isRetrying = false
     @State private var isDeleting = false
+    @State private var deleteStarted = false
     @State private var actionError: String?
 
     @Environment(\.scenePhase) private var scenePhase
@@ -105,6 +106,7 @@ struct MeetingDetailView: View {
         guard case .signedIn = session.state else { return }
         for await event in session.events() {
             if case .meetings = event {
+                guard !deleteStarted else { continue }
                 guard case .signedIn(let client) = session.state else { continue }
                 model.setClient(client)
                 await model.loadDetail(id: meetingID)
@@ -429,6 +431,7 @@ struct MeetingDetailView: View {
     private func deleteMeeting() {
         guard !isDeleting else { return }
         isDeleting = true
+        deleteStarted = true
         Task {
             defer { isDeleting = false }
             do {

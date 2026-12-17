@@ -55,6 +55,7 @@ final class DocumentsModel {
         let generation = detailGeneration
         if detail?.item.id != id {
             selectedVersion = nil
+            detailError = nil
         }
         isDetailLoading = true
         defer {
@@ -90,16 +91,34 @@ final class DocumentsModel {
 
     // MARK: - actions
 
-    func acceptVersion(id: String, version: Int) async {
-        guard let client else { return }
-        actionError = nil
+    /// A failed document action, scoped to the document id it was raised for so a screen only
+    /// shows its own errors.
+    struct DocumentActionError: Identifiable {
+        var id: String { documentID }
+        let documentID: String
+        let message: String
+
+        init(id: String, message: String) {
+            documentID = id
+            self.message = message
+        }
+    }
+
+    /// Accepts a version and refreshes the detail and the list. Throws so the caller can show
+    /// the failure on its own screen; the list is reloaded even on failure so it stays fresh.
+    func acceptVersion(id: String, version: Int) async throws {
+        guard let client else { throw TaskbotError.notFound }
         do {
             try await client.acceptDocumentVersion(id: id, version: version)
-            await loadDetail(id: id)
+            // Only refresh the detail when this document is still the open one; a later
+            // load for another screen must not be superseded.
+            if detail?.item.id == id {
+                await loadDetail(id: id)
+            }
             await reload()
         } catch {
-            actionError = Self.errorMessage(from: error, fallback: "Could not accept the version.")
             handleUnauthorizedIfNeeded(error)
+            throw error
         }
     }
 
@@ -120,7 +139,9 @@ final class DocumentsModel {
             return nil
         } catch {
             handleUnauthorizedIfNeeded(error)
-            return Self.errorMessage(from: error, fallback: "Could not delete the document.")
+            let message = Self.errorMessage(from: error, fallback: "Could not delete the document.")
+            actionError = message
+            return message
         }
     }
 

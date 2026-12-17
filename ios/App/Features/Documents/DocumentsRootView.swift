@@ -31,12 +31,16 @@ struct DocumentsRootView: View {
                 NavigationLink(value: document.id) {
                     DocumentsRow(document: document)
                 }
-            }
-            .onDelete { indexSet in
-                // Only ask for confirmation; the row stays until the model actually deletes it,
-                // so cancelling the dialog does not lose the row.
-                let targets = indexSet.map { model.documents[$0] }
-                deleteTarget = targets.first
+                .swipeActions {
+                    Button(role: .destructive) {
+                        // Only ask for confirmation; the row stays until the model actually
+                        // deletes it, so a cancelled dialog does not lose the row.
+                        deleteTarget = document
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .tint(Theme.danger)
+                }
             }
         }
         .listStyle(.plain)
@@ -56,7 +60,11 @@ struct DocumentsRootView: View {
             Button("Delete", role: .destructive) {
                 if let target = deleteTarget {
                     deleteTarget = nil
-                    remove(target)
+                    Task {
+                        if let message = await model.delete(id: target.id) {
+                            model.actionError = message
+                        }
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -95,12 +103,6 @@ struct DocumentsRootView: View {
             .font(.footnote.weight(.medium))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func remove(_ document: DeliverableSummary) {
-        Task {
-            await model.delete(id: document.id)
-        }
     }
 }
 

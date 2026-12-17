@@ -19,8 +19,14 @@ struct DocumentDetailView: View {
         return detail
     }
 
+    /// Failed actions (Accept, Delete) shown here, only while they belong to this screen's id.
+    @State private var actionError: DocumentsModel.DocumentActionError?
+
     private var detailError: String? {
-        model.detailError ?? deleteError
+        if let actionError, actionError.id == documentID {
+            return actionError.message
+        }
+        return deleteError
     }
 
     var body: some View {
@@ -152,7 +158,17 @@ struct DocumentDetailView: View {
         HStack(spacing: Spacing.m) {
             if version.status == .proposed {
                 PrimaryButton(title: "Accept") {
-                    Task { await model.acceptVersion(id: documentID, version: version.version) }
+                    actionError = nil
+                    Task {
+                        do {
+                            try await model.acceptVersion(id: documentID, version: version.version)
+                        } catch {
+                            actionError = DocumentsModel.DocumentActionError(
+                                id: documentID,
+                                message: DocumentsModel.errorMessage(from: error, fallback: "Could not accept the version.")
+                            )
+                        }
+                    }
                 }
             }
             SecondaryButton(title: "Delete", role: .destructive) {
