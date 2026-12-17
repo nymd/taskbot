@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import './p1-schema.js';
 import { db } from './db.js';
+import { env } from './env.js';
 import { getBriefingSettings } from './briefings.js';
 import { enqueueSelf, isPaused } from './agent/origin.js';
 import { claimSlot, claimsSince, releaseSlot } from './p1-slots.js';
@@ -113,15 +114,40 @@ const SAFETY =
   'Change nothing: if a tool call would need the user\'s approval, or you are unsure whether it would, do not make it. ' +
   'Do not call ask_user, remember, shell or browser/computer tools. ';
 
-function conflictText(a: CalEvent, b: CalEvent, slotKey: string): string {
+/** The user's timezone: their briefing timezone, else the server's desktop zone. */
+function userTimezone(userId: string): string {
+  try {
+    return (db.prepare('SELECT 1 AS has FROM briefing_settings WHERE user_id=?').get(userId) ? getBriefingSettings(userId).timezone : env.desktopTimezone) ?? 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+const localDateOf = (tz: string, at: number): string => {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(at)).map((x) => [x.type, x.value]));
+    return `${p.year}-${p.month}-${p.day}`;
+  } catch {
+    return new Date(at).toISOString().slice(0, 10);
+  }
+};
+
+function conflictText(a: CalEvent, b: CalEvent, slotKey: string, dates: string[]): string {
+  const distinct = [...new Set(dates)];
+  const planPart = distinct.length === 0
+    ? ''
+    : `After filing the finding, also call save_day_plan with mode "merge" — one call per date (${distinct.join(', ')} in the user's timezone) — ` +
+      `with one item per event (kind "appointment", ref "event:<the event id>", title short and generic, start and end from the times above) and bucket "move" for the one you propose to move. ` +
+      `save_day_plan only writes Taskbot's own plan for the user and is allowed; the calendars stay read-only. `;
   return (
     `[calendar: conflict] Two calendar events overlap. ` +
     `Find each event in the user's calendar by its start time. ` +
-    `Event one starts ${iso(a.start)} and ends ${iso(a.end)}.${accountPart(a)} ` +
-    `Event two starts ${iso(b.start)} and ends ${iso(b.end)}.${accountPart(b)} ` +
+    `Event one starts ${iso(a.start)} and ends ${iso(a.end)}, on ${dates[0] ?? localDateOf('UTC', a.start)} (user's local date).${accountPart(a)} ` +
+    `Event two starts ${iso(b.start)} and ends ${iso(b.end)}, on ${dates[1] ?? dates[0] ?? localDateOf('UTC', b.start)} (user's local date).${accountPart(b)} ` +
     SAFETY +
     `Find free times with GOOGLECALENDAR_FIND_FREE_SLOTS or GOOGLECALENDAR_EVENTS_LIST; do not call GOOGLECALENDAR_FREE_BUSY_QUERY. ` +
     `Propose which event to move and to when in the finding recommendation. ` +
+    planPart +
     `File exactly one file_finding with kind "finding", a short title, priority "normal" and dedupe_key "calendar:${slotKey}", then call stay_silent.`
   );
 }
@@ -181,10 +207,11 @@ async function tryPrepWake(userId: string, botId: string, s: ReturnType<typeof g
 async function tryConflictWake(userId: string, botId: string, s: ReturnType<typeof getBriefingSettings>, events: CalEvent[], at: number): Promise<boolean> {
   if (!s.conflictsEnabled) return false;
   if (claimsSince(userId, 'conflict:', at - DAY) >= 3) return false;
+  const tz = userTimezone(userId);
   for (const [a, b] of findConflicts(events)) {
     const key = `conflict:${sha16([uidKey(a), uidKey(b)].sort().join('\n'))}`;
     if (!claimSlot(userId, key, at)) continue;
-    if (attemptWake(userId, botId, key, conflictText(a, b, key))) return true;
+    if (attemptWake(userId, botId, key, conflictText(a, b, key, [localDateOf(tz, a.start), localDateOf(tz, b.start)]))) return true;
   }
   return false;
 }
