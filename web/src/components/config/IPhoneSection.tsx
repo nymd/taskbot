@@ -67,15 +67,14 @@ export function IPhoneSection() {
   useEffect(() => {
     if (!pair) return;
     // The phone pairs on its own: watch for a device that was not here when the code appeared.
-    let baselineSet = false;
     const t = setInterval(() => {
       req<{ devices: PairedDevice[] }>('GET', '/devices')
         .then((r) => {
           setDevices(r.devices);
           setLoadFailed(false);
-          if (!baselineSet) {
+          // Take the baseline from the first poll only when the list was not already loaded at connect.
+          if (knownIds.current.size === 0 && !devices) {
             knownIds.current = new Set(r.devices.map((d) => d.id));
-            baselineSet = true;
             return;
           }
           if (r.devices.some((d) => !knownIds.current.has(d.id))) setPair(null);
