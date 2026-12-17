@@ -427,6 +427,31 @@ test('a token moves to the device that registers it and clears from the others',
   assert.equal(apnsRow(dev2).apns_env, 'production');
 });
 
+test('the APNs token is stored lower-case: one phone cannot sit on two rows', async () => {
+  addUser('u_apns_lc');
+  const dev1 = addDevice('u_apns_lc', 'a7'.repeat(32));
+  const dev2 = addDevice('u_apns_lc', 'b8'.repeat(32));
+  const put = (dev: string, token: string) =>
+    makeApp().request('/api/devices/me/apns', {
+      method: 'PUT',
+      headers: { authorization: deviceBearer(dev), 'content-type': 'application/json' },
+      body: JSON.stringify({ token, environment: 'production' }),
+    });
+
+  const mixed = 'F0'.repeat(32);
+  const res = await put(dev1, mixed);
+  assert.equal(res.status, 200);
+  assert.equal(apnsRow(dev1).apns_token, mixed.toLowerCase(), 'a mixed-case token is stored lower-case');
+
+  // The same phone token, spelled lower-case, registers on the other device: the row holding the
+  // upper-case spelling must be recognised and cleared, not left behind as a second row.
+  const res2 = await put(dev2, mixed.toLowerCase());
+  assert.equal(res2.status, 200);
+  assert.equal(apnsRow(dev1).apns_token, null, 'the earlier row holding the same token is cleared');
+  assert.equal(apnsRow(dev1).apns_env, null);
+  assert.equal(apnsRow(dev2).apns_token, mixed.toLowerCase());
+});
+
 test('a revoked device gets nothing', async () => {
   addUser('u_apns_v');
   const dev = addDevice('u_apns_v', '7'.repeat(64));

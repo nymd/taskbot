@@ -60,7 +60,7 @@ devicesApi.put('/me/apns', requireUser, async (c) => {
   const t = c.req.header('authorization')!.slice('Bearer '.length).trim();
   const row = db.prepare('SELECT id FROM devices WHERE token_hash=?').get(crypto.createHash('sha256').update(t).digest('hex')) as { id: string } | undefined;
   if (!row) return c.json({ error: 'not found' }, 404);
-  setDeviceApns(row.id, token, environment);
+  setDeviceApns(row.id, token.toLowerCase(), environment);
   return c.json({ ok: true });
 });
 

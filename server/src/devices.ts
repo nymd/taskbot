@@ -74,8 +74,10 @@ export function revokeDevice(userId: string, id: string): boolean {
 }
 
 /** Set one device's APNs token and environment. The same token is cleared from every other row
- *  first: a token belongs to one device at a time. */
+ *  first: a token belongs to one device at a time. The token is stored and compared lower-case, so
+ *  one phone cannot sit on two rows through a case difference. */
 export function setDeviceApns(id: string, token: string, environment: 'sandbox' | 'production'): void {
-  db.prepare('UPDATE devices SET apns_token=NULL, apns_env=NULL WHERE apns_token=? AND id<>?').run(token, id);
-  db.prepare('UPDATE devices SET apns_token=?, apns_env=? WHERE id=?').run(token, environment, id);
+  const t = token.toLowerCase();
+  db.prepare('UPDATE devices SET apns_token=NULL, apns_env=NULL WHERE apns_token=? AND id<>?').run(t, id);
+  db.prepare('UPDATE devices SET apns_token=?, apns_env=? WHERE id=?').run(t, environment, id);
 }
