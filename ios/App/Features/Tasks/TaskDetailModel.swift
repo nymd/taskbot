@@ -57,6 +57,21 @@ final class TaskDetailModel {
         updatePolling()
     }
 
+    /// Refreshes the task itself and then reloads rows and drafts.
+    func refreshTask() async {
+        guard let client, let taskID else { return }
+        do {
+            let tasks = try await client.tasks()
+            if let updated = tasks.first(where: { $0.id == taskID }) {
+                tasksModel?.replace(updated)
+            }
+        } catch {
+            if error is CancellationError || Task.isCancelled { return }
+            handleUnauthorizedIfNeeded(error)
+        }
+        await loadAll()
+    }
+
     /// Called by draft cards after they act, so the card list always reflects the server.
     func reloadDrafts() async {
         await loadDrafts()
@@ -69,6 +84,7 @@ final class TaskDetailModel {
             let response = try await client.rows(botId: threadBotId)
             rows = response.rows
             rowsError = nil
+        } catch is CancellationError {
         } catch {
             rowsError = TasksModel.errorMessage(from: error, fallback: "Could not load the thread.")
             handleUnauthorizedIfNeeded(error)
@@ -81,6 +97,7 @@ final class TaskDetailModel {
             drafts = try await client.drafts(taskId: taskID)
             draftsError = nil
             reloadCount += 1
+        } catch is CancellationError {
         } catch {
             draftsError = TasksModel.errorMessage(from: error, fallback: "Could not load drafts.")
             handleUnauthorizedIfNeeded(error)
@@ -114,18 +131,25 @@ final class TaskDetailModel {
             }
             await loadAll()
             return true
+        } catch is CancellationError {
         } catch {
             replyError = TasksModel.errorMessage(from: error, fallback: "Reply failed to send.")
             handleUnauthorizedIfNeeded(error)
-            return false
         }
+        return false
     }
 
     // MARK: - polling
 
     func setTaskWorking(_ working: Bool) {
+        let wasWorking = isTaskWorking
         isTaskWorking = working
         updatePolling()
+        if wasWorking && !working {
+            Task { @MainActor [weak self] in
+                await self?.loadAll()
+            }
+        }
     }
 
     private var needsPolling: Bool {

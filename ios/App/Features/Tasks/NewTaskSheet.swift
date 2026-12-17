@@ -66,6 +66,7 @@ struct NewTaskSheet: View {
                 let task = try await model.create(title: trimmed)
                 error = nil
                 onCreate(task)
+            } catch is CancellationError {
             } catch {
                 self.error = TasksModel.errorMessage(from: error, fallback: "Could not create the task.")
             }
