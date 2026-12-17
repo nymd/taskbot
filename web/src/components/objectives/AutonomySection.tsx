@@ -3,7 +3,7 @@ import type { AutonomyActivity } from '@shared/types';
 import { useConfigUI } from '../../configStore';
 import { useStore } from '../../store';
 import { autonomyApi, budgetApi } from './api';
-import { humanizeTool } from './toolText';
+import { activityBotName, activityGroupKey, humanizeToolLabel } from './toolText';
 import { clock, relativeShort } from '../../lib/time';
 import { Switch } from '../config/ui';
 import { Section } from './ObjectivesSection';
@@ -13,31 +13,43 @@ function openRoutines() {
   if (id) useConfigUI.getState().openBotSettings(id, 'routines');
 }
 
-/** A human outcome for a check: "Checked Gmail and Calendar · No changes". Repeated tool checks are grouped, technical identifiers stay expandable. */
-export function groupActivity(activity: AutonomyActivity[]): { key: string; title: string; decision: AutonomyActivity['decision']; count: number; latestAt: number; tools: { tool: string; decision: AutonomyActivity['decision'] }[] }[] {
-  const groups: { key: string; title: string; decision: AutonomyActivity['decision']; count: number; latestAt: number; tools: { tool: string; decision: AutonomyActivity['decision'] }[] }[] = [];
+type Decision = AutonomyActivity['decision'];
+
+/** What happened, in words, without implying anything about the outcome. */
+export function decisionLabel(d: Decision): string {
+  return d === 'allow' ? 'Allowed' : d === 'ask' ? 'Asked first' : 'Blocked';
+}
+
+/** Groups by bot, tool, account and decision, so a blocked or asked-first entry never merges into a check that went through. */
+export function groupActivity(activity: AutonomyActivity[]): { key: string; bot: string; tool: string; decision: Decision; times: number[]; count: number; latestAt: number }[] {
+  const groups: { key: string; bot: string; tool: string; decision: Decision; times: number[]; count: number; latestAt: number }[] = [];
   const byKey = new Map<string, number>();
   for (const a of activity) {
-    const h = humanizeTool(a.tool);
-    const outcome = h.action ? `${h.app} ${h.action.toLowerCase()}` : `${h.app} check`;
-    const key = `${outcome}`;
+    const key = activityGroupKey(a);
     let i = byKey.get(key);
     if (i === undefined) {
       i = groups.length;
       byKey.set(key, i);
-      groups.push({ key, title: outcome, decision: a.decision, count: 1, latestAt: a.at, tools: [{ tool: a.tool, decision: a.decision }] });
+      groups.push({ key, bot: activityBotName(a), tool: a.tool, decision: a.decision, times: [a.at], count: 1, latestAt: a.at });
     } else {
       const g = groups[i];
       g.count += 1;
+      g.times.push(a.at);
       if (a.at > g.latestAt) g.latestAt = a.at;
-      if (!g.tools.some((t) => t.tool === a.tool)) g.tools.push({ tool: a.tool, decision: a.decision });
     }
   }
   return groups;
 }
 
-function outcomeLabel(title: string, count: number): string {
-  return count > 1 ? `Checked ${title} · ${count} times` : `Checked ${title}`;
+/** A short, neutral headline: what happened and, when it repeated, how many times. */
+function outcomeLabel(g: { tool: string; count: number }): string {
+  const head = humanizeToolLabel(g.tool);
+  return g.count > 1 ? `${head} · ${g.count} times` : head;
+}
+
+function atLabel(at: number): string {
+  const r = relativeShort(at);
+  return r === 'now' ? clock(at) : `${r} ago`;
 }
 
 export function useAutonomyActivity() {
@@ -50,7 +62,7 @@ export function useAutonomyActivity() {
   return activity;
 }
 
-export function ActivityFeed({ activity, limit }: { activity: AutonomyActivity[] | null; limit?: number }) {
+export function ActivityFeed({ activity, limit, showBot = true }: { activity: AutonomyActivity[] | null; limit?: number; showBot?: boolean }) {
   if (activity === null) return <div className="cfg-empty cfg-empty--flat">Loading…</div>;
   if (activity.length === 0) return <div className="cfg-empty cfg-empty--flat">No self-initiated activity yet.</div>;
   const groups = groupActivity(activity);
@@ -62,17 +74,18 @@ export function ActivityFeed({ activity, limit }: { activity: AutonomyActivity[]
         {shown.map((g) => (
           <details className="obj-activity__group" key={g.key}>
             <summary className="obj-activity__summary">
-              <span className="obj-activity__outcome">{outcomeLabel(g.title, g.count)}</span>
-              <span className="obj-activity__verdict">{g.decision === 'allow' ? 'No changes' : g.decision === 'ask' ? 'Asked first' : 'Blocked'}</span>
-              <span className="obj-activity__time" title={new Date(g.latestAt).toLocaleString()}>{relativeShort(g.latestAt) === 'now' ? clock(g.latestAt) : `${relativeShort(g.latestAt)} ago`}</span>
+              <span className="obj-activity__outcome">{outcomeLabel(g)}</span>
+              <span className="obj-activity__time" title={new Date(g.latestAt).toLocaleString()}>{atLabel(g.latestAt)}</span>
             </summary>
             <div className="obj-activity__details">
-              {g.tools.map((t) => (
-                <div key={t.tool} className="obj-activity__detail-row">
-                  <code className="cfg-code">{t.tool}</code>
-                  <span>{t.decision === 'allow' ? 'Allowed' : t.decision === 'ask' ? 'Asked first' : 'Blocked'}</span>
-                </div>
-              ))}
+              {showBot && <div className="obj-activity__detail-row"><code className="cfg-code">{g.bot}</code></div>}
+              <div className="obj-activity__detail-row">
+                <code className="cfg-code">{g.tool}</code>
+                <span>{decisionLabel(g.decision)}</span>
+              </div>
+              <div className="obj-activity__detail-row">
+                <span>{[...g.times].sort((a, b) => b - a).map(atLabel).join(' · ')}</span>
+              </div>
             </div>
           </details>
         ))}
