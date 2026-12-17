@@ -1094,7 +1094,8 @@ export function listHeld(userId: string): HeldTurn[] {
   return out;
 }
 
-/** Release held turns: discard some, run the rest in held order. The caller clears the pause first. */
+/** Release held turns: discard some, run the rest in held order (each bot's held resume before that
+ *  bot's other rows). The caller clears the pause first. */
 export async function releaseHeld(userId: string, runIds: string[], discardIds: string[]): Promise<void> {
   const discard = new Set(discardIds);
   const run = new Set(runIds);
@@ -1131,8 +1132,20 @@ export async function releaseHeld(userId: string, runIds: string[], discardIds: 
   }
   // Every row is claimed and enqueued before any of them runs: a supersede that lands while the
   // first turn runs must supersede the rest too, and a queued turn is superseded by the epoch it
-  // joined under. The turns are awaited together afterwards. They run in held order — `rows` is in
-  // held order, so a message held before a resume runs first and closes the parked batch.
+  // joined under. The turns are awaited together afterwards. They run in held order, except that a
+  // bot's held resume precedes that bot's other rows: a message held before the Allow must not run
+  // first and close the parked batch with finishPending, cancelling the approved action. Bots keep
+  // the order in which their first held row appears, so no cross-bot reordering happens.
+  const botOrder = new Map<string, number>();
+  rows.forEach((r, i) => {
+    if (!botOrder.has(r.botId)) botOrder.set(r.botId, i);
+  });
+  rows.sort((a, b) => {
+    const ao = a.trigger.type === 'resume' ? 0 : 1;
+    const bo = b.trigger.type === 'resume' ? 0 : 1;
+    if (ao !== bo) return ao - bo; // resume first within a bot
+    return botOrder.get(a.botId)! - botOrder.get(b.botId)!; // held order across bots
+  });
   const started: Promise<void>[] = [];
   for (const r of rows) started.push(enqueue(r.botId, r.trigger));
   await Promise.all(started);

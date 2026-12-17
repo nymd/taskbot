@@ -506,7 +506,7 @@ test('a held resume whose approval was denied reads declined, not approved', asy
   }
 });
 
-test('releaseHeld runs rows in held order, not resume-first and not the runIds order', async () => {
+test('releaseHeld runs a bot\'s held resume before its other held rows, not in held or runIds order', async () => {
   seed('hc_t12');
   const botId = 'hc_t12';
   const userId = 'u_hc_t12';
@@ -524,11 +524,12 @@ test('releaseHeld runs rows in held order, not resume-first and not the runIds o
     assert.equal(sh.count(), 0, 'nothing ran during the pause');
     setFullPause(userId, false);
     const ids = listHeld(userId).map((h) => h.id); // held order: [message, resume]
-    // Release with the runIds in reverse held order: held order must still win.
+    // Release with the runIds in reverse held order: the bot's resume must still precede its other
+    // rows, so the approved tool runs instead of being cancelled by the earlier-held message.
     await releaseHeld(userId, [ids[1], ids[0]], []);
     await botQueue(botId);
-    assert.ok(historyText(botId).includes('held before resume'), 'the first-held message ran');
-    assert.equal(sh.count(), 0, 'the message denied the parked batch, so the approved tool never ran');
+    assert.equal(sh.count(), 1, 'the approved tool ran exactly once');
+    assert.ok(historyText(botId).includes('held before resume'), 'the held message ran after the resume');
   } finally {
     sh.restore();
   }
