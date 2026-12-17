@@ -1,6 +1,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import http2 from 'node:http2';
 import { writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
@@ -14,7 +15,7 @@ import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { toolMap } from '../src/agent/tools.js';
 import { fileItem, inboxTick, listItems } from '../src/inbox.js';
 import { createTask, ensureTaskThread, taskTurnSettled } from '../src/task-threads.js';
-import { notifyDevices, resetApnsForTests, setApnsTransportForTests, type ApnsRequest, type ApnsTransport } from '../src/apns.js';
+import { notifyDevices, resetApnsForTests, setApnsTransportForTests, setApnsOriginForTests, defaultTransport, type ApnsRequest, type ApnsTransport } from '../src/apns.js';
 
 initSubagents();
 setComposioToolsForTests(async () => []);
@@ -54,7 +55,7 @@ before(() => {
   process.env.APNS_KEY_ID = KEY_ID;
   process.env.APNS_TEAM_ID = TEAM_ID;
   process.env.APNS_TOPIC = TOPIC;
-  const userIds = ['u_apns_c', 'u_apns_jwt', 'u_apns_h', 'u_apns_x1', 'u_apns_x2', 'u_apns_r', 'u_apns_m', 'u_apns_v', 'u_apns_410', 'u_apns_400', 'u_apns_b', 'u_apns_p', 'u_apns_t', 'u_apns_ah', 'u_apns_s', 'u_apns_q1', 'u_apns_q2', 'u_apns_tr', 'u_apns_i', 'u_apns_2'];
+  const userIds = ['u_apns_c', 'u_apns_jwt', 'u_apns_h', 'u_apns_w', 'u_apns_to', 'u_apns_x1', 'u_apns_x2', 'u_apns_r', 'u_apns_m', 'u_apns_v', 'u_apns_410', 'u_apns_400', 'u_apns_b', 'u_apns_p', 'u_apns_t', 'u_apns_ah', 'u_apns_s', 'u_apns_q1', 'u_apns_q2', 'u_apns_tr', 'u_apns_i', 'u_apns_e', 'u_apns_lc', 'u_apns_2'];
   process.env.ALLOWED_EMAILS = userIds.map((id) => `${id}@example.test`).join(',');
   setApnsTransportForTests(recorder);
 });
@@ -297,6 +298,44 @@ test('the host follows the device environment: sandbox and production differ', a
   assert.equal(hostOf.get(`/3/device/${'c'.repeat(64)}`), 'api.sandbox.push.apple.com', 'the sandbox device goes to the sandbox host');
   assert.equal(hostOf.get(`/3/device/${'d'.repeat(64)}`), 'api.push.apple.com', 'the production device goes to the production host');
   assert.ok(sandboxDev && prodDev);
+});
+
+test('the real transport puts POST and the device path on the wire, with the apns headers and body', async () => {
+  const captured: { method?: string; path?: string; headers: http2.IncomingHttpHeaders; body: string }[] = [];
+  const server = http2.createServer();
+  server.on('stream', (stream, headers) => {
+    let body = '';
+    stream.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+    stream.on('end', () => {
+      captured.push({ method: headers[':method'], path: headers[':path'], headers, body });
+      stream.respond({ ':status': 200 });
+      stream.end('{}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as any).port;
+  setApnsOriginForTests(`http://127.0.0.1:${port}`);
+  setApnsTransportForTests(defaultTransport);
+  try {
+    addUser('u_apns_w');
+    addDevice('u_apns_w', 'b6'.repeat(32), 'sandbox');
+    notifyDevices('u_apns_w', { kind: 'inbox', id: 'inb_w' });
+    await waitFor(() => captured.length === 1);
+    assert.equal(captured[0].method, 'POST', 'the stream goes out as POST, not the default GET');
+    assert.equal(captured[0].path, `/3/device/${'b6'.repeat(32)}`, 'the device path is on the wire');
+    assert.equal(captured[0].headers['apns-topic'], TOPIC);
+    assert.equal(captured[0].headers['apns-push-type'], 'alert');
+    assert.equal(captured[0].headers['apns-priority'], '10');
+    assert.ok(String(captured[0].headers.authorization).startsWith('bearer '), 'bearer auth header');
+    const body = JSON.parse(captured[0].body);
+    assert.equal(body.kind, 'inbox');
+    assert.equal(body.id, 'inb_w');
+    assert.equal(body.aps.alert.title, 'Needs your attention');
+  } finally {
+    setApnsTransportForTests(recorder);
+    setApnsOriginForTests(null);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test('another user\'s devices get nothing', async () => {

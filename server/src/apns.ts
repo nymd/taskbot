@@ -70,6 +70,7 @@ export function providerJwt(cfg: ApnsConfig): string {
 export function resetApnsForTests(): void {
   cachedJwt = null;
   transport = null;
+  originOverride = null;
 }
 
 export interface ApnsRequest {
@@ -95,10 +96,16 @@ export function setApnsTransportForTests(t: ApnsTransport | null): void {
 
 const APNS_HOSTS = { production: 'api.push.apple.com', sandbox: 'api.sandbox.push.apple.com' } as const;
 
+/** Test hook: where the real transport connects instead of the Apple host (a loopback server). */
+let originOverride: string | null = null;
+export function setApnsOriginForTests(origin: string | null): void {
+  originOverride = origin;
+}
+
 /** The real transport: one http2 session per request, both session and stream guarded, always closed. */
-function defaultTransport(req: ApnsRequest): Promise<ApnsResponse> {
+export function defaultTransport(req: ApnsRequest): Promise<ApnsResponse> {
   return new Promise<ApnsResponse>((resolve, reject) => {
-    const client = http2.connect(`https://${req.host}`);
+    const client = http2.connect(originOverride ?? `https://${req.host}`);
     let settled = false;
     let timer: ReturnType<typeof setTimeout>;
     const fail = (e: Error): void => {
@@ -111,7 +118,7 @@ function defaultTransport(req: ApnsRequest): Promise<ApnsResponse> {
     timer = setTimeout(() => fail(new Error('apns request timed out')), 10_000);
     timer.unref?.();
     client.on('error', fail);
-    const stream = client.request(req.headers);
+    const stream = client.request({ ':method': 'POST', ':path': req.path, ...req.headers });
     stream.on('error', fail);
     stream.on('response', (headers) => {
       let body = '';
