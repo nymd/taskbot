@@ -150,7 +150,7 @@ test('an approval covering two tools names no single tool: its card carries ever
   const card = approvalCards('b_ac_batch').find((c) => c.approvalId === ap.id)!;
   assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL', 'SLACK_SEND_MESSAGE']);
   assert.equal(card.tool, '', 'a card covering two tools names neither: one tool of the batch would misdescribe the grant');
-  assert.equal(ap.tool, '', 'the approval row stores no tool for a card that names none, so no single row is ever allowed');
+  assert.equal(ap.tool, 'GMAIL_SEND_EMAIL,SLACK_SEND_MESSAGE', 'the approval row lists every key the grant would store, so the resolve-time decision sees them all');
 });
 
 test('a single-tool approval carries its one key and no keys list on its card', async () => {
@@ -187,7 +187,7 @@ test('a batch whose items name different tools and accounts never names a single
   const card = approvalCards('b_ac_split').find((c) => c.approvalId === ap.id)!;
   assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL@work', 'GMAIL_SEND_EMAIL@personal'], 'both account rows are named');
   assert.equal(card.tool, '', 'one account would misdescribe the grant: the card names neither alone');
-  assert.equal(ap.tool, '', 'the approval row stores no tool for a card that names none');
+  assert.equal(ap.tool, 'GMAIL_SEND_EMAIL@work,GMAIL_SEND_EMAIL@personal', 'the approval row lists every key the grant would store');
   assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'pending', 'the multi-key card is still pending');
 });
 
@@ -213,7 +213,10 @@ test('a rule ask over a batch stores its keys and names no single tool, so a lat
   const card = approvalCards('b_ac_rule').find((c) => c.approvalId === ap.id)!;
   assert.deepEqual(card.keys, ['GMAIL_SEND_EMAIL@work', 'SLACK_SEND_MESSAGE'], 'the card carries every key the grant would store');
   assert.equal(card.tool, '', 'a multi-key card names no single tool');
-  assert.equal(ap.tool, '', 'the approval row stores no tool for a card that names none');
+  assert.equal(ap.tool, 'GMAIL_SEND_EMAIL@work,SLACK_SEND_MESSAGE', 'the approval row lists every key the grant would store');
+  resolveApproval('u_b_ac_rule', ap.id, 'always');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(ap.id)!.status, 'always', 'the row keeps every key, so "always" can store every key');
+  assert.deepEqual(policyRowsWritten('u_b_ac_rule'), ['GMAIL_SEND_EMAIL@work', 'SLACK_SEND_MESSAGE'], 'a later "always" stores every key the card carried');
   db.prepare('DELETE FROM permission_rules WHERE id=?').run(rid);
 });
 

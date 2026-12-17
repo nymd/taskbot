@@ -840,10 +840,10 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       if (pol.keys.length > 1) cardBody.keys = pol.keys;
       const card = appendRow(botId, 'card', cardBody);
       // The origin lives on the approvals row, not on the card: a cleared conversation takes the card with it.
-      // The row stores what an "always" answer would write: a card without a key list keeps its single
-      // named key, so the grant stores exactly what the card names; a multi-key card and a self approval
-      // keep their empty rows here.
-      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' || pol.keys.length > 1 ? '' : pol.keys.length > 0 ? pol.keys.join(',') : pol.key, 'pending', now(), origin);
+      // The row lists every key an "always" answer would write — the card's keys, or its single named key
+      // when the gate has no key list — so the resolve-time decision sees exactly what the card names;
+      // a self approval never grants, so its row stays empty.
+      db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at,origin) VALUES (?,?,?,?,?,?,?,?)').run(approvalId, botId, card.seq, c.call_id, origin === 'self' ? '' : pol.keys.length > 0 ? pol.keys.join(',') : pol.key, 'pending', now(), origin);
       updateRow(botId, c.rowSeq, { ...body, status: 'awaiting-approval' });
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
