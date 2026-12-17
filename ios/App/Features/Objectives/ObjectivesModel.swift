@@ -101,7 +101,7 @@ enum ObjectivesDisplay {
                 proposed.append(commitment)
             case (.byUser, .open):
                 owe.append(commitment)
-            case (.toUser, .open), (.unknown, .open):
+            case (.toUser, .open):
                 owed.append(commitment)
             default:
                 continue
@@ -265,7 +265,7 @@ final class ObjectivesModel {
     }
 
     /// Polls every 15 s while any delegation is waiting or running; stops when they settle or the
-    /// view disappears.
+    /// view disappears. The poll reloads the delegations list only, not all three lists.
     private func startPollingIfNeeded() {
         guard isVisible, pollTask == nil, delegations.contains(where: { $0.status == .waiting || $0.status == .running }) else { return }
         pollTask = Task { @MainActor [weak self] in
@@ -277,12 +277,30 @@ final class ObjectivesModel {
                 }
                 if Task.isCancelled { return }
                 guard let self, self.isVisible else { return }
-                await self.reload()
+                await self.reloadDelegations()
                 if !self.delegations.contains(where: { $0.status == .waiting || $0.status == .running }) {
                     self.pollTask = nil
                     return
                 }
             }
+        }
+    }
+
+    /// Refreshes the delegations list only, keeping the generation guard so a stale reply is
+    /// dropped; used by the poll so objectives and commitments are not re-fetched every 15 s.
+    func reloadDelegations() async {
+        guard let client else { return }
+        generation += 1
+        let myGeneration = generation
+        do {
+            let value = try await client.delegations()
+            if generation == myGeneration {
+                self.delegations = value
+                didLoadDelegations = true
+                delegationsError = nil
+            }
+        } catch {
+            reportLoadFailure(error, generation: myGeneration, fallback: "Could not load delegated work.", setter: { [weak self] message in self?.delegationsError = message })
         }
     }
 
