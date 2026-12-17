@@ -613,8 +613,22 @@ export const TOOLS: ToolDef[] = [
       // A task thread is not a team member: only a helper reporting back to the thread that started it may target one.
       if (isTaskThreadRow(target) && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       // A channel thread is not a team member either: the user talks to it from the channel, it does
-      // not message between Bots itself.
-      if (isChannelThreadRow(db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(ctx.botId) as any)) return { output: `"${a.bot_name}" is not an active Bot you can message from a channel.`, summary: 'Not allowed' };
+      // not message between Bots itself. A subagent spawned inside a channel walks its parent chain
+      // too: anywhere under a channel thread, the only allowed target is the sender's own parent, so
+      // channel content cannot leak into the main chat.
+      const channelAncestor = (() => {
+        let cur = ctx.botId;
+        const seen = new Set<string>();
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
+          const row = db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(cur) as any;
+          if (!row) return null;
+          if (isChannelThreadRow(row)) return cur;
+          cur = row.parent_bot_id ?? null;
+        }
+        return null;
+      })();
+      if (channelAncestor && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message from a channel.`, summary: 'Not allowed' };
       // A hidden bot cannot see a message nobody can read, so a self turn must not route work through one
       // (it would sidestep the message_subagent block). The Bot's own parent is the exception: a helper
       // reports back to the thread that started it.

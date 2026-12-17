@@ -92,9 +92,10 @@ test('create makes the channel, its hidden thread and the greeting row', async (
   assert.equal(ch.color, 'blue');
   assert.equal(ch.purpose, 'Vendor research and comparisons');
   assert.equal(ch.greetingPending, true);
-  assert.equal(ch.unread, 0);
+  assert.equal(ch.unread, false);
   assert.equal(ch.thread.id, ch.thread.id);
   assert.ok(ch.thread);
+  assert.equal(ch.thread.live.botId, ch.thread.id);
 
   const t = botRow(ch.thread.id);
   assert.equal(t.label, 'Channel');
@@ -127,6 +128,25 @@ test('create makes the channel, its hidden thread and the greeting row', async (
   assert.equal(channels.length, 1);
   assert.equal(channels[0].id, ch.id);
   assert.equal(channels[0].thread.id, ch.thread.id);
+});
+
+test('a channel whose thread row is gone is left out of the list; unread is a boolean', async () => {
+  const session = seed('b_chD', true);
+  seed('b_chD2');
+  const ch = await createChannel(cookie('b_chD'), 'Ghost thread');
+  const ch2 = await createChannel(cookie('b_chD'), 'Healthy');
+  const t = now();
+  db.prepare('UPDATE bots SET unread=2 WHERE id=?').run(ch2.thread.id);
+  db.prepare('DELETE FROM bots WHERE id=?').run(ch.thread.id);
+
+  const list = await app.request('/api/channels', { headers: { cookie: session } });
+  assert.equal(list.status, 200);
+  const { channels } = await list.json() as any;
+  assert.deepEqual(channels.map((c: any) => c.id), [ch2.id]);
+  assert.equal(channels[0].unread, true);
+  assert.equal(typeof channels[0].unread, 'boolean');
+  assert.ok(channels[0].thread.live);
+  assert.equal(channels[0].thread.live.botId, ch2.thread.id);
 });
 
 test('purpose is optional; slug collisions get a numeric suffix', async () => {
@@ -294,6 +314,39 @@ test('a channel named like the primary: its helper reports to the thread; anothe
   sent.length = 0;
   const fromThread = await sendToBot({ bot_name: 'Other', message: 'hi' }, fakeCtx('u_b_chA', threadId, sent));
   assert.ok(String(fromThread.output).includes('not an active Bot'), String(fromThread.output));
+  assert.deepEqual(sent, []);
+});
+
+test('a subagent inside a channel can only message its own parent, never the main chat', async () => {
+  const session = seed('b_chC', true);
+  const ch = await createChannel(session, 'Contained');
+  const threadId = ch.thread.id;
+  const t = now();
+  // A helper subagent spawned by the channel thread, and a grandchild one level deeper.
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_chC_helper', 'u_b_chC', 'Helper', threadId, t, t);
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_chC_grand', 'u_b_chC', 'Grand', 'b_chC_helper', t, t);
+  db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('b_chC_other', 'u_b_chC', 'Other', t, t);
+
+  // The helper reports back to its parent (the channel thread): allowed.
+  const sent: { from: string; to: string; text: string }[] = [];
+  const report = await sendToBot({ bot_name: 'Contained', message: 'done' }, fakeCtx('u_b_chC', 'b_chC_helper', sent));
+  assert.ok(!String(report.output).includes('not an active Bot'), String(report.output));
+  assert.deepEqual(sent.map((s) => s.to), [threadId]);
+
+  // The helper posting into the main chat: refused.
+  sent.length = 0;
+  const leak = await sendToBot({ bot_name: 'Other', message: 'channel secret' }, fakeCtx('u_b_chC', 'b_chC_helper', sent));
+  assert.ok(String(leak.output).includes('not an active Bot'), String(leak.output));
+  assert.deepEqual(sent, []);
+
+  // A grandchild one level deeper is contained too: its own parent is fine, the main chat is not.
+  sent.length = 0;
+  const fromGrand = await sendToBot({ bot_name: 'Helper', message: 'done' }, fakeCtx('u_b_chC', 'b_chC_grand', sent));
+  assert.ok(!String(fromGrand.output).includes('not an active Bot'), String(fromGrand.output));
+  assert.deepEqual(sent.map((s) => s.to), ['b_chC_helper']);
+  sent.length = 0;
+  const grandLeak = await sendToBot({ bot_name: 'B', message: 'leak' }, fakeCtx('u_b_chC', 'b_chC_grand', sent));
+  assert.ok(String(grandLeak.output).includes('not an active Bot'), String(grandLeak.output));
   assert.deepEqual(sent, []);
 });
 

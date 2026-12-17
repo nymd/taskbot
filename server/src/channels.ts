@@ -3,7 +3,7 @@ import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
-import { appendHistory, appendRow, getBotRow, listRoutines, toBot } from './store.js';
+import { appendHistory, appendRow, getBotRow, getLive, listRoutines, toBot } from './store.js';
 import { resolveByKey } from './inbox.js';
 import { approvalKey, interrupt } from './agent/loop.js';
 import { unscheduleRoutine } from './routines.js';
@@ -50,6 +50,7 @@ export function channelOfThread(botId: string): any | null {
 
 function channelJson(ch: any) {
   const t = getBotRow(ch.thread_bot_id);
+  if (!t) return null;
   return {
     id: ch.id,
     name: ch.name,
@@ -57,10 +58,10 @@ function channelJson(ch: any) {
     icon: ch.icon,
     color: ch.color,
     purpose: ch.purpose,
-    unread: t?.unread ?? 0,
+    unread: (t?.unread ?? 0) > 0,
     greetingPending: !!ch.greeting_pending,
     createdAt: ch.created_at,
-    thread: t ? toBot(t) : null,
+    thread: { ...toBot(t), live: getLive(t.id) },
   };
 }
 
@@ -130,7 +131,7 @@ export const channelsApi = new Hono<AuthVars>();
 channelsApi.get('/', requireUser, (c) => {
   const user = c.get('user');
   const rows = db.prepare('SELECT * FROM channels WHERE user_id=? ORDER BY created_at ASC, id ASC').all(user.id) as any[];
-  return c.json({ channels: rows.map(channelJson) });
+  return c.json({ channels: rows.map(channelJson).filter(Boolean) });
 });
 
 channelsApi.post('/', requireUser, async (c) => {
