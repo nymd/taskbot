@@ -25,8 +25,6 @@ struct ChatView: View {
         Group {
             if let chat {
                 chatScreen(chat)
-            } else if let channel = resolvedChannel {
-                chatScreen(ChatModel(botId: channel.thread.id, channel: channel))
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -366,6 +364,11 @@ struct ChatView: View {
 
     private func setUp() async {
         guard let client = currentClient() else { return }
+        // A channel chat waits for its channel to resolve; reload the channel list if the
+        // target's channel is not known yet.
+        if target.channelId != nil, resolvedChannel == nil {
+            await model.reload(client: client)
+        }
         let newChat = ChatModel(botId: botId, channel: resolvedChannel)
         chat = newChat
         // Subscribe before loading: events yielded during the load are buffered by the
