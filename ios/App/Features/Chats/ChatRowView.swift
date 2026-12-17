@@ -12,6 +12,8 @@ struct ChatRowView: View {
 
     @Environment(\.openURL) private var openURL
     @State private var isResolvingLogin = false
+    /// Guards the connect card's Dismiss so two taps do not enqueue two turns.
+    @State private var isDismissing = false
 
     /// The server addresses cards by seq, so a card from an older conversation would act on
     /// whatever row holds that seq now. Its controls stay disabled until the generations match.
@@ -189,14 +191,17 @@ struct ChatRowView: View {
                 .foregroundStyle(Theme.textSecondary)
             if card.status == .pending {
                 Button("Dismiss") {
+                    guard !isDismissing, !isStale else { return }
                     guard let client else { return }
+                    isDismissing = true
                     Task {
+                        defer { isDismissing = false }
                         await chat.dismiss(client: client, seq: row.seq)
                     }
                 }
                 .font(.footnote)
                 .foregroundStyle(Theme.textTertiary)
-                .disabled(isStale)
+                .disabled(isDismissing || isStale)
             }
         }
         .padding(Spacing.m)
