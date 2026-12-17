@@ -344,6 +344,31 @@ test('the channel prompt carries the name and purpose, not the primary memories'
   assert.ok(!primaryPrompt.includes('You are a channel thread'));
 });
 
+test('a channel thread reads the primary current instructions, not the copy made at creation', async () => {
+  const session = seed('b_ch11', true);
+  const ch = await createChannel(cookie('b_ch11'), 'Fresh instructions');
+  const threadId = ch.thread.id;
+  // The thread copied the primary's instructions when it was made.
+  assert.equal(botRow(threadId).instructions, 'KEEP THESE INSTRUCTIONS');
+  db.prepare('UPDATE bots SET instructions=? WHERE id=?').run('NEW STANDING INSTRUCTIONS', 'b_ch11');
+
+  const p = await systemPrompt('u_b_ch11', threadId);
+  assert.ok(p.includes('NEW STANDING INSTRUCTIONS'), p);
+  assert.ok(!p.includes('KEEP THESE INSTRUCTIONS'), 'the stale copy leaked into the channel prompt');
+  // The copy in the row stays as it is: there is no migration.
+  assert.equal(botRow(threadId).instructions, 'KEEP THESE INSTRUCTIONS');
+  // The primary's own prompt carries its current instructions, as before.
+  const pm = await systemPrompt('u_b_ch11', 'b_ch11');
+  assert.ok(pm.includes('NEW STANDING INSTRUCTIONS'));
+
+  // A Bot outside the channel keeps its own instructions.
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,instructions,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_ch11_other', 'u_b_ch11', 'Other', 'OTHER BOT INSTRUCTIONS', t, t);
+  const po = await systemPrompt('u_b_ch11', 'b_ch11_other');
+  assert.ok(po.includes('OTHER BOT INSTRUCTIONS'), po);
+  assert.ok(!po.includes('NEW STANDING INSTRUCTIONS'), 'a Bot outside the channel reads the primary instructions');
+});
+
 test('a channel named like the primary: its helper reports to the thread; another bot messaging the name reaches the primary', async () => {
   const session = seed('b_chA', true);
   // The seeded primary Bot is named 'B'; give the channel the same name.
