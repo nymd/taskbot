@@ -18,7 +18,7 @@ struct ApprovalDetailContainerView: View {
                     onInboxChanged: { await session.inbox.reload() },
                     onUnauthorized: { session.handleUnauthorized() },
                     onDecline: {
-                        try? await session.inbox.update(item.id, status: .dismissed)
+                        try await session.inbox.update(item.id, status: .dismissed)
                     }
                 )
             } else {
@@ -36,12 +36,16 @@ struct ApprovalDetailView: View {
     let approvalId: String
     let onInboxChanged: @MainActor () async -> Void
     let onUnauthorized: @MainActor () -> Void
-    let onDecline: @MainActor () async -> Void
+    let onDecline: @MainActor () async throws -> Void
 
     @State private var model: ApprovalModel
     @State private var successCount = 0
+    @State private var declining = false
+    @State private var declineError: String?
 
-    init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onUnauthorized: @escaping @MainActor () -> Void, onDecline: @escaping @MainActor () async -> Void) {
+    @Environment(\.dismiss) private var dismiss
+
+    init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onUnauthorized: @escaping @MainActor () -> Void, onDecline: @escaping @MainActor () async throws -> Void) {
         self.client = client
         self.approvalId = approvalId
         self.onInboxChanged = onInboxChanged
@@ -107,12 +111,17 @@ struct ApprovalDetailView: View {
                 Text("This request is no longer available")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textSecondary)
+                if let declineError {
+                    Text(declineError)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.danger)
+                }
                 HStack(spacing: Spacing.m) {
                     SecondaryButton(title: "Retry") {
                         Task { await model.load() }
                     }
-                    SecondaryButton(title: "Decline", role: .destructive) {
-                        Task { await onDecline() }
+                    SecondaryButton(title: "Decline", role: .destructive, enabled: !declining) {
+                        decline()
                     }
                 }
             }
@@ -164,6 +173,20 @@ struct ApprovalDetailView: View {
         Task {
             if await model.decide(decision) {
                 successCount += 1
+            }
+        }
+    }
+
+    private func decline() {
+        declining = true
+        declineError = nil
+        Task {
+            defer { declining = false }
+            do {
+                try await onDecline()
+                dismiss()
+            } catch {
+                declineError = "Could not decline this request."
             }
         }
     }
