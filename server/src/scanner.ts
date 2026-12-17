@@ -4,8 +4,6 @@ import { db, now } from './db.js';
 import { composioEnabled, activeAccounts } from './composio.js';
 import { accountLabel } from './app-accounts.js';
 import { enqueueSelf } from './agent/origin.js';
-import { listItems } from './inbox.js';
-import { channelRootOf } from './channels.js';
 
 /** Create scanner_settings table at module load. */
 db.exec(`CREATE TABLE IF NOT EXISTS scanner_settings (
@@ -35,21 +33,33 @@ export function setScanItemsForTests(fn: ((userId: string) => { dedupeKey: strin
 
 /** The user's main-scope inbox items for the scan: items filed from a channel (by the item's Bot or
  * its "channel:" dedupe key) and due items whose commitment belongs to a channel are that channel's
- * own, so they never enter the main chat's scan. */
+ * own, so they never enter the main chat's scan. The channel filter is part of the query, applied
+ * before the limit: a channel's items must not consume the scan's slots. */
 export function mainScopeItems(userId: string): { dedupeKey: string; title: string; kind: string }[] {
-  const items = listItems(userId, { status: 'open', limit: 30 });
-  const commitmentChannel = (key: string): boolean => {
-    const m = /^commitment:([^:]+):/.exec(key);
-    if (!m) return false;
-    const row = db.prepare('SELECT channel_bot_id FROM commitments WHERE id=?').get(m[1]) as { channel_bot_id?: string | null } | undefined;
-    return !!(row?.channel_bot_id);
-  };
-  return items.filter((item) => {
-    if (item.dedupeKey?.startsWith('channel:')) return false;
-    if (channelRootOf(item.botId)) return false;
-    if (commitmentChannel(item.dedupeKey ?? '')) return false;
-    return true;
-  });
+  // Channel scope is every Bot at or below a channel thread, plus every task thread whose task belongs
+  // to a channel and its helpers: a task thread's row has no parent, so its task's channel column is
+  // the only link to the channel. The same set channelRootOf walks up to, expressed in SQL.
+  return db.prepare(`
+    WITH RECURSIVE chan(bot) AS (
+      SELECT b.id FROM bots b
+      WHERE b.parent_bot_id IS NULL AND COALESCE(b.hidden, 0) = 1 AND (
+        b.label = 'Channel'
+        OR (b.label = 'Task' AND EXISTS (SELECT 1 FROM tasks t WHERE t.thread_bot_id = b.id AND t.channel_bot_id IS NOT NULL))
+      )
+      UNION ALL
+      SELECT b.id FROM bots b JOIN chan c ON b.parent_bot_id = c.bot
+    )
+    SELECT i.dedupe_key AS dedupeKey, i.title, i.kind FROM inbox_items i
+    WHERE i.user_id = ? AND i.status = 'open'
+      AND i.dedupe_key NOT GLOB 'channel:*'
+      AND (i.bot_id IS NULL OR i.bot_id NOT IN (SELECT bot FROM chan))
+      AND NOT EXISTS (
+        SELECT 1 FROM commitments c
+        WHERE c.channel_bot_id IS NOT NULL AND instr(i.dedupe_key, 'commitment:' || c.id || ':') = 1
+      )
+    ORDER BY instr('urgent=0,normal=1,low=2', i.priority) / 6, i.created_at DESC, i.rowid DESC
+    LIMIT 30
+  `).all(userId) as { dedupeKey: string; title: string; kind: string }[];
 }
 
 /** Run a scan for a user. Returns true if enqueueSelf was called. */

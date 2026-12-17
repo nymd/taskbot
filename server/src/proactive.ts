@@ -162,8 +162,25 @@ export function fireCheckin(userId: string, silentStreak = 0, force = false): Ch
   const lastUser = db.prepare("SELECT MAX(created_at) t FROM rows WHERE bot_id IN (SELECT id FROM bots WHERE user_id=?) AND kind='message' AND json_extract(body,'$.role')='user'").get(userId) as any;
   if (!force && lastUser?.t && clock() - lastUser.t < 20 * 60_000) return 'skipped';
 
-  const needsInput = (db.prepare("SELECT b.name, t.title, t.thread_bot_id, t.bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state='needs_input' LIMIT 10").all(userId) as any[])
-    .filter((t) => !channelRootOf(t.bot_id) && !channelRootOf(t.thread_bot_id));
+  // Needs-input tasks of the main scope. The channel filter is part of the query, applied before the
+  // limit, so a channel's tasks cannot crowd the main chat's tasks out of the check-in. Channel scope
+  // is every Bot at or below a channel thread, plus every task thread whose task belongs to a channel.
+  const needsInput = (db.prepare(`
+    WITH RECURSIVE chan(bot) AS (
+      SELECT b.id FROM bots b
+      WHERE b.parent_bot_id IS NULL AND COALESCE(b.hidden, 0) = 1 AND (
+        b.label = 'Channel'
+        OR (b.label = 'Task' AND EXISTS (SELECT 1 FROM tasks t2 WHERE t2.thread_bot_id = b.id AND t2.channel_bot_id IS NOT NULL))
+      )
+      UNION ALL
+      SELECT b.id FROM bots b JOIN chan c ON b.parent_bot_id = c.bot
+    )
+    SELECT b.name, t.title, t.thread_bot_id, t.bot_id FROM tasks t JOIN bots b ON b.id = t.bot_id
+    WHERE b.user_id = ? AND t.state = 'needs_input'
+      AND t.bot_id NOT IN (SELECT bot FROM chan)
+      AND (t.thread_bot_id IS NULL OR t.thread_bot_id NOT IN (SELECT bot FROM chan))
+    LIMIT 10
+  `).all(userId) as any[]);
   const since = clock() - 12 * 3600_000;
   const routineRuns = db.prepare("SELECT b.name bot, r.name FROM routines r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND r.last_run_at > ?").all(userId, since) as any[];
   const pendingApprovals = (db.prepare("SELECT b.name bot, b.id bot_id, a.tool FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE b.user_id=? AND a.status='pending'").all(userId) as any[])
