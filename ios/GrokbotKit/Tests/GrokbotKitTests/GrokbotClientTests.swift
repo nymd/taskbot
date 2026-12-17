@@ -158,4 +158,263 @@ extension StubbedTests {
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok")
         #expect(request.httpMethod == "GET")
     }
+
+    private static let taskJSON = #"{"id":"tsk_1","botId":"bot_1","title":"T","state":"ready","note":"","area":null,"updatedAt":1}"#
+
+    private static let channelJSON = #"{"id":"ch_1","name":"Team","slug":"team","icon":"star","color":"blue","purpose":"","unread":false,"greetingPending":true,"createdAt":1,"thread":{"id":"bot_1","name":"Grok","label":"","description":"","instructions":"","avatarShape":"blob","avatarColor":"black","mode":"personal","isPrimary":true,"kind":"agent","pinned":false,"effort":"high","voice":"eve","voiceSpeed":1.0,"voiceLanguage":"en","generation":1,"unread":0,"lastPreview":null,"lastActivityAt":1,"createdAt":1,"live":{"botId":"bot_1","isRunning":true,"activity":{"kind":"working","detail":null,"since":1},"awaiting":null,"startedAt":1}}}"#
+
+    private static let draftJSON = #"{"id":"dft_1","taskId":"tsk_1","account":null,"accountId":"acc_1","from":null,"to":["a@b.c"],"cc":[],"bcc":[],"subject":"S","body":"B","threadId":null,"rev":3,"attempt":1,"status":"draft","error":null,"updatedAt":5}"#
+
+    @Test func createTaskSendsTitleAndReturnsTask() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"task":\#(Self.taskJSON)}"#)
+            let client = makeStubClient()
+            let task = try await client.createTask(title: "T")
+            #expect(task.id == "tsk_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/tasks")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            #expect((object as? [String: String])?["title"] == "T")
+        }
+    }
+
+    @Test func startTaskPostsToStartRoute() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"task":\#(Self.taskJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.startTask(id: "tsk_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/tasks/tsk_1/start")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func replyTaskSendsTextBody() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"task":\#(Self.taskJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.replyTask(id: "tsk_1", text: "go ahead")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/tasks/tsk_1/reply")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            #expect((object as? [String: String])?["text"] == "go ahead")
+        }
+    }
+
+    @Test func draftsListsTaskDrafts() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"drafts":[\#(Self.draftJSON)]}"#)
+            let client = makeStubClient()
+            let drafts = try await client.drafts(taskId: "tsk_1")
+            #expect(drafts.first?.id == "dft_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "GET")
+            #expect(request.url?.path == "/api/tasks/tsk_1/drafts")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func updateDraftSendsEditBodyAndOmitsNilAccount() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"draft":\#(Self.draftJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.updateDraft(id: "dft_1", rev: 3, to: ["a@b.c"], cc: [], bcc: [], subject: "S", body: "B")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "PATCH")
+            #expect(request.url?.path == "/api/task-drafts/dft_1")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            #expect(object?["rev"] as? Int == 3)
+            #expect(object?["subject"] as? String == "S")
+            #expect(object?["account"] == nil)
+            let keys = Set((object ?? [:]).keys)
+            #expect(keys == ["rev", "to", "cc", "bcc", "subject", "body"])
+        }
+    }
+
+    @Test func discardDraftSendsRevAndReturnsDraft() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"draft":\#(Self.draftJSON)}"#)
+            let client = makeStubClient()
+            let draft = try await client.discardDraft(id: "dft_1", rev: 3)
+            #expect(draft.id == "dft_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/task-drafts/dft_1/discard")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            #expect((object as? [String: Int])?["rev"] == 3)
+        }
+    }
+
+    @Test func sendDraftSendsRevAttemptAccountIdAndOmitsUncheckedCheckedSent() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"draft":\#(Self.draftJSON)}"#)
+            StubURLProtocol.enqueue(json: #"{"draft":\#(Self.draftJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.sendDraft(id: "dft_1", rev: 3, attempt: 1)
+            _ = try await client.sendDraft(id: "dft_1", rev: 4, attempt: 2, accountId: "acc_1", checkedSent: true)
+            #expect(StubURLProtocol.requests.count == 2)
+            let firstBody = StubURLProtocol.bodies.count > 0 ? StubURLProtocol.bodies[0] : Data()
+            let first = try JSONSerialization.jsonObject(with: firstBody) as? [String: Any]
+            let firstKeys = Set((first ?? [:]).keys)
+            #expect(firstKeys == ["rev", "attempt", "accountId"])
+            #expect(first?["checkedSent"] == nil)
+            let secondBody = StubURLProtocol.bodies.count > 1 ? StubURLProtocol.bodies[1] : Data()
+            let second = try JSONSerialization.jsonObject(with: secondBody) as? [String: Any]
+            #expect(second?["accountId"] as? String == "acc_1")
+            #expect(second?["checkedSent"] as? Bool == true)
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/task-drafts/dft_1/send")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func channelsListsChannels() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"channels":[\#(Self.channelJSON)]}"#)
+            let client = makeStubClient()
+            let channels = try await client.channels()
+            #expect(channels.first?.id == "ch_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "GET")
+            #expect(request.url?.path == "/api/channels")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func createChannelSendsNameIconColorAndPurpose() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"channel":\#(Self.channelJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.createChannel(name: "Team", icon: "star", color: "blue")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/channels")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            let map = object as? [String: String]
+            #expect(map?["name"] == "Team")
+            #expect(map?["icon"] == "star")
+            #expect(map?["color"] == "blue")
+            #expect(map?["purpose"] == "")
+        }
+    }
+
+    @Test func renameChannelSendsOnlyName() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"channel":\#(Self.channelJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.renameChannel(id: "ch_1", name: "Renamed")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "PATCH")
+            #expect(request.url?.path == "/api/channels/ch_1")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            #expect((object as? [String: String])?["name"] == "Renamed")
+        }
+    }
+
+    @Test func deleteChannelDeletesAndDecodesOk() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.deleteChannel(id: "ch_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "DELETE")
+            #expect(request.url?.path == "/api/channels/ch_1")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func channelGreetingSendsChoice() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"channel":\#(Self.channelJSON)}"#)
+            let client = makeStubClient()
+            _ = try await client.channelGreeting(id: "ch_1", choice: .yes)
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/channels/ch_1/greeting")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            #expect((object as? [String: String])?["choice"] == "yes")
+        }
+    }
+
+    @Test func markReadPostsToBotReadRoute() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.markRead(botId: "bot_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/bots/bot_1/read")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func registerApnsSendsTokenAndEnvironment() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.registerApns(token: "apns-token", environment: .production)
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "PUT")
+            #expect(request.url?.path == "/api/devices/me/apns")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            let map = object as? [String: String]
+            #expect(map?["token"] == "apns-token")
+            #expect(map?["environment"] == "production")
+        }
+    }
+
+    @Test func revokeSelfDeletesDeviceRoute() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"ok":true}"#)
+            let client = makeStubClient()
+            try await client.revokeSelf()
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "DELETE")
+            #expect(request.url?.path == "/api/devices/me")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func pairSendsCodeAndNameWithoutAuthorization() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: #"{"token":"tok_1"}"#)
+            let token = try await GrokbotClient.pair(
+                baseURL: URL(string: "https://office.example.ts.net")!,
+                code: "PAIR-CODE",
+                name: "Phone",
+                session: StubURLProtocol.makeSession()
+            )
+            #expect(token == "tok_1")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.absoluteString == "https://office.example.ts.net/api/devices/pair")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
+            let body = StubURLProtocol.bodies.first ?? Data()
+            let object = try JSONSerialization.jsonObject(with: body)
+            let map = object as? [String: String]
+            #expect(map?["code"] == "PAIR-CODE")
+            #expect(map?["name"] == "Phone")
+        }
+    }
 }

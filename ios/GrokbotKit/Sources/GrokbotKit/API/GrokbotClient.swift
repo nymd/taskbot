@@ -77,6 +77,30 @@ public actor GrokbotClient {
         return response.tasks
     }
 
+    /// `POST /api/tasks` with `{ title }` -> `{ task }`.
+    public func createTask(title: String) async throws -> TaskItem {
+        struct Body: Encodable { let title: String }
+        let response: TaskEnvelope = try await send(path: "/tasks", method: "POST", body: Body(title: title))
+        return response.task
+    }
+
+    /// `POST /api/tasks/:id/start` -> `{ task }`.
+    public func startTask(id: String) async throws -> TaskItem {
+        let response: TaskEnvelope = try await send(path: "/tasks/\(Self.escaped(id))/start", method: "POST")
+        return response.task
+    }
+
+    /// `POST /api/tasks/:id/reply` with `{ text }` -> `{ task }`.
+    public func replyTask(id: String, text: String) async throws -> TaskItem {
+        struct Body: Encodable { let text: String }
+        let response: TaskEnvelope = try await send(
+            path: "/tasks/\(Self.escaped(id))/reply",
+            method: "POST",
+            body: Body(text: text)
+        )
+        return response.task
+    }
+
     /// `POST /api/tasks/:id/done` -> `{ ok }`.
     public func completeTask(id: String) async throws {
         let response: OkResponse = try await send(path: "/tasks/\(Self.escaped(id))/done", method: "POST")
@@ -111,6 +135,102 @@ public actor GrokbotClient {
             body: Body(area: area)
         )
         _ = response
+    }
+
+    /// `GET /api/tasks/:id/drafts` -> `{ drafts }` (discarded rows included).
+    public func drafts(taskId: String) async throws -> [TaskDraft] {
+        let response: DraftsResponse = try await send(path: "/tasks/\(Self.escaped(taskId))/drafts", method: "GET")
+        return response.drafts
+    }
+
+    /// `PATCH /api/task-drafts/:id` with `{ rev, to, cc, bcc, subject, body, account? }` -> `{ draft }`.
+    public func updateDraft(
+        id: String,
+        rev: Int,
+        to: [String],
+        cc: [String],
+        bcc: [String],
+        subject: String,
+        body: String,
+        account: String? = nil
+    ) async throws -> TaskDraft {
+        struct Body: Encodable {
+            let rev: Int
+            let to: [String]
+            let cc: [String]
+            let bcc: [String]
+            let subject: String
+            let body: String
+            let account: String?
+
+            private enum CodingKeys: String, CodingKey {
+                case rev, to, cc, bcc, subject, body, account
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(rev, forKey: .rev)
+                try container.encode(to, forKey: .to)
+                try container.encode(cc, forKey: .cc)
+                try container.encode(bcc, forKey: .bcc)
+                try container.encode(subject, forKey: .subject)
+                try container.encode(body, forKey: .body)
+                if let account {
+                    try container.encode(account, forKey: .account)
+                }
+            }
+        }
+        let response: TaskDraftResponse = try await send(
+            path: "/task-drafts/\(Self.escaped(id))",
+            method: "PATCH",
+            body: Body(rev: rev, to: to, cc: cc, bcc: bcc, subject: subject, body: body, account: account)
+        )
+        return response.draft
+    }
+
+    /// `POST /api/task-drafts/:id/discard` with `{ rev }` -> `{ draft }`.
+    public func discardDraft(id: String, rev: Int) async throws -> TaskDraft {
+        struct Body: Encodable { let rev: Int }
+        let response: TaskDraftResponse = try await send(
+            path: "/task-drafts/\(Self.escaped(id))/discard",
+            method: "POST",
+            body: Body(rev: rev)
+        )
+        return response.draft
+    }
+
+    /// `POST /api/task-drafts/:id/send` with `{ rev, attempt, accountId, checkedSent? }` -> `{ draft }`.
+    public func sendDraft(id: String, rev: Int, attempt: Int, accountId: String? = nil, checkedSent: Bool = false) async throws -> TaskDraft {
+        struct Body: Encodable {
+            let rev: Int
+            let attempt: Int
+            let accountId: String?
+            let checkedSent: Bool
+
+            private enum CodingKeys: String, CodingKey {
+                case rev, attempt, accountId, checkedSent
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(rev, forKey: .rev)
+                try container.encode(attempt, forKey: .attempt)
+                if let accountId {
+                    try container.encode(accountId, forKey: .accountId)
+                } else {
+                    try container.encodeNil(forKey: .accountId)
+                }
+                if checkedSent {
+                    try container.encode(checkedSent, forKey: .checkedSent)
+                }
+            }
+        }
+        let response: TaskDraftResponse = try await send(
+            path: "/task-drafts/\(Self.escaped(id))/send",
+            method: "POST",
+            body: Body(rev: rev, attempt: attempt, accountId: accountId, checkedSent: checkedSent)
+        )
+        return response.draft
     }
 
     // MARK: - inbox
@@ -153,6 +273,151 @@ public actor GrokbotClient {
             body: Body(area: area)
         )
         _ = response
+    }
+
+    // MARK: - channels
+
+    /// `GET /api/channels` -> `{ channels }`.
+    public func channels() async throws -> [Channel] {
+        let response: ChannelsResponse = try await send(path: "/channels", method: "GET")
+        return response.channels
+    }
+
+    /// `POST /api/channels` with `{ name, icon, color, purpose }` -> `{ channel }`.
+    public func createChannel(name: String, icon: String, color: String, purpose: String = "") async throws -> Channel {
+        struct Body: Encodable {
+            let name: String
+            let icon: String
+            let color: String
+            let purpose: String
+        }
+        let response: ChannelResponse = try await send(
+            path: "/channels",
+            method: "POST",
+            body: Body(name: name, icon: icon, color: color, purpose: purpose)
+        )
+        return response.channel
+    }
+
+    /// `PATCH /api/channels/:id` with `{ name }` -> `{ channel }`.
+    public func renameChannel(id: String, name: String) async throws -> Channel {
+        struct Body: Encodable { let name: String }
+        let response: ChannelResponse = try await send(
+            path: "/channels/\(Self.escaped(id))",
+            method: "PATCH",
+            body: Body(name: name)
+        )
+        return response.channel
+    }
+
+    /// `DELETE /api/channels/:id` -> `{ ok }`.
+    public func deleteChannel(id: String) async throws {
+        let response: OkResponse = try await send(path: "/channels/\(Self.escaped(id))", method: "DELETE")
+        _ = response
+    }
+
+    /// `POST /api/channels/:id/greeting` with `{ choice }` -> `{ channel }`.
+    public func channelGreeting(id: String, choice: GreetingChoice) async throws -> Channel {
+        struct Body: Encodable { let choice: GreetingChoice }
+        let response: ChannelResponse = try await send(
+            path: "/channels/\(Self.escaped(id))/greeting",
+            method: "POST",
+            body: Body(choice: choice)
+        )
+        return response.channel
+    }
+
+    /// `POST /api/bots/:id/read` -> `{ ok }`.
+    public func markRead(botId: String) async throws {
+        let response: OkResponse = try await send(path: "/bots/\(Self.escaped(botId))/read", method: "POST")
+        _ = response
+    }
+
+    // MARK: - devices
+
+    /// The APNs environment a device registration targets.
+    public enum ApnsEnvironment: String, Codable, Sendable, Hashable {
+        case sandbox
+        case production
+        case unknown
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .unknown
+        }
+    }
+
+    /// `PUT /api/devices/me/apns` with `{ token, environment }` -> `{ ok }`.
+    public func registerApns(token: String, environment: ApnsEnvironment) async throws {
+        struct Body: Encodable {
+            let token: String
+            let environment: ApnsEnvironment
+        }
+        let response: OkResponse = try await send(
+            path: "/devices/me/apns",
+            method: "PUT",
+            body: Body(token: token, environment: environment)
+        )
+        _ = response
+    }
+
+    /// `DELETE /api/devices/me` -> `{ ok }`.
+    public func revokeSelf() async throws {
+        let response: OkResponse = try await send(path: "/devices/me", method: "DELETE")
+        _ = response
+    }
+
+    /// Exchanges a pairing code for a session token. Unauthenticated: this is the one call
+    /// that does not carry the bearer credential.
+    /// - Returns: the session token, on 200 `{ "token": "..." }`.
+    public static func pair(baseURL: URL, code: String, name: String, session: URLSession = .shared) async throws -> String {
+        var urlString = baseURL.absoluteString
+        if urlString.hasSuffix("/") { urlString.removeLast() }
+        urlString += "/api/devices/pair"
+        guard let url = URL(string: urlString) else {
+            throw GrokbotError.transport("Could not build the pairing URL")
+        }
+        struct Body: Encodable {
+            let code: String
+            let name: String
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            request.httpBody = try JSONEncoder().encode(Body(code: code, name: name))
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        } catch {
+            throw GrokbotError.transport("Could not encode request body")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw GrokbotError.transport(String(describing: error))
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw GrokbotError.transport("Not an HTTP response")
+        }
+        switch http.statusCode {
+        case 200...299:
+            break
+        case 401:
+            throw GrokbotError.unauthorized
+        case 404:
+            throw GrokbotError.notFound
+        case 409:
+            throw GrokbotError.conflict(Self.errorMessage(from: data) ?? "Conflict")
+        default:
+            throw GrokbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+        }
+        struct TokenResponse: Decodable { let token: String }
+        do {
+            return try JSONDecoder().decode(TokenResponse.self, from: data).token
+        } catch {
+            throw GrokbotError.decoding(String(describing: error))
+        }
     }
 
     // MARK: - request building
