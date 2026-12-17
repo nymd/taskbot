@@ -34,6 +34,49 @@ export function useSharedMemory() {
   return { memories, error, reload: bumpMemory };
 }
 
+function dateLabel(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+/** Groups entries saved around the same moment (e.g. one meeting) into one expandable card. */
+function MemoryCluster({ items, byId, onChanged }: { items: SharedMemory[]; byId: Map<string, SharedMemory>; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (items.length === 1) {
+    const m = items[0];
+    return <MemoryRow m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />;
+  }
+  const dates = items.map((m) => m.createdAt);
+  const newest = Math.max(...dates);
+  const oldest = Math.min(...dates);
+  const label = newest === oldest ? dateLabel(newest) : `${dateLabel(oldest)} – ${dateLabel(newest)}`;
+  return (
+    <div className="mem-cluster">
+      <button type="button" className="mem-cluster__toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="mem-cluster__count">{items.length} memories from {label}</span>
+        <span className="mem-cluster__hint">{open ? 'Hide' : 'Show'}</span>
+      </button>
+      {open && (
+        <div className="mem-cluster__list">
+          {items.map((m) => <MemoryRow key={m.id} m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const CLUSTER_WINDOW_MS = 30 * 60 * 1000;
+
+function clusterItems(items: SharedMemory[]): SharedMemory[][] {
+  const sorted = items.slice().sort((a, b) => a.createdAt - b.createdAt);
+  const groups: SharedMemory[][] = [];
+  for (const m of sorted) {
+    const last = groups[groups.length - 1];
+    if (last && m.createdAt - last[last.length - 1].createdAt <= CLUSTER_WINDOW_MS) last.push(m);
+    else groups.push([m]);
+  }
+  return groups;
+}
+
 function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: SharedMemory | null; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState<SharedMemoryKind>(m.kind);
@@ -97,6 +140,7 @@ function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: 
             <textarea id={`mem-text-${m.id}`} className="text-input cfg-textarea" rows={3} value={text} maxLength={TEXT_MAX} required onChange={(e) => setText(e.target.value)} />
           </Field>
           <div className="cfg-editor__actions">
+            <span className="cfg-editor__scope">Every Bot can use this. Saving replaces the text they read from now on.</span>
             <button type="button" className="cfg-btn cfg-btn--primary" onClick={save} disabled={!valid}>Save</button>
           </div>
         </div>
@@ -111,7 +155,9 @@ function MemoryGroup({ title, items, byId, onChanged }: { title: string; items: 
     <section className="mem-section">
       <div className="section-label">{title}</div>
       <div className="mem-list">
-        {items.map((m) => <MemoryRow key={m.id} m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />)}
+        {clusterItems(items).map((cluster, i) => (
+          <MemoryCluster key={cluster[0].id ?? i} items={cluster} byId={byId} onChanged={onChanged} />
+        ))}
       </div>
     </section>
   );
@@ -155,6 +201,7 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
       </Field>
       {err && <div className="cfg-error cfg-error--small">{err}</div>}
       <div className="cfg-editor__actions">
+        <span className="cfg-editor__scope">Every Bot can use this. Saved straight away, with nothing to review.</span>
         <button type="button" className="cfg-btn cfg-btn--primary" onClick={add} disabled={!valid}>Add</button>
       </div>
     </div>
@@ -184,10 +231,11 @@ export function MemoryView() {
             <Glyph name="arrow_left" size={18} opacity={0.8} />
           </button>
         )}
-        <div className="tasks-view__title">Memory</div>
+        <div className="tasks-view__title">Shared memory</div>
       </header>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner mem-view">
+          <p className="mem-view__intro">Entries here can be used by every Bot, so each one of them can rely on what is kept. Memories saved under a Bot’s “Only this bot” tab stay with that one Bot.</p>
           {memories === null && !error ? (
             <div className="cfg-empty cfg-empty--flat">Loading…</div>
           ) : error ? (
