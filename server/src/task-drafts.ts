@@ -53,6 +53,7 @@ export interface TaskDraft {
   body: string;
   threadId: string | null;
   rev: number;
+  attempt: number;
   status: string;
   error: string | null;
   updatedAt: number;
@@ -104,6 +105,7 @@ function draftJson(r: any, accounts: AppAccount[]): TaskDraft {
     body: r.body,
     threadId: r.thread_id ?? null,
     rev: r.rev,
+    attempt: r.attempt,
     status: r.status,
     error: r.error ?? null,
     updatedAt: r.updated_at,
@@ -367,6 +369,7 @@ taskDraftsApi.post('/task-drafts/:id/send', requireUser, async (c) => {
   try { b = await c.req.json(); } catch { return c.json({ error: 'invalid body' }, 400); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
   if (typeof b.rev !== 'number' || b.rev !== r.rev) return c.json({ error: 'stale rev' }, 409);
+  if (typeof b.attempt !== 'number' || b.attempt !== r.attempt) return c.json({ error: 'stale attempt' }, 409);
   const allowed = r.status === 'draft' || r.status === 'failed' || (r.status === 'unknown' && b.checkedSent === true);
   if (!allowed) return c.json({ error: `cannot send a ${r.status} draft` }, 409);
 

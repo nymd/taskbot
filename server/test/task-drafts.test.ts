@@ -242,7 +242,7 @@ test('a draft of another user is 404 on every mutating route', async () => {
   const taskId = mkTask('foreign');
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
   assert.equal((await req('PATCH', `/task-drafts/${first.id}`, OTHER, {}, { rev: 1 })).status, 404);
-  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, OTHER, {}, { rev: 1 })).status, 404);
+  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, OTHER, {}, { rev: 1, attempt: 0 })).status, 404);
   assert.equal((await req('POST', `/task-drafts/${first.id}/discard`, OTHER, {}, { rev: 1 })).status, 404);
 });
 
@@ -251,7 +251,7 @@ test('a draft of another user is 404 on every mutating route', async () => {
 test('send runs the one execute call with the resolved account and no signature, and marks the draft sent', async () => {
   const taskId = mkTask('send happy');
   const first = JSON.parse(String((await propose(taskId, { to: ['Boss <boss@x.test>', 'cc2@x.test'], cc: ['cc@x.test'], subject: 'Status', body: 'All good.' })).output));
-  const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' });
+  const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 });
   assert.equal(res.status, 200);
   const d = await json(res);
   assert.equal(d.draft.status, 'sent');
@@ -273,8 +273,8 @@ test('two concurrent sends of the same rev execute exactly once', async () => {
   const taskId = mkTask('concurrent');
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
   const [a, b] = await Promise.all([
-    req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' }),
-    req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' }),
+    req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 }),
+    req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 }),
   ]);
   assert.equal(a.status, 200);
   assert.ok(b.status === 409 || (await json(b)).draft.status === 'sent', `second send: ${b.status}`);
@@ -290,14 +290,14 @@ test('the attempt column keeps an older send answer from touching a newer one', 
   nextResponse = () => new Promise((resolve) => { answers.push(resolve); });
 
   // attempt 1: the deadline turns the row unknown before any answer arrives
-  const send1 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' });
+  const send1 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 });
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(draftRow(first.id).status, 'unknown');
   assert.equal(draftRow(first.id).attempt, 1);
 
   // two checkedSent sends race for the unknown row: one claims attempt 2, the other is 409
-  const s2 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true });
-  const s3 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true });
+  const s2 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
+  const s3 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(draftRow(first.id).attempt, 2);
   assert.equal(draftRow(first.id).status, 'sending');
@@ -317,11 +317,37 @@ test('the attempt column keeps an older send answer from touching a newer one', 
   assert.equal(draftRow(first.id).status, 'sent');
 });
 
+test('a stale attempt is refused: a tab that loaded before another tab attempted cannot send again', async () => {
+  const taskId = mkTask('two tabs');
+  const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
+  // attempt 1 has already run and ended unknown
+  db.prepare("UPDATE task_drafts SET status='unknown', attempt=1 WHERE id=?").run(first.id);
+
+  // tab A loads the card and sees attempt 1
+  const [d] = await draftsOf(taskId);
+  assert.equal(d.attempt, 1);
+  const tabA = { rev: d.rev, accountId: d.accountId, checkedSent: true, attempt: d.attempt };
+
+  // tab B sends the same row: attempt 2 runs and ends unknown again
+  nextResponse = () => ({ data: {}, resultType: 'completed' });
+  const s = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, tabA);
+  assert.equal(s.status, 200);
+  assert.equal((await json(s)).draft.status, 'unknown');
+  assert.equal(draftRow(first.id).attempt, 2);
+  assert.equal(executes.length, 1, 'the tab-B send is the one execute');
+
+  // tab A posts what it loaded: its attempt is stale, so 409 and no further execute
+  const stale = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, tabA);
+  assert.equal(stale.status, 409);
+  assert.equal(executes.length, 1, 'the stale request did not execute again');
+  assert.equal(draftRow(first.id).attempt, 2, 'the row is untouched');
+});
+
 test('send validates: stale rev, mismatched account, missing from, empty to', async () => {
   const taskId = mkTask('send validation');
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
-  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 2, accountId: 'acct_work' })).status, 409);
-  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_other' })).status, 409);
+  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 2, accountId: 'acct_work', attempt: 0 })).status, 409);
+  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_other', attempt: 0 })).status, 409);
   assert.equal(draftRow(first.id).status, 'draft', 'a rejected send does not touch the row');
 
   accounts([]);
@@ -329,7 +355,7 @@ test('send validates: stale rev, mismatched account, missing from, empty to', as
   db.prepare("DELETE FROM tasks WHERE bot_id IN ('b_td_primary','b_td_primary_other')").run();
   const t2 = mkTask('send no account');
   const f2 = JSON.parse(String((await propose(t2, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
-  const noFrom = await req('POST', `/task-drafts/${f2.id}/send`, USER, {}, { rev: 1, accountId: null });
+  const noFrom = await req('POST', `/task-drafts/${f2.id}/send`, USER, {}, { rev: 1, accountId: null, attempt: 0 });
   assert.equal(noFrom.status, 400);
 });
 
@@ -352,7 +378,7 @@ test('provider failure marks failed only on a structured 4xx, everything else is
     const taskId = mkTask(`send classification ${name}`);
     const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
     nextResponse = response === 'throw' ? (() => { throw new Error('connection reset'); }) : () => response as any;
-    const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' });
+    const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 });
     assert.equal(res.status, 200, name);
     const d = (await json(res)).draft;
     assert.equal(d.status, expect, name);
@@ -365,9 +391,9 @@ test('an unknown draft needs checkedSent before it can be sent again', async () 
   const taskId = mkTask('checked sent');
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
   db.prepare("UPDATE task_drafts SET status='unknown' WHERE id=?").run(first.id);
-  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' })).status, 409);
+  assert.equal((await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 })).status, 409);
   assert.equal(executes.length, 0);
-  const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true });
+  const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0, checkedSent: true });
   assert.equal(res.status, 200);
   assert.equal((await json(res)).draft.status, 'sent');
   assert.equal(executes.length, 1);
@@ -379,7 +405,7 @@ test('the send deadline marks the row unknown, and a late success still marks it
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
   let release!: (r: any) => void;
   nextResponse = () => new Promise((resolve) => { release = resolve; });
-  const inflight = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' });
+  const inflight = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 });
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(draftRow(first.id).status, 'unknown');
   assert.equal(executes.length, 1);
@@ -458,7 +484,7 @@ test('with ALLOW_EMAIL_SEND unset the route still sends while a real agent turn 
   try {
     const taskId = mkTask('env off');
     const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
-    const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work' });
+    const res = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 });
     assert.equal(res.status, 200);
     assert.equal(draftRow(first.id).status, 'sent', 'the owner route ignores the agent switch');
 
