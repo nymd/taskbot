@@ -503,6 +503,10 @@ export const TOOLS: ToolDef[] = [
     activity: 'working',
     label: 'Removing a routine',
     impl: async (a, ctx) => {
+      // Only the caller's own routines are touched: checking ownership first keeps another Bot's
+      // routine from being unscheduled (and its trigger deleted) by a routine id it does not own.
+      const cur = db.prepare('SELECT id FROM routines WHERE id=? AND bot_id=?').get(a.routine_id, ctx.botId) as any;
+      if (!cur) return { output: 'No such routine.' };
       unscheduleRoutine(a.routine_id);
       await deleteEventTrigger(a.routine_id);
       db.prepare('DELETE FROM routines WHERE id=? AND bot_id=?').run(a.routine_id, ctx.botId);

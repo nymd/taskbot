@@ -82,3 +82,34 @@ test('stop_subagent only stops a helper the caller owns, and interrupts nothing 
   release();
   await until(() => !isBotBusy(sub.id), 'the helper turn ended');
 });
+
+test('delete_routine only removes a routine the caller owns', async () => {
+  const t = now();
+  const userId = 'u_own2';
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, 'own2@example.test', 'O', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_own2', userId, 'B', 1, t, t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('b_own2_stranger', userId, 'Stranger', t, t);
+  try { db.exec('ALTER TABLE routines ADD COLUMN trigger_id TEXT'); } catch { /* already there */ }
+  db.prepare('INSERT OR REPLACE INTO routines(id,bot_id,name,prompt,schedule,timezone,enabled,trigger_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run('rt_own2', 'b_own2', 'Vendor watch', 'p', 'event:GMAIL_NEW_GMAIL_MESSAGE', 'UTC', 1, 'trg_own2', t);
+
+  const calls: string[] = [];
+  mock.method(composio.triggers, 'disable', async (id: string) => { calls.push(`disable:${id}`); });
+  mock.method(composio.triggers, 'delete', async (id: string) => { calls.push(`delete:${id}`); });
+
+  // A stranger naming the routine does nothing to it: it is not unscheduled, its trigger is not
+  // deleted, the row stays, and the answer says it was not found.
+  const stranger = await toolMap.get('delete_routine')!.impl({ routine_id: 'rt_own2' }, ctxFor(userId, 'b_own2_stranger') as any);
+  assert.equal(stranger.output, 'No such routine.');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(calls, [], 'the stranger did not disable or delete the trigger');
+  assert.ok(db.prepare('SELECT 1 FROM routines WHERE id=?').get('rt_own2'), 'the routine is still there');
+
+  // The owner's own delete still works.
+  const owner = await toolMap.get('delete_routine')!.impl({ routine_id: 'rt_own2' }, ctxFor(userId, 'b_own2') as any);
+  assert.equal(owner.output, 'Deleted.');
+  assert.ok(!db.prepare('SELECT 1 FROM routines WHERE id=?').get('rt_own2'), 'the owner removed the routine');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(calls.includes('disable:trg_own2'), `the trigger was disabled: ${calls.join(', ')}`);
+  assert.ok(calls.includes('delete:trg_own2'), `the trigger was deleted: ${calls.join(', ')}`);
+});
