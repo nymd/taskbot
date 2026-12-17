@@ -1358,10 +1358,44 @@ function basePolicyFor(userId: string, toolName: string, args: any, opts?: { ori
   return { decision, key, keys, toolkit: slugOfKey.split('_')[0].toLowerCase(), title };
 }
 
+/**
+ * The display names known apps carry in front of their slugs: "googlecalendar" must read "Google Calendar",
+ * never "Googlecalendar". Mirrors the web card's KNOWN map; the first slug token maps as a whole.
+ */
+const APP_NAMES = new Map<string, string>([
+  ['github', 'GitHub'],
+  ['gitlab', 'GitLab'],
+  ['hubspot', 'HubSpot'],
+  ['linkedin', 'LinkedIn'],
+  ['youtube', 'YouTube'],
+  ['clickup', 'ClickUp'],
+  ['googledocs', 'Google Docs'],
+  ['googledrive', 'Google Drive'],
+  ['googlesheets', 'Google Sheets'],
+  ['googlecalendar', 'Google Calendar'],
+  ['googletasks', 'Google Tasks'],
+  ['googlemeet', 'Google Meet'],
+]);
+
 export function humanizeSlug(slug: string) {
   const parts = slug.split('_');
-  const app = parts.shift() ?? '';
-  return `${app.charAt(0) + app.slice(1).toLowerCase()}: ${parts.join(' ').toLowerCase()}`;
+  const app = (parts.shift() ?? '').toLowerCase();
+  const name = APP_NAMES.get(app) ?? (app ? app.charAt(0).toUpperCase() + app.slice(1) : '');
+  const action = parts.join(' ').toLowerCase();
+  return action ? `${name}: ${action}` : name;
+}
+
+/**
+ * The label "Always allow" offers for one key: the tool's name as the user knows it, and the account
+ * the grant would be made on. "SLACK_SEND_MESSAGE@work" reads "Slack send message on the work account".
+ * The card sends this ready, so every client names the grant exactly as the card names its tool.
+ */
+export function grantLabel(key: string) {
+  const at = key.lastIndexOf('@');
+  const slug = at > 0 ? key.slice(0, at) : key;
+  const account = at > 0 ? key.slice(at + 1) : '';
+  const name = humanizeSlug(slug).replace(': ', ' ');
+  return account ? `${name} on the ${account} account` : name;
 }
 
 /** What the model sees when a Composio call fails: the summary plus each failed item's own error (the useful part). */

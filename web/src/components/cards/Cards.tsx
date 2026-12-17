@@ -29,10 +29,10 @@ const prettyTool = (s: string) => s.replace(/_/g, ' ').toLowerCase().replace(/^\
  *  The toolkit prefix reads as its display name, so "GOOGLECALENDAR_CREATE_EVENT" is "Google Calendar create event". */
 const describeToolKey = (key: string) => {
   const tool = key.split('@')[0];
-  const m = /^(google|microsoft)(?=[A-Z_])/.exec(tool);
+  const m = /^(google|microsoft)(?=[A-Z_])/i.exec(tool);
   if (m) {
     const rest = tool.slice(m[1].length).split('_').map((p) => p.toLowerCase()).join(' ');
-    return `${humanizeToolkit(m[1])}${rest ? ` ${rest}` : ''}`;
+    return `${humanizeToolkit(m[1].toLowerCase())}${rest ? ` ${rest}` : ''}`;
   }
   return tool.toLowerCase().split('_').map((p, i) => (i === 0 ? p.charAt(0).toUpperCase() + p.slice(1) : p)).join(' ');
 };
@@ -65,11 +65,17 @@ export function ApprovalCard({ row, body, noComposer }: { row: Row; body: Approv
   // An "always" grant stores every key of the approval, not only the named tool, so a batch that
   // covers more than one key offers no "Always allow": one tool's summary would misdescribe it.
   const batched = (body.keys?.length ?? 1) > 1;
+  // A card that names no tool offers no "Always allow": a coding-agent shell ask or a read-only
+  // rule ask, where the gate asks again whatever a stored row says, so there is no standing grant
+  // the card could describe.
+  const namesNoTool = !body.tool;
   // In a task thread the server downgrades "always" to a one-off allow, so the card does not offer it.
-  const canAlways = !self && !batched && !body.truncated && body.tool !== 'delegate_coding_task' && !noComposer;
+  const canAlways = !self && !batched && !namesNoTool && !body.truncated && body.tool !== 'delegate_coding_task' && !noComposer;
   // The policy key names the exact tool, and may name the account it is granted on: "SLUG@account".
   const [toolSlug, toolAccount] = String(body.tool ?? '').split('@');
-  const exactTool = describeToolKey(toolSlug || body.tool);
+  // The server sends the label "Always allow" offers, ready to render: it names the tool and account
+  // exactly as the grant stores them. A card stored before the label existed falls back to reading the key.
+  const grantLabel = body.alwaysLabel ?? `${describeToolKey(toolSlug || body.tool)}${toolAccount ? ` on the ${toolAccount} account` : ''}`;
   return (
     <div className={`card approval-card${pending ? '' : ' is-resolved'}`}>
       <div className="card__head">
@@ -94,11 +100,11 @@ export function ApprovalCard({ row, body, noComposer }: { row: Row; body: Approv
           {confirmingAlways && canAlways && (
             <div className="approval-card__always">
               <div className="approval-card__always-summary">
-                This adds a standing rule for {exactTool}{toolAccount ? ` on the ${toolAccount} account` : ''}: every time Taskbot uses it, it acts without asking again — on all your bots, in chat, in routines and in other conversations. It does not apply to work Taskbot starts on its own; those still ask. You can review or remove it under Settings → Permissions.
+                This adds a standing rule for {grantLabel}: every time Taskbot uses it, it acts without asking again — on all your bots, in chat, in routines and in other conversations. It does not apply to work Taskbot starts on its own; those still ask. You can review or remove it under Settings → Permissions.
               </div>
               <div className="approval-card__always-actions">
                 <button type="button" className="btn btn--secondary" disabled={!!busy} onClick={() => setConfirmingAlways(false)}>Cancel</button>
-                <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('always')}>Always allow {exactTool}{toolAccount ? ` on the ${toolAccount} account` : ''}</button>
+                <button type="button" className="btn btn--primary" disabled={!!busy} onClick={() => decide('always')}>Always allow {grantLabel}</button>
               </div>
             </div>
           )}

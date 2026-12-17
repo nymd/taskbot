@@ -98,6 +98,8 @@ export type CardBody =
       status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired';
       /** Every policy key an "always" grant would store; present only when the approval covers more than one tool. */
       keys?: string[];
+      /** The label "Always allow" offers, ready to render: names the tool and account the grant stores. Present when the card names a single tool. */
+      alwaysLabel?: string;
       /** True when the detail was cut at MAX_APPROVAL_DETAIL: the request is longer than the card shows. */
       truncated?: boolean;
       /** Origin of the turn that created the card; rendering only, never the basis of a decision. */

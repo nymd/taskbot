@@ -141,7 +141,7 @@ test('narrowAlwaysAllowForSecondAccount does nothing with three live accounts', 
 
 // ---------- 3. always-allow for every account in a batch ----------
 
-test('policyFor returns every approval key in item order; resolveApproval writes one row per key', () => {
+test('policyFor returns every approval key in item order; a multi-key "always" is a one-off allow', () => {
   addUser('u_keys');
   const pol = policyFor('u_keys', 'COMPOSIO_MULTI_EXECUTE_TOOL', {
     tools: [{ tool_slug: 'GMAIL_SEND_EMAIL', account: 'work' }, { tool_slug: 'GMAIL_SEND_EMAIL', account: 'personal' }],
@@ -154,9 +154,10 @@ test('policyFor returns every approval key in item order; resolveApproval writes
   db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)')
     .run('apr_keys', 'b_keys', 1, 'call_1', pol.keys.join(','), 'pending', t);
   resolveApproval('u_keys', 'apr_keys', 'always');
-  const modes = new Map((db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all('u_keys') as any[]).map((r) => [r.tool, r.mode]));
-  assert.equal(modes.get('GMAIL_SEND_EMAIL@work'), 'always_allow');
-  assert.equal(modes.get('GMAIL_SEND_EMAIL@personal'), 'always_allow');
+  // A card that names no single tool has no single grant the card could describe: its "always" is a
+  // one-off allow for that call alone, whatever the client sent, and writes no standing row.
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get('apr_keys')!.status, 'allowed');
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM policies WHERE user_id=?').get('u_keys') as any).n, 0);
   db.prepare('DELETE FROM policies WHERE user_id=?').run('u_keys');
   db.prepare('DELETE FROM approvals WHERE id=?').run('apr_keys');
   db.prepare('DELETE FROM bots WHERE id=?').run('b_keys');
