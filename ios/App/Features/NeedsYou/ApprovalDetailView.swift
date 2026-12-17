@@ -38,6 +38,7 @@ struct ApprovalDetailView: View {
     let onDecline: @MainActor () async -> Void
 
     @State private var model: ApprovalModel
+    @State private var successCount = 0
 
     init(client: GrokbotClient, approvalId: String, onInboxChanged: @escaping @MainActor () async -> Void, onUnauthorized: @escaping @MainActor () -> Void, onDecline: @escaping @MainActor () async -> Void) {
         self.client = client
@@ -58,6 +59,7 @@ struct ApprovalDetailView: View {
         .background(Theme.background)
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.success, trigger: successCount)
         .task {
             await model.load()
         }
@@ -138,13 +140,13 @@ struct ApprovalDetailView: View {
                         title: "Don't allow",
                         enabled: !model.isDeciding
                     ) {
-                        Task { await model.decide(.deny) }
+                        decide(.deny)
                     }
                     PrimaryButton(
                         title: "Allow once",
                         enabled: !model.isDeciding && !approval.paused
                     ) {
-                        Task { await model.decide(.allow) }
+                        decide(.allow)
                     }
                 }
                 if approval.paused {
@@ -157,6 +159,14 @@ struct ApprovalDetailView: View {
             Text(outcomeText(approval.status))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.textSecondary)
+        }
+    }
+
+    private func decide(_ decision: ApprovalDecision) {
+        Task {
+            if await model.decide(decision) {
+                successCount += 1
+            }
         }
     }
 

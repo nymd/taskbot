@@ -52,13 +52,16 @@ final class ApprovalModel {
         }
     }
 
-    /// The buttons only ever appear when the approval is loaded and still pending.
-    func decide(_ decision: ApprovalDecision) async {
-        guard case .loaded(let approval) = state, approval.status == "pending" else { return }
+    /// The buttons only ever appear when the approval is loaded and still pending. Returns true
+    /// when the decision succeeded, so the view can fire haptic feedback on success only.
+    func decide(_ decision: ApprovalDecision) async -> Bool {
+        guard !isDeciding, case .loaded(let approval) = state, approval.status == "pending", (!approval.paused || decision == .deny) else { return false }
         isDeciding = true
         defer { isDeciding = false }
+        var succeeded = false
         do {
             try await client.decideApproval(id: approvalId, decision: decision)
+            succeeded = true
         } catch {
             if let error = error as? GrokbotError, case .unauthorized = error {
                 onUnauthorized()
@@ -68,5 +71,6 @@ final class ApprovalModel {
         }
         await load()
         await onInboxChanged()
+        return succeeded
     }
 }
