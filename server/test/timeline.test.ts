@@ -205,10 +205,10 @@ test('decisions are cards the user answered, never a pending one', () => {
 
   const tl = buildTimeline(A, t.taskId);
   assert.deepEqual(kinds(tl), ['request', 'decision', 'decision', 'decision', 'decision']);
-  assert.deepEqual(tl[1], { at: T0 + 2, kind: 'decision', title: 'Allow the Bot to send mail?', detail: '', ref: { botId: t.thread, seq: 2 } });
-  assert.deepEqual(tl[2], { at: T0 + 3, kind: 'decision', title: 'Allow the Bot to post?', detail: '', ref: { botId: t.thread, seq: 3 } });
+  assert.deepEqual(tl[1], { at: T0 + 2, kind: 'decision', title: 'Allow the Bot to send mail?', detail: 'allowed', ref: { botId: t.thread, seq: 2 } });
+  assert.deepEqual(tl[2], { at: T0 + 3, kind: 'decision', title: 'Allow the Bot to post?', detail: 'denied', ref: { botId: t.thread, seq: 3 } });
   assert.deepEqual(tl[3], { at: T0 + 5, kind: 'decision', title: 'Which invoice?', detail: 'Number 42.', ref: { botId: t.thread, seq: 5 } });
-  assert.deepEqual(tl[4], { at: T0 + 6, kind: 'decision', title: 'A helper asked?', detail: '', ref: { botId: t.helper, seq: 6 } });
+  assert.deepEqual(tl[4], { at: T0 + 6, kind: 'decision', title: 'A helper asked?', detail: 'always', ref: { botId: t.helper, seq: 6 } });
 });
 
 // ---------- files, drafts, constraints, documents ----------

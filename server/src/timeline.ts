@@ -165,7 +165,8 @@ export function buildTimeline(userId: string, taskId: string): TimelineEntry[] {
         if (r.kind === 'card') {
           const status = str(body.status);
           if (body.card === 'approval' && status && status !== 'pending') {
-            out.push({ at, kind: 'decision', title: line(str(body.title) ?? '', TITLE_MAX), detail: '', ref });
+            // The card's decided state is the entry's detail, so allowed, always and denied can be told apart.
+            out.push({ at, kind: 'decision', title: line(str(body.title) ?? '', TITLE_MAX), detail: line(status, DETAIL_MAX), ref });
           } else if (body.card === 'question' && status === 'answered') {
             out.push({
               at,
