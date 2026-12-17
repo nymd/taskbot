@@ -32,10 +32,12 @@ export function ApprovalInline({
   approvalId,
   onDecided,
   onPairStateChange,
+  onReviewChange,
 }: {
   approvalId: string;
   onDecided: () => void;
   onPairStateChange?: (pairVisible: boolean) => void;
+  onReviewChange?: (reviewing: boolean) => void;
 }) {
   const [approval, setApproval] = useState<ApprovalRecord | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -58,6 +60,9 @@ export function ApprovalInline({
 
   const pairVisible = approval !== null && approval.status === 'pending';
   useEffect(() => { onPairStateChange?.(pairVisible); }, [pairVisible, onPairStateChange]);
+  // Once the request has been answered there is nothing left to review: the row shows its outcome instead.
+  const settled = approval !== null && approval.status !== 'pending';
+  useEffect(() => { onReviewChange?.(settled); }, [settled, onReviewChange]);
 
   const decide = async (decision: 'allow' | 'deny') => {
     setBusy(true);

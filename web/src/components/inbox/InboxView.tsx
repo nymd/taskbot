@@ -126,11 +126,12 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
   const unreviewable = isApproval && item.body === 'Waiting for your answer. This request is too large to show here: open the chat to answer it.';
   const [reviewing, setReviewing] = useState(false);
   const [approvalPairVisible, setApprovalPairVisible] = useState(false);
+  const [reviewSettled, setReviewSettled] = useState(false);
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   const source = sourceOf(item, botList);
   const reason = item.recommendation || firstLine(item.body);
   return (
-    <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}`}>
+    <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}${open ? ' is-open' : ''}`}>
       <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className={`inbox-row__chev${open ? ' is-open' : ''}`} aria-hidden><Icon name={open ? 'chev_down' : 'chev_right'} size={14} /></span>
         <span className="inbox-row__text">
@@ -150,21 +151,8 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
       </span>
       {open && (
         <div className="inbox-row__body">
-          {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
-          {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} onPairStateChange={setApprovalPairVisible} />}
-          {!reviewing && item.recommendation && (
-            <div className="inbox-row__rec">
-              <div className="inbox-row__rec-label">Recommendation</div>
-              {item.recommendation}
-            </div>
-          )}
-          <div className="inbox-row__actions">
-            {approvalId && !reviewing && !unreviewable && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
-            {approvalId && !approvalPairVisible && (
-              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Decline</button>
-            )}
-            {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
-            {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Dismiss</button>}
+          {/* Safe actions first: they stay pinned under the header so a long briefing cannot push them away. */}
+          <div className="inbox-row__safe">
             {!reviewing && (
               snoozeOpen ? (
                 snoozeTargets(new Date()).map((t) => (
@@ -180,6 +168,7 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
                 className="cfg-btn cfg-btn--secondary inbox-row__action"
                 disabled={!bot && !channel}
                 title={bot || channel ? undefined : 'This Bot is no longer available'}
+                aria-label={bot || channel ? `Open the conversation with ${source ?? 'the bot'}` : undefined}
                 onClick={() => {
                   if (channel) openChannel(channel.id);
                   else if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); }
@@ -188,6 +177,22 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
                 Open chat
               </button>
             )}
+          </div>
+          {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
+          {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} onPairStateChange={setApprovalPairVisible} onReviewChange={setReviewSettled} />}
+          {!reviewing && !reviewSettled && item.recommendation && (
+            <div className="inbox-row__rec">
+              <div className="inbox-row__rec-label">Recommendation</div>
+              {item.recommendation}
+            </div>
+          )}
+          <div className="inbox-row__actions">
+            {approvalId && !reviewing && !unreviewable && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => { setOpen(true); setReviewing(true); }}>Review</button>}
+            {approvalId && !approvalPairVisible && (
+              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Decline</button>
+            )}
+            {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'done'))}>Done</button>}
+            {!isApproval && !reviewing && <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => run(() => patchItem(item, 'dismissed'))}>Dismiss</button>}
           </div>
           {error && <div className="inbox-row__error" role="alert">{error}</div>}
         </div>
