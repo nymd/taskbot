@@ -397,7 +397,7 @@ struct TaskDetailView: View {
                 attachments.clearAfterSend(sentChipIDs: sentChipIDs)
             case .possiblySent:
                 // The reply may or may not have been written: never delete the chips' files.
-                attachments.markPossiblySent()
+                attachments.markPossiblySent(sentChipIDs: sentChipIDs)
             case .failed, .refused:
                 break
             }

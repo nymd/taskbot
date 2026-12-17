@@ -639,7 +639,7 @@ struct ChatView: View {
             attachments.clearAfterSend(sentChipIDs: sentChipIDs)
             chat.error = nil
         } catch is CancellationError {
-            attachments.markPossiblySent()
+            attachments.markPossiblySent(sentChipIDs: sentChipIDs)
         } catch let error as TaskbotError {
             if Task.isCancelled { return }
             switch error {
@@ -647,18 +647,18 @@ struct ChatView: View {
                 session.handleUnauthorized()
             case .transport, .decoding:
                 // The message may or may not have been written: the chips are never deleted now.
-                attachments.markPossiblySent()
+                attachments.markPossiblySent(sentChipIDs: sentChipIDs)
                 chat.error = ChatErrorText.describe(error)
             case .server(let code, _) where code >= 500:
                 // A server failure leaves the message possibly written: the chips stay undeletable.
-                attachments.markPossiblySent()
+                attachments.markPossiblySent(sentChipIDs: sentChipIDs)
                 chat.error = ChatErrorText.describe(error)
             default:
                 chat.error = ChatErrorText.describe(error)
             }
         } catch {
             if Task.isCancelled { return }
-            attachments.markPossiblySent()
+            attachments.markPossiblySent(sentChipIDs: sentChipIDs)
             chat.error = "Could not send the message."
         }
     }

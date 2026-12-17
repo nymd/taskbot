@@ -51,6 +51,9 @@ final class AttachmentsModel {
     private var pendingDeletions: Set<UUID> = []
     /// Chips added while a send is in flight; they must survive the send's cleanup.
     private var loadingChips: Set<UUID> = []
+    /// Counts the whole of a pick: a batch is pending from the moment `addPhotos` or `addFiles`
+    /// starts, before any chip exists, so Send stays disabled while images are read and converted.
+    private var pendingPicks = 0
 
     /// True while any chip blocks sending: uploading, processing or failed.
     var hasBlockingChip: Bool {
@@ -59,7 +62,7 @@ final class AttachmentsModel {
 
     /// True while a pick is still being read or uploaded, so the composer keeps Send disabled.
     var hasLoadingChip: Bool {
-        !loadingChips.isEmpty
+        !loadingChips.isEmpty || pendingPicks > 0
     }
 
     /// The server ids of the chips that are ready to send, in chip order.
@@ -83,6 +86,8 @@ final class AttachmentsModel {
     func addPhotos(_ items: [PhotosPickerItem], client: TaskbotClient) async {
         message = nil
         configure(client: client)
+        pendingPicks += 1
+        defer { pendingPicks -= 1 }
         for item in items {
             guard roomForMore() else { continue }
             do {
@@ -109,6 +114,8 @@ final class AttachmentsModel {
     func addFiles(_ urls: [URL], client: TaskbotClient) async {
         message = nil
         configure(client: client)
+        pendingPicks += 1
+        defer { pendingPicks -= 1 }
         for url in urls {
             guard roomForMore() else { continue }
             let scoped = url.startAccessingSecurityScopedResource()
@@ -309,14 +316,13 @@ final class AttachmentsModel {
         }
     }
 
-    /// Marks every chip possibly sent after an ambiguous send (`.transport`, `.decoding`, a 5xx
-    /// server failure or cancellation): the message may or may not have been written, so no chip
-    /// is ever deleted afterwards. Chips added during the send stay too — marking sent only
-    /// forbids deletion, it never makes a chip sendable.
-    func markPossiblySent() {
-        for chip in chips {
+    /// Marks the send's own chips possibly sent after an ambiguous send (`.transport`,
+    /// `.decoding`, a 5xx server failure or cancellation): the message may or may not have been
+    /// written, so their files are never deleted afterwards. Only the chips whose ids were in
+    /// that send are marked; a failed chip keeps its failure and blocks the next send.
+    func markPossiblySent(sentChipIDs: Set<UUID>) {
+        for chip in chips where sentChipIDs.contains(chip.id) {
             chip.sent = true
-            chip.failed = false
         }
     }
 }
