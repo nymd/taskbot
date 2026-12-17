@@ -328,15 +328,19 @@ test('send validates: stale rev, mismatched account, missing from, empty to', as
   assert.equal(noFrom.status, 400);
 });
 
-test('provider failure marks failed, a thrown call or a missing response marks unknown', async () => {
+test('provider failure marks failed only on a structured 4xx, everything else is unknown', async () => {
   for (const [name, response, expect, error] of [
-    ['failed', { data: { results: [{ response: { successful: false, error: 'mailbox locked' } }] }, resultType: 'completed' }, 'failed', 'mailbox locked'],
+    ['failed-4xx', { data: { results: [{ response: { successful: false, error: { status_code: 400, message: 'mailbox locked' } } }] }, resultType: 'completed' }, 'failed', 'mailbox locked'],
+    ['unknown-socket-hangup', { data: { results: [{ response: { successful: false, error: 'socket hang up' } }] }, resultType: 'completed' }, 'unknown', null],
+    ['unknown-bad-gateway', { data: { results: [{ response: { successful: false, error: 'Bad Gateway' } }] }, resultType: 'completed' }, 'unknown', null],
+    ['unknown-503', { data: { results: [{ response: { successful: false, error: { status_code: 503 } } }] }, resultType: 'completed' }, 'unknown', null],
+    ['unknown-fetch-failed', { data: { results: [{ response: { successful: false, error: 'fetch failed' } }] }, resultType: 'completed' }, 'unknown', null],
+    ['unknown-408', { data: { results: [{ response: { successful: false, error: { status_code: 408 } } }] }, resultType: 'completed' }, 'unknown', null],
+    ['unknown-429', { data: { results: [{ response: { successful: false, error: { status_code: 429 } } }] }, resultType: 'completed' }, 'unknown', null],
     ['unknown-throw', 'throw', 'unknown', null],
     ['unknown-missing', { data: {}, resultType: 'completed' }, 'unknown', null],
     ['unknown-empty', { data: { results: [] }, resultType: 'completed' }, 'unknown', null],
-    ['unknown-timeout', { data: { results: [{ response: { successful: false, error: 'ETIMEDOUT' } }] }, resultType: 'completed' }, 'unknown', null],
     ['unknown-top-error', { error: { code: 429 } }, 'unknown', null],
-    ['failed-5xx-is-unknown', { data: { results: [{ response: { successful: false, error: 'HTTP 503 upstream' } }] }, resultType: 'completed' }, 'unknown', null],
   ] as const) {
     executes.length = 0;
     db.prepare('DELETE FROM task_drafts').run();

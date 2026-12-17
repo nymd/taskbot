@@ -189,13 +189,29 @@ export const proposeEmailDraft = { impl: proposeEmailDraftImpl };
 
 // ---------- the send ----------
 
-/** A provider answer that says "this may have gone out": the row must not be marked failed on it. */
-const UNCERTAIN_ERROR = /(timeout|timed[ -]?out|etimedout|econnreset|econnrefused|enotfound|enetunreach|eai_again|network|\b5\d{2}\b)/i;
+/** A structured 4xx status on an error object: status_code, status or code, a number 400-499 but not 408 or 429. */
+function errorStatus(e: unknown): number | null {
+  if (!e || typeof e !== 'object') return null;
+  for (const k of ['status_code', 'status', 'code']) {
+    const v = (e as any)[k];
+    if (typeof v === 'number' && v >= 400 && v < 500 && v !== 408 && v !== 429) return v;
+  }
+  return null;
+}
+
+/** The text of an inner error: its message, its JSON, or the value itself. */
+function errorText(e: unknown): string {
+  if (e == null) return 'failed';
+  if (typeof e === 'string') return e;
+  if (typeof e === 'object' && typeof (e as any).message === 'string') return (e as any).message;
+  return JSON.stringify(e);
+}
 
 /**
- * Classify one Composio execute answer: `sent` only on an explicit successful inner response, `failed`
- * only when the inner response is present with successful === false and the error is not a timeout,
- * network or 5xx error; everything else — a missing inner response, a top-level error — is `unknown`.
+ * Classify one Composio execute answer. Default `unknown`: `sent` only on an explicit successful inner
+ * response; `failed` only when the inner response is present with successful === false AND its error
+ * carries a structured 4xx status (status_code/status/code, 400-499 but not 408 or 429). A missing
+ * inner response, a top-level error, and a string, timeout, network or 5xx error are all `unknown`.
  */
 export function classifySendResult(r: any): { status: 'sent' | 'failed' | 'unknown'; error: string | null } {
   if (!r || typeof r !== 'object' || r.error != null) return { status: 'unknown', error: r?.error != null ? JSON.stringify(r.error).slice(0, 500) : null };
@@ -203,8 +219,8 @@ export function classifySendResult(r: any): { status: 'sent' | 'failed' | 'unkno
   if (!inner || typeof inner !== 'object') return { status: 'unknown', error: null };
   if (inner.successful === true) return { status: 'sent', error: null };
   if (inner.successful === false) {
-    const msg = String(inner.error ?? 'failed').slice(0, 500);
-    return UNCERTAIN_ERROR.test(msg) ? { status: 'unknown', error: msg } : { status: 'failed', error: msg };
+    const msg = errorText(inner.error).slice(0, 500);
+    return errorStatus(inner.error) !== null ? { status: 'failed', error: msg } : { status: 'unknown', error: msg };
   }
   return { status: 'unknown', error: null };
 }
