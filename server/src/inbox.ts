@@ -203,6 +203,8 @@ function setPushPending(userId: string, itemId: string, at: number, defer: boole
   if (inWorkingHours(userId, at)) {
     push(userId);
     notifyDevices(userId, { kind: source === 'approval' ? 'approval' : 'inbox', id: itemId });
+    // The immediate send answers any earlier deferral flag, so the tick does not send the item again.
+    db.prepare('UPDATE inbox_items SET push_pending=0 WHERE id=?').run(itemId);
     return;
   }
   if (defer) db.prepare('UPDATE inbox_items SET push_pending=1 WHERE id=?').run(itemId);

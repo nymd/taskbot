@@ -55,7 +55,7 @@ before(() => {
   process.env.APNS_KEY_ID = KEY_ID;
   process.env.APNS_TEAM_ID = TEAM_ID;
   process.env.APNS_TOPIC = TOPIC;
-  const userIds = ['u_apns_c', 'u_apns_jwt', 'u_apns_h', 'u_apns_w', 'u_apns_to', 'u_apns_x1', 'u_apns_x2', 'u_apns_r', 'u_apns_m', 'u_apns_v', 'u_apns_410', 'u_apns_400', 'u_apns_b', 'u_apns_p', 'u_apns_t', 'u_apns_ah', 'u_apns_s', 'u_apns_q1', 'u_apns_q2', 'u_apns_tr', 'u_apns_i', 'u_apns_e', 'u_apns_lc', 'u_apns_2'];
+  const userIds = ['u_apns_c', 'u_apns_jwt', 'u_apns_h', 'u_apns_w', 'u_apns_x1', 'u_apns_x2', 'u_apns_r', 'u_apns_m', 'u_apns_v', 'u_apns_410', 'u_apns_400', 'u_apns_b', 'u_apns_p', 'u_apns_t', 'u_apns_ah', 'u_apns_s', 'u_apns_q1', 'u_apns_q2', 'u_apns_tr', 'u_apns_i', 'u_apns_d', 'u_apns_e', 'u_apns_lc', 'u_apns_2'];
   process.env.ALLOWED_EMAILS = userIds.map((id) => `${id}@example.test`).join(',');
   setApnsTransportForTests(recorder);
 });
@@ -677,6 +677,31 @@ test('an urgent inbox item outside working hours sends nothing until the tick re
     0,
     'the flags are cleared',
   );
+});
+
+test('an immediate inside-hours send clears the deferral flag: the tick does not send the item again', async () => {
+  addUser('u_apns_d');
+  addDevice('u_apns_d', 'a6'.repeat(32));
+  setWorkHours('u_apns_d', false);
+
+  // The item escalates to urgent outside the window: deferred, nothing sent, flag set.
+  fileItem('u_apns_d', { kind: 'finding', priority: 'normal', title: 'Watch', source: 'scanner', dedupeKey: 'watch:9' });
+  fileItem('u_apns_d', { kind: 'finding', priority: 'urgent', title: 'Watch', source: 'scanner', dedupeKey: 'watch:9' });
+  await flush();
+  assert.equal(sent.length, 0, 'the escalation outside hours waits');
+
+  // The window opens, and the item escalates again before the tick: it pushes immediately now, and
+  // the immediate send must clear the leftover deferral flag.
+  setWorkHours('u_apns_d', true);
+  fileItem('u_apns_d', { kind: 'finding', priority: 'low', title: 'Watch', source: 'scanner', dedupeKey: 'watch:9' });
+  fileItem('u_apns_d', { kind: 'finding', priority: 'urgent', title: 'Watch', source: 'scanner', dedupeKey: 'watch:9' });
+  await flush();
+  assert.equal(sent.length, 1, 'the re-escalation inside hours pushes once');
+
+  // The tick finds no deferred flag and sends nothing for this item: exactly one send in total.
+  inboxTick();
+  await flush();
+  assert.equal(sent.length, 1, 'the tick does not repeat an item that already pushed immediately');
 });
 
 test('two events within the web-push throttle window both send: APNs has no throttle', async () => {
