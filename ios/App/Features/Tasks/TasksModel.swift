@@ -105,9 +105,47 @@ final class TasksModel {
 
     // MARK: - loading and polling
 
+    private var reloadTask: Task<Bool, Never>?
+    private var reloadAgainRequested = false
+    /// Counts every reload pass, including the extra pass a joining caller asks for. Only a
+    /// pass started after a push link arrived may resolve it.
+    private var reloadPassCount = 0
+    /// The pass number of the newest reload pass that succeeded; a cancelled pass never sets it.
+    private(set) var lastSuccessfulReloadPass = 0
+
+    /// The number of reload passes started so far; any reload starting later has a higher number.
+    func currentReloadPass() -> Int {
+        reloadPassCount
+    }
+
+    /// Reloads the list. A caller arriving while a reload is already running awaits the same
+    /// run instead of starting its own, and the run performs one more pass afterwards so the
+    /// list is fresh for everyone.
     @discardableResult
     func reload() async -> Bool {
         guard let client else { return false }
+        if let running = reloadTask {
+            reloadAgainRequested = true
+            return await running.value
+        }
+        let task = Task { @MainActor [weak self] in
+            var loaded = false
+            repeat {
+                guard let self else { return loaded }
+                self.reloadAgainRequested = false
+                loaded = await self.loadOnce()
+            } while self.reloadAgainRequested
+            self.reloadTask = nil
+            return loaded
+        }
+        reloadTask = task
+        return await task.value
+    }
+
+    private func loadOnce() async -> Bool {
+        guard let client else { return false }
+        reloadPassCount += 1
+        let pass = reloadPassCount
         isLoading = true
         defer { isLoading = false }
         var loaded = false
@@ -115,6 +153,7 @@ final class TasksModel {
             tasks = try await client.tasks()
             loadError = nil
             loaded = true
+            lastSuccessfulReloadPass = pass
         } catch is CancellationError {
         } catch {
             loadError = Self.errorMessage(from: error, fallback: "Could not load tasks.")
