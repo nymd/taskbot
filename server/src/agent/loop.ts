@@ -419,6 +419,16 @@ async function runTurn(botId: string, trigger: Trigger) {
     addHold(userId, botId, trigger, 'approval');
     return;
   }
+  // A held resume from an approval during a full pause: release it before this turn runs.
+  if (trigger.type !== 'resume') {
+    const held = readHeldForBot(botId);
+    for (const h of held) {
+      if (h.trigger.type === 'resume') {
+        const claimed = claimHeld(h.id);
+        if (claimed) enqueue(botId, claimed.trigger);
+      }
+    }
+  }
   const ctrl = new AbortController();
   aborts.set(botId, ctrl);
   let depth = trigger.type === 'bot' ? trigger.depth : 0;
