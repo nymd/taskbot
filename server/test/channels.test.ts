@@ -367,3 +367,20 @@ test('a channel thread cannot join a group chat', async () => {
   assert.ok(members.includes('b_chB_other'));
   assert.ok(!members.includes(ch.thread.id), 'the channel thread joined the group');
 });
+
+test('a visible bot labelled "Channel" can join a group; only hidden threads are excluded', async () => {
+  const session = seed('b_chE', true);
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,label,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_chE_label', 'u_b_chE', 'Chatty', 'Channel', t, t);
+  db.prepare('INSERT INTO bots(id,user_id,name,created_at,updated_at) VALUES (?,?,?,?,?)').run('b_chE_other', 'u_b_chE', 'Other', t, t);
+  const res = await app.request('/api/rooms', {
+    method: 'POST',
+    headers: { cookie: session, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Labels', botIds: ['b_chE', 'b_chE_label', 'b_chE_other'] }),
+  });
+  assert.equal(res.status, 200);
+  const roomId = (await res.json() as any).id;
+  const members = await app.request(`/api/rooms/${roomId}/members`, { headers: { cookie: session } });
+  const { members: list } = await members.json() as any;
+  assert.ok(list.some((m: any) => m.id === 'b_chE_label'), 'the visible bot labelled Channel was blocked from a group');
+});
