@@ -489,9 +489,10 @@ struct ChatView: View {
         .accessibilityLabel("Attach a file")
     }
 
-    /// Sending needs text or a ready chip, and no chip may be uploading, processing or failed.
+    /// Sending needs text or a ready chip, and no chip may be uploading, processing or failed;
+    /// a pick still being read or uploaded also keeps Send disabled.
     private var canSend: Bool {
-        !isSending && !attachments.hasBlockingChip && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.fileIds.isEmpty)
+        !isSending && !attachments.hasLoadingChip && !attachments.hasBlockingChip && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.fileIds.isEmpty)
     }
 
     private var canAttach: Bool {
@@ -623,17 +624,19 @@ struct ChatView: View {
     }
 
     private func send(chat: ChatModel) async {
-        guard !isSending, !attachments.hasBlockingChip else { return }
+        guard !isSending, !attachments.hasLoadingChip, !attachments.hasBlockingChip else { return }
         guard let client = currentClient() else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let fileIds = attachments.fileIds
         guard !text.isEmpty || !fileIds.isEmpty else { return }
+        let sentChipIDs = Set(attachments.chips.compactMap { $0.attachment?.id != nil ? $0.id : nil })
+        attachments.message = nil
         isSending = true
         defer { isSending = false }
         do {
             try await chat.send(client: client, text: text, fileIds: fileIds)
             draft = ""
-            attachments.clearAfterSend()
+            attachments.clearAfterSend(sentChipIDs: sentChipIDs)
             chat.error = nil
         } catch is CancellationError {
             attachments.markPossiblySent()
@@ -644,6 +647,10 @@ struct ChatView: View {
                 session.handleUnauthorized()
             case .transport, .decoding:
                 // The message may or may not have been written: the chips are never deleted now.
+                attachments.markPossiblySent()
+                chat.error = ChatErrorText.describe(error)
+            case .server(let code, _) where code >= 500:
+                // A server failure leaves the message possibly written: the chips stay undeletable.
                 attachments.markPossiblySent()
                 chat.error = ChatErrorText.describe(error)
             default:

@@ -355,6 +355,7 @@ struct TaskDetailView: View {
 
     private var canSendReply: Bool {
         !detail.isSendingReply
+            && !attachments.hasLoadingChip
             && !attachments.hasBlockingChip
             && (!replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.fileIds.isEmpty)
     }
@@ -383,15 +384,17 @@ struct TaskDetailView: View {
     }
 
     private func sendReply() {
-        guard !detail.isSendingReply, !attachments.hasBlockingChip else { return }
+        guard !detail.isSendingReply, !attachments.hasLoadingChip, !attachments.hasBlockingChip else { return }
         let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
         let fileIds = attachments.fileIds
         guard !text.isEmpty || !fileIds.isEmpty else { return }
+        let sentChipIDs = Set(attachments.chips.compactMap { $0.attachment?.id != nil ? $0.id : nil })
+        attachments.message = nil
         Task {
             switch await detail.sendReply(text, fileIds: fileIds) {
             case .success:
                 replyText = ""
-                attachments.clearAfterSend()
+                attachments.clearAfterSend(sentChipIDs: sentChipIDs)
             case .possiblySent:
                 // The reply may or may not have been written: never delete the chips' files.
                 attachments.markPossiblySent()

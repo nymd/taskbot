@@ -83,7 +83,10 @@ struct AttachmentsComposer: View {
 
     private func handlePhotoItems(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
-        defer { photoItems = [] }
+        defer {
+            photoItems = []
+            model.message = nil
+        }
         guard let client = clientProvider() else { return }
         Task {
             await model.addPhotos(items, client: client)
@@ -91,8 +94,10 @@ struct AttachmentsComposer: View {
     }
 
     private func handleFileImport(_ result: Result<[URL], Error>) {
+        model.message = nil
         switch result {
         case .success(let urls):
+            guard !urls.isEmpty else { return }
             guard let client = clientProvider() else { return }
             Task {
                 await model.addDroppedFiles(urls, client: client)
@@ -104,7 +109,8 @@ struct AttachmentsComposer: View {
 }
 
 /// One chip: the file name, an upload or error glyph, and a remove button that stays disabled
-/// while a message is being sent or the chip is uploading.
+/// only while a message is being sent. An uploading chip may be removed: its upload then deletes
+/// the file when it completes.
 struct AttachmentChipView: View {
     let chip: AttachmentChip
     var isSending = false
@@ -131,7 +137,7 @@ struct AttachmentChipView: View {
                     .foregroundStyle(Theme.textTertiary)
             }
             .buttonStyle(.plain)
-            .disabled(isSending || chip.uploading)
+            .disabled(isSending)
             .accessibilityLabel("Remove \(chip.name)")
         }
         .padding(.horizontal, Spacing.s)

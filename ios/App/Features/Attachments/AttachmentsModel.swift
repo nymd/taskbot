@@ -49,10 +49,17 @@ final class AttachmentsModel {
     private var client: TaskbotClient?
     private var polls: [UUID: Task<Void, Never>] = [:]
     private var pendingDeletions: Set<UUID> = []
+    /// Chips added while a send is in flight; they must survive the send's cleanup.
+    private var loadingChips: Set<UUID> = []
 
     /// True while any chip blocks sending: uploading, processing or failed.
     var hasBlockingChip: Bool {
         chips.contains { $0.uploading || $0.isProcessing || $0.failed }
+    }
+
+    /// True while a pick is still being read or uploaded, so the composer keeps Send disabled.
+    var hasLoadingChip: Bool {
+        !loadingChips.isEmpty
     }
 
     /// The server ids of the chips that are ready to send, in chip order.
@@ -74,6 +81,7 @@ final class AttachmentsModel {
 
     /// Adds chips from Photos; every image (HEIC included) is redrawn to JPEG first.
     func addPhotos(_ items: [PhotosPickerItem], client: TaskbotClient) async {
+        message = nil
         configure(client: client)
         for item in items {
             guard roomForMore() else { continue }
@@ -83,6 +91,10 @@ final class AttachmentsModel {
                     continue
                 }
                 let payload = Self.jpegPayload(from: data) ?? (data, "photo.heic", "image/heic")
+                if payload.0.count > Self.maxUploadBytes {
+                    message = "That photo is larger than 25 MB."
+                    continue
+                }
                 await upload(data: payload.0, fileName: payload.1, mime: payload.2)
             } catch is CancellationError {
                 return
@@ -95,6 +107,7 @@ final class AttachmentsModel {
 
     /// Adds chips from the Files importer; images are converted to JPEG first.
     func addFiles(_ urls: [URL], client: TaskbotClient) async {
+        message = nil
         configure(client: client)
         for url in urls {
             guard roomForMore() else { continue }
@@ -104,17 +117,20 @@ final class AttachmentsModel {
             }
             do {
                 let data = try Data(contentsOf: url)
-                if data.count > Self.maxUploadBytes {
+                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                let payload: (Data, String, String)
+                if mime.hasPrefix("image/") {
+                    let stem = url.deletingPathExtension().lastPathComponent
+                    payload = Self.jpegPayload(from: data, baseName: stem) ?? (data, url.lastPathComponent, mime)
+                } else {
+                    payload = (data, url.lastPathComponent, mime)
+                }
+                // The cap applies to the bytes actually uploaded, after any conversion.
+                if payload.0.count > Self.maxUploadBytes {
                     message = "That file is larger than 25 MB."
                     continue
                 }
-                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                if mime.hasPrefix("image/") {
-                    let payload = Self.jpegPayload(from: data) ?? (data, url.lastPathComponent, mime)
-                    await upload(data: payload.0, fileName: payload.1, mime: payload.2)
-                } else {
-                    await upload(data: data, fileName: url.lastPathComponent, mime: mime)
-                }
+                await upload(data: payload.0, fileName: payload.1, mime: payload.2)
             } catch is CancellationError {
                 return
             } catch {
@@ -142,8 +158,9 @@ final class AttachmentsModel {
     }
 
     /// Redraws an image (HEIC included) as opaque white-backed JPEG at most 2048 px on its long
-    /// edge. Returns nil when the data is not a decodable image.
-    static func jpegPayload(from data: Data, maxSide: Double = 2048) -> (Data, String, String)? {
+    /// edge. `baseName` keeps the original file stem with the new `.jpg` extension. Returns nil
+    /// when the data is not a decodable image.
+    static func jpegPayload(from data: Data, baseName: String = "photo", maxSide: Double = 2048) -> (Data, String, String)? {
         guard let image = UIImage(data: data) else { return nil }
         let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let target = scaledSize(width: pixels.width, height: pixels.height, maxSide: maxSide)
@@ -158,7 +175,7 @@ final class AttachmentsModel {
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         guard let jpeg = redrawn.jpegData(compressionQuality: 0.85) else { return nil }
-        return (jpeg, "photo.jpg", "image/jpeg")
+        return (jpeg, "\(baseName).jpg", "image/jpeg")
     }
 
     // MARK: - uploading
@@ -170,8 +187,12 @@ final class AttachmentsModel {
         chip.uploading = true
         chips.append(chip)
         let chipID = chip.id
+        // The chip is a chip from the moment it appears, so a send in flight clears only its own
+        // chips and never touches this one.
+        loadingChips.insert(chipID)
         do {
             let attachment = try await client.uploadFile(data: data, fileName: fileName, mime: mime)
+            loadingChips.remove(chipID)
             if pendingDeletions.remove(chipID) != nil {
                 try? await client.deleteFile(id: attachment.id)
                 chips.removeAll { $0.id == chipID }
@@ -189,8 +210,10 @@ final class AttachmentsModel {
                 startPolling(chipID)
             }
         } catch is CancellationError {
+            loadingChips.remove(chipID)
             remove(chipID)
         } catch {
+            loadingChips.remove(chipID)
             if Task.isCancelled { return }
             guard let current = chipWithID(chipID) else { return }
             current.uploading = false
@@ -255,7 +278,8 @@ final class AttachmentsModel {
     // MARK: - removing and sending
 
     /// Removes one chip. An unsent chip whose upload finished after removal deletes its server
-    /// file; a sent chip is only cleared, never deleted; a failed chip needs no server call.
+    /// file; a sent chip is only cleared, never deleted; a failed chip needs no server call. An
+    /// uploading chip may be removed too: its upload then deletes the file when it completes.
     func remove(_ chipID: UUID) {
         guard let chip = chipWithID(chipID) else { return }
         polls[chipID]?.cancel()
@@ -274,14 +298,21 @@ final class AttachmentsModel {
         chips.removeAll { $0.id == chipID }
     }
 
-    /// Clears every chip after a successful send; sent files belong to the message now, so none
-    /// of them is deleted.
-    func clearAfterSend() {
-        chips.removeAll()
+    /// Clears exactly the chips that were part of a successful send; their files belong to the
+    /// message now, so none of them is deleted. Chips added while the send was in flight are
+    /// left alone, and a failed upload chip is never turned into a sendable chip.
+    func clearAfterSend(sentChipIDs: Set<UUID>) {
+        let doomed = chips.filter { sentChipIDs.contains($0.id) }
+        chips.removeAll { sentChipIDs.contains($0.id) }
+        for chip in doomed where !chip.failed {
+            chip.sent = true
+        }
     }
 
-    /// Marks every chip possibly sent after a `.transport`, `.decoding` or cancellation failure:
-    /// the message may or may not have been written, so no chip is ever deleted afterwards.
+    /// Marks every chip possibly sent after an ambiguous send (`.transport`, `.decoding`, a 5xx
+    /// server failure or cancellation): the message may or may not have been written, so no chip
+    /// is ever deleted afterwards. Chips added during the send stay too — marking sent only
+    /// forbids deletion, it never makes a chip sendable.
     func markPossiblySent() {
         for chip in chips {
             chip.sent = true
