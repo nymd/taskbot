@@ -170,6 +170,8 @@ export const useStore = create<State>((set, get) => ({
     const { bots, live } = await api.bots();
     const liveMap: Record<string, LiveState> = {};
     for (const l of live) liveMap[l.botId] = l;
+    // Hidden bots (e.g. a task's thread bot) are not in the list; keep their live state.
+    for (const [id, state] of Object.entries(get().live)) if (!liveMap[id]) liveMap[id] = state;
     const sel = get().selectedBotId;
     const selectedBotId = sel && bots.some((b) => b.id === sel) ? sel : (bots.find((b) => b.isPrimary) ?? bots[0])?.id ?? null;
     set({ bots, live: liveMap });
