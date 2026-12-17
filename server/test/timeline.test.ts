@@ -211,6 +211,21 @@ test('decisions are cards the user answered, never a pending one', () => {
   assert.deepEqual(tl[4], { at: T0 + 6, kind: 'decision', title: 'A helper asked?', detail: 'always', ref: { botId: t.helper, seq: 6 } });
 });
 
+test('a parent cycle in the helpers does not loop the recursive query', () => {
+  const t = mkTask();
+  const ins = (id: string, parent: string) =>
+    db.prepare('INSERT INTO bots(id,user_id,name,label,hidden,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(id, A, id, '', 1, parent, T0, T0);
+  ins('cyc_a_1', 'cyc_b_1');
+  ins('cyc_b_1', 'cyc_a_1');
+  db.prepare('UPDATE bots SET parent_bot_id=? WHERE id=?').run(t.thread, 'cyc_a_1');
+  row('cyc_a_1', 1, 'tool-call', { type: 'tool-call', name: 'send_to_bot', status: 'done', args: { bot_name: 'Loop', message: 'x' } }, T0 + 1, 1);
+
+  const tl = buildTimeline(A, t.taskId);
+  assert.deepEqual(kinds(tl), ['request', 'delegated']);
+  assert.equal(tl[1].title, 'Loop');
+});
+
 // ---------- files, drafts, constraints, documents ----------
 
 test('files, drafts and constraints of the task', () => {

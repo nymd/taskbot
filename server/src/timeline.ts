@@ -43,7 +43,7 @@ function threadBotsOf(threadBotId: string, userId: string): { id: string; genera
     .prepare(
       `WITH RECURSIVE helper(id, generation) AS (
          SELECT id, generation FROM bots WHERE id=? AND user_id=?
-         UNION ALL
+         UNION
          SELECT b.id, b.generation FROM bots b JOIN helper h ON b.parent_bot_id=h.id WHERE b.user_id=?
        )
        SELECT id, generation FROM helper`,
@@ -52,9 +52,8 @@ function threadBotsOf(threadBotId: string, userId: string): { id: string; genera
 }
 
 /**
- * The first non-brief user message of a thread: a thread created by a reply carries the user's own
- * words there, and the request entry does not. Read across every generation, so a cleared conversation
- * does not make the next message look like the first one. Null when the thread holds no such message.
+ * The first user message of a thread, read across every generation: null when the thread holds no
+ * user message.
  */
 function firstUserMessage(threadBotId: string, userId: string): string | null {
   const rows = db
@@ -76,7 +75,7 @@ function firstUserMessage(threadBotId: string, userId: string): string | null {
     } catch {
       continue;
     }
-    if (body && typeof body === 'object' && body.role === 'user' && !body.from && !isBrief(body)) return `${num(r.created_at)}:${num(r.seq)}`;
+    if (body && typeof body === 'object' && body.role === 'user' && !body.from) return `${num(r.created_at)}:${num(r.seq)}`;
   }
   return null;
 }
