@@ -283,10 +283,22 @@ const fileStem = (title: string): string => {
     if (code === 0x0d || code === 0x0a || code === 0x22 || code === 0x27 || code === 0x2f || code === 0x5c) continue;
     out += c;
   }
-  // Drop a trailing unpaired high surrogate, which cannot survive the xlsx writer.
-  const last = out.charCodeAt(out.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) out = out.slice(0, -1);
-  return out;
+  // Drop every unpaired surrogate, which cannot survive the xlsx writer.
+  let clean = '';
+  for (let i = 0; i < out.length; i++) {
+    const code = out.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = out.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        clean += out.slice(i, i + 2);
+        i++;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) continue;
+    clean += out[i];
+  }
+  return clean;
 };
 
 /** One CSV document as rows of strings: RFC 4180 quoting, doubled quotes, newlines inside quotes,
