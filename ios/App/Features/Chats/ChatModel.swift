@@ -17,6 +17,11 @@ final class ChatModel {
     var onUnauthorized: (@MainActor () -> Void)?
     private(set) var isLoading = false
 
+    /// Whether the chat is on screen; read marks only fire while it is.
+    var isVisible = false
+    /// Whether the app's scene is active; read marks never fire in the background.
+    var isSceneActive = false
+
     private var generation: Int?
     private var lastReadSeq: Int?
 
@@ -73,6 +78,7 @@ final class ChatModel {
         } catch is CancellationError {
             return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 self.error = "Session expired."
                 onUnauthorized?()
@@ -80,6 +86,7 @@ final class ChatModel {
                 self.error = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             self.error = "Could not load the conversation."
         }
     }
@@ -142,8 +149,11 @@ final class ChatModel {
         rows = Array(bySeq.values).sorted { $0.seq < $1.seq }
     }
 
-    /// Marks the conversation read when a new seq arrives or streaming ends.
+    /// Marks the conversation read when a new seq arrives or streaming ends, but only while
+    /// the scene is active and the chat is on screen. `lastReadSeq` advances only after the
+    /// server accepts the mark, so a failure retries on the next event.
     private func markReadIfNeeded(client: TaskbotClient) async {
+        guard isVisible, isSceneActive else { return }
         let maxSeq = rows.map(\.seq).max()
         let streaming = visibleRows.contains { row in
             if case .message(let body) = row.body { return body.streaming == true }
@@ -151,10 +161,13 @@ final class ChatModel {
         }
         guard !streaming else { return }
         if let maxSeq, maxSeq != lastReadSeq {
-            lastReadSeq = maxSeq
             do {
                 try await client.markRead(botId: botId)
+                lastReadSeq = maxSeq
+            } catch is CancellationError {
+                return
             } catch {
+                if Task.isCancelled { return }
             }
         }
     }
@@ -167,7 +180,10 @@ final class ChatModel {
         do {
             try await client.interrupt(botId: botId)
             live = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             self.error = ChatErrorText.describe(error)
             handleUnauthorizedIfNeeded(error)
         }
@@ -181,7 +197,10 @@ final class ChatModel {
         do {
             try await client.dismissCard(botId: botId, seq: seq)
             await load(client: client)
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             self.error = ChatErrorText.describe(error)
             handleUnauthorizedIfNeeded(error)
         }

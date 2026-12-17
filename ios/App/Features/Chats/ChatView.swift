@@ -23,6 +23,7 @@ struct ChatView: View {
     @State private var isStepsExpanded = false
     @State private var isAnsweringGreeting = false
     @State private var isAnswering = false
+    @State private var isOnScreen = false
 
     var body: some View {
         Group {
@@ -42,8 +43,18 @@ struct ChatView: View {
         .task {
             await setUp()
         }
+        .onAppear {
+            isOnScreen = true
+            chat?.isVisible = true
+        }
+        .onDisappear {
+            isOnScreen = false
+            chat?.isVisible = false
+        }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, let chat, let client = currentClient() else { return }
+            guard let chat else { return }
+            chat.isSceneActive = phase == .active
+            guard phase == .active, let client = currentClient() else { return }
             Task {
                 await chat.load(client: client)
             }
@@ -481,6 +492,8 @@ struct ChatView: View {
         }
         let newChat = ChatModel(botId: botId, channel: resolvedChannel)
         newChat.onUnauthorized = { session.handleUnauthorized() }
+        newChat.isVisible = isOnScreen
+        newChat.isSceneActive = scenePhase == .active
         if let channelId = target.channelId {
             newChat.seed(live: resolvedChannel?.thread.live)
         } else {
@@ -507,13 +520,17 @@ struct ChatView: View {
             try await chat.send(client: client, text: text)
             draft = ""
             chat.error = nil
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 session.handleUnauthorized()
             } else {
                 chat.error = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             chat.error = "Could not send the message."
         }
     }
@@ -534,13 +551,17 @@ struct ChatView: View {
                 channels[index] = updated
             }
             model.apply(channels)
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 session.handleUnauthorized()
             } else {
                 channelError = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             channelError = ChatErrorText.describe(error)
         }
     }
@@ -551,13 +572,17 @@ struct ChatView: View {
             try await client.freshConversation(botId: botId)
             await chat.reset(client: client)
             chat.error = nil
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 session.handleUnauthorized()
             } else {
                 channelError = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             channelError = "Could not start a new conversation."
         }
     }
@@ -568,7 +593,10 @@ struct ChatView: View {
             try await client.deleteGroup(id: botId)
             await model.reload(client: client)
             dismiss()
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 session.handleUnauthorized()
             } else if case .conflict(let message) = error {
@@ -577,6 +605,7 @@ struct ChatView: View {
                 channelError = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             channelError = "Could not delete the group."
         }
     }
@@ -587,7 +616,10 @@ struct ChatView: View {
             try await client.deleteChannel(id: channel.id)
             await model.reload(client: client)
             dismiss()
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             if case .unauthorized = error {
                 session.handleUnauthorized()
             } else if case .conflict(let message) = error {
@@ -596,6 +628,7 @@ struct ChatView: View {
                 channelError = ChatErrorText.describe(error)
             }
         } catch {
+            if Task.isCancelled { return }
             channelError = "Could not delete the channel."
         }
     }

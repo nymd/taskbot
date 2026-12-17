@@ -52,11 +52,14 @@ final class ChatsModel {
                 let response = try await client.bots()
                 bots = response.bots
                 live = response.live
-                channels = (try? await client.channels()) ?? []
+                // A failed channel fetch keeps the previous list; only a full success clears
+                // the error.
+                channels = try await client.channels()
                 error = nil
             } catch is CancellationError {
                 return
             } catch {
+                if Task.isCancelled { return }
                 self.error = ChatErrorText.describe(error)
                 handleUnauthorizedIfNeeded(error)
             }

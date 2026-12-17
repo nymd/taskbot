@@ -8,12 +8,18 @@ struct ChatsRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = ChatsModel()
     @State private var opened: ChatTarget?
+    @State private var showsUnopenedQuestion = false
 
     var body: some View {
         ChatListView(model: model, opened: $opened)
             .navigationDestination(item: $opened) { target in
                 ChatView(target: target, model: model)
                     .id(target.id)
+            }
+            .alert("Question not found", isPresented: $showsUnopenedQuestion) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("This question could not be opened.")
             }
             .task {
                 model.onUnauthorized = { session.handleUnauthorized() }
@@ -36,6 +42,10 @@ struct ChatsRootView: View {
     private func reload() async {
         guard case .signedIn(let client) = session.state else { return }
         await model.reload(client: client)
+        // A question link kept after a failed lookup is retried on every reload.
+        if opened == nil, let link = session.pendingLink, link.kind == .question {
+            await handle(link: link)
+        }
     }
 
     private func listenToEvents() async {
@@ -56,17 +66,56 @@ struct ChatsRootView: View {
         }
     }
 
+    /// Opens the chat a question link names. `/bots` can omit the bot (a task's hidden
+    /// thread), so when no bot or channel matches, the link's bot is looked for among the
+    /// tasks' threads and the Tasks tab opens that task instead. A network failure keeps
+    /// the link for the next reload; a 401 signs out; with nothing matching, an alert says
+    /// the question could not be opened.
     private func handle(link: PushLink) async {
-        defer { session.pendingLink = nil }
         guard case .signedIn(let client) = session.state else { return }
-        if let response = try? await client.bots(),
-           let bot = response.bots.first(where: { $0.id == link.id }) {
-            opened = ChatTarget(botId: bot.id, channelId: nil)
+        do {
+            let bots = try await client.bots()
+            if let bot = bots.bots.first(where: { $0.id == link.id }) {
+                opened = ChatTarget(botId: bot.id, channelId: nil)
+                session.pendingLink = nil
+                return
+            }
+        } catch {
+            handleLinkError(error)
             return
         }
-        if let channels = try? await client.channels(),
-           let channel = channels.first(where: { $0.thread.id == link.id }) {
-            opened = ChatTarget(botId: channel.thread.id, channelId: channel.id)
+        do {
+            let channels = try await client.channels()
+            if let channel = channels.first(where: { $0.thread.id == link.id }) {
+                opened = ChatTarget(botId: channel.thread.id, channelId: channel.id)
+                session.pendingLink = nil
+                return
+            }
+        } catch {
+            handleLinkError(error)
+            return
+        }
+        do {
+            let tasks = try await client.tasks()
+            if let task = tasks.first(where: { $0.threadBotId == link.id }) {
+                session.pendingLink = PushLink(kind: .task, id: task.id)
+                session.selectedTab = .tasks
+                return
+            }
+        } catch {
+            handleLinkError(error)
+            return
+        }
+        showsUnopenedQuestion = true
+        session.pendingLink = nil
+    }
+
+    /// Cancellation is silent, 401 signs out, and anything else keeps the pending link so
+    /// the next reload retries it.
+    private func handleLinkError(_ error: Error) {
+        if error is CancellationError || Task.isCancelled { return }
+        if case TaskbotError.unauthorized = error {
+            session.handleUnauthorized()
         }
     }
 }

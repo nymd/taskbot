@@ -130,7 +130,10 @@ struct GroupCreateSheet: View {
             )
             onCreated(id)
             dismiss()
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             self.error = ChatErrorText.describe(error)
             if case TaskbotError.unauthorized = error {
                 onUnauthorized?()

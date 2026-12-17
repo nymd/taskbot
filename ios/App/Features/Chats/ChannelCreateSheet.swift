@@ -93,12 +93,16 @@ struct ChannelCreateSheet: View {
             )
             onCreated()
             dismiss()
+        } catch is CancellationError {
+            return
         } catch let error as TaskbotError {
+            if Task.isCancelled { return }
             self.error = ChatErrorText.describe(error)
             if case .unauthorized = error {
                 onUnauthorized?()
             }
         } catch {
+            if Task.isCancelled { return }
             self.error = "Could not create the channel."
         }
     }
