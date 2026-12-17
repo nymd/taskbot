@@ -14,7 +14,10 @@ struct MeetingDetailView: View {
 
     @State private var showDeleteConfirm = false
     @State private var isRetrying = false
+    @State private var isDeleting = false
     @State private var actionError: String?
+
+    @Environment(\.scenePhase) private var scenePhase
 
     private var meeting: MeetingDetail? {
         // The detail slot can briefly hold the previous meeting while this screen's load is in
@@ -81,6 +84,19 @@ struct MeetingDetailView: View {
         .task(id: session.isSignedIn) {
             await listenToEvents()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await refreshOpenMeeting() }
+            }
+        }
+    }
+
+    /// Refreshes the open meeting and the list when the app comes back to the foreground.
+    private func refreshOpenMeeting() async {
+        guard case .signedIn(let client) = session.state else { return }
+        model.setClient(client)
+        await model.loadDetail(id: meetingID)
+        await model.reload()
     }
 
     /// A `meetings` event means the pipeline moved: reload this meeting and the list. The root
@@ -151,7 +167,7 @@ struct MeetingDetailView: View {
                 }
             }
 
-            SecondaryButton(title: "Delete", role: .destructive) {
+            SecondaryButton(title: "Delete", role: .destructive, enabled: !isDeleting) {
                 showDeleteConfirm = true
             }
         }
@@ -164,7 +180,7 @@ struct MeetingDetailView: View {
             SectionHeader(title: "Attendees", count: attendees.count)
                 .padding(.horizontal, 0)
                 .padding(.top, 0)
-            ForEach(ordered(attendees), id: \.email) { attendee in
+            ForEach(Array(ordered(attendees).enumerated()), id: \.offset) { _, attendee in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Spacing.s) {
                         Text(attendee.name ?? attendee.email)
@@ -411,10 +427,15 @@ struct MeetingDetailView: View {
     }
 
     private func deleteMeeting() {
+        guard !isDeleting else { return }
+        isDeleting = true
         Task {
+            defer { isDeleting = false }
             do {
                 try await model.delete(id: meetingID)
                 actionError = nil
+                // Clear the target first so the stack pops to the list before this screen
+                // disappears, instead of flashing "Meeting not found." while popping.
                 opened = nil
             } catch {
                 actionError = MeetingsModel.errorMessage(from: error, fallback: "Could not delete the meeting.")
