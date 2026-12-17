@@ -108,6 +108,7 @@ struct ObjectivesRootView: View {
                     run("Could not cancel the objective.") { try await model.cancelObjective(objective) }
                 }
             }
+            .disabled(isBusy)
             Button("Keep it", role: .cancel) { cancelObjectiveTarget = nil }
         } message: {
             if let objective = cancelObjectiveTarget { Text(objective.title) }
@@ -123,6 +124,7 @@ struct ObjectivesRootView: View {
                     run("Could not delete the objective.") { try await model.deleteObjective(objective) }
                 }
             }
+            .disabled(isBusy)
             Button("Keep it", role: .cancel) { deleteObjectiveTarget = nil }
         } message: {
             if let objective = deleteObjectiveTarget { Text(objective.title) }
@@ -138,6 +140,7 @@ struct ObjectivesRootView: View {
                     run("Could not discard the commitment.") { try await model.discardCommitment(commitment) }
                 }
             }
+            .disabled(isBusy)
             Button("Keep it", role: .cancel) { discardCommitmentTarget = nil }
         } message: {
             if let commitment = discardCommitmentTarget { Text(commitment.summary) }
@@ -153,6 +156,7 @@ struct ObjectivesRootView: View {
                     run("Could not drop the commitment.") { try await model.dropCommitment(commitment) }
                 }
             }
+            .disabled(isBusy)
             Button("Keep it", role: .cancel) { dropCommitmentTarget = nil }
         } message: {
             if let commitment = dropCommitmentTarget { Text(commitment.summary) }
@@ -168,6 +172,7 @@ struct ObjectivesRootView: View {
                     run("Could not cancel the delegation.") { try await model.cancelDelegation(delegation) }
                 }
             }
+            .disabled(isBusy)
             Button("Keep it", role: .cancel) { cancelDelegationTarget = nil }
         } message: {
             if let delegation = cancelDelegationTarget { Text(delegation.brief) }
@@ -251,6 +256,7 @@ struct ObjectivesRootView: View {
             }
         }
     }
+
 
     // MARK: - session
 
@@ -670,7 +676,7 @@ private struct CommitmentsCommitmentHeaderView: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(Theme.textPrimary)
                 HStack(spacing: Spacing.s) {
-                    Text(commitment.direction == .byUser ? "You owe" : (commitment.direction == .toUser ? "Owed to you" : "Proposed"))
+                    Text(directionLabel(commitment.direction))
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                     if !commitment.counterparty.isEmpty {
@@ -686,6 +692,16 @@ private struct CommitmentsCommitmentHeaderView: View {
                 }
             }
             Spacer()
+        }
+    }
+
+    /// The direction sentence. An unknown direction is not "Proposed" (that is the `proposed`
+    /// status) and never claims to be owed to the user.
+    private func directionLabel(_ direction: CommitmentDirection) -> String {
+        switch direction {
+        case .byUser: return "You owe"
+        case .toUser: return "Owed to you"
+        case .unknown: return "Unknown"
         }
     }
 }

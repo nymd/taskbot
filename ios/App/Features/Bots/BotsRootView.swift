@@ -15,6 +15,10 @@ struct BotsRootView: View {
             .task {
                 await connect()
             }
+            .task(id: session.isSignedIn) {
+                guard session.isSignedIn else { return }
+                await listenToEvents()
+            }
             .onChange(of: session.isSignedIn) { _, signedIn in
                 if signedIn {
                     Task { await connect() }
@@ -36,6 +40,19 @@ struct BotsRootView: View {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
         await model.reload()
+    }
+
+    /// Reloads the list whenever the server announces a roster change or a bot update, like the
+    /// Chats screen, so a web-side promotion or a new bot shows up without a manual refresh.
+    private func listenToEvents() async {
+        for await event in session.events() {
+            switch event {
+            case .roster, .bot, .hello:
+                await connect()
+            default:
+                break
+            }
+        }
     }
 }
 

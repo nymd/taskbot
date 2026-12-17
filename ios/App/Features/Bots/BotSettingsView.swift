@@ -13,6 +13,8 @@ struct BotSettingsView: View {
     @State private var section: BotSettingsSection = .general
     @State private var settings = BotSettingsResponse(memories: [], skills: [])
     @State private var settingsError: String?
+    @State private var isLoadingSettings = false
+    @State private var didLoadSettings = false
     @State private var actionError: String?
     @State private var skillEditor: SkillEditorTarget?
     @State private var deleteSkillTarget: BotSkill?
@@ -80,13 +82,6 @@ struct BotSettingsView: View {
                 .labelsHidden()
                 .padding(.horizontal, Spacing.l)
 
-                if let settingsError {
-                    Text("Couldn't load settings: \(settingsError)")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.danger)
-                        .padding(.horizontal, Spacing.l)
-                }
-
                 switch section {
                 case .general:
                     GeneralSection(bot: bot, model: model, onDeleted: { dismiss() }, onError: { message in actionError = message })
@@ -94,18 +89,24 @@ struct BotSettingsView: View {
                     SkillsSection(
                         bot: bot,
                         skills: settings.skills,
+                        isLoading: isLoadingSettings && !didLoadSettings,
+                        error: settingsError,
+                        onRetry: { Task { await load() } },
                         onEdit: { skill in skillEditor = SkillEditorTarget(skill: skill) },
                         onAdd: { skillEditor = SkillEditorTarget(skill: nil) },
                         onDelete: { skill in deleteSkillTarget = skill }
                     )
                 case .memories:
                     MemoriesSection(
-                    bot: bot,
-                    memories: settings.memories,
-                    model: model,
-                    onDeleted: { Task { await load() } },
-                    onError: { message in actionError = message }
-                )
+                        bot: bot,
+                        memories: settings.memories,
+                        isLoading: isLoadingSettings && !didLoadSettings,
+                        error: settingsError,
+                        onRetry: { Task { await load() } },
+                        model: model,
+                        onDeleted: { Task { await load() } },
+                        onError: { message in actionError = message }
+                    )
                 }
 
                 Card {
@@ -133,9 +134,19 @@ struct BotSettingsView: View {
     private func load() async {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
+        isLoadingSettings = true
+        defer {
+            if !Task.isCancelled {
+                isLoadingSettings = false
+                didLoadSettings = true
+            }
+        }
         do {
             settings = try await client.botSettings(id: botID)
             settingsError = nil
+        } catch is CancellationError {
+            // Cancelled with the screen: keep any earlier state, show no error and no empty list.
+            return
         } catch {
             settingsError = BotsModel.errorMessage(from: error, fallback: "Please try again.")
             model.handleUnauthorizedIfNeeded(error)
@@ -188,7 +199,9 @@ struct GeneralSection: View {
         self.model = model
         self.onDeleted = onDeleted
         self.onError = onError
-        _draft = State(initialValue: model.draft(for: bot))
+        // A view initialiser must not write to the model, so the draft starts from the bot and
+        // `seedDraftIfNeeded()` picks up any saved draft when the view appears.
+        _draft = State(initialValue: BotsGeneralDraft(bot: bot))
     }
 
     var body: some View {
@@ -307,6 +320,9 @@ struct GeneralSection: View {
             }
         }
         .padding(.horizontal, Spacing.l)
+        .onAppear {
+            seedDraftIfNeeded()
+        }
         .onChange(of: bot) { _, updated in
             // Re-seed the fields the user never touched; keep their edits on the rest.
             draft = model.reseedDraft(draft, for: updated)
@@ -323,6 +339,12 @@ struct GeneralSection: View {
         } message: {
             Text("This cannot be undone.")
         }
+    }
+
+    /// Picks up the draft the model already holds (or seeds one from the bot) once the view
+    /// appears; a view initialiser may not write to the model.
+    private func seedDraftIfNeeded() {
+        draft = model.draft(for: bot)
     }
 
     private var saveBar: some View {
@@ -507,6 +529,9 @@ struct LookPicker: View {
 struct SkillsSection: View {
     let bot: Bot
     let skills: [BotSkill]
+    let isLoading: Bool
+    let error: String?
+    let onRetry: () -> Void
     let onEdit: (BotSkill) -> Void
     let onAdd: () -> Void
     let onDelete: (BotSkill) -> Void
@@ -532,7 +557,24 @@ struct SkillsSection: View {
                     .accessibilityLabel("New skill")
                 }
             }
-            if skills.isEmpty {
+            if isLoading {
+                ProgressView("Loading skills…")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Spacing.l)
+            } else if let error {
+                VStack(spacing: Spacing.m) {
+                    EmptyStateView(
+                        symbol: "exclamationmark.triangle",
+                        title: "Couldn't load skills.",
+                        message: error
+                    )
+                    Button("Try again") {
+                        onRetry()
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.link)
+                }
+            } else if skills.isEmpty {
                 EmptyStateView(
                     symbol: "sparkles",
                     title: "No skills yet.",
@@ -666,6 +708,9 @@ struct SkillEditorSheet: View {
 struct MemoriesSection: View {
     let bot: Bot
     let memories: [BotMemory]
+    let isLoading: Bool
+    let error: String?
+    let onRetry: () -> Void
     let model: BotsModel
     let onDeleted: () -> Void
     let onError: (String) -> Void
@@ -684,7 +729,24 @@ struct MemoriesSection: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
-            if memories.isEmpty {
+            if isLoading {
+                ProgressView("Loading memories…")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Spacing.l)
+            } else if let error {
+                VStack(spacing: Spacing.m) {
+                    EmptyStateView(
+                        symbol: "exclamationmark.triangle",
+                        title: "Couldn't load memories.",
+                        message: error
+                    )
+                    Button("Try again") {
+                        onRetry()
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.link)
+                }
+            } else if memories.isEmpty {
                 EmptyStateView(
                     symbol: "brain.head.profile",
                     title: "Nothing yet.",

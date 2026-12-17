@@ -78,8 +78,12 @@ extension TaskbotClient {
         return response.item
     }
 
-    /// `PATCH /api/commitments/:id` with `{ status }` -> `{ item }`.
+    /// `PATCH /api/commitments/:id` with `{ status }` -> `{ item }`. `.unknown` is a decoding
+    /// fallback, not a real status: it is refused instead of sent to the server.
     public func setCommitmentStatus(id: String, status: CommitmentStatus) async throws -> Commitment {
+        guard status != .unknown else {
+            throw TaskbotError.transport("Cannot set an unknown commitment status.")
+        }
         struct Body: Encodable { let status: CommitmentStatus }
         let response: CommitmentEnvelope = try await send(
             path: "/commitments/\(Self.escaped(id))",
