@@ -205,6 +205,21 @@ export function deleteChannel(userId: string, ch: any): void {
   if (primary) hub.emit(userId, { type: 'tasks', botId: primary.id });
 }
 
+/**
+ * True while an email from one of the channel's tasks is still in flight: a draft in status
+ * 'sending', or 'unknown' with its outcome unresolved. The channel's tasks carry the channel thread
+ * in their channel column, so a helper's task counts too. Tolerates a missing task_drafts table.
+ */
+function channelSendInFlight(threadBotId: string): boolean {
+  try {
+    return !!db.prepare(
+      "SELECT 1 FROM task_drafts d JOIN tasks t ON t.id=d.task_id WHERE t.channel_bot_id=? AND d.status IN ('sending','unknown') LIMIT 1",
+    ).get(threadBotId);
+  } catch {
+    return false;
+  }
+}
+
 export const channelsApi = new Hono<AuthVars>();
 
 channelsApi.get('/', requireUser, (c) => {
@@ -284,6 +299,9 @@ channelsApi.delete('/:id', requireUser, (c) => {
   const user = c.get('user');
   const ch = ownChannel(user.id, c.req.param('id'));
   if (!ch) return c.json({ error: 'not found' }, 404);
+  if (channelSendInFlight(ch.thread_bot_id)) {
+    return c.json({ error: 'an email from this channel is still being sent; check it first' }, 409);
+  }
   deleteChannel(user.id, ch);
   return c.json({ ok: true });
 });

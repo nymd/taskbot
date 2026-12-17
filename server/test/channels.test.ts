@@ -69,6 +69,7 @@ afterEach(async () => {
   setModelCallForTests(null);
   setComposioToolsForTests(async () => []);
   db.prepare('DELETE FROM channels').run();
+  db.prepare('DELETE FROM task_drafts').run();
   db.prepare('DELETE FROM tasks').run();
   db.prepare('DELETE FROM approvals').run();
   db.prepare('DELETE FROM inbox_items').run();
@@ -263,6 +264,43 @@ test('delete removes the channel and its thread subtree, re-homes tasks, closes 
   assert.equal(db.prepare('SELECT 1 FROM routines WHERE id=?').get('r_ch7'), undefined);
   // The primary Bot is untouched.
   assert.ok(botRow('b_ch7'));
+});
+
+test('delete is refused with 409 while an email from the channel is still being sent', async () => {
+  const session = seed('b_ch10', true);
+  const ch = await createChannel(session, 'Sending hold');
+  const threadId = ch.thread.id;
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_ch10_h', 'u_b_ch10', 'Helper', threadId, t, t);
+  // A task of the channel thread and a task of a helper below it both carry the channel link.
+  db.prepare('INSERT INTO tasks(id,bot_id,title,state,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run('t_ch10_a', threadId, 'Vendor email', 'todo', threadId, t, t);
+  db.prepare('INSERT INTO tasks(id,bot_id,title,state,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run('t_ch10_b', 'b_ch10_h', 'Follow-up email', 'todo', threadId, t, t);
+  // A task in the main scope with a draft of its own: it must not hold the channel.
+  db.prepare('INSERT INTO tasks(id,bot_id,title,state,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('t_ch10_m', 'b_ch10', 'Main task', 'todo', t, t);
+  const addDraft = (id: string, taskId: string, status: string) =>
+    db.prepare('INSERT INTO task_drafts(id,task_id,user_id,to_json,cc_json,bcc_json,subject,body,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, taskId, 'u_b_ch10', '["vendor@example.test"]', '[]', '[]', 'Hi', 'Body', status, t, t);
+  addDraft('d_ch10_a', 't_ch10_a', 'sending');
+  addDraft('d_ch10_b', 't_ch10_b', 'sending');
+  addDraft('d_ch10_m', 't_ch10_m', 'sending');
+
+  const refused = await app.request(`/api/channels/${ch.id}`, { method: 'DELETE', headers: { cookie: session } });
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: 'an email from this channel is still being sent; check it first' });
+  assert.ok(channelRow(ch.id), 'the channel survives the refused delete');
+
+  // An unresolved send outcome ('unknown') holds the delete just the same; a failed one does not.
+  db.prepare("UPDATE task_drafts SET status='failed' WHERE id='d_ch10_b'").run();
+  db.prepare("UPDATE task_drafts SET status='unknown' WHERE id='d_ch10_a'").run();
+  const refused2 = await app.request(`/api/channels/${ch.id}`, { method: 'DELETE', headers: { cookie: session } });
+  assert.equal(refused2.status, 409);
+
+  // Once the send settles, the delete goes through even while the main-scope draft is still sending.
+  db.prepare("UPDATE task_drafts SET status='sent' WHERE id='d_ch10_a'").run();
+  const res = await app.request(`/api/channels/${ch.id}`, { method: 'DELETE', headers: { cookie: session } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+  assert.equal(channelRow(ch.id), undefined);
 });
 
 test('channelScopeOf walks parent_bot_id to the channel thread and is null outside any channel', async () => {
