@@ -4,7 +4,7 @@ import { BotAvatar, BotAvatarFor } from '../avatar/BotAvatar';
 import { clock, dividerLabel } from '../lib/time';
 import { useStore } from '../store';
 import { ActivityLine } from './ActivityLine';
-import { CardRow } from './cards/Cards';
+import { CardRow, CardSeries } from './cards/Cards';
 import { Icon } from './Icon';
 import { Markdown } from './Markdown';
 
@@ -13,6 +13,7 @@ type Item =
   | { kind: 'group'; key: string; side: 'left' | 'right'; from?: MessageBody['from']; rows: Row[] }
   | { kind: 'steps'; key: string; rows: Row[] }
   | { kind: 'checks'; key: string; rows: Row[] }
+  | { kind: 'cards'; key: string; rows: Row[] }
   | { kind: 'row'; key: string; row: Row };
 
 /** Same calendar day in the viewer's time zone. */
@@ -70,6 +71,12 @@ function buildItems(rows: Row[]): Item[] {
     }
     if (b.type === 'notice' && checkRunKind(row) === 'notice' && last?.kind === 'checks' && row.createdAt - last.rows[last.rows.length - 1].createdAt < CHECK_GROUP_GAP) {
       last.rows.push(row);
+      continue;
+    }
+    if (b.type === 'card') {
+      // A run of cards without a message between them is one series: it gets a short heading.
+      if (last?.kind === 'cards') last.rows.push(row);
+      else items.push({ kind: 'cards', key: `k${row.seq}`, rows: [row] });
       continue;
     }
     items.push({ kind: 'row', key: `r${row.seq}`, row });
@@ -222,6 +229,8 @@ export function TranscriptBody({ bot, items, running, live, rows, collapseBefore
         return <Steps key={it.key} rows={it.rows} hideRunning={running} />;
       case 'checks':
         return <CheckRun key={it.key} rows={it.rows} />;
+      case 'cards':
+        return it.rows.length >= 2 ? <CardSeries key={it.key} rows={it.rows} bot={bot} /> : <CardRow key={it.key} row={it.rows[0]} />;
       case 'row':
         return <SystemRow key={it.key} row={it.row} />;
       case 'group':

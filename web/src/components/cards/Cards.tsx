@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CardBody, Row } from '@shared/types';
+import type { Bot, CardBody, Row } from '@shared/types';
 import { api, openPopup } from '../../lib/api';
 import { useStore } from '../../store';
 import { Icon } from '../Icon';
@@ -230,6 +230,18 @@ export function LoginCard({ row, body }: { row: Row; body: Card<'login'> }) {
           {body.status === 'done' ? 'Signed in' : 'Cancelled'}
         </div>
       )}
+    </div>
+  );
+}
+
+/** A run of cards with no message between them: one short heading naming whose work they serve,
+ *  then the cards themselves. The server does not attach a job name to cards, so the heading falls
+ *  back to the bot the conversation is with. */
+export function CardSeries({ rows, bot }: { rows: Row[]; bot?: Bot }) {
+  return (
+    <div className="card-series">
+      <div className="card-series__head">{bot ? `${bot.name} needs your input` : 'Needs your input'}</div>
+      {rows.map((r) => <CardRow key={r.seq} row={r} />)}
     </div>
   );
 }
