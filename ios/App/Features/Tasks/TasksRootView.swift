@@ -7,14 +7,12 @@ struct LinkedTask: Hashable, Identifiable {
 }
 
 /// The Tasks tab: the task list, with the detail pushed through `navigationDestination`.
-/// The shell wraps this in a `NavigationStack`, so no stack is added here.
 struct TasksRootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = TasksModel()
     @State private var linkedTask: LinkedTask?
     @State private var path = NavigationPath()
-    @Binding var selectedTab: Tab
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -47,6 +45,12 @@ struct TasksRootView: View {
                     Task { await openLinkedTask(link.id) }
                 }
         }
+        .onAppear {
+            model.setTabVisible(true)
+        }
+        .onDisappear {
+            model.setTabVisible(false)
+        }
     }
 
     private var isSignedIn: Bool {
@@ -74,6 +78,6 @@ struct TasksRootView: View {
 }
 
 #Preview {
-    TasksRootView(selectedTab: .constant(.tasks))
+    TasksRootView()
         .environment(AppSession())
 }

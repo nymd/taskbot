@@ -24,6 +24,8 @@ final class TasksModel {
 
     private var client: TaskbotClient?
     private var pollTask: Task<Void, Never>?
+    private var pollGeneration = 0
+    private var tabVisible = false
 
     // MARK: - classification (the web's rule)
 
@@ -122,9 +124,11 @@ final class TasksModel {
         }
     }
 
-    /// Polls every 5 s while any task is `.working`; stops itself when the state settles.
+    /// Polls every 5 s while the Tasks tab is visible and any task is `.working`; stops when the state settles.
     private func startPollingIfNeeded() {
-        guard pollTask == nil, tasks.contains(where: { $0.state == .working }) else { return }
+        guard tabVisible, pollTask == nil, tasks.contains(where: { $0.state == .working }) else { return }
+        pollGeneration += 1
+        let generation = pollGeneration
         pollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
@@ -132,10 +136,21 @@ final class TasksModel {
                 guard let self else { return }
                 await self.reload()
                 if !self.tasks.contains(where: { $0.state == .working }) {
-                    self.pollTask = nil
+                    if self.pollGeneration == generation {
+                        self.pollTask = nil
+                    }
                     return
                 }
             }
+        }
+    }
+
+    func setTabVisible(_ visible: Bool) {
+        tabVisible = visible
+        if visible {
+            startPollingIfNeeded()
+        } else {
+            stopPolling()
         }
     }
 
