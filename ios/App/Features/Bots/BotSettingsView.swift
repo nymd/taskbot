@@ -136,14 +136,18 @@ struct BotSettingsView: View {
         model.setClient(client)
         isLoadingSettings = true
         defer {
-            isLoadingSettings = false
-            didLoadSettings = true
+            if !Task.isCancelled {
+                isLoadingSettings = false
+                didLoadSettings = true
+            }
         }
         do {
             settings = try await client.botSettings(id: botID)
             settingsError = nil
+        } catch is CancellationError {
+            // Cancelled with the screen: keep any earlier state, show no error and no empty list.
+            return
         } catch {
-            settings = BotSettingsResponse(memories: [], skills: [])
             settingsError = BotsModel.errorMessage(from: error, fallback: "Please try again.")
             model.handleUnauthorizedIfNeeded(error)
         }

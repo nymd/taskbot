@@ -20,37 +20,8 @@ struct BotFilesView: View {
     @State private var isOnScreen = false
 
     var body: some View {
-        Group {
-            if isLoading && !didLoadOnce {
-                ProgressView("Looking for files…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let loadError {
-                errorState(loadError, withCrumbs: true)
-            } else if let listing, listing.status == .asleep {
-                asleepView
-            } else if let listing, listing.status == .error {
-                errorState(listing.error ?? "Couldn't reach the computer.", withCrumbs: true)
-            } else if let listing, listing.files.isEmpty {
-                VStack(spacing: Spacing.l) {
-                    if !crumbs.isEmpty {
-                        BreadcrumbsBar(crumbs: crumbs, onNavigate: { newPath in path = newPath })
-                            .padding(.horizontal, Spacing.l)
-                    }
-                    EmptyStateView(
-                        symbol: "folder",
-                        title: path.isEmpty ? "No files yet." : "This folder is empty.",
-                        message: path.isEmpty ? "Files that \(bot.name) creates, like reports and notes, are kept here." : nil
-                    )
-                    Button("Refresh") {
-                        Task { await load(wake: false) }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.link)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                fileList
-            }
+        VStack(spacing: 0) {
+            content
         }
         .navigationTitle("Files")
         .navigationBarTitleDisplayMode(.inline)
@@ -79,6 +50,8 @@ struct BotFilesView: View {
         .task(id: path) {
             await load(wake: false)
         }
+        // On a stable container, not on a branched Group: appear/disappear on a Group can leave
+        // `isOnScreen` false when the branch changes.
         .onAppear {
             isOnScreen = true
         }
@@ -87,6 +60,40 @@ struct BotFilesView: View {
         }
         .refreshable {
             await load(wake: false)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading && !didLoadOnce {
+            ProgressView("Looking for files…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let loadError {
+            errorState(loadError, withCrumbs: true)
+        } else if let listing, listing.status == .asleep {
+            asleepView
+        } else if let listing, listing.status == .error {
+            errorState(listing.error ?? "Couldn't reach the computer.", withCrumbs: true)
+        } else if let listing, listing.files.isEmpty {
+            VStack(spacing: Spacing.l) {
+                if !crumbs.isEmpty {
+                    BreadcrumbsBar(crumbs: crumbs, onNavigate: { newPath in path = newPath })
+                        .padding(.horizontal, Spacing.l)
+                }
+                EmptyStateView(
+                    symbol: "folder",
+                    title: path.isEmpty ? "No files yet." : "This folder is empty.",
+                    message: path.isEmpty ? "Files that \(bot.name) creates, like reports and notes, are kept here." : nil
+                )
+                Button("Refresh") {
+                    Task { await load(wake: false) }
+                }
+                .font(.subheadline)
+                .foregroundStyle(Theme.link)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            fileList
         }
     }
 
@@ -182,9 +189,11 @@ struct BotFilesView: View {
         isLoading = true
         if wake { isWaking = true }
         defer {
-            isLoading = false
-            isWaking = false
-            didLoadOnce = true
+            if !Task.isCancelled {
+                isLoading = false
+                isWaking = false
+                didLoadOnce = true
+            }
         }
         do {
             let result = try await client.botFiles(id: bot.id, path: requestPath, wake: wake)
@@ -192,6 +201,8 @@ struct BotFilesView: View {
             listing = result
             loadedPath = requestPath
             loadError = nil
+        } catch is CancellationError {
+            // Cancelled with the screen: keep any earlier state; no error flash.
         } catch {
             guard requestPath == path else { return }
             loadError = BotsModel.errorMessage(from: error, fallback: "Could not load the files.")
