@@ -166,7 +166,7 @@ struct TaskDetailView: View {
         HStack(spacing: Spacing.s) {
             statusLabel(task.state)
             if let dueAt = task.dueAt {
-                Text("Due \(Formatting.shortDate(dueAt))")
+                Text("Due \(shortDueDate(dueAt))")
             }
             Text(updatedLabel(task.updatedAt))
             Menu {
@@ -353,11 +353,13 @@ struct TaskDetailView: View {
     }
 
     private func updatedLabel(_ updatedAt: Int) -> String {
-        let relative = Formatting.relativeShort(updatedAt)
-        if relative.first(where: { $0.isNumber }) != nil {
-            return "Updated \(relative) ago"
-        }
-        return "Updated \(relative)"
+        "Updated \(Formatting.relativeShort(updatedAt))"
+    }
+
+    /// "Dec 20"-style: short month and day, no year and no time.
+    private func shortDueDate(_ milliseconds: Int) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
+        return date.formatted(.dateTime.month(.abbreviated).day())
     }
 }
 
