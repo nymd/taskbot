@@ -66,7 +66,7 @@ struct NeedsYouView: View {
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.large)
         .navigationDestination(for: InboxItem.self) { item in
-            InboxItemDetailView(item: item)
+            InboxItemDetailView(itemID: item.id)
         }
         .task {
             await session.inbox.reload()

@@ -156,6 +156,11 @@ struct ApprovalDetailView: View {
                         decide(.allow)
                     }
                 }
+                if let decisionError = model.decisionError {
+                    Text(decisionError)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.danger)
+                }
                 if approval.paused {
                     Text("taskbot is paused: resume it on the web")
                         .font(.footnote)

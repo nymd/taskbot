@@ -12,7 +12,7 @@ struct NeedsYouRootView: View {
         NavigationStack(path: $path) {
             NeedsYouView()
                 .navigationDestination(item: $linkedItem) { item in
-                    InboxItemDetailView(item: item)
+                    InboxItemDetailView(itemID: item.id)
                         .id(item.id)
                 }
                 .onChange(of: session.pendingLink, initial: true) { _, link in
