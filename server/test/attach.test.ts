@@ -95,6 +95,8 @@ afterEach(async () => {
   setPaused('att_card', false);
   setPaused('att_ch', false);
   setPaused('att_val', false);
+  setPaused('att_partial', false);
+  setPaused('att_copyfail', false);
   setPaused('att_xsite', false);
   setPaused('att_body', false);
   setPaused('att_marker', false);
@@ -207,6 +209,89 @@ test('every rejected attachment writes nothing', async () => {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM files').get()!.n, 4 + many.length, 'no copies were created');
   const lastUserRow = listRows(botId, { limit: 1000 }).filter((r) => r.body.type === 'message' && (r.body as any).role === 'user').pop();
   assert.equal(lastUserRow, undefined, 'no message row was written');
+});
+
+test('a commit that fails mid-way writes nothing at all', async () => {
+  const { userId, cookie } = seedUser('att_partial');
+  const botId = primaryBotOf(userId);
+  const f1 = readyFile(userId, 'first.txt', 'first');
+  const docId = mkDoc(userId);
+  mkVersion(docId, 1, 'doomed', 'text', 'accepted');
+  const filesDir = (env as any).filesDir as string;
+  const filesBefore = Number((db.prepare('SELECT COUNT(*) AS n FROM files').get() as any).n);
+
+  // f1 is unassigned, so the commit's first step assigns it in place. Then the byte-write of
+  // the document copy fails, so the commit throws after the assignment already happened.
+  const realWrite = fs.writeFileSync.bind(fs);
+  (fs as any).writeFileSync = (...args: any[]) => {
+    (fs as any).writeFileSync = realWrite;
+    throw Object.assign(new Error('sabotage'), { code: 'EIO' });
+  };
+  let res: any;
+  try {
+    res = await post(`/api/bots/${botId}/messages`, cookie, { text: 'mixed', fileIds: [f1], documentIds: [docId] });
+  } finally {
+    (fs as any).writeFileSync = realWrite;
+  }
+  assert.equal(res.status, 500, 'the message failed');
+
+  // All-or-nothing: the assignment is undone, the failed document copy leaves no row or bytes,
+  // and no message row was ever appended.
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM files').get() as any).n), filesBefore, 'no file row survives');
+  assert.equal(fileRow(f1).assigned_at, null, 'the assignment was undone');
+  assert.equal(fileRow(f1).bot_id, null);
+  assert.ok(fs.existsSync(path.join(filesDir, f1)), 'f1 keeps its own stored bytes');
+  const rows = listRows(botId, { limit: 1000 }).filter((r) => r.body.type === 'message' && (r.body as any).role === 'user');
+  assert.equal(rows.length, 0, 'no message row was written');
+});
+
+test('a failing copy inside a commit undoes the whole message', async () => {
+  const { userId, cookie } = seedUser('att_copyfail');
+  const botId = primaryBotOf(userId);
+  const f1 = readyFile(userId, 'copy.txt', 'copy me');
+  const docId = mkDoc(userId);
+  mkVersion(docId, 1, 'ok', 'ok text', 'accepted');
+  const filesDir = (env as any).filesDir as string;
+
+  // Attach f1 to the main scope first, so a channel message would copy it across scopes.
+  const seed = await post(`/api/bots/${botId}/messages`, cookie, { text: 'seed', fileIds: [f1] });
+  assert.equal(seed.status, 200);
+  await settled(botId);
+  const ch = await app.request('/api/channels', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Ch3', icon: 'topic', color: 'blue', purpose: '' }),
+  });
+  assert.equal(ch.status, 200);
+  const threadId = ((await ch.json()) as any).channel.thread.id;
+
+  const filesBefore = Number((db.prepare('SELECT COUNT(*) AS n FROM files').get() as any).n);
+  const bytesBefore = new Set(fs.readdirSync(filesDir));
+  const realCopy = fs.copyFileSync.bind(fs);
+  let copies = 0;
+  (fs as any).copyFileSync = (...args: any[]) => {
+    copies++;
+    if (copies === 1) {
+      (fs as any).copyFileSync = realCopy;
+      throw Object.assign(new Error('sabotage'), { code: 'EIO' });
+    }
+    return (realCopy as any)(...args);
+  };
+  let res: any;
+  try {
+    res = await post(`/api/bots/${threadId}/messages`, cookie, { text: 'cross', fileIds: [f1], documentIds: [docId] });
+  } finally {
+    (fs as any).copyFileSync = realCopy;
+  }
+  assert.equal(res.status, 500, 'the message failed');
+
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM files').get() as any).n), filesBefore, 'no copy or document row survives');
+  assert.equal(fileRow(f1).channel_bot_id, null, 'the original keeps its main scope');
+  assert.equal(fileRow(f1).bot_id, botId);
+  const orphans = fs.readdirSync(filesDir).filter((n) => !bytesBefore.has(n));
+  assert.deepEqual(orphans, [], 'no stray byte files survive the failed commit');
+  const rows = listRows(threadId, { limit: 1000 }).filter((r) => r.body.type === 'message' && (r.body as any).role === 'user');
+  assert.equal(rows.length, 0, 'no message row was written');
 });
 
 test('cross-site posts are refused on both routes without writing', async () => {
