@@ -193,12 +193,19 @@ private struct ThreadMessageRow: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.textTertiary)
                 }
-                Text(message.text)
-                    .font(.body)
-                    .foregroundStyle(Theme.textPrimary)
-                    .textSelection(.enabled)
-                    .padding(Spacing.m)
-                    .background(Theme.link.opacity(0.14), in: RoundedRectangle(cornerRadius: Radii.medium))
+                if !message.text.isEmpty || !(message.attachments?.isEmpty == true) {
+                    VStack(alignment: .trailing, spacing: Spacing.xs) {
+                        if !message.text.isEmpty {
+                            Text(message.text)
+                                .font(.body)
+                                .foregroundStyle(Theme.textPrimary)
+                                .textSelection(.enabled)
+                                .padding(Spacing.m)
+                                .background(Theme.link.opacity(0.14), in: RoundedRectangle(cornerRadius: Radii.medium))
+                        }
+                        attachmentsView
+                    }
+                }
                 citations
             }
         }
@@ -220,17 +227,59 @@ private struct ThreadMessageRow: View {
                         .accessibilityLabel("Still writing")
                 }
             }
-            Text(message.text)
-                .font(.body)
-                .foregroundStyle(Theme.textPrimary)
-                .textSelection(.enabled)
-                .padding(Spacing.m)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+            if !message.text.isEmpty || !(message.attachments?.isEmpty == true) {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    if !message.text.isEmpty {
+                        Text(message.text)
+                            .font(.body)
+                            .foregroundStyle(Theme.textPrimary)
+                            .textSelection(.enabled)
+                            .padding(Spacing.m)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+                    }
+                    if message.streaming != true {
+                        attachmentsView
+                    }
+                }
+            }
             citations
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Task update: \(message.text)")
+    }
+
+    /// The files the message carries: the name and the server's summary of each.
+    @ViewBuilder
+    private var attachmentsView: some View {
+        if let attachments = message.attachments, !attachments.isEmpty {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                ForEach(attachments) { attachment in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: Spacing.xs) {
+                            Image(systemName: "paperclip")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textTertiary)
+                            Text(attachment.name)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                        }
+                        if let summary = attachment.summary, !summary.isEmpty {
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                    .padding(Spacing.s)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.small))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radii.small)
+                            .stroke(Theme.border, lineWidth: 1)
+                    )
+                }
+            }
+        }
     }
 
     @ViewBuilder

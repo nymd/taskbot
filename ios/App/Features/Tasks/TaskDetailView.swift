@@ -12,6 +12,7 @@ struct TaskDetailView: View {
 
     @State private var detail = TaskDetailModel()
     @State private var replyText = ""
+    @State private var attachments = AttachmentsModel()
     @State private var sendTapCount = 0
     @State private var startTapCount = 0
     @State private var isStarting = false
@@ -99,10 +100,20 @@ struct TaskDetailView: View {
         }
         .onAppear {
             Task { await detail.refreshTask() }
+            if let client = currentClient() {
+                attachments.configure(client: client)
+            }
+            attachments.resumePollingIfNeeded()
         }
         .onDisappear {
             detail.stopPolling()
+            attachments.stopPolling()
         }
+    }
+
+    private func currentClient() -> TaskbotClient? {
+        guard case .signedIn(let client) = session.state else { return nil }
+        return client
     }
 
     // MARK: - content
@@ -288,29 +299,43 @@ struct TaskDetailView: View {
     }
 
     private var replyComposer: some View {
-        HStack(alignment: .bottom, spacing: Spacing.s) {
-            TextField("Reply", text: $replyText, axis: .vertical)
-                .lineLimit(1...5)
-                .disabled(detail.isSendingReply)
-                .accessibilityLabel("Reply to task")
-            Button {
-                sendTapCount += 1
-                sendReply()
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(canSendReply ? Theme.link : Theme.textTertiary)
+        VStack(spacing: Spacing.xs) {
+            AttachmentsComposer(
+                model: attachments,
+                clientProvider: { currentClient() },
+                isSending: detail.isSendingReply,
+                canAttach: canAttachAttachments
+            )
+            HStack(alignment: .bottom, spacing: Spacing.s) {
+                attachments.attachmentMenu
+                TextField("Reply", text: $replyText, axis: .vertical)
+                    .lineLimit(1...5)
+                    .disabled(detail.isSendingReply)
+                    .accessibilityLabel("Reply to task")
+                Button {
+                    sendTapCount += 1
+                    sendReply()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(canSendReply ? Theme.link : Theme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSendReply)
+                .accessibilityLabel("Send reply")
             }
-            .buttonStyle(.plain)
-            .disabled(!canSendReply)
-            .accessibilityLabel("Send reply")
         }
         .sensoryFeedback(.impact, trigger: sendTapCount)
     }
 
     private var canSendReply: Bool {
         !detail.isSendingReply
-            && !replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !attachments.hasBlockingChip
+            && (!replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.fileIds.isEmpty)
+    }
+
+    private var canAttachAttachments: Bool {
+        !detail.isSendingReply && attachments.remainingRoom > 0
     }
 
     // MARK: - actions
@@ -333,9 +358,20 @@ struct TaskDetailView: View {
     }
 
     private func sendReply() {
+        guard !detail.isSendingReply, !attachments.hasBlockingChip else { return }
+        let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileIds = attachments.fileIds
+        guard !text.isEmpty || !fileIds.isEmpty else { return }
         Task {
-            if await detail.sendReply(replyText) {
+            switch await detail.sendReply(text, fileIds: fileIds) {
+            case .success:
                 replyText = ""
+                attachments.clearAfterSend()
+            case .possiblySent:
+                // The reply may or may not have been written: never delete the chips' files.
+                attachments.markPossiblySent()
+            case .failed, .refused:
+                break
             }
         }
     }

@@ -271,8 +271,8 @@ final class ChatModel {
         }
     }
 
-    func send(client: TaskbotClient, text: String) async throws {
-        let row = try await client.sendMessage(botId: botId, text: text)
+    func send(client: TaskbotClient, text: String, fileIds: [String] = []) async throws {
+        let row = try await client.sendMessage(botId: botId, text: text, fileIds: fileIds)
         // Show the message at once: while the connection is down no `rows` event will bring it.
         insert(row)
     }

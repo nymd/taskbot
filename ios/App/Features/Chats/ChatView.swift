@@ -13,6 +13,7 @@ struct ChatView: View {
     @State private var chat: ChatModel?
     @State private var draft = ""
     @State private var isSending = false
+    @State private var attachments = AttachmentsModel()
     /// Counts send taps so the composer can give a light haptic on send.
     @State private var sendTapCount = 0
     @State private var showsChannelEdit = false
@@ -50,6 +51,10 @@ struct ChatView: View {
         .onAppear {
             isOnScreen = true
             chat?.isVisible = true
+            if let client = currentClient() {
+                attachments.configure(client: client)
+            }
+            attachments.resumePollingIfNeeded()
             // Fetch current live state: the bot may have finished while this chat was off screen.
             if let chat {
                 Task { await refreshLive(chat) }
@@ -59,6 +64,7 @@ struct ChatView: View {
             isOnScreen = false
             chat?.isVisible = false
             hasRefreshedLive = false
+            attachments.stopPolling()
         }
         .onChange(of: scenePhase) { _, phase in
             guard let chat else { return }
@@ -420,33 +426,51 @@ struct ChatView: View {
 
     @ViewBuilder
     private func composer(_ chat: ChatModel) -> some View {
-        HStack(alignment: .bottom, spacing: Spacing.s) {
-            TextField("Message", text: $draft, axis: .vertical)
-                .lineLimit(1...5)
-                .textFieldStyle(.plain)
-                .disabled(isSending)
-                .padding(Spacing.s)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radii.medium)
-                        .stroke(Theme.border, lineWidth: 1)
-                )
-            Button {
-                sendTapCount += 1
-                Task {
-                    await send(chat: chat)
+        VStack(spacing: Spacing.xs) {
+            AttachmentsComposer(
+                model: attachments,
+                clientProvider: { currentClient() },
+                isSending: isSending,
+                canAttach: canAttach
+            )
+            HStack(alignment: .bottom, spacing: Spacing.s) {
+                attachments.attachmentMenu
+                TextField("Message", text: $draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .textFieldStyle(.plain)
+                    .disabled(isSending)
+                    .padding(Spacing.s)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radii.medium)
+                            .stroke(Theme.border, lineWidth: 1)
+                    )
+                Button {
+                    sendTapCount += 1
+                    Task {
+                        await send(chat: chat)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(canSend ? Theme.link : Theme.textTertiary)
                 }
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending
-                        ? Theme.textTertiary : Theme.link)
+                .buttonStyle(.plain)
+                .disabled(!canSend)
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
+            .padding(Spacing.l)
         }
-        .padding(Spacing.l)
         .background(Theme.background)
         .sensoryFeedback(.impact, trigger: sendTapCount)
+    }
+
+    /// Sending needs text or a ready chip, and no chip may be uploading, processing or failed.
+    private var canSend: Bool {
+        !isSending && !attachments.hasBlockingChip && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.fileIds.isEmpty)
+    }
+
+    private var canAttach: Bool {
+        !isSending && attachments.remainingRoom > 0
     }
 
     @ViewBuilder
@@ -574,27 +598,35 @@ struct ChatView: View {
     }
 
     private func send(chat: ChatModel) async {
-        guard !isSending else { return }
+        guard !isSending, !attachments.hasBlockingChip else { return }
         guard let client = currentClient() else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let fileIds = attachments.fileIds
+        guard !text.isEmpty || !fileIds.isEmpty else { return }
         isSending = true
         defer { isSending = false }
         do {
-            try await chat.send(client: client, text: text)
+            try await chat.send(client: client, text: text, fileIds: fileIds)
             draft = ""
+            attachments.clearAfterSend()
             chat.error = nil
         } catch is CancellationError {
-            return
+            attachments.markPossiblySent()
         } catch let error as TaskbotError {
             if Task.isCancelled { return }
-            if case .unauthorized = error {
+            switch error {
+            case .unauthorized:
                 session.handleUnauthorized()
-            } else {
+            case .transport, .decoding:
+                // The message may or may not have been written: the chips are never deleted now.
+                attachments.markPossiblySent()
+                chat.error = ChatErrorText.describe(error)
+            default:
                 chat.error = ChatErrorText.describe(error)
             }
         } catch {
             if Task.isCancelled { return }
+            attachments.markPossiblySent()
             chat.error = "Could not send the message."
         }
     }

@@ -62,12 +62,17 @@ struct ChatRowView: View {
                         Text("…")
                             .font(.footnote)
                             .foregroundStyle(Theme.textTertiary)
-                    } else {
-                        Text(body.text)
-                            .font(.body)
-                            .foregroundStyle(Theme.textPrimary)
-                            .padding(Spacing.m)
-                            .background(Theme.link.opacity(0.15), in: RoundedRectangle(cornerRadius: Radii.medium))
+                    } else if !body.text.isEmpty || (body.attachments?.isEmpty != true) {
+                        VStack(alignment: .trailing, spacing: Spacing.xs) {
+                            if !body.text.isEmpty {
+                                Text(body.text)
+                                    .font(.body)
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .padding(Spacing.m)
+                                    .background(Theme.link.opacity(0.15), in: RoundedRectangle(cornerRadius: Radii.medium))
+                            }
+                            attachmentsView(body.attachments)
+                        }
                     }
                 }
             }
@@ -90,21 +95,61 @@ struct ChatRowView: View {
         }
     }
 
+    /// The files a message carries: the name and the server's summary of each.
+    @ViewBuilder
+    private func attachmentsView(_ attachments: [TaskbotKit.Attachment]?) -> some View {
+        if let attachments, !attachments.isEmpty {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                ForEach(attachments) { attachment in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: Spacing.xs) {
+                            Image(systemName: "paperclip")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textTertiary)
+                            Text(attachment.name)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                        }
+                        if let summary = attachment.summary, !summary.isEmpty {
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                    .padding(Spacing.s)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.small))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radii.small)
+                            .stroke(Theme.border, lineWidth: 1)
+                    )
+                }
+            }
+        }
+    }
+
     /// Assistant messages are Markdown with their citations; the user's own text stays plain.
     @ViewBuilder
     private func bubbleContent(_ body: MessageBody) -> some View {
         let streaming = body.streaming == true
         VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(spacing: Spacing.xs) {
-                Text(inlineMarkdown(body.text))
-                    .font(.body)
-                    .foregroundStyle(Theme.textPrimary)
-                    .textSelection(.enabled)
-                if streaming {
-                    Text("…")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textTertiary)
+            if !body.text.isEmpty || !(body.attachments?.isEmpty == true) {
+                HStack(spacing: Spacing.xs) {
+                    if !body.text.isEmpty {
+                        Text(inlineMarkdown(body.text))
+                            .font(.body)
+                            .foregroundStyle(Theme.textPrimary)
+                            .textSelection(.enabled)
+                    }
+                    if streaming {
+                        Text("…")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
                 }
+            }
+            if !streaming {
+                attachmentsView(body.attachments)
             }
             if !streaming, let citations = body.citations, !citations.isEmpty {
                 citationsView(citations)
