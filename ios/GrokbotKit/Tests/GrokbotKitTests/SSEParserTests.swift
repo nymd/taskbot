@@ -81,7 +81,7 @@ struct SSEParserTests {
     @Test func splitInsideUTF8Character() throws {
         var parser = SSEParser()
         let text = #"{"type":"rows","botId":"bot_1","label":"café ☕"}"#
-        let bytes = Array(text.utf8)
+        let bytes = Array(("data: " + text).utf8)
         // Split the frame into single bytes, including inside the multi-byte characters.
         var all: [SSEMessage] = []
         for byte in bytes {
@@ -95,13 +95,16 @@ struct SSEParserTests {
     @Test func crlfSplitAcrossChunks() throws {
         var parser = SSEParser()
         var all = parser.feed(Data("data: {\"type\":\"ping\"}\r".utf8))
-        #expect(all.isEmpty) // the CR may be half of a CRLF: wait for the next chunk
+        #expect(all.isEmpty)
         all += parser.feed(Data("\n".utf8))
-        #expect(all.count == 1) // CRLF completed the first line
+        #expect(all.isEmpty) // the data line is complete, the frame is not
         all += parser.feed(Data("\r".utf8))
-        #expect(all.count == 1) // still waiting: the lone CR may be half of a CRLF
+        #expect(all.count == 1) // the CR ends the blank line
         all += parser.feed(Data("\n".utf8))
-        #expect(all.count == 2) // the blank line completes the second frame
+        #expect(all.count == 1) // the LF of that CRLF is not a second blank line
+        all += parser.feed(Data("data: x\r\n\r\n".utf8))
+        #expect(all.count == 2)
+        #expect(all.last?.data == "x")
     }
 
     @Test func emptyDataLineIsEmitted() throws {
