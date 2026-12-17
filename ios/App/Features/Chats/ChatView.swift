@@ -14,9 +14,11 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var isSending = false
     @State private var answerTexts: [Int: String] = [:]
-    @State private var showsRename = false
-    @State private var renameText = ""
+    @State private var showsChannelEdit = false
     @State private var showsDeleteConfirmation = false
+    @State private var showsConversations = false
+    @State private var showsMembers = false
+    @State private var showsDeleteGroupConfirmation = false
     @State private var channelError: String?
     @State private var isStepsExpanded = false
     @State private var isAnsweringGreeting = false
@@ -33,10 +35,8 @@ struct ChatView: View {
         }
         .navigationTitle(title)
         .toolbar {
-            if target.channelId != nil, resolvedChannel != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    channelMenu
-                }
+            ToolbarItem(placement: .topBarTrailing) {
+                menu
             }
         }
         .task {
@@ -60,6 +60,65 @@ struct ChatView: View {
         ) {
             Button("OK", role: .cancel) {}
         }
+        .sheet(isPresented: $showsChannelEdit) {
+            channelEditSheet
+        }
+        .sheet(isPresented: $showsConversations) {
+            conversationsSheet
+        }
+        .sheet(isPresented: $showsMembers) {
+            membersSheet
+        }
+        .confirmationDialog(
+            "Delete \(resolvedChannel?.name ?? "")?",
+            isPresented: $showsDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                Task {
+                    await delete()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Delete \(title)?",
+            isPresented: $showsDeleteGroupConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                Task {
+                    await deleteGroup()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private var channelEditSheet: some View {
+        if let channel = resolvedChannel, let client = currentClient() {
+            ChannelEditSheet(
+                channel: channel,
+                client: client,
+                onSaved: { Task { await model.reload(client: client) } },
+                onUnauthorized: { session.handleUnauthorized() }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var conversationsSheet: some View {
+        if let client = currentClient() {
+            ConversationsSheet(botId: botId, client: client, onUnauthorized: { session.handleUnauthorized() })
+        }
+    }
+
+    @ViewBuilder
+    private var membersSheet: some View {
+        if let client = currentClient() {
+            MembersSheet(roomId: botId, bots: model.bots, client: client, onUnauthorized: { session.handleUnauthorized() })
+        }
     }
 
     private var title: String {
@@ -76,6 +135,25 @@ struct ChatView: View {
     private var resolvedChannel: Channel? {
         guard let channelId = target.channelId else { return nil }
         return model.channels.first { $0.id == channelId }
+    }
+
+    private var isRoomChat: Bool {
+        model.bots.first { $0.id == botId }?.kind == .room
+    }
+
+    /// Channel chats get channel actions; group chats get member and group actions; bot chats
+    /// get conversation actions. An unresolved channel target shows nothing until it resolves.
+    @ViewBuilder
+    private var menu: some View {
+        if target.channelId != nil {
+            if let channel = resolvedChannel {
+                channelMenu(channel)
+            }
+        } else if isRoomChat {
+            roomMenu
+        } else {
+            botMenu
+        }
     }
 
     @ViewBuilder
@@ -338,11 +416,10 @@ struct ChatView: View {
     }
 
     @ViewBuilder
-    private var channelMenu: some View {
+    private func channelMenu(_ channel: Channel) -> some View {
         Menu {
-            Button("Rename") {
-                renameText = resolvedChannel?.name ?? ""
-                showsRename = true
+            Button("Edit") {
+                showsChannelEdit = true
             }
             Button("Delete", role: .destructive) {
                 showsDeleteConfirmation = true
@@ -350,26 +427,43 @@ struct ChatView: View {
         } label: {
             Image(systemName: "ellipsis.circle")
         }
-        .alert("Rename channel", isPresented: $showsRename) {
-            TextField("Name", text: $renameText)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
+    }
+
+    @ViewBuilder
+    private var botMenu: some View {
+        Menu {
+            Button("New conversation") {
                 Task {
-                    await rename()
+                    await startFresh()
                 }
             }
+            Button("Conversations") {
+                showsConversations = true
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
         }
-        .confirmationDialog(
-            "Delete \(resolvedChannel?.name ?? "channel")?",
-            isPresented: $showsDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
+    }
+
+    @ViewBuilder
+    private var roomMenu: some View {
+        Menu {
+            Button("New conversation") {
                 Task {
-                    await delete()
+                    await startFresh()
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Conversations") {
+                showsConversations = true
+            }
+            Button("Members") {
+                showsMembers = true
+            }
+            Button("Delete group", role: .destructive) {
+                showsDeleteGroupConfirmation = true
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
         }
     }
 
@@ -451,11 +545,12 @@ struct ChatView: View {
         }
     }
 
-    private func rename() async {
-        guard let client = currentClient(), let channel = resolvedChannel else { return }
+    private func startFresh() async {
+        guard let client = currentClient(), let chat else { return }
         do {
-            _ = try await client.renameChannel(id: channel.id, name: renameText)
-            await model.reload(client: client)
+            try await client.freshConversation(botId: botId)
+            await chat.reset(client: client)
+            chat.error = nil
         } catch let error as TaskbotError {
             if case .unauthorized = error {
                 session.handleUnauthorized()
@@ -463,7 +558,26 @@ struct ChatView: View {
                 channelError = ChatErrorText.describe(error)
             }
         } catch {
-            channelError = ChatErrorText.describe(error)
+            channelError = "Could not start a new conversation."
+        }
+    }
+
+    private func deleteGroup() async {
+        guard let client = currentClient() else { return }
+        do {
+            try await client.deleteGroup(id: botId)
+            await model.reload(client: client)
+            dismiss()
+        } catch let error as TaskbotError {
+            if case .unauthorized = error {
+                session.handleUnauthorized()
+            } else if case .conflict(let message) = error {
+                channelError = message
+            } else {
+                channelError = ChatErrorText.describe(error)
+            }
+        } catch {
+            channelError = "Could not delete the group."
         }
     }
 
