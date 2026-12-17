@@ -25,8 +25,17 @@ function useBusy() {
 
 const prettyTool = (s: string) => s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
-/** The exact tool a policy key names, without the "@account" part: "GMAIL_SEND_EMAIL" → "Gmail send email". */
-const describeToolKey = (key: string) => key.toLowerCase().split('_').map((p, i) => (i === 0 ? p.charAt(0).toUpperCase() + p.slice(1) : p)).join(' ');
+/** The exact tool a policy key names, without the "@account" part: "GMAIL_SEND_EMAIL" → "Gmail send email".
+ *  The toolkit prefix reads as its display name, so "GOOGLECALENDAR_CREATE_EVENT" is "Google Calendar create event". */
+const describeToolKey = (key: string) => {
+  const tool = key.split('@')[0];
+  const m = /^(google|microsoft)(?=[A-Z_])/.exec(tool);
+  if (m) {
+    const rest = tool.slice(m[1].length).split('_').map((p) => p.toLowerCase()).join(' ');
+    return `${humanizeToolkit(m[1])}${rest ? ` ${rest}` : ''}`;
+  }
+  return tool.toLowerCase().split('_').map((p, i) => (i === 0 ? p.charAt(0).toUpperCase() + p.slice(1) : p)).join(' ');
+};
 
 /** A resolved or expired card's way back: fills the composer with a request for a fresh action.
  *  It never sends by itself; the user reviews and presses send. */
