@@ -373,7 +373,7 @@ extension StubbedTests {
             try await client.interrupt(botId: "bot 1")
             let request = try #require(StubURLProtocol.requests.first)
             #expect(request.httpMethod == "POST")
-            #expect(request.url?.path == "/api/bots/bot%201/interrupt")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/interrupt") == true)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
             #expect((StubURLProtocol.bodies.first ?? Data()).isEmpty)
         }
@@ -386,7 +386,7 @@ extension StubbedTests {
             try await client.answerQuestion(botId: "bot 1", seq: 7, answer: "yes")
             let request = try #require(StubURLProtocol.requests.first)
             #expect(request.httpMethod == "POST")
-            #expect(request.url?.path == "/api/bots/bot%201/cards/7/answer")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/cards/7/answer") == true)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
             let body = StubURLProtocol.bodies.first ?? Data()
             let object = try JSONSerialization.jsonObject(with: body)
@@ -414,7 +414,7 @@ extension StubbedTests {
             try await client.dismissCard(botId: "bot 1", seq: 7)
             let request = try #require(StubURLProtocol.requests.first)
             #expect(request.httpMethod == "POST")
-            #expect(request.url?.path == "/api/bots/bot%201/cards/7/dismiss")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/cards/7/dismiss") == true)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
             #expect((StubURLProtocol.bodies.first ?? Data()).isEmpty)
         }
@@ -427,7 +427,7 @@ extension StubbedTests {
             try await client.freshConversation(botId: "bot 1")
             let request = try #require(StubURLProtocol.requests.first)
             #expect(request.httpMethod == "POST")
-            #expect(request.url?.path == "/api/bots/bot%201/fresh")
+            #expect(request.url?.absoluteString.hasSuffix("/api/bots/bot%201/fresh") == true)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
             #expect((StubURLProtocol.bodies.first ?? Data()).isEmpty)
         }
