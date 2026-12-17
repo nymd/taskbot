@@ -136,6 +136,7 @@ final class TaskDetailModel {
             replyError = TasksModel.errorMessage(from: error, fallback: "Reply failed to send.")
             handleUnauthorizedIfNeeded(error)
         }
+        return false
     }
 
     // MARK: - polling
