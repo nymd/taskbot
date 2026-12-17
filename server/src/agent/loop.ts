@@ -1119,7 +1119,9 @@ export function supersedeTurns(botIds: string[]): void {
     interrupt(botId);
     // No turn is running: a parked batch whose approval is already decided would otherwise be stranded
     // by the superseded resume. Its text is kept as the resume's history note in the superseded turn.
-    if (!isBotBusy(botId)) {
+    // "No turn is running" means no active AbortController: a resume queued behind nothing has not
+    // started yet, and an empty queue must not hide the stranded batch.
+    if (!aborts.get(botId)) {
       const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any;
       if (pendingRow) {
         let st: PendingState | null = null;

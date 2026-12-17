@@ -320,3 +320,24 @@ test('supersedeTurns right after resolveApproval: the tool does not run and no b
     sh.restore();
   }
 });
+
+test('supersedeTurns on a resume queued with no turn running closes the decided batch', async () => {
+  seed('hc_t6b');
+  const userId = 'u_hc_t6b';
+  const sh = countingShell();
+  try {
+    const approvalId = await parkShellAsk('hc_t6b');
+    // No pause: the resume queues behind nothing and has not started yet. Supersede in the same tick:
+    // "no turn is running" must mean no active AbortController, not an empty queue — otherwise the
+    // superseded resume strands the batch whose approval is already decided.
+    resolveApproval(userId, approvalId, 'allow');
+    supersedeTurns(['hc_t6b']);
+    await botQueue('hc_t6b');
+    await waitFor(() => !isBotBusy('hc_t6b'));
+    assert.equal(sh.count(), 0, 'the approved tool never ran');
+    assert.ok(!db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('hc_t6b'), 'no pending_turns row remains');
+    assert.equal(readHeldForBot('hc_t6b').length, 0, 'no hold is left');
+  } finally {
+    sh.restore();
+  }
+});
