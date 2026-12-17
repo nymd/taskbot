@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { db } from '../src/db.js';
 import '../src/p2-schema.js';
 
-const indexSrc = fs.readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf8');
+const indexSrc = fs.readFileSync(fileURLToPath(new URL('../src/app.ts', import.meta.url)), 'utf8');
 
 const mounts = [
   ['/api/deliverables', 'deliverablesApi'],
@@ -14,9 +14,9 @@ const mounts = [
 ] as const;
 
 for (const [p, name] of mounts) {
-  test(`index.ts mounts ${p} on ${name}`, () => {
+  test(`app.ts mounts ${p} on ${name}`, () => {
     const re = new RegExp(`\\.route\\(\\s*['"]${p}['"]\\s*,\\s*${name}\\s*\\)`);
-    assert.match(indexSrc, re, `index.ts contains app.route('${p}', ${name})`);
+    assert.match(indexSrc, re, `app.ts contains app.route('${p}', ${name})`);
   });
 }
 
