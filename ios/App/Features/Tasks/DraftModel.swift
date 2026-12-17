@@ -27,14 +27,15 @@ func draftSafeText(_ text: String) -> String {
 }
 
 /// Splits on commas that are outside double quotes, so `"Smith, Michelle" <m@x.io>` stays one recipient.
+/// Curly quotes count as double quotes, because iOS autocorrect turns them in while typing.
 func splitDraftRecipients(_ text: String) -> [String] {
     var result: [String] = []
     var current = ""
     var quoted = false
     for character in text {
-        if character == "\"" {
+        if character == "\"" || character == "\u{201C}" || character == "\u{201D}" {
             quoted.toggle()
-            current.append(character)
+            current.append("\"")
         } else if character == ",", !quoted {
             result.append(current)
             current = ""

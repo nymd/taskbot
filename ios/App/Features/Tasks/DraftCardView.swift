@@ -253,6 +253,8 @@ struct DraftCardView: View {
                 .foregroundStyle(Theme.textTertiary)
             TextField(label, text: text)
                 .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
                 .padding(Spacing.s)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
                 .disabled(isDisabled)
