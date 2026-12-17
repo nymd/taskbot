@@ -10,6 +10,7 @@ import { newId } from './lib/ids.js';
 import type { AuthVars } from './lib/auth.js';
 import { appendRow, emitBot, getBotRow, getLive, listRoutines, listTasks, updateRow } from './store.js';
 import { enqueue } from './agent/loop.js';
+import { channelRootOf } from './channels.js';
 import { computerState } from './computer.js';
 import { sharedForPrompt } from './shared-memory.js';
 import type { ActivityKind, EventBody, MessageBody, RowBody, VoiceCallRecord, VoiceOption } from './types.js';
@@ -330,11 +331,13 @@ voiceApi.post('/tool', async (c) => {
       if (!q) return c.json({ output: 'Error: query is empty.' });
       const scope = ['this_chat', 'earlier', 'everything'].includes(a.scope) ? a.scope : 'this_chat';
       const like = `%${q.replace(/[%_]/g, (m) => `\\${m}`)}%`;
-      const rows = (scope === 'everything'
+      const rows = ((scope === 'everything'
         ? db.prepare("SELECT r.*, b.name bot_name FROM rows r JOIN bots b ON b.id=r.bot_id WHERE b.user_id=? AND NOT (COALESCE(b.hidden,0)=1 AND b.parent_bot_id IS NULL AND b.label='Task') AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(user.id, like)
         : scope === 'earlier'
           ? db.prepare("SELECT r.*, ? bot_name FROM rows r WHERE r.bot_id=? AND r.generation<>? AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(bot.name, bot.id, bot.generation, like)
-          : db.prepare("SELECT r.*, ? bot_name FROM rows r WHERE r.bot_id=? AND r.generation=? AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(bot.name, bot.id, bot.generation, like)) as any[];
+          : db.prepare("SELECT r.*, ? bot_name FROM rows r WHERE r.bot_id=? AND r.generation=? AND r.kind IN ('message','event') AND r.body LIKE ? ESCAPE '\\' ORDER BY r.created_at DESC LIMIT 40").all(bot.name, bot.id, bot.generation, like)) as any[])
+        // Task threads and channel threads (and anything below them) never surface in voice search.
+        .filter((r) => !channelRootOf(r.bot_id));
       const hits: string[] = [];
       const ql = q.toLowerCase();
       for (const r of rows) {
