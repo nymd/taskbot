@@ -6,7 +6,7 @@ import { orgo } from '../orgo.js';
 import { screenFor } from '../computer.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../store.js';
 import { composioEnabled, executeComposio, isReadOnlySlug, toolkitInfo, listAccounts } from '../composio.js';
-import { innerToolCalls, normalizeComposioArgs, ITEM_LIST_KEYS, LIVE_STATUSES, accountLabel, validAlias } from '../app-accounts.js';
+import { innerToolCalls, normalizeComposioArgs, ITEM_LIST_KEYS, LIVE_STATUSES, accountLabel, validAlias, DISCOVERY_META_TOOLS } from '../app-accounts.js';
 import { scheduleRoutine, unscheduleRoutine } from '../routines.js';
 import { routineLimitError } from '../routine-limits.js';
 import { createEventRoutine, deleteEventTrigger, describeEvent, listTriggerTypes } from '../triggers.js';
@@ -25,6 +25,7 @@ import { checkAfterAction, handOff } from './captcha.js';
 import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
+import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
 import type { ActivityKind } from '../types.js';
@@ -485,8 +486,8 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'create_task',
-    description: 'Track a piece of work the user asked for, or a to-do you found for them (an email asking for a reply or decision, a comment on one of their documents): always pass state "todo", the area, and source_key when the task comes from an email or a document comment (gmail:<thread id> or gdrive:<file id>:<comment id>).',
-    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] }, source_key: { type: 'string', description: 'Stable id of what the task came from: "gmail:<thread id>" or "gdrive:<file id>:<comment id>"' } }, ['title']),
+    description: 'Track a piece of work the user asked for, or a to-do you found for them (an email asking for a reply or decision, a comment on one of their documents): always pass state "todo", the area, and source_key when the task comes from an email or a document comment ("gmail:<thread id>" or "gmail:<thread id>:<message id>" for the message that asks, "gdrive:<file id>:<comment id>" or "gdrive:<file id>:<comment id>:<reply id>" for a later reply).',
+    parameters: obj({ title: { type: 'string' }, area: { type: 'string', enum: ['work', 'personal'] }, state: { type: 'string', enum: ['working', 'todo'] }, source_key: { type: 'string', description: 'Stable id of what the task came from: "gmail:<thread id>", "gmail:<thread id>:<message id>", "gdrive:<file id>:<comment id>" or "gdrive:<file id>:<comment id>:<reply id>"' } }, ['title']),
     activity: 'working',
     label: 'Making a task',
     impl: async (a, ctx) => {
@@ -498,6 +499,10 @@ export const TOOLS: ToolDef[] = [
       const rawKey = typeof a.source_key === 'string' ? a.source_key.trim() : '';
       if (rawKey.length > 300) return { output: 'source_key must be at most 300 characters; pass a shorter stable id (gmail:<thread id> or gdrive:<file id>:<comment id>).' };
       const sourceKey = rawKey;
+      const sourceParts = sourceKey.split(':');
+      const sourceBaseKey = sourceKey !== '' && ((sourceKey.startsWith('gmail:') && sourceParts.length === 3) || (sourceKey.startsWith('gdrive:') && sourceParts.length === 4))
+        ? sourceParts.slice(0, -1).join(':')
+        : null;
       // A task from a source is a to-do; without one the state is as passed (default working).
       const state = sourceKey !== '' ? 'todo' : a.state === 'todo' ? 'todo' : 'working';
       const clean = sourceKey !== '' || ctx.origin === 'self';
@@ -505,19 +510,37 @@ export const TOOLS: ToolDef[] = [
       const claim = (key: string, taskId: string): boolean =>
         db.prepare('INSERT OR IGNORE INTO task_sources(user_id,source_key,task_id,created_at) VALUES (?,?,?,?)').run(ctx.userId, key, taskId, now()).changes > 0;
       if (sourceKey !== '') {
+        // A three-part Gmail key "gmail:<thread id>:<message id>" (or a four-part Drive key
+        // "gdrive:<file id>:<comment id>:<reply id>") names one request in a thread. The thread or
+        // comment key is claimed alongside it, so a later request in the same thread (with a
+        // different message or reply id) can find the open task here; when that base key is owned
+        // by a task that still exists and is not done, the new request belongs to it.
         const claimed = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, sourceKey) as { task_id: string } | undefined;
         if (claimed) {
           const t = db.prepare('SELECT state FROM tasks WHERE id=?').get(claimed.task_id) as { state: string } | undefined;
           return { output: JSON.stringify({ already: true, id: claimed.task_id, state: t?.state ?? 'done' }) };
         }
+        if (sourceBaseKey !== null) {
+          const base = db.prepare('SELECT task_id FROM task_sources WHERE user_id=? AND source_key=?').get(ctx.userId, sourceBaseKey) as { task_id: string } | undefined;
+          if (base) {
+            const bt = db.prepare('SELECT state FROM tasks WHERE id=?').get(base.task_id) as { state: string } | undefined;
+            if (bt && bt.state !== 'done') {
+              claim(sourceKey, base.task_id);
+              return { output: JSON.stringify({ already: true, id: base.task_id, state: bt.state }) };
+            }
+          }
+        }
       }
+      // A task made from a thread (or its helper) belongs to the thread's task: the owner's Bot.
+      const homeBot = taskBotFor(ctx.botId);
       if (state === 'todo') {
         // SQLite lower()/trim() are ASCII/space-only, so normalise in JS to catch accents and newlines.
         const want = title.trim().toLowerCase();
         // Without a source key the title dedupe is per Bot, as before; with one it spans the user's
-        // tasks, so the same thread never becomes a second task on another Bot.
+        // tasks, so the same thread never becomes a second task on another Bot. Per-bot queries use
+        // the thread's home Bot.
         const candidates = sourceKey === ''
-          ? (db.prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC").all(ctx.botId) as { id: string; title: string }[])
+          ? (db.prepare("SELECT id, title FROM tasks WHERE bot_id=? AND state<>'done' ORDER BY created_at DESC").all(homeBot) as { id: string; title: string }[])
           : (db.prepare("SELECT t.id, t.title FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? AND t.state<>'done' ORDER BY t.created_at DESC").all(ctx.userId) as { id: string; title: string }[]);
         const existing = candidates.find((t) => t.title.trim().toLowerCase() === want);
         if (existing) {
@@ -536,10 +559,13 @@ export const TOOLS: ToolDef[] = [
       }
       const id = newId('task');
       db.transaction(() => {
-        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(id, ctx.botId, title, state, area, now(), now());
-        if (sourceKey !== '') claim(sourceKey, id);
+        db.prepare('INSERT INTO tasks(id,bot_id,title,state,area,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(id, homeBot, title, state, area, now(), now());
+        if (sourceKey !== '') {
+          claim(sourceKey, id);
+          if (sourceBaseKey !== null) claim(sourceBaseKey, id);
+        }
       })();
-      hub.emit(ctx.userId, { type: 'tasks', botId: ctx.botId });
+      hub.emit(ctx.userId, { type: 'tasks', botId: homeBot });
       return { output: JSON.stringify({ task_id: id }) };
     },
   },
@@ -572,9 +598,13 @@ export const TOOLS: ToolDef[] = [
       if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
       if (target.id === ctx.botId) return { output: 'That is you.' };
       if (target.kind === 'room') return { output: `"${target.name}" is a group chat; use post_to_group instead.` };
+      // A task thread is not a team member: only a helper reporting back to the thread that started it may target one.
+      const senderParent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(ctx.botId) as any)?.parent_bot_id;
+      if (isTaskThreadRow(target) && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       // A hidden bot cannot see a message nobody can read, so a self turn must not route work through one
-      // (it would sidestep the message_subagent block).
-      if (ctx.origin === 'self' && target.hidden) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
+      // (it would sidestep the message_subagent block). The Bot's own parent is the exception: a helper
+      // reports back to the thread that started it.
+      if (ctx.origin === 'self' && target.hidden && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
       if (ctx.depth >= 3) return { output: 'Too many hops between bots; answer the user directly instead.' };
       const queued = ctx.enqueueBotMessage(ctx.botId, target.id, String(a.message), ctx.depth + 1);
       if (!queued) return { output: `Not sent: ${target.name} cannot take a message right now (it is waiting on the user, background work is paused, or today's background limit is used up). No reply will come. Carry on without it, or tell the user.`, summary: 'Not sent' };
@@ -645,7 +675,8 @@ export const TOOLS: ToolDef[] = [
       const missing: string[] = [];
       for (const n of (a.bot_names ?? []) as string[]) {
         const b = botByName(ctx.userId, n);
-        if (b && b.kind !== 'room') ids.push(b.id); else missing.push(n);
+        // Task threads are not team members: a group cannot include one.
+        if (b && b.kind !== 'room' && !isTaskThreadRow(b)) ids.push(b.id); else missing.push(n);
       }
       if (ids.length < 2) return { output: `A group needs at least 2 Bots. Not found: ${missing.join(', ') || 'none'}.` };
       const id = createRoom(ctx.userId, String(a.name), [...new Set(ids)]);
@@ -904,6 +935,61 @@ export function selfDecision(botId: string, toolName: string, args: any): Decisi
   return 'ask';
 }
 
+/** Built-in tools a task thread (or any bot under one) must ask about, with the card title each uses.
+ *  The coding-delegation gate and the shell-coding-CLI check in policyFor ask for their own calls first. */
+const RESTRICTED_ASK_TOOLS = new Map<string, string>([
+  ['shell', 'Run a command on your computer'],
+  ['open_browser', 'Open the browser'],
+  ['remember', 'Save a memory'],
+  ['remember_shared', 'Save a shared memory'],
+  ['save_file', 'Save a file'],
+  ['create_routine', 'Create a routine'],
+  ['update_routine', 'Update a routine'],
+  ['delete_routine', 'Delete a routine'],
+  ['create_event_routine', 'Create an event routine'],
+  ['send_to_bot', 'Message a Bot'],
+  ['spawn_subagent', 'Start a helper'],
+  ['message_subagent', 'Message a helper'],
+]);
+
+/**
+ * The restricted gate: an ask (a block for unattended self work) for every tool a task thread or its
+ * helpers must not run unwatched; null when the call stays allowed. Policy rows and permission rules
+ * never lift it, and resolveApproval makes "Always allow" a one-off there.
+ */
+function restrictedGate(userId: string, botId: string, toolName: string, args: any, origin: Origin, base: { key: string; keys: string[]; toolkit?: string; title: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } | null {
+  const decision: Decision = origin === 'self' ? 'block' : 'ask';
+  const ask = (key: string, title: string) => ({ decision, key, keys: base.keys, toolkit: base.toolkit, title });
+  // A helper reporting back to the Bot that started it never asks; every other target does.
+  if (toolName === 'send_to_bot') {
+    const parent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(botId) as any)?.parent_bot_id;
+    const target = parent ? botByName(userId, String(args?.bot_name ?? '')) : null;
+    if (target && target.id === parent) return null;
+    return ask('send_to_bot', RESTRICTED_ASK_TOOLS.get('send_to_bot') ?? 'Message a Bot');
+  }
+  const builtIn = RESTRICTED_ASK_TOOLS.get(toolName);
+  if (builtIn || toolName.startsWith('computer_')) return ask(toolName, builtIn ?? 'Use the computer');
+  if (toolName.startsWith('COMPOSIO_')) {
+    if (DISCOVERY_META_TOOLS.has(toolName)) return null;
+    // A batch a restricted bot cannot read asks (fail closed); a purely read-only batch stays allowed.
+    const strict = strictInnerToolCalls(toolName, args);
+    if (!strict.length) return ask(toolName, toolName);
+    if (strict.every((c) => strictReadOnly(c.slug))) return null;
+    const failing = allInnerSlugs(toolName, args).filter((c) => !strictReadOnly(c.slug));
+    const accounts = new Set(failing.map((c) => c.account?.toLowerCase()).filter(Boolean) as string[]);
+    const key = failing.length ? (failing[0].account ? `${failing[0].slug}@${failing[0].account.toLowerCase()}` : failing[0].slug) : toolName;
+    const named = failing.map((c) => c.slug).join(', ') || toolName;
+    const title = accounts.size ? `${named} (${[...accounts].join(', ')} account${accounts.size > 1 ? 's' : ''})` : named;
+    return { decision, key, keys: [], toolkit: key.split('@')[0].split('_')[0].toLowerCase(), title };
+  }
+  if (!toolMap.has(toolName)) {
+    // A connected tool used by its own slug: allowed only when it strictly reads.
+    if (strictReadOnly(toolName)) return null;
+    return ask(base.key || toolName, base.title || toolName);
+  }
+  return null;
+}
+
 export function policyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
   // The email rule comes first: no policy row, permission rule or Always-allow can lift it, on any origin.
   if (emailSendBlocked(toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
@@ -928,6 +1014,18 @@ export function policyFor(userId: string, toolName: string, args: any, opts?: { 
     return { decision: 'ask', key: 'shell', keys: [], title: 'Run a command on your computer' };
   }
   const rd = ruleDecision(userId, origin, toolName, args, (n) => toolMap.has(n));
+  // Every block is decided before the restricted gate can ask: a blocked policy row, a blocked permission
+  // rule or a blocked row the wider lookup finds stays a block on a task thread too.
+  if (rd && (base.keys.some((k) => isBlockedKey(userId, k)) || rd.decision === 'block')) return { decision: 'block', key: '', keys: [], title: toolName };
+  if (rd && widerBlock(userId, toolName, args)) return { decision: 'block', key: '', keys: [], title: toolName };
+  // A blocked row for the tool is a block whatever the gate below would ask for.
+  if (isBlockedKey(userId, toolName)) return { decision: 'block', key: '', keys: [], title: toolName };
+  // The restricted gate for task threads (and any bot under one): every call a thread must not run
+  // unwatched asks, decided before any policy row, permission rule or Always-allow can lift it.
+  if (isRestrictedBot(opts?.botId)) {
+    const gated = restrictedGate(userId, opts?.botId ?? '', toolName, args, origin, base);
+    if (gated) return gated;
+  }
   // A blocked row hidden behind an ask is still a block: the rule may not make any item approvable.
   // The base decision already covers rows its own lookup found; only when a rule matched is the wider
   // per-key re-check worth running, and it must return exactly what the base lookup returned.
@@ -980,12 +1078,13 @@ function widerBlock(userId: string, toolName: string, args: any): boolean {
 
 function isBlockedKey(userId: string, key: string): boolean {
   const at = key.lastIndexOf('@');
-  if (at > 0) {
-    const p = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
-    if (p) return p.mode === 'blocked';
-  }
-  const p2 = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, at > 0 ? key.slice(0, at) : key) as any;
-  return p2?.mode === 'blocked';
+  const slug = at > 0 ? key.slice(0, at) : key;
+  const exact = db.prepare('SELECT mode FROM policies WHERE user_id=? AND tool=?').get(userId, key) as any;
+  if (exact) return exact.mode === 'blocked';
+  // A policy row is stored in the slug's own casing, so the name is also read case-insensitively: a
+  // blocked row can never be missed by a lookup that used another spelling of the same slug.
+  const any = db.prepare("SELECT mode FROM policies WHERE user_id=? AND upper(tool)=upper(?)").all(userId, slug) as any[];
+  return any.some((r) => r.mode === 'blocked');
 }
 
 function basePolicyFor(userId: string, toolName: string, args: any, opts?: { origin: Origin; botId: string }): { decision: Decision; key: string; keys: string[]; toolkit?: string; title: string } {
@@ -1059,7 +1158,11 @@ export async function runComposioTool(ctx: ToolCtx, name: string, args: any): Pr
   // Second line of defence: the gate blocks a send, but nothing else may execute one either.
   const eb = emailBlock(name, args);
   if (eb) return { output: eb.output, summary: eb.summary };
-  const r = await executeComposio(ctx.userId, name, normalizeComposioArgs(name, args));
+  const norm = normalizeComposioArgs(name, args);
+  // With Composio's workbench tools blocked, a large result offloaded to the workbench cannot be read:
+  // force the full response back inline, overriding a caller-supplied `true` (as meetings/google.ts does).
+  const wire = name === 'COMPOSIO_MULTI_EXECUTE_TOOL' ? { ...norm, sync_response_to_workbench: false } : norm;
+  const r = await executeComposio(ctx.userId, name, wire);
   const ok = r.resultType ? r.resultType === 'completed' : !r.error;
   const payload = ok ? r.data : composioFailure(r);
   let out = JSON.stringify(payload ?? null);

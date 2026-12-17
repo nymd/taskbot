@@ -5,8 +5,8 @@ import { env } from './env.js';
 import { PRIMARY_BOT } from './bot-defaults.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
-import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireUser, userFromCookieHeader, type AuthVars } from './lib/auth.js';
-import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
+import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireCookieUser, requireUser, userFromBearer, userFromCookieHeader, type AuthVars } from './lib/auth.js';
+import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, toTask, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
 import { isPaused } from './agent/origin.js';
@@ -24,6 +24,7 @@ import { deleteConversation, listConversations, openConversation } from './conve
 import { kickConversationTitles } from './conversation-titles.js';
 import type { AppAccount, AvatarColor, AvatarShape, Toolkit } from './types.js';
 import { parseArea } from './area.js';
+import { createTask, deleteTaskThread, deleteThreadsOfBot, replyTask, startTask, taskTurnResumed } from './task-threads.js';
 
 export const api = new Hono<AuthVars>();
 
@@ -61,7 +62,7 @@ function findOrCreateUser(rawEmail: string, name?: string, preferId?: string): {
 // ---------- auth ----------
 
 api.get('/auth/me', (c) => {
-  const user = userFromCookieHeader(c.req.header('cookie'));
+  const user = userFromCookieHeader(c.req.header('cookie')) ?? userFromBearer(c.req.header('authorization'));
   return c.json({ user, devLogin: env.devLogin });
 });
 
@@ -117,7 +118,7 @@ api.post('/auth/logout', (c) => { destroySession(c); return c.json({ ok: true })
 
 // everything below requires a session
 api.use('/*', async (c, next) => {
-  if (c.req.path.startsWith('/api/auth/') || c.req.path.startsWith('/api/apps/callback') || c.req.path === '/api/health') return next();
+  if (c.req.path.startsWith('/api/auth/') || c.req.path === '/api/apps/callback' || c.req.path === '/api/health') return next();
   return requireUser(c, next);
 });
 
@@ -125,21 +126,47 @@ api.use('/*', async (c, next) => {
 
 api.get('/events', (c) => {
   const user = c.get('user');
+  // The stream authenticates once when it opens, so a device token revoked afterwards must be
+  // re-checked before every write and by a 1-second timer: when it no longer names the user the
+  // stream ends. Cookie streams are unchanged.
+  const bearer = c.get('authKind') === 'device' ? c.req.header('authorization') : undefined;
+  const tokenGone = () => bearer !== undefined && !userFromBearer(bearer);
   return streamSSE(c, async (stream) => {
     const queue: string[] = [];
     let wake: (() => void) | null = null;
     const unsub = hub.subscribe(user.id, (ev) => { queue.push(JSON.stringify(ev)); wake?.(); });
     stream.onAbort(() => { unsub(); wake?.(); });
-    await stream.writeSSE({ data: JSON.stringify({ type: 'hello', serverTime: now() }) });
-    while (!stream.aborted) {
-      if (!queue.length) {
-        await Promise.race([new Promise<void>((r) => (wake = r)), new Promise((r) => setTimeout(r, 20_000))]);
-        wake = null;
-        if (!queue.length) { await stream.writeSSE({ data: JSON.stringify({ type: 'ping' }) }); continue; }
+    const recheck = bearer !== undefined ? setInterval(() => { if (tokenGone()) wake?.(); }, 1000) : null;
+    // Every write goes through here so the token is re-checked before each one; once it is gone
+    // the write reports false and the loop ends, which closes the stream.
+    const write = async (data: string): Promise<boolean> => {
+      if (tokenGone()) return false;
+      await stream.writeSSE({ data });
+      return true;
+    };
+    let tickTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (await write(JSON.stringify({ type: 'hello', serverTime: now() }))) {
+        while (!stream.aborted && !tokenGone()) {
+          if (!queue.length) {
+            const tick = new Promise<void>((r) => { tickTimer = setTimeout(r, 20_000); });
+            await Promise.race([new Promise<void>((r) => (wake = r)), tick]);
+            clearTimeout(tickTimer);
+            wake = null;
+            if (!queue.length) {
+              if (!(await write(JSON.stringify({ type: 'ping' })))) break;
+              continue;
+            }
+          }
+          while (queue.length) {
+            if (!(await write(queue.shift()!))) break;
+          }
+        }
       }
-      while (queue.length) await stream.writeSSE({ data: queue.shift()! });
+    } finally {
+      if (recheck !== null) clearInterval(recheck);
+      unsub();
     }
-    unsub();
   });
 });
 
@@ -173,6 +200,7 @@ api.delete('/bots/:id', (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
   for (const r of listRoutines(b.id)) unscheduleRoutine(r.id);
+  deleteThreadsOfBot(b.id);
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(b.id);
   const closed = db.prepare("UPDATE inbox_items SET status='done', updated_at=? WHERE user_id=? AND bot_id=? AND status IN ('open','snoozed')").run(now(), c.get('user').id, b.id);
   if (closed.changes > 0) hub.emit(c.get('user').id, { type: 'inbox' });
@@ -230,6 +258,7 @@ api.post('/bots/:id/messages', async (c) => {
     enqueue(b.id, { type: 'system', text: text.trim(), answer: text.trim(), origin: (card as any).origin as Origin, continuation: true });
   } else enqueue(b.id, { type: 'user', text: text.trim() });
   if (pendingQuestionCard) resumeWaitingTasks(userId, b.id);
+  taskTurnResumed(b.id);
   return c.json({ row });
 });
 
@@ -310,7 +339,9 @@ api.post('/approvals/:id', async (c) => {
   // Anything that is not an explicit allow is treated as allow downstream, so an unknown or missing value must not
   // silently approve a tool call the user never saw a decision for.
   if (decision !== 'allow' && decision !== 'always' && decision !== 'deny') return c.json({ error: 'invalid decision' }, 400);
-  try { resolveApproval(c.get('user').id, c.req.param('id'), decision); } catch { return c.json({ error: 'not found' }, 404); }
+  // A device cannot manage standing rules, so its "always" answer is treated as a plain allow.
+  const resolved = decision === 'always' && c.get('authKind') === 'device' ? 'allow' : decision;
+  try { resolveApproval(c.get('user').id, c.req.param('id'), resolved); } catch { return c.json({ error: 'not found' }, 404); }
   return c.json({ ok: true });
 });
 
@@ -330,6 +361,7 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   if (cardOrigin === 'user') enqueue(b.id, { type: 'user', text: `[Answer to "${row.body.question}"] ${answer}` });
   else enqueue(b.id, { type: 'system', text: `[Answer to "${row.body.question}"] ${answer}`, answer, origin: cardOrigin, continuation: true });
   resumeWaitingTasks(c.get('user').id, b.id);
+  taskTurnResumed(b.id);
   return c.json({ ok: true });
 });
 
@@ -456,15 +488,18 @@ function dismissStaleQuestionCards(botId: string, generation: number): void {
   }
 }
 
-/** The user answered something: move this bot's stalled "waiting on you" tasks back to working. */
+/** The user answered something: move this bot's stalled "waiting on you" tasks back to working.
+ *  Thread tasks live on their owner's bot but run on a separate thread, so only the thread's own
+ *  messages resume them (taskTurnResumed). */
 function resumeWaitingTasks(userId: string, botId: string) {
-  const changed = db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE bot_id=? AND state='needs_input'").run(now(), botId).changes;
+  const changed = db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE bot_id=? AND state='needs_input' AND thread_bot_id IS NULL").run(now(), botId).changes;
   if (changed) hub.emit(userId, { type: 'tasks', botId });
 }
 
 api.delete('/tasks/:id', (c) => {
-  const t = db.prepare('SELECT t.id, t.bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
+  const t = db.prepare('SELECT t.id, t.bot_id, t.thread_bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
   if (!t) return c.json({ error: 'not found' }, 404);
+  if (t.thread_bot_id) deleteTaskThread(t.thread_bot_id);
   db.prepare('DELETE FROM tasks WHERE id=?').run(t.id);
   hub.emit(c.get('user').id, { type: 'tasks', botId: t.bot_id });
   return c.json({ ok: true });
@@ -480,7 +515,24 @@ api.post('/tasks/:id/done', (c) => {
 
 api.get('/tasks', (c) => {
   const rows = db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? ORDER BY t.updated_at DESC LIMIT 200').all(c.get('user').id) as any[];
-  return c.json({ tasks: rows.map((r) => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, area: r.area === 'work' || r.area === 'personal' ? r.area : null, updatedAt: r.updated_at })) });
+  return c.json({ tasks: rows.map(toTask) });
+});
+
+api.post('/tasks', async (c) => {
+  const body = await c.req.json<{ title?: unknown }>().catch(() => null) as { title?: unknown } | null;
+  const res = createTask(c.get('user').id, String(body?.title ?? ''));
+  return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
+});
+
+api.post('/tasks/:id/start', (c) => {
+  const res = startTask(c.get('user').id, c.req.param('id'));
+  return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
+});
+
+api.post('/tasks/:id/reply', async (c) => {
+  const body = await c.req.json<{ text?: unknown }>().catch(() => null) as { text?: unknown } | null;
+  const res = replyTask(c.get('user').id, c.req.param('id'), String(body?.text ?? ''));
+  return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
 });
 
 api.patch('/tasks/:id/area', async (c) => {
@@ -686,7 +738,7 @@ api.delete('/apps/:slug', async (c) => {
 });
 
 api.get('/policies', (c) => c.json({ policies: db.prepare('SELECT tool, mode FROM policies WHERE user_id=?').all(c.get('user').id) }));
-api.delete('/policies/:tool', (c) => {
+api.delete('/policies/:tool', requireCookieUser, (c) => {
   db.prepare('DELETE FROM policies WHERE user_id=? AND tool=?').run(c.get('user').id, c.req.param('tool'));
   return c.json({ ok: true });
 });

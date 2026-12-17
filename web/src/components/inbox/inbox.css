@@ -12,6 +12,8 @@
 .inbox-row__title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-text-primary); overflow-wrap: anywhere; }
 .inbox-row__meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 .inbox-row__area { position: absolute; top: 10px; right: 12px; display: inline-flex; align-items: center; max-width: 40%; }
+/* The tag sits at the row's right edge: open its menu leftward so it stays inside the viewport. */
+.inbox-row .area-menu { left: auto; right: 0; }
 .inbox-chip { padding: 1px 6px; border-radius: var(--radius-full); font-size: 11px; font-weight: 600; line-height: 16px; background: var(--color-bg-tertiary); color: var(--color-text-secondary); }
 .inbox-chip.is-urgent { background: var(--color-danger-bg); color: var(--color-danger-text); }
 .inbox-chip.is-normal { background: var(--color-warn-bg); color: var(--color-warn-text); }
@@ -41,6 +43,8 @@
 .inbox-approval__loaderror { display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--color-danger-text); flex-wrap: wrap; }
 
 .inbox-error { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--color-danger-bg); color: var(--color-danger-text); font-size: 13px; line-height: 19px; margin-bottom: 12px; }
+
+.inbox-filter-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px; background: var(--color-bg-subtle); color: var(--color-text-secondary); font-size: 13px; line-height: 19px; margin-bottom: 12px; }
 
 .inbox-settings { margin-top: 24px; padding: 14px 16px; border-radius: 10px; box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); }
 .inbox-settings__heading { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--color-text-primary); }

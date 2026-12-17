@@ -180,6 +180,9 @@ addColumn('meetings', 'doc_dirty', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'doc_rev', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'wait_reason', 'TEXT');
 addColumn('bots', 'turn_origin', "TEXT NOT NULL DEFAULT 'user'");
+// Subagent/task-thread lineage: added here so every database has them, not only ones that ran initSubagents.
+addColumn('bots', 'parent_bot_id', 'TEXT');
+addColumn('bots', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 // The origin that asked for the approval, read back on resolution: a cleared conversation orphans its
 // cards, so the decision must never depend on the card's origin.
@@ -193,6 +196,12 @@ CREATE TABLE IF NOT EXISTS task_sources (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, source_key)
 );`);
+addColumn('tasks', 'summary', "TEXT NOT NULL DEFAULT ''");
+addColumn('tasks', 'description', "TEXT NOT NULL DEFAULT ''");
+addColumn('tasks', 'due_at', 'INTEGER');
+addColumn('tasks', 'source', 'TEXT');
+addColumn('tasks', 'important', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('tasks', 'thread_bot_id', 'TEXT');
 
 /**
  * Rename the primary Bot of users who signed up before it lost its old persona, but only while it still

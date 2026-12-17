@@ -1,0 +1,70 @@
+import Foundation
+import Testing
+
+@testable import GrokbotKit
+
+/// Parent suite for every test that goes through `StubURLProtocol`: the stub keeps its recorded
+/// state in statics and Swift Testing runs tests in parallel, so all stub-using tests are members
+/// of this one `.serialized` suite and no two of them run at the same time. The time limit turns
+/// a hang into a failure instead of stalling the whole run.
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct StubbedTests {
+    func withStub(_ body: @Sendable () async throws -> Void) async throws {
+        StubURLProtocol.reset()
+        try await body()
+        StubURLProtocol.reset()
+    }
+}
+
+/// The event stream turns data-only SSE frames into typed events, sends the bearer header and
+/// surfaces permanent failures.
+extension StubbedTests {
+    @Test func yieldsTypedEventsFromFrames() async throws {
+        try await withStub {
+            // Built explicitly: a multi-line string literal strips the newline before its closing
+            // quotes, which would leave the last frame without its terminating blank line.
+            let frames = "data: {\"type\":\"hello\",\"serverTime\":1}\n\ndata: {\"type\":\"ping\"}\n\ndata: {\"type\":\"roster\"}\n\n"
+            StubURLProtocol.enqueue(json: frames, headers: ["Content-Type": "text/event-stream"])
+            let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
+            var events: [ServerEvent] = []
+            for try await event in stream.events() {
+                events.append(event)
+                if events.count == 3 { break }
+            }
+            #expect(events == [.hello(serverTime: 1), .ping, .roster])
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.url?.path == "/api/events")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok")
+            #expect(request.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+        }
+    }
+
+    @Test func unauthorizedFailsTheStream() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(status: 401, json: #"{"error":"unauthenticated"}"#)
+            let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
+            do {
+                for try await _ in stream.events() {}
+                Issue.record("Expected the stream to fail")
+            } catch GrokbotError.unauthorized {
+                // expected
+            }
+        }
+    }
+
+    @Test func cancellationEndsTheStream() async throws {
+        try await withStub {
+            // One ping per frame, repeated: only cancellation can end the loop.
+            StubURLProtocol.enqueue(json: String(repeating: "data: {\"type\":\"ping\"}\n\n", count: 10_000))
+            let stream = EventStream(baseURL: URL(string: "https://office.example.ts.net")!, token: "tok", session: StubURLProtocol.makeSession())
+            let task = Task {
+                for try await _ in stream.events() {}
+            }
+            // Give the stream a moment to deliver its first events, then cancel.
+            try? await Task.sleep(for: .milliseconds(300))
+            task.cancel()
+            _ = try? await task.value
+            #expect(StubURLProtocol.requests.count >= 1)
+        }
+    }
+}

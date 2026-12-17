@@ -23,6 +23,7 @@ import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
 import { emailBlock, emailKeyBlocked, emailSendBlocked } from '../email-policy.js';
+import { isRestrictedBot, restrictedLabel, taskTurnPaused, taskTurnResumed, taskTurnSettled } from '../task-threads.js';
 
 const llm = llmClient(360_000);
 
@@ -182,13 +183,20 @@ export async function withOverflowRecovery(call: () => Promise<any>, hooks: Over
 
 const queues = new Map<string, Promise<void>>();
 const aborts = new Map<string, AbortController>();
+/** How many turns are queued or running per bot: when a turn ends, more than this one means
+ *  another turn already took its place, so the task thread stays working. */
+const turnDepth = new Map<string, number>();
 
 export function enqueue(botId: string, trigger: Trigger): Promise<void> {
   if (trigger.type === 'user') clearCaptchaWait(botId);
+  turnDepth.set(botId, (turnDepth.get(botId) ?? 0) + 1);
   const prev = queues.get(botId) ?? Promise.resolve();
   const next = prev.then(() => runTurn(botId, trigger)).catch((e) => console.error('[agent] turn failed', botId, e));
   queues.set(botId, next);
-  next.finally(() => { if (queues.get(botId) === next) queues.delete(botId); });
+  next.finally(() => {
+    turnDepth.set(botId, Math.max(0, (turnDepth.get(botId) ?? 1) - 1));
+    if (queues.get(botId) === next) queues.delete(botId);
+  });
   return next;
 }
 
@@ -371,6 +379,8 @@ async function runTurn(botId: string, trigger: Trigger) {
   const ctx: ToolCtx = { userId, botId, enqueueBotMessage: autoEnqueueBotMessage, depth, origin };
   setLive(botId, { isRunning: true, activity: { kind: 'thinking', since: now() }, awaiting: null, startedAt: now() });
 
+  let lastText = '';
+  let errored = false;
   try {
     // A new user message supersedes any pending approval: deny it.
     const pendingRow = db.prepare('SELECT state FROM pending_turns WHERE bot_id=?').get(botId) as any;
@@ -434,7 +444,6 @@ async function runTurn(botId: string, trigger: Trigger) {
     const system = await systemPrompt(userId, botId);
 
     let silentSteps = 0;
-    let lastText = '';
     for (let step = 0; step < MAX_STEPS; step++) {
       if (ctrl.signal.aborted) throw new Error('interrupted');
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
@@ -478,9 +487,21 @@ async function runTurn(botId: string, trigger: Trigger) {
     }
     if (trigger.type !== 'resume') {
       const reply = autoReplyFor(trigger, messagedBotIds, lastText, depth);
-      if (reply) autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
+      if (reply) {
+        const queued = autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
+        // A reply that could not be queued (the target has a pending approval, is paused, the cap is
+        // spent, or the target was removed while this turn ran) leaves a notice on the target so the
+        // report is not lost without trace. A removed target has no bot row to append it to.
+        // No turn is started and no cap slot is spent.
+        if (!queued && getBotRow(reply.toBotId)) {
+          const fromName = String(getBotRow(botId)?.name ?? 'A Bot');
+          const snippet = reply.text.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+          appendRow(reply.toBotId, 'notice', { type: 'notice', text: `${fromName} finished, but its report could not be delivered: ${snippet}`, tone: 'info' });
+        }
+      }
     }
   } catch (e: any) {
+    errored = true;
     const msg = ctrl.signal.aborted ? 'Stopped.' : `Something went wrong: ${e?.message ?? e}`;
     appendRow(botId, 'notice', { type: 'notice', text: msg, tone: ctrl.signal.aborted ? 'info' : 'error' });
     if (!ctrl.signal.aborted) console.error('[agent]', e);
@@ -495,6 +516,9 @@ async function runTurn(botId: string, trigger: Trigger) {
       setLive(botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(botId), startedAt: null });
     }
     emitBot(botId);
+    // A task thread's turn ends here: the task goes ready, or back to the user when the turn
+    // stopped, errored or ended on a pending question. A turn that paused waits on its approval.
+    if (!stillPending) taskTurnSettled(botId, { lastText, errored, queued: (turnDepth.get(botId) ?? 0) > 1 });
   }
 }
 
@@ -644,7 +668,9 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         st.calls.shift();
         continue;
       }
-      const title = origin === 'self' ? `Allow ${getBotRow(botId).name} to ${pol.title}?` : `Allow ${getBotRow(botId).name} to ${pol.title.split(': ')[1] ?? pol.title}?`;
+      // A restricted bot (a task thread or its helper) shows the task it works on, not its bot name.
+      const who = restrictedLabel(botId) ?? getBotRow(botId)?.name ?? 'the bot';
+      const title = origin === 'self' ? `Allow ${who} to ${pol.title}?` : `Allow ${who} to ${pol.title.split(': ')[1] ?? pol.title}?`;
       const card = appendRow(botId, 'card', {
         type: 'card', card: 'approval', approvalId, title,
         detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: pol.key, toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
@@ -655,6 +681,8 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
       setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key || c.name), since: now() } });
+      // A paused turn is waiting on the user: a task thread's task says so until the card is answered.
+      taskTurnPaused(botId);
       hub.emit(userId, { type: 'tasks', botId });
       // Every origin files an inbox item so the request can be answered from a phone. Self shows the
       // arguments; user and routine get fixed text that never leaks them.
@@ -663,7 +691,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
         : !fits
           ? 'Waiting for your answer. This request is too large to show here: open the chat to answer it.'
           : 'Waiting for your answer. Open Review to see the full request.';
-      fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title: `${getBotRow(botId).name} is waiting for your approval`, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
+      fileItem(userId, { botId, kind: 'decision', priority: origin === 'user' ? 'normal' : 'urgent', source: 'approval', dedupeKey: approvalKey(approvalId), title: `${restrictedLabel(botId) ?? getBotRow(botId)?.name ?? 'the bot'} is waiting for your approval`, body: itemBody, recommendation: 'Open the chat to see the full action and allow or decline it.' });
       return true;
     }
 
@@ -898,9 +926,10 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   }
   // A truncated card hides "Always allow" in the UI: the user could not read the whole request, so a
   // POST of "always" (however it arrived) is downgraded to a one-off allow, like self and delegations.
+  // A restricted bot (a task thread or its helper) never gets a standing permission either.
   const row = getRow(ap.bot_id, ap.row_seq);
   const truncated = row?.kind === 'card' && (row.body as any)?.card === 'approval' && (row.body as any)?.truncated === true && (row.body as any)?.approvalId === approvalId;
-  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated) ? 'allow' : decision;
+  const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated || isRestrictedBot(ap.bot_id)) ? 'allow' : decision;
   const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
   if (effective === 'always') {
@@ -917,4 +946,5 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   if (card && card.body.type === 'card' && card.body.card === 'approval' && card.body.approvalId === approvalId) updateRow(ap.bot_id, ap.row_seq, { ...card.body, status });
   resolveByKey(userId, approvalKey(approvalId));
   enqueue(ap.bot_id, { type: 'resume' });
+  taskTurnResumed(ap.bot_id);
 }
