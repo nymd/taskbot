@@ -8,7 +8,7 @@ import './p1-schema.js';
 export type CommitmentDirection = 'by_user' | 'to_user';
 export type CommitmentStatus = 'proposed' | 'open' | 'done' | 'dropped';
 export interface Commitment { id: string; direction: CommitmentDirection; counterparty: string; summary: string; dueAt: number | null; status: CommitmentStatus; createdAt: number; updatedAt: number }
-export interface CommitmentInput { direction: CommitmentDirection; counterparty?: string; summary: string; dueAt?: number | null; botId?: string | null }
+export interface CommitmentInput { direction: CommitmentDirection; counterparty?: string; summary: string; dueAt?: number | null; botId?: string | null; channelBotId?: string | null }
 export interface CommitmentPatch { direction?: CommitmentDirection; counterparty?: string; summary?: string; dueAt?: number | null; status?: CommitmentStatus }
 
 const SUMMARY_MAX = 500;
@@ -16,6 +16,16 @@ const COUNTERPARTY_MAX = 200;
 
 function toCommitment(r: any): Commitment {
   return { id: r.id, direction: r.direction, counterparty: r.counterparty, summary: r.summary, dueAt: r.due_at ?? null, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at };
+}
+
+/**
+ * The Bot id of the channel thread a Bot's writes belong to, or null for the user's main chat. Loaded
+ * on first use: a static import here would close channels -> agent/loop -> tools -> this module.
+ */
+let scopeOf: ((botId: string | null | undefined) => string | null) | null = null;
+async function channelScopeOf(botId: string | null | undefined): Promise<string | null> {
+  if (!scopeOf) scopeOf = (await import('./channels.js')).channelScopeOf;
+  return scopeOf(botId);
 }
 
 const rowById = (id: string) => db.prepare('SELECT * FROM commitments WHERE id=?').get(id) as any;
@@ -51,14 +61,25 @@ function pickStatus(v: unknown): CommitmentStatus {
   throw new Error('status must be proposed, open, done or dropped');
 }
 
-export function listCommitments(userId: string, status?: CommitmentStatus): Commitment[] {
-  const rows = (status
-    ? db.prepare('SELECT * FROM commitments WHERE user_id=? AND status=? ORDER BY created_at DESC, rowid DESC').all(userId, status)
-    : db.prepare('SELECT * FROM commitments WHERE user_id=? ORDER BY created_at DESC, rowid DESC').all(userId)) as any[];
+/** Pass this for "no restriction at all": the owner's HTTP routes and owner-facing reminders see every row. */
+export const ALL_SCOPES: unique symbol = Symbol('all scopes');
+
+const scopeClause = (scope: string | null | typeof ALL_SCOPES): { sql: string; args: any[] } =>
+  scope === ALL_SCOPES
+    ? { sql: '', args: [] }
+    : scope === null
+      ? { sql: ' AND channel_bot_id IS NULL', args: [] }
+      : { sql: ' AND channel_bot_id IS ?', args: [scope] };
+
+export function listCommitments(userId: string, status?: CommitmentStatus, scope: string | null | typeof ALL_SCOPES = null): Commitment[] {
+  const s = scopeClause(scope);
+  const where = `WHERE user_id=?${s.sql}`;
+  const all = db.prepare(`SELECT * FROM commitments ${where}${status ? ' AND status=?' : ''} ORDER BY created_at DESC, rowid DESC`);
+  const rows = (status ? all.all(userId, ...s.args, status) : all.all(userId, ...s.args)) as any[];
   return rows.map(toCommitment);
 }
 
-export function createCommitment(userId: string, input: CommitmentInput, status: CommitmentStatus): Commitment {
+export async function createCommitment(userId: string, input: CommitmentInput, status: CommitmentStatus): Promise<Commitment> {
   const direction = pickDirection(input?.direction);
   const summary = pickSummary(input?.summary);
   const counterparty = pickCounterparty(input?.counterparty);
@@ -66,8 +87,9 @@ export function createCommitment(userId: string, input: CommitmentInput, status:
   const st = pickStatus(status);
   const t = now();
   const id = newId('cmt');
-  db.prepare('INSERT INTO commitments(id,user_id,bot_id,direction,counterparty,summary,due_at,status,notified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,NULL,?,?)')
-    .run(id, userId, input?.botId ?? null, direction, counterparty, summary, dueAt, st, t, t);
+  const scope = await channelScopeOf(input?.botId);
+  db.prepare('INSERT INTO commitments(id,user_id,bot_id,direction,counterparty,summary,due_at,status,channel_bot_id,notified_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(id, userId, input?.botId ?? null, direction, counterparty, summary, dueAt, st, scope, null, t, t);
   return toCommitment(rowById(id));
 }
 
@@ -151,7 +173,7 @@ export function initCommitments(): void {
 export const commitmentsApi = new Hono<AuthVars>();
 commitmentsApi.use('*', requireUser);
 
-commitmentsApi.get('/', (c) => c.json({ items: listCommitments(c.get('user').id) }));
+commitmentsApi.get('/', (c) => c.json({ items: listCommitments(c.get('user').id, undefined, ALL_SCOPES) }));
 
 commitmentsApi.post('/', async (c) => {
   const user = c.get('user');
@@ -159,7 +181,7 @@ commitmentsApi.post('/', async (c) => {
   try { b = await c.req.json(); } catch { return c.json({ error: 'invalid body' }, 400); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
   try {
-    const item = createCommitment(user.id, { direction: b.direction, counterparty: b.counterparty, summary: b.summary, dueAt: b.dueAt }, 'open');
+    const item = await createCommitment(user.id, { direction: b.direction, counterparty: b.counterparty, summary: b.summary, dueAt: b.dueAt }, 'open');
     return c.json({ item });
   } catch (e: any) {
     return c.json({ error: e?.message ?? String(e) }, 400);

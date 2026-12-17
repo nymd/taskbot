@@ -8,8 +8,10 @@ import { enqueue, isBotBusy, SELF_OMITTED_OUTPUT, setComposioToolsForTests, setM
 import { setPaused } from '../src/agent/origin.js';
 import { INBOX_TOOLS } from '../src/agent/tools-inbox.js';
 import { initSubagents } from '../src/agent/subagents.js';
+import { initChannels } from '../src/channels.js';
 
 initSubagents();
+initChannels();
 setComposioToolsForTests(async () => []);
 
 const app = new Hono().route('/api', api);
@@ -219,4 +221,54 @@ test('file_finding refuses the reserved source "approval" and an "approval:" ded
   assert.equal(after, before, 'nothing was stored');
   const r3 = await tool.impl({ kind: 'finding', title: 'x', source: 'email', dedupe_key: 'email:thread-1' }, ctx);
   assert.ok(r3.output.includes('"ok":true'), r3.output);
+});
+
+// ---------- 5. file_finding keeps a channel's dedupe keys inside the channel ----------
+
+test('file_finding keys from a channel stay in that channel and the main-scope item is untouched', async () => {
+  initChannels();
+  seed('b_ff3g', 'u_ff3g');
+  db.prepare("INSERT OR IGNORE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_ff3g-ch', 'u_ff3g', 'Channel', 'Channel', 1, now(), now());
+  db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('chn_ff3g', 'u_ff3g', 'Channel', 'ch-ff3g', 'topic', 'blue', '', 'b_ff3g-ch', now(), now());
+  const tool = INBOX_TOOLS.find((t) => t.name === 'file_finding')!;
+  const mainCtx: any = { userId: 'u_ff3g', botId: 'b_ff3g', enqueueBotMessage: () => undefined, depth: 0, origin: 'user' };
+  const chCtx: any = { userId: 'u_ff3g', botId: 'b_ff3g-ch', enqueueBotMessage: () => undefined, depth: 0, origin: 'user' };
+
+  const m = await tool.impl({ kind: 'finding', title: 'Main item', dedupe_key: 'K' }, mainCtx);
+  assert.ok(m.output.includes('"ok":true'), m.output);
+  const c = await tool.impl({ kind: 'finding', title: 'Channel item', dedupe_key: 'K' }, chCtx);
+  assert.ok(c.output.includes('"ok":true'), c.output);
+  const c2 = await tool.impl({ kind: 'finding', title: 'Channel item again', dedupe_key: 'K' }, chCtx);
+  assert.ok(c2.output.includes('"ok":true'), c2.output);
+
+  const rows = db.prepare("SELECT * FROM inbox_items WHERE user_id='u_ff3g' ORDER BY created_at").all() as any[];
+  assert.equal(rows.length, 2, 'the main item and the channel item, with the channel filing once');
+  const main = rows.find((r) => r.dedupe_key === 'K')!;
+  assert.equal(main.title, 'Main item', 'the channel did not overwrite the main item');
+  const chRow = rows.find((r) => r.dedupe_key === 'channel:b_ff3g-ch:k')!;
+  assert.ok(chRow, `the channel key carries its own prefix: ${rows.map((r) => r.dedupe_key).join(', ')}`);
+  assert.equal(chRow.title, 'Channel item again', 'the second channel filing updated its own item');
+  assert.equal((JSON.parse(String(c.output)) as any).id, (JSON.parse(String(c2.output)) as any).id, 'the same channel dedupes onto one item');
+
+  db.prepare("DELETE FROM channels WHERE id='chn_ff3g'").run();
+  db.prepare("DELETE FROM bots WHERE id='b_ff3g-ch'").run();
+  db.prepare("DELETE FROM inbox_items WHERE user_id='u_ff3g'").run();
+});
+
+test('file_finding refuses a model-supplied dedupe_key starting with "channel:" from the main chat', async () => {
+  initChannels();
+  seed('b_ff3h', 'u_ff3h');
+  db.prepare("INSERT OR IGNORE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_ff3h-ch', 'u_ff3h', 'Channel', 'Channel', 1, now(), now());
+  db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run('chn_ff3h', 'u_ff3h', 'Channel', 'ch-ff3h', 'topic', 'blue', '', 'b_ff3h-ch', now(), now());
+  const tool = INBOX_TOOLS.find((t) => t.name === 'file_finding')!;
+  const mainCtx: any = { userId: 'u_ff3h', botId: 'b_ff3h', enqueueBotMessage: () => undefined, depth: 0, origin: 'user' };
+  const before = (db.prepare("SELECT COUNT(*) c FROM inbox_items WHERE user_id='u_ff3h'").get() as any).c;
+  const r = await tool.impl({ kind: 'finding', title: 'x', dedupe_key: 'channel:b_ff3h-ch:K' }, mainCtx);
+  assert.match(r.output, /reserved|channel/i);
+  const after = (db.prepare("SELECT COUNT(*) c FROM inbox_items WHERE user_id='u_ff3h'").get() as any).c;
+  assert.equal(after, before, 'nothing was stored');
+  db.prepare("DELETE FROM channels WHERE id='chn_ff3h'").run();
+  db.prepare("DELETE FROM bots WHERE id='b_ff3h-ch'").run();
 });

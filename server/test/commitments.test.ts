@@ -1,7 +1,9 @@
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
-import { commitmentsApi, commitmentsTick, createCommitment, updateCommitment } from '../src/commitments.js';
+import { commitmentsApi, commitmentsTick, createCommitment, listCommitments, updateCommitment } from '../src/commitments.js';
+import { channelRootOf, channelScopeOf, deleteChannel, initChannels } from '../src/channels.js';
+import { toolMap, type ToolCtx } from '../src/agent/tools.js';
 import { inboxApi, setInboxClockForTests } from '../src/inbox.js';
 
 const T0 = Date.parse('2026-03-05T10:00:00.000Z');
@@ -10,9 +12,21 @@ let t = T0;
 
 db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_cmt_a', 'u_cmt_a@example.test', 'A', T0);
 db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_cmt_b', 'u_cmt_b@example.test', 'B', T0);
+// A channel thread and a helper below it, for the scoping tests below.
+initChannels();
 for (const userId of ['u_cmt_a', 'u_cmt_b']) {
   db.prepare('INSERT INTO auth_sessions(token,user_id,created_at,expires_at) VALUES (?,?,?,?)').run(`tok_${userId}`, userId, now(), now() + 30 * DAY);
+  db.prepare('INSERT OR IGNORE INTO bots(id,user_id,name,label,hidden,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').run(`${userId}-ch`, userId, 'Channel A', 'Channel', 1, null, T0, T0);
+  db.prepare('INSERT OR IGNORE INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(`${userId}-ch-helper`, userId, 'Helper', `${userId}-ch`, T0, T0);
+  db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run(`chn_${userId}`, userId, 'Channel A', `a-${userId}`, 'topic', 'blue', '', `${userId}-ch`, T0, T0);
 }
+
+/** Run a tool as the named Bot, so a channel thread or its helper can be the caller. */
+const callAs = async (name: string, userId: string, botId: string, args: any, origin: 'user' | 'routine' | 'self' = 'self') => {
+  const ctx = { userId, botId, depth: 0, origin, enqueueBotMessage: () => {} } as unknown as ToolCtx;
+  return toolMap.get(name)!.impl(args, ctx);
+};
 const cookie = (u: string) => `grokbot_session=tok_${u}`;
 
 setInboxClockForTests(() => t);
@@ -136,7 +150,7 @@ test('invalid input is a 400 with a readable error', async () => {
 });
 
 test('the tick files one open due commitment once and never again', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'S'.repeat(250), dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'S'.repeat(250), dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const rows = itemsOf('u_cmt_a');
@@ -161,7 +175,7 @@ test('the tick files one open due commitment once and never again', async () => 
 });
 
 test('a third tick files nothing after the user marks the item done', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const first = itemsOf('u_cmt_a')[0];
@@ -173,9 +187,9 @@ test('a third tick files nothing after the user marks the item done', async () =
 });
 
 test('proposed, done and not-yet-due rows file nothing', async () => {
-  const proposed = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'p', dueAt: T0 - DAY }, 'proposed');
-  const done = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'd', dueAt: T0 - DAY }, 'done');
-  const future = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'f', dueAt: T0 + DAY }, 'open');
+  const proposed = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'p', dueAt: T0 - DAY }, 'proposed');
+  const done = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'd', dueAt: T0 - DAY }, 'done');
+  const future = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'f', dueAt: T0 + DAY }, 'open');
   t = T0;
   commitmentsTick(t);
   assert.deepEqual(itemsOf('u_cmt_a'), []);
@@ -185,7 +199,7 @@ test('proposed, done and not-yet-due rows file nothing', async () => {
 });
 
 test('moving dueAt later then passing it files again', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'pay rent', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'pay rent', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const first = itemsOf('u_cmt_a')[0];
@@ -209,7 +223,7 @@ test('moving dueAt later then passing it files again', async () => {
 });
 
 test('reopening a done or dropped commitment with a past due date notifies again', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   assert.equal(itemsOf('u_cmt_a').length, 1);
@@ -237,7 +251,7 @@ test('reopening a done or dropped commitment with a past due date notifies again
 });
 
 test('a summary-only patch does not reset notified_at', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   assert.equal(itemsOf('u_cmt_a').length, 1);
@@ -250,7 +264,7 @@ test('a summary-only patch does not reset notified_at', async () => {
 });
 
 test('completing the commitment closes its open item', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'to_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'to_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const item = itemsOf('u_cmt_a')[0];
@@ -259,7 +273,7 @@ test('completing the commitment closes its open item', async () => {
   assert.equal(itemRow(item.id).status, 'done');
   assert.equal(openItems('u_cmt_a').length, 0);
 
-  const c2 = createCommitment('u_cmt_a', { direction: 'to_user', summary: 'y', dueAt: T0 + DAY }, 'open');
+  const c2 = await createCommitment('u_cmt_a', { direction: 'to_user', summary: 'y', dueAt: T0 + DAY }, 'open');
   t += DAY;
   commitmentsTick(t);
   const dropped = await req('u_cmt_a', 'PATCH', `/${c2.id}`, { status: 'dropped' });
@@ -268,7 +282,7 @@ test('completing the commitment closes its open item', async () => {
 });
 
 test('a dismissed item does not block the next due time: a new open item exists', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const first = itemsOf('u_cmt_a')[0];
@@ -289,7 +303,7 @@ test('a dismissed item does not block the next due time: a new open item exists'
 });
 
 test('moving dueAt while the item is open resolves it; the later tick leaves exactly one open item', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const first = itemsOf('u_cmt_a')[0];
@@ -304,8 +318,8 @@ test('moving dueAt while the item is open resolves it; the later tick leaves exa
 });
 
 test('a trigger aborting one key keeps notified_at NULL; dropping it files on the next tick', async () => {
-  const a = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'a', dueAt: T0 + DAY }, 'open');
-  const b = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'b', dueAt: T0 + DAY }, 'open');
+  const a = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'a', dueAt: T0 + DAY }, 'open');
+  const b = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'b', dueAt: T0 + DAY }, 'open');
   const keyA = `commitment:${a.id}:${T0 + DAY}:${T0 + DAY}`;
   db.exec(`CREATE TRIGGER cmt_abort BEFORE INSERT ON inbox_items WHEN NEW.dedupe_key='${keyA}' BEGIN SELECT RAISE(ABORT, 'boom'); END;`);
   try {
@@ -325,7 +339,7 @@ test('a trigger aborting one key keeps notified_at NULL; dropping it files on th
 });
 
 test('moving dueAt back to a dismissed due time files again', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const first = itemsOf('u_cmt_a')[0];
@@ -348,8 +362,8 @@ test('moving dueAt back to a dismissed due time files again', async () => {
   assert.equal(cmtRow(c.id).notified_at, t);
 });
 
-test('a patch key present with undefined leaves the field unchanged; null still clears dueAt', () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'x', dueAt: T0 + DAY }, 'open');
+test('a patch key present with undefined leaves the field unchanged; null still clears dueAt', async () => {
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', counterparty: 'Alice', summary: 'x', dueAt: T0 + DAY }, 'open');
   const unchanged = updateCommitment('u_cmt_a', c.id, { direction: undefined, counterparty: undefined, summary: undefined, dueAt: undefined, status: undefined });
   assert.equal(unchanged!.direction, 'by_user');
   assert.equal(unchanged!.counterparty, 'Alice');
@@ -361,7 +375,7 @@ test('a patch key present with undefined leaves the field unchanged; null still 
 });
 
 test('deleting a commitment with an open item closes the item', async () => {
-  const c = createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
+  const c = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'x', dueAt: T0 + DAY }, 'open');
   t = T0 + DAY;
   commitmentsTick(t);
   const item = itemsOf('u_cmt_a')[0];
@@ -369,4 +383,43 @@ test('deleting a commitment with an open item closes the item', async () => {
   assert.equal(deleted.status, 200);
   assert.equal(itemRow(item.id).status, 'done');
   assert.equal(openItems('u_cmt_a').length, 0);
+});
+
+test('a commitment tracked in a channel is listed only from that channel', async () => {
+  const tracked = await callAs('track_commitment', 'u_cmt_a', 'u_cmt_a-ch', { direction: 'by_user', summary: 'send the brief' });
+  assert.ok(!String(tracked.output).includes('error'), String(tracked.output));
+  const row = db.prepare("SELECT * FROM commitments WHERE user_id='u_cmt_a' AND summary='send the brief'").get() as any;
+  assert.equal(row.channel_bot_id, 'u_cmt_a-ch');
+
+  // Track it as accepted so list_commitments shows it.
+  db.prepare("UPDATE commitments SET status='open' WHERE id=?").run(row.id);
+
+  const listed = JSON.parse(String((await callAs('list_commitments', 'u_cmt_a', 'u_cmt_a-ch', {})).output));
+  assert.deepEqual(listCommitments('u_cmt_a', 'open', 'u_cmt_a-ch').map((c) => c.id), [row.id]);
+  // A helper below the channel thread is in the same channel: its scope is the thread's id.
+  assert.deepEqual(listCommitments('u_cmt_a', 'open', channelScopeOf('u_cmt_a-ch-helper')).map((c) => c.id), [row.id]);
+
+  // The main chat and another channel see nothing.
+  assert.deepEqual(listCommitments('u_cmt_a', 'open'), [], 'the main scope sees nothing');
+  assert.deepEqual(listCommitments('u_cmt_a', 'open', 'u_cmt_b-ch'), [], 'another channel sees nothing');
+  assert.deepEqual(JSON.parse(String((await callAs('list_commitments', 'u_cmt_a', 'u_cmt_a-bot', {})).output)), [], 'the main chat tool sees nothing');
+});
+
+test('the owner HTTP routes keep returning every commitment whatever its channel', async () => {
+  await callAs('track_commitment', 'u_cmt_a', 'u_cmt_a-ch', { direction: 'by_user', summary: 'channel one' });
+  db.prepare("UPDATE commitments SET status='open' WHERE user_id='u_cmt_a'").run();
+  const res = await req('u_cmt_a', 'GET', '/');
+  const items = (await json(res)).items as any[];
+  assert.deepEqual(items.map((i) => i.summary).sort(), ['channel one']);
+});
+
+test('deleting a channel leaves its commitments in the main scope instead of orphaning them', async () => {
+  const made = await createCommitment('u_cmt_a', { direction: 'by_user', summary: 'channel one', botId: 'u_cmt_a-ch' }, 'open');
+  assert.equal(made.id, (db.prepare("SELECT id FROM commitments WHERE user_id='u_cmt_a' AND summary='channel one'").get() as any).id);
+
+  deleteChannel('u_cmt_a', db.prepare('SELECT * FROM channels WHERE id=?').get('chn_u_cmt_a') as any);
+
+  const row = db.prepare("SELECT * FROM commitments WHERE user_id='u_cmt_a' AND summary='channel one'").get() as any;
+  assert.equal(row.channel_bot_id, null, 'the commitment is now in the main scope');
+  assert.deepEqual(listCommitments('u_cmt_a', 'open').map((c) => c.id), [row.id], 'the main chat lists it again');
 });

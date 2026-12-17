@@ -49,3 +49,11 @@ CREATE TABLE IF NOT EXISTS p1_slots (
   PRIMARY KEY (user_id, slot_key)
 );
 `);
+
+// Idempotent column migration for commitments, which this module creates after db.ts has loaded.
+// channel_bot_id is the Bot of the channel thread a commitment was proposed in, or NULL for the
+// user's main scope.
+{
+  const cols = db.prepare('PRAGMA table_info(commitments)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'channel_bot_id')) db.exec('ALTER TABLE commitments ADD COLUMN channel_bot_id TEXT');
+}

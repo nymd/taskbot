@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { api } from '../src/routes.js';
 import { roomsApi } from '../src/routes-rooms.js';
-import { channelsApi, initChannels, CHANNEL_GREETING } from '../src/channels.js';
+import { channelsApi, channelScopeOf, initChannels, CHANNEL_GREETING } from '../src/channels.js';
 import { listRows, loadHistory } from '../src/store.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
@@ -263,6 +263,23 @@ test('delete removes the channel and its thread subtree, re-homes tasks, closes 
   assert.equal(db.prepare('SELECT 1 FROM routines WHERE id=?').get('r_ch7'), undefined);
   // The primary Bot is untouched.
   assert.ok(botRow('b_ch7'));
+});
+
+test('channelScopeOf walks parent_bot_id to the channel thread and is null outside any channel', async () => {
+  const session = seed('b_chScope', true);
+  const ch = await createChannel(session, 'Scope');
+  const threadId = ch.thread.id;
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_chScope_child', 'u_b_chScope', 'Helper', threadId, t, t);
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_chScope_grand', 'u_b_chScope', 'Grand', 'b_chScope_child', t, t);
+
+  assert.equal(channelScopeOf(threadId), threadId, 'the thread itself is its own scope');
+  assert.equal(channelScopeOf('b_chScope_child'), threadId, 'a helper below the thread takes the thread scope');
+  assert.equal(channelScopeOf('b_chScope_grand'), threadId, 'a grandchild below the thread takes the thread scope');
+  assert.equal(channelScopeOf('b_chScope'), null, 'the primary Bot is in the main scope');
+  assert.equal(channelScopeOf('missing_bot'), null, 'an unknown Bot is in the main scope');
+  assert.equal(channelScopeOf(null), null);
+  assert.equal(channelScopeOf(undefined), null);
 });
 
 test('the channel thread never enters the bot list', async () => {

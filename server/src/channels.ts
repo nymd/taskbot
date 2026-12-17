@@ -67,6 +67,15 @@ export function channelRootOf(botId: string | null | undefined): string | null {
   return null;
 }
 
+/**
+ * The scope key a Bot's writes belong to: the channel thread's Bot id when the Bot is a channel
+ * thread or sits below one, null for the user's main scope. Anything stored per channel keeps to its
+ * own channel with this, so a channel's work never shows in another channel or in the main chat.
+ */
+export function channelScopeOf(botId: string | null | undefined): string | null {
+  return channelRootOf(botId);
+}
+
 /** Whether a Bot is a channel thread or descended from one (like isRestrictedBot, for channels). */
 export function isChannelBot(botId: string | null | undefined): boolean {
   return !!channelRootOf(botId);
@@ -145,6 +154,11 @@ export function deleteChannel(userId: string, ch: any): void {
     db.prepare('DELETE FROM screens WHERE bot_id=?').run(id);
     db.prepare('DELETE FROM bots WHERE id=?').run(id);
   }
+  // The channel is going away; its documents and commitments stay with the user, in the main scope.
+  const bots = subtreeOf(ch.thread_bot_id);
+  const marks = bots.map(() => '?').join(',');
+  db.prepare(`UPDATE deliverables SET channel_bot_id=NULL WHERE channel_bot_id IN (${marks})`).run(...bots);
+  db.prepare(`UPDATE commitments SET channel_bot_id=NULL WHERE channel_bot_id IN (${marks})`).run(...bots);
   db.prepare('DELETE FROM channels WHERE id=?').run(ch.id);
   hub.emit(userId, { type: 'channels' });
   if (primary) hub.emit(userId, { type: 'tasks', botId: primary.id });

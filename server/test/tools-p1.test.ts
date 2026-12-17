@@ -70,17 +70,17 @@ test('recall_shared never returns proposed, outdated or another user rows; match
 });
 
 test('list_commitments returns only open rows of this user, at most 50', async () => {
-  const open = createCommitment('u_p1_a', { direction: 'to_user', summary: 'open one' }, 'open');
-  createCommitment('u_p1_a', { direction: 'to_user', summary: 'proposed one' }, 'proposed');
-  const done = createCommitment('u_p1_a', { direction: 'to_user', summary: 'done one' }, 'done');
-  const dropped = createCommitment('u_p1_a', { direction: 'to_user', summary: 'dropped one' }, 'dropped');
+  const open = await createCommitment('u_p1_a', { direction: 'to_user', summary: 'open one' }, 'open');
+  await createCommitment('u_p1_a', { direction: 'to_user', summary: 'proposed one' }, 'proposed');
+  const done = await createCommitment('u_p1_a', { direction: 'to_user', summary: 'done one' }, 'done');
+  const dropped = await createCommitment('u_p1_a', { direction: 'to_user', summary: 'dropped one' }, 'dropped');
   updateCommitment('u_p1_a', done.id, { status: 'done' });
   updateCommitment('u_p1_a', dropped.id, { status: 'dropped' });
-  createCommitment('u_p1_b', { direction: 'to_user', summary: 'other user open' }, 'open');
+  await createCommitment('u_p1_b', { direction: 'to_user', summary: 'other user open' }, 'open');
   const r = await call('list_commitments', 'u_p1_a', {});
   const j = JSON.parse(String(r.output));
   assert.deepEqual(j.map((c: any) => c.id), [open.id]);
-  for (let i = 0; i < 55; i += 1) createCommitment('u_p1_a', { direction: 'to_user', summary: `open bulk ${i}` }, 'open');
+  for (let i = 0; i < 55; i += 1) await createCommitment('u_p1_a', { direction: 'to_user', summary: `open bulk ${i}` }, 'open');
   const r2 = await call('list_commitments', 'u_p1_a', {});
   assert.equal(JSON.parse(String(r2.output)).length, 50);
 });
