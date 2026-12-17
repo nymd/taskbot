@@ -167,6 +167,10 @@ extension StubbedTests {
         consumer.cancel()
         _ = try? await consumer.value
         #expect(HelloThenFailProtocol.requests.count >= 2)
-        #expect(elapsed < 0.9, "A connection that delivered a hello must reset the backoff even when it then fails")
+        // A failed connection that never delivered a hello would back off by `initialDelay` (1s)
+        // before reconnecting, so reaching the second request well under that delay proves the
+        // hello reset the backoff. The bound keeps ~4x headroom over the 1s backoff for a loaded
+        // machine; it is far below the backoff itself, so a missing reset still fails it.
+        #expect(elapsed < 0.25, "A connection that delivered a hello must reset the backoff even when it then fails")
     }
 }
