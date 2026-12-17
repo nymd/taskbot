@@ -104,7 +104,6 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   initBriefings();
   initCalendarWatch();
   initReliability();
-  recoverTaskDrafts();
   try {
     backfillMeetingIndex();
   } catch (e: any) {
@@ -116,3 +115,5 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
     console.warn(`[meetings] doc refresh resume: ${e?.message ?? e}`);
   }
 }
+
+recoverTaskDrafts();

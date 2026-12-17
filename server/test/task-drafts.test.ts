@@ -2,6 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { taskDraftsApi, recoverTaskDrafts, setSendDeadlineForTests } from '../src/task-drafts.js';
@@ -148,6 +149,10 @@ test('control characters are refused even inside a display name', async () => {
   assert.equal((await draftsOf(taskId)).length, 0);
   const r2 = await propose(taskId, { to: ['a@b.test'], subject: 's\u0000', body: 'b' });
   assert.ok(String(r2.output).includes('control characters'));
+  for (const bad of ['', ' ', ' ']) {
+    assert.ok(String((await propose(taskId, { to: ['Bob' + bad + 'Evil <x@y.test>'], subject: 's', body: 'b' })).output).includes('control characters'), 'recipient ' + bad.charCodeAt(0));
+    assert.ok(String((await propose(taskId, { to: ['a@b.test'], subject: 's' + bad, body: 'b' })).output).includes('control characters'), 'subject ' + bad.charCodeAt(0));
+  }
 });
 
 test('account resolution: one account is used, several need a selector, a selector matches by id or label', async () => {
@@ -474,4 +479,15 @@ test('with ALLOW_EMAIL_SEND unset the route still sends while a real agent turn 
     if (saved !== undefined) process.env.ALLOW_EMAIL_SEND = saved;
     setModelCallForTests(null);
   }
+});
+
+test('recoverTaskDrafts runs at startup regardless of GROKBOT_NO_SCHEDULER', () => {
+  const src = readFileSync(fileURLToPath(new URL('../src/index.ts', import.meta.url)), 'utf8');
+  const noSched = src.indexOf("GROKBOT_NO_SCHEDULER");
+  assert.ok(noSched !== -1, 'index.ts still has the scheduler guard');
+  const call = src.indexOf('recoverTaskDrafts();');
+  assert.ok(call !== -1, 'index.ts calls recoverTaskDrafts()');
+  const lineStart = src.lastIndexOf('\n', call) + 1;
+  const line = src.slice(lineStart, src.indexOf('\n', call));
+  assert.equal(line, 'recoverTaskDrafts();', 'the call is top level, not indented inside the guard');
 });

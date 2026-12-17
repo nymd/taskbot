@@ -117,8 +117,8 @@ async function draftsFor(userId: string, taskId: string): Promise<TaskDraft[]> {
 
 // ---------- validation ----------
 
-/** CR, LF and every other control character: parseAddress would accept newlines inside a display name. */
-const CTRL = /[\u0000-\u001F\u007F]/;
+/** C0, DEL, C1 controls and the U+2028/U+2029 line separators: parseAddress accepts them inside a display name. */
+const CTRL = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
 
 function checkSubject(v: unknown): string | null {
   if (typeof v !== 'string') return 'subject must be a string';
