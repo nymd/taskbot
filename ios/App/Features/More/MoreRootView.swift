@@ -83,9 +83,10 @@ struct MoreRootView: View {
     }
 
     private func refreshNotificationStatus() {
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
+        UNUserNotificationCenter.current().getNotificationSettings { @Sendable settings in
+            let status = settings.authorizationStatus
             Task { @MainActor in
-                notificationStatus = settings.authorizationStatus
+                notificationStatus = status
             }
         }
     }

@@ -145,7 +145,7 @@ final class AppSession {
             return
         }
         didAskPushPermission = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { @Sendable _, _ in
             Task { @MainActor in
                 UIApplication.shared.registerForRemoteNotifications()
             }
