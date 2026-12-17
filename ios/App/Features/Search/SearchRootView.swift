@@ -12,32 +12,33 @@ struct SearchRootView: View {
     @State private var hasLoaded = false
 
     var body: some View {
-        stableContent
-            .background(Theme.background)
-            .navigationTitle("Search")
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Bots, chats and settings")
-            .navigationDestination(item: $opened) { target in
-                ChatView(target: target, model: model)
-                    .id(target.id)
-            }
-            .task {
-                model.onUnauthorized = { session.handleUnauthorized() }
-                await reload()
-            }
+        ZStack {
+            content
+        }
+        .background(Theme.background)
+        .navigationTitle("Search")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Bots, chats and settings")
+        .navigationDestination(item: $opened) { target in
+            ChatView(target: target, model: model)
+                .id(target.id)
+        }
+        .task {
+            model.onUnauthorized = { session.handleUnauthorized() }
+            await reload()
+        }
     }
 
-    private var stableContent: some View {
-        Group {
-            if model.bots.isEmpty, let error = model.error {
-                errorState(error)
-            } else if model.bots.isEmpty, !hasLoaded {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if results.isEmpty {
-                emptyList
-            } else {
-                resultList
-            }
+    @ViewBuilder
+    private var content: some View {
+        if model.bots.isEmpty, let error = model.error {
+            errorState(error)
+        } else if model.bots.isEmpty, !hasLoaded {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if results.isEmpty {
+            emptyList
+        } else {
+            resultList
         }
     }
 

@@ -124,21 +124,23 @@ struct MembersSheet: View {
             await load()
         }
         .confirmationDialog(
-            "Remove \(pendingRemoval?.name ?? "this member") from the group?",
+            "",
             isPresented: Binding(
                 get: { pendingRemoval != nil },
                 set: { if !$0 { pendingRemoval = nil } }
             ),
-            titleVisibility: .visible
-        ) {
+            titleVisibility: .visible,
+            presenting: pendingRemoval
+        ) { member in
             Button("Remove", role: .destructive) {
-                if let member = pendingRemoval {
-                    Task {
-                        await remove(member.id)
-                    }
+                let id = member.id
+                Task {
+                    await remove(id)
                 }
             }
             Button("Cancel", role: .cancel) {}
+        } message: { member in
+            Text("Remove \(member.name) from the group?")
         }
     }
 
@@ -179,9 +181,6 @@ struct MembersSheet: View {
     }
 
     private func remove(_ botId: String) async {
-        guard !isBusy else { return }
-        isBusy = true
-        defer { isBusy = false }
         pendingRemoval = nil
         await save((members ?? []).map(\.id).filter { $0 != botId })
     }

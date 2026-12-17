@@ -86,16 +86,18 @@ struct ConversationsSheet: View {
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
             ),
-            titleVisibility: .visible
-        ) {
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { conversation in
+            let generation = conversation.generation
             Button("Delete", role: .destructive) {
-                if let conversation = pendingDelete {
-                    Task {
-                        await delete(generation: conversation.generation)
-                    }
+                Task {
+                    await delete(generation: generation)
                 }
             }
             Button("Cancel", role: .cancel) {}
+        } message: { conversation in
+            Text("Delete “\(conversation.displayTitle)”?")
         }
     }
 
