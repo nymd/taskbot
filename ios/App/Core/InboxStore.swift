@@ -1,0 +1,55 @@
+import Foundation
+import Observation
+import GrokbotKit
+
+/// The open inbox: one fetch shared by the Needs you view and the tab badge.
+@MainActor
+@Observable
+final class InboxStore {
+    var items: [InboxItem] = []
+    var loadError: String?
+    var isLoading = false
+
+    /// Open items with urgent or normal priority, the Needs you badge count.
+    var badge: Int {
+        items.filter { $0.priority == .urgent || $0.priority == .normal }.count
+    }
+
+    private var client: GrokbotClient?
+
+    /// Points the store at the signed-in client; call before `reload`.
+    func setClient(_ client: GrokbotClient?) {
+        self.client = client
+    }
+
+    func reload() async {
+        guard let client else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            items = try await client.inbox(status: .open)
+            loadError = nil
+        } catch let error as GrokbotError {
+            if case .unauthorized = error {
+                loadError = nil
+            } else {
+                loadError = "Could not load your inbox."
+            }
+        } catch {
+            loadError = "Could not load your inbox."
+        }
+    }
+
+    /// Marks an item done, dismissed or snoozed and refreshes the list.
+    func update(_ id: String, status: InboxStatus, snoozedUntil: Int? = nil) async throws {
+        guard let client else { return }
+        _ = try await client.updateInboxItem(id: id, status: status, snoozedUntil: snoozedUntil)
+        await reload()
+    }
+
+    func setArea(_ id: String, area: Area?) async throws {
+        guard let client else { return }
+        try await client.setInboxItemArea(id: id, area: area)
+        await reload()
+    }
+}
