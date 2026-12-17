@@ -480,13 +480,14 @@ async function runTurn(botId: string, trigger: Trigger) {
       const reply = autoReplyFor(trigger, messagedBotIds, lastText, depth);
       if (reply) {
         const queued = autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
-        // A reply that could not be queued (the target has a pending approval, is paused, or the cap is
-        // spent) leaves a notice on the target so the report is not lost without trace.
+        // A reply that could not be queued (the target has a pending approval, is paused, the cap is
+        // spent, or the target was removed while this turn ran) leaves a notice on the target so the
+        // report is not lost without trace. A removed target has no bot row to append it to.
         // No turn is started and no cap slot is spent.
-        if (!queued) {
+        if (!queued && getBotRow(reply.toBotId)) {
           const fromName = String(getBotRow(botId)?.name ?? 'A Bot');
           const snippet = reply.text.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
-          appendRow(reply.toBotId, 'notice', { type: 'notice', text: `${fromName} finished while you were being asked for approval: ${snippet}`, tone: 'info' });
+          appendRow(reply.toBotId, 'notice', { type: 'notice', text: `${fromName} finished, but its report could not be delivered: ${snippet}`, tone: 'info' });
         }
       }
     }

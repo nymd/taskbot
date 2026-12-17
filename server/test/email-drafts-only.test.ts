@@ -467,3 +467,22 @@ test('the system prompt tells the Bot never to send email, by any route', async 
   assert.ok(/clicking Send in a browser/.test(p), 'the browser route is named');
   assert.ok(/coding agent/.test(p), 'coding agents are named');
 });
+
+test('the email bullet follows ALLOW_EMAIL_SEND: present with the switch off, gone with it set to 1', async () => {
+  seed('b_ep_prompt_switch');
+  delete process.env.ALLOW_EMAIL_SEND;
+  const off = await systemPrompt('u_b_ep_prompt_switch', 'b_ep_prompt_switch');
+  assert.ok(off.includes('Never send email on the user\'s behalf'), 'the bullet is there with the switch off');
+  process.env.ALLOW_EMAIL_SEND = '1';
+  try {
+    const on = await systemPrompt('u_b_ep_prompt_switch', 'b_ep_prompt_switch');
+    assert.ok(!on.includes('Never send email'), 'the bullet is gone with the switch on');
+    assert.ok(!on.includes('GMAIL_CREATE_EMAIL_DRAFT'), 'the draft example goes with the rule');
+    assert.ok(on.includes('- Use ask_user for real decisions only.'), 'the bullet after it stays');
+    assert.ok(on.includes("Some actions need the user's approval"), 'the bullet before it stays');
+  } finally {
+    delete process.env.ALLOW_EMAIL_SEND;
+  }
+  const offAgain = await systemPrompt('u_b_ep_prompt_switch', 'b_ep_prompt_switch');
+  assert.ok(offAgain.includes('Never send email on the user\'s behalf'), 'the bullet is back with the switch off');
+});

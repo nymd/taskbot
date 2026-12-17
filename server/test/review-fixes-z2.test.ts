@@ -81,17 +81,51 @@ test('a dropped auto-reply leaves a notice on the target, no turn, no cap slot',
   // end, after the approval was parked, and is refused without a message row or a cap slot.
   assert.equal(enqueueSelfTurn('z2_parent', 'go'), true);
   await waitForIdle(['z2_parent', 'z2_helper']);
-  await waitFor(() => noticeRows('z2_parent').some((n) => n.includes('finished while you were being asked for approval')), 'the notice row');
+  await waitFor(() => noticeRows('z2_parent').some((n) => n.includes('finished, but its report could not be delivered')), 'the notice row');
 
   const notices = noticeRows('z2_parent');
-  const dropped = notices.find((n) => n.startsWith('Helper Bot finished while you were being asked for approval:'));
+  const dropped = notices.find((n) => n.startsWith('Helper Bot finished, but its report could not be delivered:'));
   assert.ok(dropped, `expected a dropped-reply notice on the parent, got: ${JSON.stringify(notices)}`);
   assert.ok(dropped!.includes('Report line one second line'), 'the report text is included, as one line');
   assert.equal(dropped!.split('\n').length, 1, 'the text is a single line');
-  const tail = dropped!.slice('Helper Bot finished while you were being asked for approval: '.length);
+  const tail = dropped!.slice('Helper Bot finished, but its report could not be delivered: '.length);
   assert.equal(tail.length, 500, 'the text is capped at 500 chars');
   assert.equal(messageCount('z2_parent'), 0, 'no message row on the parent: the report arrived only as a notice');
   assert.equal(usedToday('u_z2_1'), 2, 'the parent and helper self turns each spent one slot; the refused reply spent none');
+});
+
+// ---------- z4: a dropped auto-reply whose target bot was removed mid-turn ----------
+
+test('a dropped auto-reply to a bot removed mid-turn leaves no notice and does not throw', async () => {
+  seed('z4_sender', 'u_z4_1', 'Sender Bot');
+  seed('z4_worker', 'u_z4_1', 'Worker Bot');
+
+  setComposioToolsForTests(async () => []);
+  setCompactorForTests(async () => [{ role: 'user', content: 'a short summary' }]);
+  let senderSteps = 0;
+  let workerSteps = 0;
+  setModelCallForTests(async (ctx) => {
+    if (ctx.botId === 'z4_sender') {
+      senderSteps++;
+      if (senderSteps === 1) return { output: [{ type: 'function_call', call_id: 'c_msg', name: 'send_to_bot', arguments: JSON.stringify({ bot_name: 'Worker Bot', message: 'do the thing' }) }, msg('Sender final answer')] };
+      return { output: [] };
+    }
+    workerSteps++;
+    // The sender is removed while the worker's turn runs: its report back has no bot to land on.
+    if (workerSteps === 1) {
+      db.prepare('DELETE FROM bots WHERE id=?').run('z4_sender');
+      return { output: [msg('The worker report')] };
+    }
+    return { output: [] };
+  });
+
+  void enqueue('z4_sender', { type: 'user', text: 'go' });
+  await waitForIdle(['z4_sender', 'z4_worker']);
+
+  const notices = noticeRows('z4_worker');
+  assert.ok(!notices.some((n) => n.startsWith('Something went wrong')), `the removed target must not throw, got: ${JSON.stringify(notices)}`);
+  assert.equal(messageCount('z4_worker'), 1, 'the worker holds only the incoming message: the report was not delivered');
+  assert.equal(db.prepare('SELECT 1 FROM bots WHERE id=?').get('z4_sender'), undefined, 'the sender is gone');
 });
 
 
