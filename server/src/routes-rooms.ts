@@ -26,7 +26,7 @@ roomsApi.get('/:id/members', (c) => {
 roomsApi.post('/', async (c) => {
   const user = c.get('user');
   const { name, botIds } = await c.req.json<{ name: string; botIds: string[] }>();
-  const valid = (botIds ?? []).filter((id) => db.prepare("SELECT 1 FROM bots WHERE id=? AND user_id=? AND COALESCE(kind,'agent')<>'room' AND COALESCE(hidden,0)=0").get(id, user.id));
+  const valid = (botIds ?? []).filter((id) => db.prepare("SELECT 1 FROM bots WHERE id=? AND user_id=? AND COALESCE(kind,'agent')<>'room' AND COALESCE(hidden,0)=0 AND COALESCE(label,'')<>'Channel'").get(id, user.id));
   if (!name?.trim() || valid.length < 2) return c.json({ error: 'A group needs a name and at least 2 Bots.' }, 400);
   const { createRoom } = await import('./agent/rooms.js');
   const id = createRoom(user.id, name.trim(), [...new Set(valid)]);
@@ -39,7 +39,7 @@ roomsApi.put('/:id/members', async (c) => {
   if (!room) return c.json({ error: 'not found' }, 404);
   const { botIds } = await c.req.json<{ botIds: string[] }>();
   const before = new Set(roomMembers(room.id).map((m) => m.id));
-  const next = [...new Set((botIds ?? []).filter((id) => db.prepare("SELECT 1 FROM bots WHERE id=? AND user_id=? AND COALESCE(kind,'agent')<>'room' AND COALESCE(hidden,0)=0").get(id, user.id)))];
+  const next = [...new Set((botIds ?? []).filter((id) => db.prepare("SELECT 1 FROM bots WHERE id=? AND user_id=? AND COALESCE(kind,'agent')<>'room' AND COALESCE(hidden,0)=0 AND COALESCE(label,'')<>'Channel'").get(id, user.id)))];
   db.prepare('UPDATE bots SET members=?, description=?, updated_at=? WHERE id=?').run(JSON.stringify(next), `Group chat with ${next.length} Bots`, now(), room.id);
   const name = (id: string) => (db.prepare('SELECT name FROM bots WHERE id=?').get(id) as any)?.name ?? id;
   const added = next.filter((id) => !before.has(id)).map(name);

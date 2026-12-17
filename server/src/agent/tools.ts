@@ -27,6 +27,7 @@ import { ruleDecision, callItems } from '../permissions.js';
 import { emailBlock, emailSendBlocked } from '../email-policy.js';
 import { env } from '../env.js';
 import { isRestrictedBot, isTaskThreadRow, taskBotFor } from '../task-threads.js';
+import { isChannelThreadRow } from '../channels.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
 import type { ActivityKind } from '../types.js';
@@ -99,7 +100,9 @@ async function onScreen<T>(ctx: ToolCtx, fn: (computerId: string, screenId: stri
 }
 
 function botByName(userId: string, name: string) {
-  return db.prepare('SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?)').get(userId, name.trim()) as any;
+  // A channel thread is not a team member: a name never resolves to one, even when it is named
+  // like the user's primary Bot.
+  return db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").get(userId, name.trim()) as any;
 }
 
 export const TOOLS: ToolDef[] = [
@@ -595,13 +598,23 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const names = (db.prepare('SELECT name FROM bots WHERE user_id=? AND id<>? AND COALESCE(hidden,0)=0').all(ctx.userId, ctx.botId) as any[]).map((b) => b.name).join(', ');
       if (typeof a.bot_name !== 'string' || !a.bot_name.trim()) return { output: `bot_name is required. Team: ${names}` };
-      const target = botByName(ctx.userId, a.bot_name);
+      // A helper reporting back to the Bot that started it resolves through parent_bot_id first: a
+      // channel thread named like the user's primary Bot must not steal the report.
+      const senderParent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(ctx.botId) as any)?.parent_bot_id ?? null;
+      let target: any = null;
+      if (senderParent) {
+        const parent = db.prepare('SELECT * FROM bots WHERE id=?').get(senderParent) as any;
+        if (parent && String(parent.name).toLowerCase() === a.bot_name.trim().toLowerCase()) target = parent;
+      }
+      if (!target) target = botByName(ctx.userId, a.bot_name);
       if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
       if (target.id === ctx.botId) return { output: 'That is you.' };
       if (target.kind === 'room') return { output: `"${target.name}" is a group chat; use post_to_group instead.` };
       // A task thread is not a team member: only a helper reporting back to the thread that started it may target one.
-      const senderParent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(ctx.botId) as any)?.parent_bot_id;
       if (isTaskThreadRow(target) && target.id !== senderParent) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
+      // A channel thread is not a team member either: the user talks to it from the channel, it does
+      // not message between Bots itself.
+      if (isChannelThreadRow(db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(ctx.botId) as any)) return { output: `"${a.bot_name}" is not an active Bot you can message from a channel.`, summary: 'Not allowed' };
       // A hidden bot cannot see a message nobody can read, so a self turn must not route work through one
       // (it would sidestep the message_subagent block). The Bot's own parent is the exception: a helper
       // reports back to the thread that started it.
@@ -676,8 +689,8 @@ export const TOOLS: ToolDef[] = [
       const missing: string[] = [];
       for (const n of (a.bot_names ?? []) as string[]) {
         const b = botByName(ctx.userId, n);
-        // Task threads are not team members: a group cannot include one.
-        if (b && b.kind !== 'room' && !isTaskThreadRow(b)) ids.push(b.id); else missing.push(n);
+        // Task threads and channel threads are not team members: a group cannot include one.
+        if (b && b.kind !== 'room' && !isTaskThreadRow(b) && !isChannelThreadRow(b)) ids.push(b.id); else missing.push(n);
       }
       if (ids.length < 2) return { output: `A group needs at least 2 Bots. Not found: ${missing.join(', ') || 'none'}.` };
       const id = createRoom(ctx.userId, String(a.name), [...new Set(ids)]);
