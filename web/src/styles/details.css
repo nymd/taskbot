@@ -68,6 +68,11 @@
 
 .mini-select { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 2px 4px 2px 6px; border-radius: 8px; border: 1px solid var(--color-border-tertiary); font-size: 13px; line-height: 18px; letter-spacing: -0.08px; color: var(--color-ink); }
 
+/* The collapsed voice preferences render inside the call card's panel; strip VoiceSettings'
+   own nested card and duplicate call button so there is one card and one call button. */
+.details-voice-inline .panel-card { display: contents; }
+.details-voice-inline .panel-row--call { display: none; }
+
 /* ---------- compact task rows (Tasks tab of the details panel) ---------- */
 .task-list--panel { padding: 4px; gap: 2px; }
 .task-list--panel .task-list__row-anchor { min-width: 0; }

@@ -50,7 +50,7 @@ function useNextRun(botId: string): string {
       .catch(() => { if (alive) setNext(null); });
     return () => { alive = false; };
   }, [botId, v]);
-  return next === null ? '' : nextRunLabel(next);
+  return next === null ? '' : nextRunLabel(next).replace(/^Next /, '');
 }
 
 function RoutineRow({ r }: { r: Routine }) {
@@ -108,9 +108,9 @@ function ComputerCard({ bot }: { bot: Bot }) {
   }, [bot.id, running]);
 
   const busy = computer?.status === 'starting' || computer?.status === 'resuming' || computer?.status === 'creating';
-  // The client cannot tell a local Docker desktop from a cloud one (the API carries no provider
-  // field); a computer with no orgoId is the local one, so say "Local computer" then.
-  const isLocal = !!computer && computer.orgoId === null;
+  // Decide from the server's provider, not orgoId's presence: a local Docker desktop stores an id
+  // too, and it is always 'taskbot-desktop-<hash>' (containerName in server/src/desktop/provider.ts).
+  const isLocal = !!computer?.orgoId?.startsWith('taskbot-desktop-');
   const asleep = !!computer && SLEEPING_STATUSES.has(computer.status);
   return (
     <div className="panel-card">
@@ -149,7 +149,7 @@ function NowCard({ bot }: { bot: Bot }) {
     if (live?.awaiting?.reason) out.push({ text: `Blocked — waiting on you: ${live.awaiting.reason}`, cls: 'is-blocked' });
     else if (live?.isRunning && live.activity) out.push({ text: `Working — ${live.activity.kind === 'on_its_computer' || live.activity.kind === 'running_commands' ? 'on its computer' : humanActivity(live.activity.kind)}`, cls: 'is-working' });
     else if (live?.activity?.kind === 'waiting_for_you') out.push({ text: 'Waiting for you', cls: 'is-blocked' });
-    if (next) out.push({ text: `Next run · ${next}`, cls: '' });
+    if (next) out.push({ text: `Next run — ${next}`, cls: '' });
     return out;
   }, [live, next]);
   if (lines.length === 0) return null;
@@ -269,11 +269,7 @@ export function DetailsPanel() {
                   <button type="button" className={`panel-row panel-row--action panel-row--call${inCall ? ' is-active' : ''}`} onClick={() => (inCall ? endCall() : startCall(bot.id))}>
                     <Icon name="voice_a" size={14} opacity={inCall ? 1 : 0.56} /> {inCall ? 'End voice chat' : 'Start voice chat'}
                   </button>
-                  {voiceOpen && (
-                    <div id="details-voice-rows">
-                      <VoiceSettings bot={bot} />
-                    </div>
-                  )}
+                  {voiceOpen && <div className="details-voice-inline"><VoiceSettings bot={bot} /></div>}
                 </div>
               </section>
             )}
