@@ -89,7 +89,7 @@ struct TaskListView: View {
                 Text(task.title)
             }
         }
-        .background(hiddenPushLink)
+        .background(hiddenPushDestination)
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
             if case .signedIn(let client) = session.state {
@@ -181,25 +181,12 @@ struct TaskListView: View {
 
     // MARK: - programmatic push (Start from a row, a new task)
 
-    private var hiddenPushLink: some View {
-        ZStack {
-            NavigationLink(isActive: Binding(
-                get: { pushedTaskID != nil },
-                set: { active in
-                    if !active { pushedTaskID = nil }
-                }
-            )) {
-                if let taskID = pushedTaskID {
-                    TaskDetailView(taskID: taskID, model: model)
-                } else {
-                    EmptyView()
-                }
-            } label: {
-                EmptyView()
+    private var hiddenPushDestination: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .navigationDestination(item: $pushedTaskID) { taskID in
+                TaskDetailView(taskID: taskID, model: model)
             }
-        }
-        .frame(width: 0, height: 0)
-        .hidden()
     }
 
     // MARK: - sections
