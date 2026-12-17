@@ -53,9 +53,10 @@ final class ApprovalModel {
     }
 
     /// The buttons only ever appear when the approval is loaded and still pending. Returns true
-    /// when the decision succeeded, so the view can fire haptic feedback on success only.
+    /// when the decision succeeded, so the view can fire haptic feedback on success only. A
+    /// paused grokbot still accepts a denial; the view disables the allow button while paused.
     func decide(_ decision: ApprovalDecision) async -> Bool {
-        guard !isDeciding, case .loaded(let approval) = state, approval.status == "pending", (!approval.paused || decision == .deny) else { return false }
+        guard !isDeciding, case .loaded(let approval) = state, approval.status == "pending", (!approval.paused || decision.rawValue == "deny") else { return false }
         isDeciding = true
         defer { isDeciding = false }
         var succeeded = false
