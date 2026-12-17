@@ -182,6 +182,28 @@ test('a named account that does not resolve is refused with the available labels
   assert.equal((await draftsOf(taskId)).length, 0);
 });
 
+test('the refusal lists values pickAccount accepts: each listed value resolves when passed back', async () => {
+  accounts([
+    { id: 'acct_a', toolkit: { slug: 'gmail' }, status: 'ACTIVE', alias: 'alpha', state: { val: { displayName: 'a@x.test' } } },
+    { id: 'acct_b', toolkit: { slug: 'gmail' }, status: 'ACTIVE', alias: 'beta', state: { val: { displayName: 'b@x.test' } } },
+  ]);
+  const taskId = mkTask('listed values');
+  const none = await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' });
+  const out = String(none.output);
+  const listed = out.slice(out.indexOf('Connected accounts: ') + 'Connected accounts: '.length).split('. Pass one')[0].split(', ');
+  assert.deepEqual(listed, ['alpha', 'beta'], out);
+  let firstId: string | undefined;
+  for (const value of listed) {
+    const r = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b', account: value })).output));
+    assert.equal(r.ok, true, `${value}: ${r.output}`);
+    firstId ??= r.id;
+    assert.equal(r.id, firstId, `${value}: same draft`);
+  }
+  const [d] = await draftsOf(taskId);
+  assert.equal(d.accountId, 'acct_b');
+  assert.equal(d.from, 'beta <b@x.test>');
+});
+
 test('an account-list outage is a friendly answer, not a tool error', async () => {
   setAccountsApiForTests({ list: async () => { throw new Error('Composio /connected_accounts: 503'); }, authorize: (async () => { throw new Error('no'); }) as any, setAlias: async () => {}, remove: async () => {}, refresh: async () => {} });
   const taskId = mkTask('outage');
@@ -213,6 +235,13 @@ test('from pairs the alias with the account address, or is the address alone, or
   const plain = mkTask('from label without address');
   await propose(plain, { to: ['a@b.test'], subject: 's', body: 'b' });
   assert.equal((await draftsOf(plain))[0].from, 'plain');
+});
+
+test('a displayName that is not an address stays the label, not "alias <Name>"', async () => {
+  accounts([{ id: 'acct_name', toolkit: { slug: 'gmail' }, status: 'ACTIVE', alias: 'personal', state: { val: { displayName: 'Alex Firmani' } } }]);
+  const taskId = mkTask('name not address');
+  await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' });
+  assert.equal((await draftsOf(taskId))[0].from, 'personal');
 });
 
 test('the tool is never created by a self-origin call', async () => {

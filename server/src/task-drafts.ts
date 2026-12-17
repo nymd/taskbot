@@ -4,6 +4,7 @@ import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { activeAccounts, executeComposio } from './composio.js';
+import { accountLabel } from './app-accounts.js';
 import { parseAddress } from './permissions.js';
 import { taskOfThread } from './task-threads.js';
 import type { AppAccount } from './types.js';
@@ -87,10 +88,10 @@ function pickAccount(accounts: AppAccount[], account: string | null): AppAccount
   return accounts.length === 1 ? accounts[0] : null;
 }
 
-/** The address shown to the owner: the alias paired with the account address, the address alone, else the alias or id. */
+/** The address shown to the owner: the alias paired with the account address when displayName is one, else the alias, name or id. */
 const fromLabel = (a: AppAccount): string => {
-  if (a.displayName) return a.alias ? `${a.alias} <${a.displayName}>` : a.displayName;
-  return a.alias ?? a.id;
+  if (a.displayName?.includes('@')) return a.alias ? `${a.alias} <${a.displayName}>` : a.displayName;
+  return a.alias ?? a.displayName ?? a.id;
 };
 
 function draftJson(r: any, accounts: AppAccount[]): TaskDraft {
@@ -174,7 +175,7 @@ const proposeEmailDraftImpl = async (a: any, ctx: { userId: string; botId: strin
   }
   const resolved = pickAccount(accounts, account);
   if (accounts.length > 1 && !resolved) {
-    const labels = accounts.map(fromLabel).join(', ');
+    const labels = accounts.map(accountLabel).join(', ');
     return {
       output: account
         ? `propose_email_draft: account "${account}" does not match a connected Gmail account. Connected accounts: ${labels}. Pass one as "account".`
