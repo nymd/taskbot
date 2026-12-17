@@ -107,6 +107,7 @@ final class TasksModel {
         do {
             tasks = try await client.tasks()
             loadError = nil
+        } catch is CancellationError {
         } catch {
             loadError = Self.errorMessage(from: error, fallback: "Could not load tasks.")
             handleUnauthorizedIfNeeded(error)

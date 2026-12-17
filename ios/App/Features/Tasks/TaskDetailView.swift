@@ -89,10 +89,16 @@ struct TaskDetailView: View {
         .onChange(of: task?.state) { _, _ in
             detail.setTaskWorking(task?.state == .working)
         }
+        .task(id: session.isSignedIn) {
+            await listenToEvents()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await detail.loadAll() }
+                Task { await detail.refreshTask() }
             }
+        }
+        .onAppear {
+            Task { await detail.refreshTask() }
         }
         .onDisappear {
             detail.stopPolling()
@@ -160,7 +166,7 @@ struct TaskDetailView: View {
                 proxy.scrollTo(Self.threadBottomAnchor, anchor: .bottom)
             }
             .refreshable {
-                await detail.loadAll()
+                await detail.refreshTask()
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -317,6 +323,15 @@ struct TaskDetailView: View {
         await detail.loadAll()
     }
 
+    private func listenToEvents() async {
+        guard case .signedIn = session.state else { return }
+        for await event in session.events() {
+            if case .tasks = event {
+                await detail.refreshTask()
+            }
+        }
+    }
+
     private func sendReply() {
         Task {
             if await detail.sendReply(replyText) {
@@ -333,6 +348,7 @@ struct TaskDetailView: View {
             do {
                 _ = try await model.start(id: taskID)
                 actionError = nil
+            } catch is CancellationError {
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Couldn't start the task.")
                 detail.handleUnauthorizedIfNeeded(error)
@@ -345,6 +361,7 @@ struct TaskDetailView: View {
             do {
                 try await model.complete(id: taskID)
                 actionError = nil
+            } catch is CancellationError {
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not mark the task resolved.")
                 detail.handleUnauthorizedIfNeeded(error)
@@ -358,6 +375,7 @@ struct TaskDetailView: View {
                 try await model.delete(id: taskID)
                 actionError = nil
                 dismiss()
+            } catch is CancellationError {
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not delete the task.")
                 detail.handleUnauthorizedIfNeeded(error)
@@ -370,6 +388,7 @@ struct TaskDetailView: View {
             do {
                 try await model.setArea(id: taskID, area: area)
                 actionError = nil
+            } catch is CancellationError {
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not change the area.")
                 detail.handleUnauthorizedIfNeeded(error)

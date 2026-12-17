@@ -224,6 +224,7 @@ struct TaskListView: View {
                 let updated = try await model.start(id: task.id)
                 actionError = nil
                 pushedTaskID = updated.id
+            } catch is CancellationError {
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Couldn't start the task.")
                 model.handleUnauthorizedIfNeeded(error)
@@ -236,6 +237,7 @@ struct TaskListView: View {
             do {
                 try await model.complete(id: task.id)
                 actionError = nil
+            } catch is CancellationError {
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not mark the task resolved.")
                 model.handleUnauthorizedIfNeeded(error)
@@ -248,6 +250,7 @@ struct TaskListView: View {
             do {
                 try await model.delete(id: task.id)
                 actionError = nil
+            } catch is CancellationError {
             } catch {
                 actionError = TasksModel.errorMessage(from: error, fallback: "Could not delete the task.")
                 model.handleUnauthorizedIfNeeded(error)

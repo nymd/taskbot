@@ -181,6 +181,7 @@ final class DraftModel {
             reviewedAccountId = updated.accountId
             isEditing = false
             await onChanged()
+        } catch is CancellationError {
         } catch let failure as TaskbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
@@ -235,6 +236,8 @@ final class DraftModel {
             hasSent = true
             onAdopt(updated)
             await onChanged()
+        } catch is CancellationError {
+            await onChanged()
         } catch let failure as TaskbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
@@ -264,6 +267,7 @@ final class DraftModel {
             let updated = try await client.discardDraft(id: draft.id, rev: rev)
             onAdopt(updated)
             await onChanged()
+        } catch is CancellationError {
         } catch let failure as TaskbotError {
             if case .conflict = failure {
                 conflictedReloadCount = reloadCount
