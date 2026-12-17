@@ -146,7 +146,11 @@ struct DraftCardView: View {
     }
 
     private var topRow: some View {
-        HStack {
+        HStack(spacing: Spacing.s) {
+            Image(systemName: "envelope")
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+                .accessibilityHidden(true)
             Text("Email")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.textPrimary)
