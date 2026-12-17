@@ -403,6 +403,7 @@ struct ChatView: View {
     }
 
     private func send(chat: ChatModel) async {
+        guard !isSending else { return }
         guard let client = currentClient() else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
