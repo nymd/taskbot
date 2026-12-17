@@ -2,8 +2,11 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { taskDraftsApi, recoverTaskDrafts, setSendDeadlineForTests } from '../src/task-drafts.js';
+import { api } from '../src/routes.js';
+import type { AuthVars } from '../src/lib/auth.js';
 import { createTask, ensureTaskThread } from '../src/task-threads.js';
 import { toolMap, policyFor, type ToolCtx } from '../src/agent/tools.js';
 import { setAccountsApiForTests, setComposioExecuteForTests } from '../src/composio.js';
@@ -179,6 +182,17 @@ test('the tool is never created by a self-origin call', async () => {
 });
 
 // ---------- routes ----------
+
+test('the task-drafts router puts auth only on its own paths, not on later /api routes', async () => {
+  const app = new Hono<AuthVars>();
+  app.route('/api', taskDraftsApi);
+  app.route('/api', api);
+  const me = await app.request('/api/auth/me');
+  assert.equal(me.status, 200, 'a later /api route is not behind the drafts auth');
+  assert.equal((await me.json()).user, null);
+  const drafts = await app.request('/api/tasks/x/drafts');
+  assert.equal(drafts.status, 401, 'this module\'s own path still requires a session');
+});
 
 test('the drafts list is owner-scoped', async () => {
   const taskId = mkTask('list scope');

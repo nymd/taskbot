@@ -271,15 +271,14 @@ function crossSite(c: { req: { header(name: string): string | undefined } }): bo
 }
 
 export const taskDraftsApi = new Hono<AuthVars>();
-taskDraftsApi.use('*', requireUser);
 
-taskDraftsApi.get('/tasks/:id/drafts', async (c) => {
+taskDraftsApi.get('/tasks/:id/drafts', requireUser, async (c) => {
   const userId = c.get('user').id;
   if (!ownTask(userId, c.req.param('id'))) return c.json({ error: 'not found' }, 404);
   return c.json({ drafts: await draftsFor(userId, c.req.param('id')) });
 });
 
-taskDraftsApi.patch('/task-drafts/:id', async (c) => {
+taskDraftsApi.patch('/task-drafts/:id', requireUser, async (c) => {
   const userId = c.get('user').id;
   if (crossSite(c)) return c.json({ error: 'cross-site request' }, 403);
   const r = db.prepare('SELECT * FROM task_drafts WHERE id=? AND user_id=?').get(c.req.param('id'), userId) as any;
@@ -322,7 +321,7 @@ taskDraftsApi.patch('/task-drafts/:id', async (c) => {
   return c.json({ draft: draftJson(rowById(r.id), accounts) });
 });
 
-taskDraftsApi.post('/task-drafts/:id/discard', async (c) => {
+taskDraftsApi.post('/task-drafts/:id/discard', requireUser, async (c) => {
   const userId = c.get('user').id;
   if (crossSite(c)) return c.json({ error: 'cross-site request' }, 403);
   const r = db.prepare('SELECT * FROM task_drafts WHERE id=? AND user_id=?').get(c.req.param('id'), userId) as any;
@@ -338,7 +337,7 @@ taskDraftsApi.post('/task-drafts/:id/discard', async (c) => {
   return c.json({ draft: draftJson(rowById(r.id), accounts) });
 });
 
-taskDraftsApi.post('/task-drafts/:id/send', async (c) => {
+taskDraftsApi.post('/task-drafts/:id/send', requireUser, async (c) => {
   const userId = c.get('user').id;
   if (crossSite(c)) return c.json({ error: 'cross-site request' }, 403);
   const r = db.prepare('SELECT * FROM task_drafts WHERE id=? AND user_id=?').get(c.req.param('id'), userId) as any;
