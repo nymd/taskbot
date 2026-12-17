@@ -93,6 +93,17 @@ public actor GrokbotClient {
     public func setTaskArea(id: String, area: Area?) async throws {
         struct Body: Encodable {
             let area: Area?
+
+            private enum CodingKeys: String, CodingKey { case area }
+
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                if let area {
+                    try container.encode(area, forKey: .area)
+                } else {
+                    try container.encodeNil(forKey: .area)
+                }
+            }
         }
         let response: OkResponse = try await send(
             path: "/tasks/\(Self.escaped(id))/area",
@@ -124,6 +135,17 @@ public actor GrokbotClient {
     public func setInboxItemArea(id: String, area: Area?) async throws {
         struct Body: Encodable {
             let area: Area?
+
+            private enum CodingKeys: String, CodingKey { case area }
+
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                if let area {
+                    try container.encode(area, forKey: .area)
+                } else {
+                    try container.encodeNil(forKey: .area)
+                }
+            }
         }
         let response: OkResponse = try await send(
             path: "/inbox/\(Self.escaped(id))/area",
