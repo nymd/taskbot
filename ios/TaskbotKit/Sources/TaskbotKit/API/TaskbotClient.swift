@@ -452,13 +452,63 @@ public actor TaskbotClient {
         }
     }
 
+    // MARK: - bot file download
+
+    /// Fetches the bytes of a downloaded bot file and returns them with a file name.
+    /// - The bearer token is sent only when the URL's scheme, host and port all equal `baseURL`'s
+    ///   (a relative URL qualifies); an absolute URL on another host gets a plain request.
+    /// - `wake=1`-backed links can still take a while, so the timeout is 200 s.
+    public func fetchBotFileBytes(from urlString: String) async throws -> (data: Data, fileName: String) {
+        // The server's relative links already carry `/api` (`/api/desktop-files/<token>`), so a
+        // relative URL is used as-is; only an absolute URL is fetched untouched.
+        let downloadURL: URL
+        if let absolute = URL(string: urlString), absolute.scheme != nil, absolute.host != nil {
+            downloadURL = absolute
+        } else {
+            let path = urlString.hasPrefix("/") ? String(urlString.dropFirst()) : urlString
+            let cleaned = path.hasPrefix("api/") ? String(path.dropFirst("api/".count)) : path
+            let base = baseURL.absoluteString.hasSuffix("/") ? String(baseURL.absoluteString.dropLast()) : baseURL.absoluteString
+            // A bare `api` (no trailing slash) still hits the desktop-files route.
+            let suffix = cleaned.isEmpty || cleaned == "api" ? "" : "/" + cleaned
+            downloadURL = URL(string: base + "/api" + suffix) ?? baseURL
+        }
+        var request = URLRequest(url: downloadURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 200
+        if Self.isSameServer(downloadURL, baseURL: baseURL) {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw TaskbotError.transport(String(describing: error))
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw TaskbotError.transport("Not an HTTP response")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 401, Self.isSameServer(downloadURL, baseURL: baseURL) {
+                throw TaskbotError.unauthorized
+            }
+            throw TaskbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+        }
+        let fileName = Self.fileName(from: http.value(forHTTPHeaderField: "Content-Disposition")) ?? downloadURL.lastPathComponent
+        return (data, fileName.isEmpty ? "download" : fileName)
+    }
+
     // MARK: - request building
 
     /// Builds the URLRequest for a route without sending it. The bearer token is attached.
-    public nonisolated func makeRequest(path: String, method: String, body: (any Encodable & Sendable)? = nil) throws -> URLRequest {
+    /// - Parameter timeout: sets `request.timeoutInterval`; nil keeps the session default.
+    public nonisolated func makeRequest(path: String, method: String, body: (any Encodable & Sendable)? = nil, timeout: TimeInterval? = nil) throws -> URLRequest {
         let url = url(for: path)
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let timeout {
+            request.timeoutInterval = timeout
+        }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
@@ -484,8 +534,8 @@ public actor TaskbotClient {
 
     // MARK: - sending
 
-    func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil) async throws -> Response {
-        let request = try makeRequest(path: path, method: method, body: body)
+    func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil, timeout: TimeInterval? = nil) async throws -> Response {
+        let request = try makeRequest(path: path, method: method, body: body, timeout: timeout)
         let data: Data
         let response: URLResponse
         do {
