@@ -251,6 +251,7 @@ final class ObjectivesModel {
     }
 
     private func reportLoadFailure(_ error: Error, generation: Int, fallback: String, setter: @escaping @MainActor (String) -> Void) {
+        if Task.isCancelled { return }
         handleUnauthorizedIfNeeded(error)
         guard self.generation == generation else { return }
         setter(Self.errorMessage(from: error, fallback: fallback))

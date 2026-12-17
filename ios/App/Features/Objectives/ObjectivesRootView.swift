@@ -68,6 +68,7 @@ struct ObjectivesRootView: View {
         .navigationTitle("Objectives")
         .background(Theme.background)
         .task {
+            model.isVisible = true
             await connect()
             await listenForEvents()
         }
@@ -257,7 +258,6 @@ struct ObjectivesRootView: View {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
         model.onUnauthorized = { session.handleUnauthorized() }
-        model.isVisible = true
         await model.reload()
     }
 
