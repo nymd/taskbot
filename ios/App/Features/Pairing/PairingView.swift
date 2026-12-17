@@ -134,7 +134,10 @@ struct PairingView: View {
     }
 
     private func startScan() {
-        guard cameraAvailable else { return }
+        guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else {
+            cameraAvailable = false
+            return
+        }
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         switch status {
         case .authorized:
