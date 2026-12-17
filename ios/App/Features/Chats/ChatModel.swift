@@ -20,6 +20,9 @@ final class ChatModel {
     var error: String?
     var onUnauthorized: (@MainActor () -> Void)?
     private(set) var isLoading = false
+    /// Counts applied `live` events, so a slow live-state refresh can tell whether a newer
+    /// `live` event arrived after its request started and skip overwriting it with a seed.
+    private(set) var liveEventCount = 0
 
     /// Whether the chat is on screen; read marks only fire while it is.
     var isVisible = false
@@ -222,6 +225,7 @@ final class ChatModel {
             await reset(client: client)
         case .live(let state) where state.botId == botId:
             live = state
+            liveEventCount += 1
             if !state.isRunning {
                 await markReadIfNeeded(client: client)
             }
