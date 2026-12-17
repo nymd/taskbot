@@ -17,12 +17,13 @@ import { builtinToolsFor, xaiBodyFields } from './llm-compat.js';
 import { activityFor, DELEGATE_CODING_TASK, functionSchemas, humanizeSlug, policyFor, runComposioTool, toolMap, type ToolCtx, type ToolResult } from './tools.js';
 import { captchaAwaiting, clearCaptchaWait } from './captcha.js';
 import { isPaused, recordActivity, resolveOrigin, setSelfEnqueue, type Origin } from './origin.js';
+import { isAllowedUser } from '../lib/auth.js';
 import { setApprovalDismissHandler } from '../inbox.js';
 import { admitSelfTurn } from '../self-budget.js';
 import { isLedgeredCall, ledgerKeyFor, runLedgered } from '../reliability.js';
 import { LOGIN_WAIT_GATED_TOOLS, LOGIN_WAIT_REFUSAL, LOGIN_WAIT_WITHHELD, loginWaitSince, openLoginWait } from '../login-waits.js';
 import { emailBlock, emailKeyBlocked, emailSendBlocked } from '../email-policy.js';
-import { isRestrictedBot, restrictedLabel, taskTurnResumed, taskTurnSettled } from '../task-threads.js';
+import { isRestrictedBot, restrictedLabel, taskTurnPaused, taskTurnResumed, taskTurnSettled } from '../task-threads.js';
 
 const llm = llmClient(360_000);
 
@@ -94,6 +95,7 @@ async function toolsForTurn(userId: string): Promise<any[]> {
 export function enqueueSelfTurn(botId: string, text: string, opts?: { manual?: boolean }): boolean {
   const bot = getBotRow(botId);
   if (!bot) return false;
+  if (!isAllowedUser(bot.user_id)) return false;
   if (isPaused(bot.user_id)) return false;
   if (isBotBusy(botId)) return false;
   if (db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) return false;
@@ -109,13 +111,6 @@ setApprovalDismissHandler((userId, approvalId) => resolveApproval(userId, approv
 
 /** Shell calls can have side effects, so at most this many run at once inside one parallel batch. */
 export const SHELL_PARALLEL_LIMIT = 3;
-
-/** Number of consecutive parallel-safe calls at the head of `calls`. */
-export function parallelHeadCount(calls: { name: string }[]): number {
-  let n = 0;
-  while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) n++;
-  return n;
-}
 
 /** A gate that runs at most `limit` jobs at a time; jobs past the limit wait for a free slot. */
 export function makeLimiter(limit: number) {
@@ -492,7 +487,18 @@ async function runTurn(botId: string, trigger: Trigger) {
     }
     if (trigger.type !== 'resume') {
       const reply = autoReplyFor(trigger, messagedBotIds, lastText, depth);
-      if (reply) autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
+      if (reply) {
+        const queued = autoEnqueueBotMessage(botId, reply.toBotId, reply.text, reply.depth, true);
+        // A reply that could not be queued (the target has a pending approval, is paused, the cap is
+        // spent, or the target was removed while this turn ran) leaves a notice on the target so the
+        // report is not lost without trace. A removed target has no bot row to append it to.
+        // No turn is started and no cap slot is spent.
+        if (!queued && getBotRow(reply.toBotId)) {
+          const fromName = String(getBotRow(botId)?.name ?? 'A Bot');
+          const snippet = reply.text.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+          appendRow(reply.toBotId, 'notice', { type: 'notice', text: `${fromName} finished, but its report could not be delivered: ${snippet}`, tone: 'info' });
+        }
+      }
     }
   } catch (e: any) {
     errored = true;
@@ -675,6 +681,8 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       st.approvalId = approvalId;
       db.prepare('INSERT OR REPLACE INTO pending_turns(bot_id,state) VALUES (?,?)').run(botId, JSON.stringify(st));
       setLive(botId, { isRunning: false, activity: { kind: 'waiting_for_you', since: now() }, awaiting: { reason: humanizeSlug(pol.key || c.name), since: now() } });
+      // A paused turn is waiting on the user: a task thread's task says so until the card is answered.
+      taskTurnPaused(botId);
       hub.emit(userId, { type: 'tasks', botId });
       // Every origin files an inbox item so the request can be answered from a phone. Self shows the
       // arguments; user and routine get fixed text that never leaks them.
@@ -716,7 +724,7 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
 }
 
 /** Length of the parallel-safe run at the head of `calls` whose gate decision, on the call's own arguments, is `allow`. */
-function gatedParallelHead(calls: { name: string; arguments: string }[], gate: (name: string, args: any) => { decision: string }): number {
+export function gatedParallelHead(calls: { name: string; arguments: string }[], gate: (name: string, args: any) => { decision: string }): number {
   let n = 0;
   while (n < calls.length && PARALLEL_SAFE.has(calls[n].name)) {
     if (gate(calls[n].name, safeParse(calls[n].arguments) ?? {}).decision !== 'allow') break;

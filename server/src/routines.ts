@@ -1,6 +1,7 @@
 import { Cron } from 'croner';
 import { db, now } from './db.js';
 import { env } from './env.js';
+import { isAllowedUser } from './lib/auth.js';
 import { appendRow } from './store.js';
 import type { Routine } from './types.js';
 import { isEventSchedule, setEventRoutineEnabled } from './triggers.js';
@@ -86,6 +87,7 @@ export function unscheduleRoutine(id: string) {
 export function runRoutine(id: string, opts: { manual?: boolean; prompt?: string } = {}): StartGate {
   const r = db.prepare('SELECT r.*, b.user_id FROM routines r JOIN bots b ON b.id=r.bot_id WHERE r.id=?').get(id) as any;
   if (!r || !enqueueFn) return { ok: false, reason: 'no such routine' };
+  if (!isAllowedUser(r.user_id)) return { ok: false, reason: 'user not allowed' };
   const gate = canStartRun(r.bot_id, id, r.user_id, !!opts.manual);
   if (!gate.ok) {
     if (!opts.manual) noteSkip(r.bot_id, id, r.name, gate.reason);

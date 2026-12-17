@@ -188,6 +188,14 @@ addColumn('meetings', 'model_retries', 'INTEGER NOT NULL DEFAULT 0');
 // cards, so the decision must never depend on the card's origin.
 addColumn('approvals', 'origin', "TEXT NOT NULL DEFAULT 'user'");
 addColumn('tasks', 'area', 'TEXT');
+db.exec(`
+CREATE TABLE IF NOT EXISTS task_sources (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  source_key TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, source_key)
+);`);
 addColumn('tasks', 'summary', "TEXT NOT NULL DEFAULT ''");
 addColumn('tasks', 'description', "TEXT NOT NULL DEFAULT ''");
 addColumn('tasks', 'due_at', 'INTEGER');

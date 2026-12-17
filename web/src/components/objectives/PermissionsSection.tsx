@@ -62,8 +62,8 @@ export function PermissionsSection() {
       <div className="cfg-editor obj-add">
         <div className="obj-add__title">Add a rule</div>
         <div className="obj-add__grid">
-          <Field label="Tool slug" htmlFor="obj-perm-slug">
-            <input id="obj-perm-slug" className="text-input" placeholder="GMAIL_SEND_EMAIL" value={slug} onChange={(e) => setSlug(e.target.value)} />
+          <Field label="Tool slug" htmlFor="obj-perm-slug" hint="Email sending is off; agents draft instead.">
+            <input id="obj-perm-slug" className="text-input" placeholder="GOOGLECALENDAR_CREATE_EVENT" value={slug} onChange={(e) => setSlug(e.target.value)} />
           </Field>
           <Field label="Account" htmlFor="obj-perm-account">
             <input id="obj-perm-account" className="text-input" value={account} onChange={(e) => setAccount(e.target.value)} />

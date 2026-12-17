@@ -13,6 +13,7 @@ import { initProactive } from './proactive.js';
 import { initSubagents } from './agent/subagents.js';
 import { initRooms } from './agent/rooms.js';
 import { checkinsApi } from './routes-proactive.js';
+import { devicesApi } from './devices-routes.js';
 import { roomsApi } from './routes-rooms.js';
 import { enqueue } from './agent/loop.js';
 import { desSelfTest } from './lib/des.js';
@@ -65,6 +66,8 @@ app.route('/api/briefings', briefingsApi);
 app.route('/api/autonomy', autonomyApi);
 app.route('/api/permissions', permissionsApi);
 app.route('/api', taskDraftsApi);
+// Before the /api catch-all: routes.ts would otherwise 401 pairing requests behind its session guard.
+app.route('/api/devices', devicesApi);
 app.route('/api', api);
 app.route('/api', configApi);
 app.route('/api', meetingsApi);
