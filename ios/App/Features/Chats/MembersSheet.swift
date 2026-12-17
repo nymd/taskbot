@@ -134,7 +134,7 @@ struct MembersSheet: View {
     }
 
     private func add(_ botId: String) async {
-        await save([...(members ?? []).map(\.id), botId])
+        await save((members ?? []).map(\.id) + [botId])
     }
 
     private func remove(_ botId: String) async {
