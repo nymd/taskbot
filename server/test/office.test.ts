@@ -1,6 +1,8 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, fork } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -8,7 +10,7 @@ import module from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type ExcelJS from 'exceljs';
-import { extractOffice, setOfficeLimitsForTests, workerExecArgvForTests } from '../src/files/office.js';
+import { extractOffice, setForkForTests, setOfficeLimitsForTests, workerExecArgvForTests } from '../src/files/office.js';
 
 // exceljs is CommonJS; require it directly because tsx mangles some of its dependency shims under ESM import.
 // tsx also rewrites their require.mjs entries through esbuild, which mis-compiles a string-named re-export.
@@ -38,6 +40,7 @@ after(async () => {
 });
 afterEach(() => {
   setOfficeLimitsForTests(null);
+  setForkForTests(null);
 });
 
 async function fixture(name: string, content: string | Buffer): Promise<string> {
@@ -203,6 +206,39 @@ test('the 200000-character cap truncates the crossing part and notes the rest', 
   assert.deepEqual(parts.map((p) => p.ord), parts.map((_, i) => i));
 });
 
+test('a 20 MB csv is capped without building the whole file in memory', async () => {
+  // Building the file whole peaked near 220 MB RSS; the line-by-line worker stays
+  // near 120 MB, so the 160 MB limit must not kill it.
+  setOfficeLimitsForTests({ maxRssBytes: 160 * 1024 * 1024 });
+  const lines: string[] = [];
+  for (let i = 0; i < 280_000; i++) lines.push(`row ${String(i).padStart(6, '0')} ${'y'.repeat(64)}`);
+  const path = await fixture('huge20.csv', `${lines.join('\n')}\n`);
+  const parts = await extractOffice(path, 'csv');
+  const total = parts.filter((p) => p.status === 'ok').reduce((sum, p) => sum + p.text.length, 0);
+  assert.ok(total <= 200_000);
+  assert.ok(total > 190_000);
+  const skipped = parts.filter((p) => p.status === 'skipped');
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0].note, /200000-character limit/);
+  assert.deepEqual(parts.map((p) => p.ord), parts.map((_, i) => i));
+});
+
+test('a huge xlsx row is capped and the crossing sheet is left out with a note', async () => {
+  const path = await buildXlsx((wb) => {
+    const first = wb.addWorksheet('First');
+    first.getCell('A1').value = 'kept content';
+    const wide = wb.addWorksheet('Wide');
+    for (let c = 1; c <= 200; c++) wide.getCell(1, c).value = `c${c}${'x'.repeat(2000)}`;
+  });
+  const parts = await extractOffice(path, 'xlsx');
+  const ok = parts.filter((p) => p.status === 'ok');
+  assert.deepEqual(ok.map((p) => [p.label, p.text]), [['Sheet "First"', '1: kept content']]);
+  const skipped = parts.filter((p) => p.status === 'skipped');
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0].note, /200000-character limit/);
+  assert.deepEqual(parts.map((p) => p.ord), parts.map((_, i) => i));
+});
+
 test('over 20 sheets are left out with a note naming the limit', async () => {
   const path = await buildXlsx((wb) => {
     for (let i = 1; i <= 23; i++) {
@@ -263,6 +299,19 @@ test('an aborted signal rejects', async () => {
   await assert.rejects(() => extractOffice(path, 'csv', controller.signal));
 });
 
+test('a child that fails to spawn settles at once, without a close that never comes', async () => {
+  // A child that cannot be spawned emits 'error' and may never emit 'exit' or
+  // 'close': the promise must settle on the error instead of waiting for them.
+  const fake = new EventEmitter();
+  setForkForTests((() => fake as unknown as ChildProcess) as typeof fork);
+  const path = await fixture('data.csv', 'a,b\n1,2\n');
+  setImmediate(() => fake.emit('error', new Error('spawn ENOENT')));
+  const parts = await extractOffice(path, 'csv');
+  assert.equal(parts.length, 1);
+  assert.equal(parts[0].status, 'skipped');
+  assert.match(parts[0].note, /could not be parsed/);
+});
+
 test('no child is left running after extraction', async () => {
   const path = await fixture('data.csv', 'a,b\n1,2\n');
   const parts = await extractOffice(path, 'csv');
@@ -276,6 +325,8 @@ test('the worker never inherits an --env-file flag that would reload the parent 
   const argv = [
     `--env-file=${envFile}`,
     '--env-file', envFile,
+    `--env-file-if-exists=${envFile}`,
+    '--env-file-if-exists', envFile,
     '--import', 'tsx',
     '--import=tsx',
     '--max-old-space-size=4096',

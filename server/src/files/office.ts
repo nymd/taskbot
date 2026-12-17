@@ -12,10 +12,16 @@ const RSS_CHECK_MS = 100;
 
 let testTimeoutMs: number | undefined;
 let testMaxRssBytes: number | undefined;
+let forkImpl: typeof fork = fork;
 
 export function setOfficeLimitsForTests(limits: { timeoutMs?: number; maxRssBytes?: number } | null): void {
   testTimeoutMs = limits?.timeoutMs;
   testMaxRssBytes = limits?.maxRssBytes;
+}
+
+/** Test hook: replaces the child_process fork that starts the worker child. */
+export function setForkForTests(impl: typeof fork | null): void {
+  forkImpl = impl ?? fork;
 }
 
 function abortError(signal: AbortSignal | undefined): Error {
@@ -104,8 +110,8 @@ export function workerExecArgvForTests(argv: string[]): string[] {
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag.startsWith('--test')) continue;
-    if (flag === '--env-file') { i++; continue; }
-    if (flag.startsWith('--env-file=')) continue;
+    if (flag === '--env-file' || flag === '--env-file-if-exists') { i++; continue; }
+    if (flag.startsWith('--env-file')) continue;
     if (flag === '--import' || flag === '--loader' || flag === '--require') { i++; continue; }
     if (flag.startsWith('--import=') || flag.startsWith('--loader=') || flag.startsWith('--require=')) continue;
     if (flag.startsWith('--max-old-space-size=')) continue;
@@ -126,7 +132,7 @@ function runWorker(path: string, type: 'docx' | 'xlsx' | 'csv', signal?: AbortSi
   return new Promise<FilePart[]>((resolve, reject) => {
     let child: ChildProcess;
     try {
-      child = fork(workerPath(), [path, type], {
+      child = forkImpl(workerPath(), [path, type], {
         execArgv: workerExecArgv(),
         env: {},
       });
@@ -150,6 +156,19 @@ function runWorker(path: string, type: 'docx' | 'xlsx' | 'csv', signal?: AbortSi
       }
     };
 
+    const deliver = (result: FilePart[]): void => {
+      if (signal?.aborted) reject(abortError(signal));
+      else resolve(result);
+    };
+
+    /** Settles at once, without waiting for the child to be gone. */
+    const settle = (result: FilePart[]): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      deliver(result);
+    };
+
     const finish = (result: FilePart[]): void => {
       if (settled) return;
       settled = true;
@@ -157,22 +176,19 @@ function runWorker(path: string, type: 'docx' | 'xlsx' | 'csv', signal?: AbortSi
       // The parent must not report before the child is really gone: settle on 'close',
       // which fires after the process exited and its streams drained. A child killed by
       // a signal before it ever ran may never emit 'close', so 'exit' is the fallback.
-      const done = (): void => {
-        if (signal?.aborted) reject(abortError(signal));
-        else resolve(result);
-      };
       let closed = false;
-      child.once('close', () => { closed = true; done(); });
+      child.once('close', () => { closed = true; deliver(result); });
       child.once('exit', () => {
-        setTimeout(() => { if (!closed) done(); }, 50);
+        setTimeout(() => { if (!closed) deliver(result); }, 50);
       });
     };
 
     child.once('message', (msg: unknown) => {
       if (msg && typeof msg === 'object') parts = (msg as { parts?: unknown }).parts;
     });
-    // A child that cannot be spawned emits 'error' and never 'exit'; finish settles it.
-    child.once('error', () => finish(skipped('The file could not be parsed.')));
+    // A child that cannot be spawned emits 'error' and may never emit 'exit' or 'close';
+    // settle at once rather than wait for them.
+    child.once('error', () => settle(skipped('The file could not be parsed.')));
     child.once('exit', () => {
       const checked = Array.isArray(parts) ? validParts(parts) : null;
       finish(checked ?? skipped('The file could not be parsed.'));

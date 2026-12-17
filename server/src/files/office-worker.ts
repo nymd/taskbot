@@ -111,10 +111,18 @@ async function readXlsx(path: string): Promise<RawPart[]> {
     const lines: string[] = [];
     let capHit = false;
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      // Stop collecting cells once the row can carry no more of the cap: one huge row
+      // must not be built whole before the cap is applied.
+      const budget = Math.max(0, MAX_TOTAL_CHARS - totalChars);
       const cells: string[] = [];
+      let cellChars = 0;
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        if (cellChars > budget) return;
         if (cell.isMerged && cell.master && cell.master.address !== cell.address) return;
-        cells[colNumber - 1] = cellText(cell.value);
+        const text = cellText(cell.value);
+        cells[colNumber - 1] = text;
+        // The +1 stands for the tab that will separate this cell from the next one.
+        cellChars += text.length + 1;
       });
       let lastNonEmpty = -1;
       for (let i = cells.length - 1; i >= 0; i--) {
@@ -129,12 +137,13 @@ async function readXlsx(path: string): Promise<RawPart[]> {
       const room = MAX_TOTAL_CHARS - totalChars;
       if (line.length > room) {
         const cut = line.slice(0, cutAt(line, Math.max(0, room)));
-        if (cut) { lines.push(cut); totalChars += cut.length; }
+        if (cut) { lines.push(cut); totalChars += cut.length + 1; }
         capHit = true;
         return;
       }
       lines.push(line);
-      totalChars += line.length;
+      // The +1 stands for the newline the lines of this sheet are joined with.
+      totalChars += line.length + 1;
     });
     if (capHit) {
       raw.push({ label: 'document', kind: 'text', text: '', status: 'skipped', note: 'Over the 200000-character limit: the rest of the document was left out.' });
@@ -175,15 +184,66 @@ async function readDocx(path: string): Promise<RawPart[]> {
   return chunked(value, 'number', 'text').map((c) => ({ label: c.label, kind: 'text' as const, text: c.text, status: 'ok' as const, note: '' }));
 }
 
+/** Moves a byte end back so a slice never ends inside a multi-byte character. */
+function charEnd(buf: Buffer, start: number, end: number): number {
+  if (end <= start) return end;
+  let p = end;
+  while (p > start && (buf[p - 1] & 0xc0) === 0x80) p--;
+  const s = p < end ? p - 1 : end - 1;
+  if (s < start) return end;
+  const lead = buf[s];
+  const len = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  return s + len <= end ? end : s;
+}
+
 async function readCsv(path: string): Promise<RawPart[]> {
   const buf = await readFile(path);
-  const text = buf.toString('utf8');
-  const lines = text.split('\n');
-  if (lines.length && lines[lines.length - 1] === '') lines.pop();
-  const numbered = lines.map((line, i) => `${i + 1}: ${line.replace(/\r$/, '')}`).join('\n');
-  return chunked(numbered, 'first', 'Sheet "CSV"').map((c) => ({
-    label: c.label, kind: 'sheet' as const, text: c.text, status: 'ok' as const, note: '',
-  }));
+  const raw: RawPart[] = [];
+  const lines: string[] = [];
+  let totalChars = 0;
+  let capHit = false;
+  let lineNo = 0;
+  let start = 0;
+  // Build lines one at a time and stop at the cap: a large file must never be
+  // decoded, split and numbered whole before the cap is applied.
+  while (!capHit && start <= buf.length) {
+    const nl = buf.indexOf(0x0a, start);
+    const end = nl === -1 ? buf.length : nl;
+    const last = nl === -1;
+    const size = end - start;
+    const lineStart = start;
+    start = last ? buf.length + 1 : end + 1;
+    // The piece after the final newline is not a line, as with a trailing '\n'.
+    if (!size && last) break;
+    const room = MAX_TOTAL_CHARS - totalChars;
+    if (room <= 0) { capHit = true; break; }
+    // Decode at most what the cap can hold: four bytes per character, plus slack
+    // for the number prefix. Back off to a character boundary so the slice never
+    // ends inside a multi-byte character.
+    const stop = charEnd(buf, lineStart, Math.min(lineStart + room * 4 + 8, end));
+    const text = buf.toString('utf8', lineStart, stop).replace(/\r$/, '');
+    const numbered = `${++lineNo}: ${text}`;
+    // The +1 stands for the newline the lines are joined with, so the cap accounts
+    // for every character the parts will carry.
+    if (numbered.length > room) {
+      const cut = numbered.slice(0, cutAt(numbered, Math.max(0, room)));
+      if (cut) { lines.push(cut); totalChars += cut.length + 1; }
+      capHit = true;
+      break;
+    }
+    lines.push(numbered);
+    totalChars += numbered.length + 1;
+  }
+  if (lines.length) {
+    const text = lines.join('\n');
+    for (const c of chunked(text, 'first', 'Sheet "CSV"')) {
+      raw.push({ label: c.label, kind: 'sheet', text: c.text, status: 'ok', note: '' });
+    }
+  }
+  if (capHit) {
+    raw.push({ label: 'document', kind: 'text', text: '', status: 'skipped', note: 'Over the 200000-character limit: the rest of the document was left out.' });
+  }
+  return raw;
 }
 
 async function main(): Promise<void> {
