@@ -349,10 +349,12 @@ struct ChatView: View {
         guard let client = currentClient() else { return }
         let newChat = ChatModel(botId: botId, channel: resolvedChannel)
         chat = newChat
+        // Subscribe before loading: events yielded during the load are buffered by the
+        // stream and applied below, so nothing between the two is missed.
+        let events = session.events()
         await newChat.load(client: client)
-        for await event in session.events() {
-            guard let chat else { return }
-            await chat.apply(event, client: client)
+        for await event in events {
+            await newChat.apply(event, client: client)
         }
     }
 
