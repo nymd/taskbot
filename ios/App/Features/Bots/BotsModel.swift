@@ -217,22 +217,23 @@ final class BotsModel {
         return BotFileDownload(url: tmp)
     }
 
-    /// Presents the share sheet for a previously downloaded file and removes the temp file
-    /// afterwards. If the sheet cannot present (no key window), the file is cleaned up and the
-    /// share is skipped without throwing.
+    /// Presents the share sheet for a previously downloaded file and removes the temp
+    /// directory afterwards. If the sheet cannot present (no key window), the file is cleaned
+    /// up and the share is skipped without throwing.
     func share(_ download: BotFileDownload) async throws {
         try await Self.share(url: download.url)
     }
 
     private static func share(url: URL) async throws {
-        // Every exit path removes the temp file exactly once and resumes exactly once: a sheet
-        // that cannot present still cleans up, and the completion handler cannot double-resume.
+        // Every exit path removes the temp directory (file plus the UUID folder made for it)
+        // exactly once and resumes exactly once: a sheet that cannot present still cleans up,
+        // and the completion handler cannot double-resume.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             var resumed = false
             func finish() {
                 guard !resumed else { return }
                 resumed = true
-                try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
                 continuation.resume()
             }
             MainActor.assumeIsolated {

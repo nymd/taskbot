@@ -219,9 +219,9 @@ struct BotFilesView: View {
             do {
                 let downloadResult = try await model.downloadBotFile(botId: bot.id, path: relative)
                 // The user may have left the screen while the file downloaded; then the share
-                // sheet never shows up and the temp file is dropped instead.
+                // sheet never shows up and the temp directory is dropped instead.
                 if !isOnScreen {
-                    try? FileManager.default.removeItem(at: downloadResult.url)
+                    try? FileManager.default.removeItem(at: downloadResult.url.deletingLastPathComponent())
                     return
                 }
                 try await model.share(downloadResult)
