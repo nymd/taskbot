@@ -164,18 +164,20 @@ function renderBlock(sections: Section[], nonce: string, share: number): { body:
  * The block itself: the fixed sentence outside the markers, then the file sections between
  * `<<files NONCE>>` and `<<end NONCE>>`. The whole block stays within BLOCK_CAP characters: every
  * attachment keeps its id, name and status, and only part text and notes are trimmed, within each
- * file's share of the cap. When content had to be left out, the block says how much and points at
- * read_file.
+ * file's share of the cap. Each share leaves room for the two-character separators between the
+ * sections, so the trimming converges instead of clipping the last section's note. When content
+ * had to be left out, the block says how much and points at read_file.
  */
 function buildBlock(sections: Section[], nonce: string): string {
   const open = `<<files ${nonce}>>`;
   const close = `<<end ${nonce}>>`;
   const cap = Math.max(0, BLOCK_CAP - (INTRO.length + open.length + close.length + 3));
   const n = Math.max(1, sections.length);
-  let share = Math.floor(cap / n);
+  const sep = 2 * (n - 1);
+  let share = Math.floor(Math.max(0, cap - sep) / n);
   let best = renderBlock(sections, nonce, share);
   for (let attempt = 0; attempt < 8 && best.length > cap; attempt++) {
-    share = Math.max(0, Math.floor((cap - (best.tail.length + 1)) / n));
+    share = Math.max(0, Math.floor((cap - (best.tail.length + 1) - sep) / n));
     best = renderBlock(sections, nonce, share);
   }
   const tailNote = best.tail ? `\n${best.tail}` : '';

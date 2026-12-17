@@ -331,6 +331,23 @@ test('the block cap keeps every attachment identifiable', async () => {
   assert.ok(block.includes('use read_file for the rest'), 'the trimming is announced');
   assert.ok(block.trimEnd().endsWith('>>'), 'the block ends with its closing marker');
   assert.ok(!block.includes('C'.repeat(14_900)), 'no file shows more than its share');
+  ids.forEach((id, i) => {
+    assert.ok(block.includes(`use read_file with id ${id}`), `the read-more note of ${names[i]} survives whole`);
+  });
+
+  captures.length = 0;
+  const tenNames = Array.from({ length: 10 }, (_, i) => `t${i}.txt`);
+  const tenIds = tenNames.map((n, i) => readyFile(userId, n, `${'D'.repeat(14_900)}${i}`));
+  const res10 = await post(`/api/bots/${botId}/messages`, cookie, { text: 'ten big files', fileIds: tenIds });
+  assert.equal(res10.status, 200);
+  await settled(botId);
+  const tenBlock = blockOf(captures[0].content);
+  assert.ok(tenBlock.length <= 30_000, 'the block cap holds with ten files');
+  tenIds.forEach((id, i) => {
+    assert.ok(tenBlock.includes(`file: ${id}`), `the id of ${tenNames[i]} survives with ten files`);
+    assert.ok(tenBlock.includes(`use read_file with id ${id}`), `the read-more note of ${tenNames[i]} survives whole with ten files`);
+  });
+  assert.ok(tenBlock.trimEnd().endsWith('>>'), 'the block ends with its closing marker');
 });
 
 test('a channel thread copies the file instead of moving it', async () => {
