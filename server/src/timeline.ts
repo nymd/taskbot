@@ -43,7 +43,7 @@ function threadBotsOf(threadBotId: string, userId: string): { id: string; genera
     .prepare(
       `WITH RECURSIVE helper(id, generation) AS (
          SELECT id, generation FROM bots WHERE id=? AND user_id=?
-         UNION ALL
+         UNION
          SELECT b.id, b.generation FROM bots b JOIN helper h ON b.parent_bot_id=h.id WHERE b.user_id=?
        )
        SELECT id, generation FROM helper`,
@@ -52,9 +52,8 @@ function threadBotsOf(threadBotId: string, userId: string): { id: string; genera
 }
 
 /**
- * The first user message of a thread: the brief a started task is posted with, which the request entry
- * already carries. Read across every generation, so a cleared conversation does not make the next
- * message look like a brief. Null when the thread holds no user message.
+ * The first user message of a thread, read across every generation: null when the thread holds no
+ * user message.
  */
 function firstUserMessage(threadBotId: string, userId: string): string | null {
   const rows = db
@@ -79,6 +78,14 @@ function firstUserMessage(threadBotId: string, userId: string): string | null {
     if (body && typeof body === 'object' && body.role === 'user' && !body.from) return `${num(r.created_at)}:${num(r.seq)}`;
   }
   return null;
+}
+
+/**
+ * Whether a message body is a generated task brief rather than the user's own words: the brief a
+ * started task posts on its thread, which starts "Work on this task."
+ */
+function isBrief(body: any): boolean {
+  return typeof body.text === 'string' && body.text.startsWith('Work on this task.');
 }
 
 /**
@@ -107,6 +114,25 @@ export function buildTimeline(userId: string, taskId: string): TimelineEntry[] {
   if (threadId) {
     const firstUser = firstUserMessage(threadId, userId);
     const bots = threadBotsOf(threadId, userId);
+    // Does the thread ever hold a generated brief? If not, its first user message is the reply that
+    // created it, and the request entry already carries it.
+    let threadHasBrief = false;
+    for (const r of db
+      .prepare(
+        `SELECT r.body FROM rows r JOIN bots b ON b.id=r.bot_id AND b.user_id=?
+          WHERE r.bot_id=? AND r.kind='message'`,
+      )
+      .all(userId, threadId) as { body: string }[]) {
+      try {
+        const body = JSON.parse(r.body);
+        if (body && typeof body === 'object' && body.role === 'user' && !body.from && isBrief(body)) {
+          threadHasBrief = true;
+          break;
+        }
+      } catch {
+        /* a corrupt row is not a brief */
+      }
+    }
     for (const bot of bots) {
       const isThread = bot.id === threadId;
       const rows = db
@@ -125,9 +151,12 @@ export function buildTimeline(userId: string, taskId: string): TimelineEntry[] {
         const ref = { botId: String(bot.id), seq: num(r.seq) };
 
         if (r.kind === 'message') {
-          // Only the user's own words on the thread, and never the brief the task starts with.
+          // Only the user's own words on the thread, and never a generated brief, however often it is
+          // posted. The one exception: when the thread was created by a reply with no brief, its first
+          // user message is the request itself, already carried by the request entry.
           if (!isThread || body.role !== 'user' || body.from) continue;
-          if (`${at}:${num(r.seq)}` === firstUser) continue;
+          if (!threadHasBrief && `${at}:${num(r.seq)}` === firstUser) continue;
+          if (isBrief(body)) continue;
           out.push({ at, kind: 'request', title: line(str(body.text) ?? '', TITLE_MAX), detail: '', ref });
           continue;
         }
@@ -135,7 +164,8 @@ export function buildTimeline(userId: string, taskId: string): TimelineEntry[] {
         if (r.kind === 'card') {
           const status = str(body.status);
           if (body.card === 'approval' && status && status !== 'pending') {
-            out.push({ at, kind: 'decision', title: line(str(body.title) ?? '', TITLE_MAX), detail: '', ref });
+            // The card's decided state is the entry's detail, so allowed, always and denied can be told apart.
+            out.push({ at, kind: 'decision', title: line(str(body.title) ?? '', TITLE_MAX), detail: line(status, DETAIL_MAX), ref });
           } else if (body.card === 'question' && status === 'answered') {
             out.push({
               at,
