@@ -9,6 +9,7 @@ import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import type { MeetingAttendee, MeetingDetail, MeetingNotes, MeetingSpeaker, MeetingStatus, MeetingSummary } from './types.js';
+import { isFullyPaused } from './agent/origin.js';
 import { kickMeetings, type StoredSpeaker } from './meetings/pipeline.js';
 import { indexMeeting } from './meetings/search.js';
 import { cancelDocRefresh, scheduleDocRefresh } from './meetings/refresh.js';
@@ -140,6 +141,7 @@ meetingsApi.patch('/meetings/:id/speakers/:label', async (c) => {
   const userId = c.get('user').id;
   const m = ownMeeting(userId, c.req.param('id'));
   if (!m) return c.json({ error: 'not found' }, 404);
+  if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const label = c.req.param('label');
   // Labels are S<n>; anything else (__proto__, constructor, ...) must 404,
   // not reach Object.prototype or a prototype-key write.
@@ -184,6 +186,7 @@ meetingsApi.post('/meetings/:id/retry', (c) => {
   const userId = c.get('user').id;
   const m = ownMeeting(userId, c.req.param('id'));
   if (!m) return c.json({ error: 'not found' }, 404);
+  if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
   if (m.status !== 'failed') return c.json({ error: 'not failed' }, 409);
   const step = (m.failed_step ?? 'queued') as MeetingStatus;
   if (step === 'queued' || step === 'transcribing') {

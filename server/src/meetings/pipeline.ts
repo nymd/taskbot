@@ -16,7 +16,7 @@ import { findCalendarEvent, meetingFolderName, moveToNotesFolder, publishNotes }
 import { searchLinks } from '../agent/websearch.js';
 import { getBriefingSettings } from '../briefings.js';
 import { claimSlot, claimsSince, releaseSlot } from '../p1-slots.js';
-import { enqueueSelf, isPaused } from '../agent/origin.js';
+import { enqueueSelf, isFullyPaused, isPaused } from '../agent/origin.js';
 import {
   ModelSwitchFailedError,
   ModelUnavailableError,
@@ -91,8 +91,13 @@ const parked = new Set<string>();
 
 const modelWaitStatuses = "'queued','transcribing','naming','extracting'";
 
+/**
+ * Meetings that still need the model. A fully paused user's meetings do not, except the ones a
+ * step is running for right now: that step holds the model until it returns.
+ */
 function modelWaitCount(): number {
-  return (db.prepare(`SELECT COUNT(*) AS n FROM meetings WHERE status IN (${modelWaitStatuses})`).get() as any).n as number;
+  const rows = db.prepare(`SELECT id, user_id FROM meetings WHERE status IN (${modelWaitStatuses})`).all() as any[];
+  return rows.filter((r) => inFlight.has(r.id as string) || !isFullyPaused(r.user_id as string)).length;
 }
 
 let releaseInFlight: Promise<void> | null = null;
@@ -658,6 +663,14 @@ export function queueMeetingFollowup(userId: string, meetingId: string, at: numb
   }
 }
 
+/** A paused meeting keeps the step it stopped at: drop the wait reason and tell the client. */
+function notePause(id: string, userId: string): void {
+  const row = db.prepare('SELECT wait_reason FROM meetings WHERE id=?').get(id) as any;
+  if (!row || row.wait_reason == null) return;
+  db.prepare('UPDATE meetings SET wait_reason=NULL WHERE id=?').run(id);
+  hub.emit(userId, { type: 'meetings' });
+}
+
 async function runMeeting(id: string): Promise<void> {
   const m0 = db.prepare('SELECT * FROM meetings WHERE id=?').get(id) as any;
   if (!m0) return;
@@ -665,6 +678,18 @@ async function runMeeting(id: string): Promise<void> {
   let step = m0.status as MeetingStatus;
   if (step === 'queued') step = 'transcribing';
   if (step === 'done' || step === 'failed') return;
+
+  // A full pause stops the meeting before any model-lease call: nothing is written, nothing runs.
+  if (isFullyPaused(userId)) {
+    notePause(id, userId);
+    return;
+  }
+  /** True when the user paused between steps: the row keeps the step still to do. */
+  const stopped = (): boolean => {
+    if (!isFullyPaused(userId)) return false;
+    notePause(id, userId);
+    return true;
+  };
 
   const save = (s: MeetingStatus) => {
     db.prepare('UPDATE meetings SET status=?, updated_at=?, wait_reason=NULL WHERE id=?').run(s, now(), id);
@@ -679,12 +704,13 @@ async function runMeeting(id: string): Promise<void> {
       current = step;
       await requireLlmModel();
     }
-    if (step === 'transcribing') { current = 'transcribing'; save('transcribing'); await doTranscribe(id); step = 'naming'; }
-    if (step === 'naming') { current = 'naming'; save('naming'); await doNaming(id); step = 'extracting'; }
-    if (step === 'extracting') { current = 'extracting'; save('extracting'); await doExtract(id); step = 'saving'; }
+    if (step === 'transcribing') { current = 'transcribing'; save('transcribing'); if (stopped()) return; await doTranscribe(id); step = 'naming'; }
+    if (step === 'naming') { current = 'naming'; save('naming'); if (stopped()) return; await doNaming(id); step = 'extracting'; }
+    if (step === 'extracting') { current = 'extracting'; save('extracting'); if (stopped()) return; await doExtract(id); step = 'saving'; }
     if (step === 'saving') {
       current = 'saving';
       save('saving');
+      if (stopped()) return;
       doSave(id);
       // The meeting is searchable from here on; a broken index must never fail the meeting.
       try {
@@ -697,6 +723,7 @@ async function runMeeting(id: string): Promise<void> {
     if (step === 'publishing') {
       current = 'publishing';
       save('publishing');
+      if (stopped()) return;
       const fresh = db.prepare('SELECT user_id, segments FROM meetings WHERE id=?').get(id) as any;
       try {
         const segCount = fresh && typeof fresh.segments === 'string' ? (JSON.parse(fresh.segments) as unknown[]).length : 0;

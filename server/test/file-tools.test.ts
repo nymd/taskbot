@@ -9,6 +9,7 @@ import { env } from '../src/env.js';
 import { orgo } from '../src/orgo.js';
 import { createFile, replaceParts } from '../src/files/store.js';
 import { toolMap, type ToolCtx } from '../src/agent/tools.js';
+import { channelScopeOrBroken } from '../src/channels.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-tools-'));
 (env as any).filesDir = tmpDir;
@@ -134,6 +135,47 @@ test('read_file arguments cannot widen the scope: the user and channel come from
   assert.equal((await readFile({ id: mainFile, user_id: 'u_wg2', channel_bot_id: 'ch_thr2', scope: 'x' }, ctx('u_wg', 'bot_wg'))).text, 'main text');
   // And a channel bot cannot reach the main file through arguments.
   assert.equal(await rawRead({ id: mainFile, channel_bot_id: null, user_id: 'u_wg' }, ctx('u_wg', 'ch_thr2')), 'No such file.');
+});
+
+test('read_file answers No such file. when a parent in the Bot chain is gone, instead of the main chat', async () => {
+  seedUser('u_bc');
+  seedBot('ch_thr3', 'u_bc', { hidden: 1, label: 'Channel' });
+  seedBot('orphan3', 'u_bc', { hidden: 1, parent: 'missing_row' });
+  const mainFile = makeUpload('u_bc', 'main.txt', 'main text', { botId: 'orphan3', channelBotId: null, taskId: null });
+  assert.equal(channelScopeOrBroken('orphan3'), undefined, 'the broken chain is reported as broken');
+  assert.equal(await rawRead({ id: mainFile }, ctx('u_bc', 'orphan3')), 'No such file.');
+});
+
+test('read_file rejects a part or offset that is not an integer or digit string', async () => {
+  seedUser('u_ti');
+  seedBot('bot_ti', 'u_ti');
+  const id = makeUpload('u_ti', 'a.txt', 'hello', { botId: 'bot_ti', channelBotId: null, taskId: null });
+  for (const bad of [true, '', [], ' ', '1e2', '0x1']) {
+    assert.equal(await rawRead({ id, part: bad }, ctx('u_ti', 'bot_ti')), 'part must be an integer of 0 or more.', `part ${JSON.stringify(bad)} is rejected`);
+    assert.equal(await rawRead({ id, offset: bad }, ctx('u_ti', 'bot_ti')), 'offset must be an integer of 0 or more.', `offset ${JSON.stringify(bad)} is rejected`);
+  }
+  const two = createFile({ userId: 'u_ti', name: 'two.txt', mime: 'text/plain', bytes: Buffer.from('ab', 'utf8'), kind: 'upload', assign: { botId: 'bot_ti', channelBotId: null, taskId: null } });
+  replaceParts(two.id, 'ready', [
+    { ord: 0, label: 'page 1', kind: 'page', text: 'first part', status: 'ok', note: '' },
+    { ord: 1, label: 'page 2', kind: 'page', text: 'second part', status: 'ok', note: '' },
+  ]);
+  assert.equal((await readFile({ id: two.id, part: '1' }, ctx('u_ti', 'bot_ti'))).text, 'second part', 'a digit string is still accepted');
+  assert.equal((await readFile({ id, offset: '0' }, ctx('u_ti', 'bot_ti'))).text, 'hello', 'a digit-string offset is still accepted');
+});
+
+test('save_file refuses to store a server copy when a parent in the Bot chain is gone', async () => {
+  seedUser('u_ss');
+  seedBot('orphan_ss', 'u_ss', { hidden: 1, parent: 'missing_row_ss' });
+  const restore = stubComputer('u_ss', 'orphan_ss', 'screen-ss', () => ({ exit_code: 0, output: '0' }));
+  try {
+    const res = await toolMap.get('save_file')!.impl({ filename: 'x.txt', content: 'x' }, ctx('u_ss', 'orphan_ss'));
+    const out = JSON.parse(String(res.output));
+    assert.equal(out.ok, false);
+    assert.ok(!out.file_id);
+    assert.equal((db.prepare('SELECT COUNT(*) n FROM files WHERE user_id=?').get('u_ss') as any).n, 0, 'no server copy is stored');
+  } finally {
+    restore();
+  }
 });
 
 test('read_file rejects a negative or non-integer part or offset', async () => {

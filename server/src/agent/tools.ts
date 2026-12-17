@@ -33,7 +33,7 @@ import { env } from '../env.js';
 import { isRestrictedBot, isTaskThreadRow, taskBotFor, taskOfThread, threadRootOf } from '../task-threads.js';
 import { notifyDevices } from '../apns.js';
 import { inWorkingHours } from '../inbox.js';
-import { channelRootOf, channelScopeOf, isChannelThreadRow } from '../channels.js';
+import { channelRootOf, channelScopeOrBroken, isChannelThreadRow } from '../channels.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { getBriefingSettings } from '../briefings.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
@@ -311,13 +311,15 @@ export const TOOLS: ToolDef[] = [
       try {
         const root = threadRootOf(ctx.botId);
         const taskId = root ? taskOfThread(root)?.id ?? null : null;
+        const scope = channelScopeOrBroken(ctx.botId);
+        if (scope === undefined) return { output: JSON.stringify({ ok: false, message: 'The file was not saved: your place in the channel is gone.' }), summary: 'Save failed' };
         const file = createFile({
           userId: ctx.userId,
           name,
           mime: mimeOfSaved(name),
           bytes: Buffer.from(content, 'utf8'),
           kind: 'result',
-          assign: { botId: ctx.botId, channelBotId: channelScopeOf(ctx.botId), taskId },
+          assign: { botId: ctx.botId, channelBotId: scope, taskId },
         });
         const parts = savedTextParts(content);
         let stored: boolean;

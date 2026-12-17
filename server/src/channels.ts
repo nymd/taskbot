@@ -99,6 +99,31 @@ export function channelRootOf(botId: string | null | undefined): string | null {
 }
 
 /**
+ * channelRootOf that reports a broken parent chain as a distinct result: null means the Bot is in the
+ * main scope, undefined means a Bot row is missing above it (like isRestrictedBot, which fails closed
+ * for orphans). Used where falling back to the main scope would leak files, never by callers that are
+ * fine treating a missing row as "no channel above".
+ */
+export function channelScopeOrBroken(botId: string | null | undefined): string | null | undefined {
+  if (!botId) return null;
+  let cur: string | null = botId;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const row = db.prepare('SELECT hidden, parent_bot_id, label FROM bots WHERE id=?').get(cur) as any;
+    if (isChannelThreadRow(row)) return cur;
+    if (row && Number(row.hidden ?? 0) === 1 && !row.parent_bot_id && row.label === 'Task') {
+      const ch = taskChannelOf(cur);
+      if (ch) return ch;
+    }
+    const b = db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(cur) as any;
+    if (!b) return undefined; // a row is missing: the chain is broken, not the main scope
+    cur = b.parent_bot_id ?? null;
+  }
+  return null;
+}
+
+/**
  * The channel a Bot works in: the channel itself for a channel thread or a helper below it, and for a
  * task thread whose task belongs to a channel. Null in the user's main scope.
  */

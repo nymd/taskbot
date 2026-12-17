@@ -1,5 +1,6 @@
 import { db } from '../db.js';
 import { env } from '../env.js';
+import { isFullyPaused } from '../agent/origin.js';
 import { buildNotesMarkdown } from './pipeline.js';
 import { updateDocMarkdown } from './google.js';
 
@@ -59,6 +60,8 @@ export async function refreshDocNow(meetingId: string): Promise<void> {
   }
   const m = db.prepare('SELECT * FROM meetings WHERE id=?').get(meetingId) as any;
   if (!m) return;
+  // A full pause leaves the Doc alone: it stays dirty and is rescheduled when the user resumes.
+  if (isFullyPaused(m.user_id as string)) return;
   if (m.doc_id == null) {
     // The Doc does not exist yet: if the pipeline is still running, wait for it to publish.
     if (m.status !== 'done' && m.status !== 'failed') {
