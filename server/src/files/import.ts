@@ -3,6 +3,8 @@ import { env } from '../env.js';
 import { sha256 } from '../lib/ids.js';
 import { orgo } from '../orgo.js';
 import { channelScopeOf } from '../channels.js';
+import { isFullyPaused } from '../agent/origin.js';
+import { openLoginWait } from '../login-waits.js';
 import { createFile, replaceParts, filePath } from './store.js';
 import { extract } from './extract.js';
 import '../p2-schema.js';
@@ -136,7 +138,8 @@ function knownInScope(userId: string, scope: string | null, hash: string): boole
 
 /** Copy the regular files of the bot's Library directory (three levels deep) into the Library.
  *  Skips files whose hash the user already has in this channel scope, files over the size limit
- *  and files that fail to read; stores at most 50 per call and starts no new one after 60 s.
+ *  and files that fail to read; stores at most 50 per call and starts no new one after 60 s. A full
+ *  pause or an open sign-in wait that starts mid-run stops the import too.
  *  `remaining` counts the files neither attempted nor skipped. */
 export async function importLibrary(userId: string, botId: string, box: ImportBox): Promise<{ imported: number; skipped: number; remaining: number }> {
   if (!/^[A-Za-z0-9_-]+$/.test(botId)) throw new Error('bad bot id');
@@ -165,6 +168,9 @@ export async function importLibrary(userId: string, botId: string, box: ImportBo
   for (const e of entries) {
     if (imported >= MAX_IMPORTS) break;
     if (Date.now() - started > IMPORT_WINDOW_MS) break;
+    // A pause or a sign-in wait that opened during the import stops it here; the files not yet
+    // attempted stay in `remaining`.
+    if (isFullyPaused(userId) || openLoginWait(userId)) break;
     // A listed size over the limit is skipped before the computer is touched again; the read
     // checks the size again itself.
     if (e.size > env.fileMaxMb * 1024 * 1024) {

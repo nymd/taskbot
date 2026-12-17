@@ -366,6 +366,52 @@ test('importLibrary caps at 50 imports and counts the rest as remaining', async 
   }
 });
 
+test('importLibrary stops when the user pauses or a sign-in wait opens mid-import', async () => {
+  seedUser('u_ip');
+  seedBot('bot_ip', 'u_ip');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keep-file-pause-'));
+  fs.mkdirSync(path.join(dir, 'bot_ip'), { recursive: true });
+  for (const n of ['a.txt', 'b.txt', 'c.txt']) fs.writeFileSync(path.join(dir, 'bot_ip', n), n);
+  setLibraryDirForTests(dir);
+  const savedBash = orgo.bash;
+  let shas = 0;
+  let onFirstSha: () => void = () => {};
+  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+    if (command.startsWith('sha256sum')) {
+      shas++;
+      if (shas === 1) onFirstSha();
+    }
+    try {
+      const out = execFileSync('/bin/bash', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      return { success: true, output: out, exit_code: 0 };
+    } catch (e: any) {
+      return { success: false, output: e?.stdout ?? '', exit_code: typeof e?.status === 'number' ? e.status : 1 };
+    }
+  };
+  try {
+    // A full pause set during the first read stops the import after that file.
+    onFirstSha = () => db.prepare('INSERT OR REPLACE INTO autonomy_settings(user_id,paused_all) VALUES (?,1)').run('u_ip');
+    const paused = await importLibrary('u_ip', 'bot_ip', { computerId: 'c', screenId: undefined });
+    assert.equal(paused.imported, 1, JSON.stringify(paused));
+    assert.equal(paused.remaining, 2, 'the two files not attempted count as remaining');
+    db.prepare('DELETE FROM autonomy_settings WHERE user_id=?').run('u_ip');
+    db.prepare("DELETE FROM files WHERE user_id='u_ip'").run();
+
+    // A sign-in wait that opens during the first read stops the import the same way.
+    shas = 0;
+    onFirstSha = () => insertWait('u_ip', 'bot_ip');
+    const waited = await importLibrary('u_ip', 'bot_ip', { computerId: 'c', screenId: undefined });
+    assert.equal(waited.imported, 1, JSON.stringify(waited));
+    assert.equal(waited.remaining, 2);
+  } finally {
+    orgo.bash = savedBash;
+    setLibraryDirForTests(null);
+    db.prepare('DELETE FROM autonomy_settings WHERE user_id=?').run('u_ip');
+    db.prepare("DELETE FROM files WHERE user_id='u_ip'").run();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('importLibrary never follows a symlink', async () => {
   seedUser('u_is');
   seedBot('bot_is', 'u_is');
