@@ -1,0 +1,301 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DayPlan, DayPlanItem } from '@shared/types';
+import { useConfigUI } from '../../configStore';
+import { useFormFactor, useStore } from '../../store';
+import { clock, relativeShort } from '../../lib/time';
+import { Glyph } from '../config/glyphs';
+import { Icon } from '../Icon';
+import './day.css';
+import { BUCKETS, BUCKET_LABEL, KIND_LABEL, getPlan, patchItem } from './dayApi';
+import { useDay } from './dayStore';
+
+const POLL_MS = 10_000;
+
+function dateLabel(date: string): string {
+  const d = new Date(`${date}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return date;
+  return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
+function updatedLabel(ts: number): string {
+  const r = relativeShort(ts);
+  return r === 'now' ? 'Updated just now' : `Updated ${r} ago`;
+}
+
+/** "9:00 AM – 10:30 AM", or "25 min" when the item has no start, or nothing. */
+function timeLabel(item: DayPlanItem): string {
+  if (item.startAt !== null) {
+    const from = clock(item.startAt);
+    return item.endAt !== null ? `${from} – ${clock(item.endAt)}` : from;
+  }
+  if (item.effortMin !== null) return `${item.effortMin} min`;
+  return '';
+}
+
+/** A reply is applied only when it is not older than what is shown, so a slow poll cannot undo a PATCH. */
+function notOlder(next: DayPlan | null, shown: DayPlan | null): boolean {
+  if (!next) return shown === null;
+  if (!shown) return true;
+  if (next.date > shown.date) return true;
+  if (next.date < shown.date) return false;
+  return next.rev >= shown.rev;
+}
+
+/**
+ * The day plan. The server sends no event for a plan change, so the view polls while it is mounted and the
+ * page is visible. Ask the Bot for a plan or for a moved appointment in the store, not here: those answers
+ * take minutes and must survive leaving the view.
+ */
+export function DayView() {
+  const formFactor = useFormFactor();
+  const [plan, setPlan] = useState<DayPlan | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Id of the item whose PATCH is in flight, so only its controls show a busy state. */
+  const [patching, setPatching] = useState<string | null>(null);
+  const [patchError, setPatchError] = useState<string | null>(null);
+  /** Item id of the open "Move…" form. */
+  const [movingOpen, setMovingOpen] = useState<string | null>(null);
+
+  const planRef = useRef<DayPlan | null>(null);
+  planRef.current = plan;
+  const seq = useRef(0);
+
+  const refreshing = useDay((s) => s.refreshing);
+  const moving = useDay((s) => s.moving);
+  const moveAsked = useDay((s) => s.moveAsked);
+  const askError = useDay((s) => s.askError);
+  const askRefresh = useDay((s) => s.refresh);
+  const askMove = useDay((s) => s.move);
+
+  const load = useCallback(() => {
+    const id = ++seq.current;
+    getPlan()
+      .then((r) => {
+        // A load a newer one superseded, or that unmount started, answers nothing.
+        if (id !== seq.current) return;
+        if (!notOlder(r.plan, planRef.current)) return;
+        setPlan(r.plan);
+        setLoadError(null);
+        setLoaded(true);
+      })
+      .catch((e: unknown) => { if (id === seq.current) setLoadError(e instanceof Error ? e.message : String(e)); });
+  }, []);
+
+  useEffect(() => {
+    let timer: number | null = null;
+    const tick = () => {
+      load();
+      // Poll only while the page is visible; coming back loads at once.
+      if (document.visibilityState === 'visible') timer = window.setTimeout(tick, POLL_MS);
+    };
+    const onVisible = () => {
+      if (timer !== null) { window.clearTimeout(timer); timer = null; }
+      if (document.visibilityState === 'visible') tick();
+    };
+    tick();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load]);
+
+  // An open Move form closes when its item leaves the plan.
+  useEffect(() => {
+    if (movingOpen !== null && plan && !plan.items.some((i) => i.id === movingOpen)) setMovingOpen(null);
+  }, [movingOpen, plan]);
+
+  const groups = useMemo(
+    () => (plan ? BUCKETS.map((bucket) => ({ bucket, items: plan.items.filter((i) => i.bucket === bucket) })).filter((g) => g.items.length > 0) : []),
+    [plan],
+  );
+
+  const patch = (item: DayPlanItem, change: { bucket?: DayPlanItem['bucket']; status?: DayPlanItem['status'] }) => {
+    const before = planRef.current;
+    if (!before || patching !== null) return;
+    setPatching(item.id);
+    setPatchError(null);
+    // The control acts on the item right away; a failed PATCH puts the shown plan back.
+    setPlan({ ...before, items: before.items.map((i) => (i.id === item.id ? { ...i, ...change } : i)) });
+    patchItem(item.id, change)
+      .then((r) => { if (notOlder(r.plan, planRef.current)) setPlan(r.plan); })
+      .catch((e: unknown) => { setPlan(before); setPatchError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => setPatching(null));
+  };
+
+  return (
+    <main className="chat tasks-view day-view">
+      <header className="tasks-view__header">
+        {formFactor === 'phone' && (
+          <button
+            type="button"
+            className="back-btn"
+            onClick={() => { useStore.getState().set({ mobilePane: 'list' }); useConfigUI.getState().setView('chat'); }}
+            aria-label="Back to bots"
+            title="Back to bots"
+          >
+            <Glyph name="arrow_left" size={18} opacity={0.8} />
+          </button>
+        )}
+        <div className="tasks-view__title">Today</div>
+        {plan && (
+          <button type="button" className="cfg-btn cfg-btn--secondary day-view__refresh" disabled={refreshing} onClick={() => askRefresh()}>
+            {refreshing ? 'Asked your Bot…' : 'Refresh'}
+          </button>
+        )}
+      </header>
+      <div className="tasks-view__scroll">
+        <div className="tasks-view__inner day-view__inner">
+          {!loaded && !loadError ? (
+            <div className="cfg-empty cfg-empty--flat">Loading…</div>
+          ) : !plan ? (
+            <div className="day-empty">
+              {loadError && <div className="cfg-error day-empty__error">{loadError}</div>}
+              <div className="tasks-empty__title">No plan for today</div>
+              <p className="day-empty__text">
+                Your Bot reads the calendar events, commitments and tasks that fall on today and puts them here, sorted into
+                what to do today, what to give your attention to, what to hand to someone else and what can wait. It changes
+                nothing on its own — moving an appointment is a proposal you approve.
+              </p>
+              <button type="button" className="cfg-btn cfg-btn--primary" disabled={refreshing} onClick={() => askRefresh()}>
+                {refreshing ? 'Asked your Bot…' : 'Make today’s plan'}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="day-head">
+                <div className="day-head__date">{dateLabel(plan.date)}</div>
+                <div className="day-head__meta">{updatedLabel(plan.updatedAt)}</div>
+              </div>
+              {refreshing && <div className="day-note">Asked your Bot to build the plan. That can take a few minutes.</div>}
+              {moving && <div className="day-note">Asked your Bot to move that appointment. That can take a few minutes.</div>}
+              {(refreshing || moving) && <div className="day-note">The rest of the plan stays usable while your Bot works.</div>}
+              {moveAsked && <div className="day-note day-note--ok">Check Needs you to approve the change</div>}
+              {askError && <div className="cfg-error">{askError}</div>}
+              {patchError && <div className="cfg-error">{patchError}</div>}
+              {groups.length === 0 ? (
+                <div className="cfg-empty cfg-empty--flat">Nothing in the plan.</div>
+              ) : (
+                groups.map((g) => (
+                  <section key={g.bucket} className="day-group">
+                    <h2 className="day-group__title">{BUCKET_LABEL[g.bucket]}</h2>
+                    <div className="day-group__items">
+                      {g.items.map((item) => (
+                        <PlanRow
+                          key={item.id}
+                          item={item}
+                          patching={patching === item.id}
+                          movingOpen={movingOpen === item.id}
+                          movePending={moving?.id === item.id}
+                          onToggleMove={() => setMovingOpen((o) => (o === item.id ? null : item.id))}
+                          onPatch={(change) => patch(item, change)}
+                          onMove={(when) => askMove(item.id, when)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function PlanRow({ item, patching, movingOpen, movePending, onToggleMove, onPatch, onMove }: {
+  item: DayPlanItem;
+  patching: boolean;
+  movingOpen: boolean;
+  movePending: boolean;
+  onToggleMove: () => void;
+  onPatch: (change: { bucket?: DayPlanItem['bucket']; status?: DayPlanItem['status'] }) => void;
+  onMove: (when: string) => void;
+}) {
+  const [when, setWhen] = useState('');
+  const time = timeLabel(item);
+  const done = item.status === 'done';
+  const canMove = item.kind === 'appointment' && item.startAt !== null;
+  return (
+    <article className={`day-item${done ? ' is-done' : ''}`}>
+      <div className="day-item__main">
+        <label className="day-item__check">
+          <input
+            type="checkbox"
+            checked={done}
+            disabled={patching}
+            onChange={(e) => onPatch({ status: e.target.checked ? 'done' : 'open' })}
+            aria-label={done ? `Mark ${item.title} not done` : `Mark ${item.title} done`}
+          />
+          <span className="day-item__checkmark" aria-hidden />
+        </label>
+        <div className="day-item__text">
+          <div className="day-item__title">{item.title}</div>
+          <div className="day-item__meta">
+            <span className="cfg-chip cfg-chip--muted">{KIND_LABEL[item.kind]}</span>
+            {time && <span className="day-item__time">{time}</span>}
+          </div>
+          {item.reason && <p className="day-item__reason">{item.reason}</p>}
+        </div>
+        <label className="day-item__bucket">
+          <span className="day-item__bucket-label">Put in</span>
+          <select
+            className="text-input day-item__select"
+            value={item.bucket}
+            disabled={patching}
+            onChange={(e) => onPatch({ bucket: e.target.value as DayPlanItem['bucket'] })}
+          >
+            {BUCKETS.map((b) => <option key={b} value={b}>{BUCKET_LABEL[b]}</option>)}
+          </select>
+        </label>
+      </div>
+      {canMove && (
+        <div className="day-item__move">
+          {movingOpen ? (
+            <form
+              className="day-move"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = when.trim();
+                if (!text || movePending) return;
+                onMove(text);
+                setWhen('');
+              }}
+            >
+              <input
+                className="text-input day-move__input"
+                value={when}
+                onChange={(e) => setWhen(e.target.value)}
+                maxLength={200}
+                placeholder="When should it be? For example “tomorrow at 3”"
+                aria-label="When to move this appointment"
+                disabled={movePending}
+              />
+              <button type="submit" className="cfg-btn cfg-btn--secondary day-move__send" disabled={movePending || when.trim().length === 0}>
+                {movePending ? 'Asked your Bot…' : 'Ask your Bot'}
+              </button>
+              <button type="button" className="link-btn link-btn--small day-move__cancel" onClick={onToggleMove} disabled={movePending}>Cancel</button>
+            </form>
+          ) : (
+            <button type="button" className="link-btn link-btn--small day-move__open" onClick={onToggleMove}>Move…</button>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** Sidebar entry for the day plan view. */
+export function DayIsland() {
+  const view = useConfigUI((s) => s.view);
+  const pending = useDay((s) => s.refreshing || s.moving !== null);
+  return (
+    <button type="button" className={`sidebar-island${view === 'day' ? ' is-active' : ''}`} onClick={() => useConfigUI.getState().setView(view === 'day' ? 'chat' : 'day')} title="Today" aria-pressed={view === 'day'}>
+      <span className="sidebar-island__icon"><Icon name="checklist" size={18} /></span>
+      <span className="sidebar-island__label">Today</span>
+      {pending && <span className="sidebar-island__count day-island__pending" aria-label="Your Bot is working on it">…</span>}
+    </button>
+  );
+}
