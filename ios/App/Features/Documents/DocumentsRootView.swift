@@ -5,8 +5,8 @@ import TaskbotKit
 /// The More tab wraps this in its `NavigationStack`, so no stack is added here.
 struct DocumentsRootView: View {
     @Environment(AppSession.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = DocumentsModel()
-    @State private var path = NavigationPath()
     @State private var deleteTarget: DeliverableSummary?
 
     var body: some View {
@@ -33,6 +33,8 @@ struct DocumentsRootView: View {
                 }
             }
             .onDelete { indexSet in
+                // Only ask for confirmation; the row stays until the model actually deletes it,
+                // so cancelling the dialog does not lose the row.
                 let targets = indexSet.map { model.documents[$0] }
                 deleteTarget = targets.first
             }
@@ -74,6 +76,11 @@ struct DocumentsRootView: View {
         }
         .task {
             await model.reload()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await model.reload() }
+            }
         }
     }
 
