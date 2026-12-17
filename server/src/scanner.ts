@@ -5,6 +5,7 @@ import { composioEnabled, activeAccounts } from './composio.js';
 import { accountLabel } from './app-accounts.js';
 import { enqueueSelf } from './agent/origin.js';
 import { listItems } from './inbox.js';
+import { channelRootOf } from './channels.js';
 
 /** Create scanner_settings table at module load. */
 db.exec(`CREATE TABLE IF NOT EXISTS scanner_settings (
@@ -26,10 +27,29 @@ function time(): number {
 }
 
 /** Test seam: override listItems for scan text generation. */
-let scanItemsFn: ((userId: string) => { dedupeKey: string; title: string; kind: string }[]) | null = null;
+let scanItemsFn: ((userId: string) => { dedupeKey: string; title: string; kind: string; botId?: string | null }[]) | null = null;
 
-export function setScanItemsForTests(fn: ((userId: string) => { dedupeKey: string; title: string; kind: string }[]) | null): void {
+export function setScanItemsForTests(fn: ((userId: string) => { dedupeKey: string; title: string; kind: string; botId?: string | null }[]) | null): void {
   scanItemsFn = fn;
+}
+
+/** The user's main-scope inbox items for the scan: items filed from a channel (by the item's Bot or
+ * its "channel:" dedupe key) and due items whose commitment belongs to a channel are that channel's
+ * own, so they never enter the main chat's scan. */
+export function mainScopeItems(userId: string): { dedupeKey: string; title: string; kind: string }[] {
+  const items = listItems(userId, { status: 'open', limit: 30 });
+  const commitmentChannel = (key: string): boolean => {
+    const m = /^commitment:([^:]+):/.exec(key);
+    if (!m) return false;
+    const row = db.prepare('SELECT channel_bot_id FROM commitments WHERE id=?').get(m[1]) as { channel_bot_id?: string | null } | undefined;
+    return !!(row?.channel_bot_id);
+  };
+  return items.filter((item) => {
+    if (item.dedupeKey?.startsWith('channel:')) return false;
+    if (channelRootOf(item.botId)) return false;
+    if (commitmentChannel(item.dedupeKey ?? '')) return false;
+    return true;
+  });
 }
 
 /** Run a scan for a user. Returns true if enqueueSelf was called. */
@@ -89,10 +109,10 @@ export async function scannerTick(): Promise<void> {
 
 /** Build the scan text for a user. */
 async function buildScanText(userId: string): Promise<string> {
-  // Get inbox items (up to 30 open).
+  // Get inbox items (up to 30 open), main scope only.
   const items = scanItemsFn
     ? scanItemsFn(userId)
-    : listItems(userId, { status: 'open', limit: 30 }).map((i) => ({ dedupeKey: i.dedupeKey, title: i.title, kind: i.kind }));
+    : mainScopeItems(userId).map((i) => ({ dedupeKey: i.dedupeKey, title: i.title, kind: i.kind }));
 
   // Filter items: omit empty key, kind 'decision', or keys starting with approval:, restart:, stall:, account:, or objective.
   const filtered = items.filter((item) => {

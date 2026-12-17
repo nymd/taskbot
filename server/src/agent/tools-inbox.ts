@@ -41,7 +41,7 @@ const fileFinding: ToolDef = {
     if (source === 'approval' || dedupeKey.startsWith('approval:')) return { output: 'file_finding cannot use the reserved source "approval" or a dedupe_key starting with "approval:": those belong to the approval inbox.', summary: 'Nothing noted' };
     if (dedupeKey.startsWith('channel:')) return { output: 'file_finding cannot use a dedupe_key starting with "channel:": that prefix belongs to a channel and is added automatically.', summary: 'Nothing noted' };
     const channel = channelScopeOf(ctx.botId);
-    const storedKey = typeof a.dedupe_key === 'string' && channel ? `channel:${channel}:${dedupeKey}` : typeof a.dedupe_key === 'string' ? a.dedupe_key : undefined;
+    const storedKey = channel && dedupeKey ? `channel:${channel}:${dedupeKey}` : typeof a.dedupe_key === 'string' ? a.dedupe_key : undefined;
     let dueAt: number | null | undefined;
     if (a.due_at !== undefined && a.due_at !== null && a.due_at !== '') {
       const n = typeof a.due_at === 'string' ? Date.parse(a.due_at) : NaN;
