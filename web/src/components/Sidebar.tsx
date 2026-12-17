@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
 import { MeetingsIsland } from './meetings/MeetingsView';
@@ -10,7 +10,7 @@ import { ChannelsSection } from './channels/ChannelsSection';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
-import { api } from '../lib/api';
+import { api, req } from '../lib/api';
 import { plainPreview } from '../lib/plainPreview';
 import { dropPushSubscription } from '../lib/pushLogout';
 import { Icon } from './Icon';
@@ -56,6 +56,30 @@ const BotRow = memo(function BotRow({ bot, selected, running, awaiting, onSelect
     </button>
   );
 });
+
+/** Sidebar notice while self-initiated work is paused, with a way back to Objectives. */
+function PausedNotice() {
+  const [paused, setPaused] = useState<boolean | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const load = () => {
+      req<{ paused: boolean }>('GET', '/autonomy')
+        .then((r) => { if (!stop) setPaused(r.paused); })
+        .catch(() => { if (!stop) setPaused(null); });
+    };
+    load();
+    const t = setInterval(load, 30000);
+    return () => { stop = true; clearInterval(t); };
+  }, []);
+  if (!paused) return null;
+  return (
+    <div className="paused-note">
+      <span className="paused-note__dot" aria-hidden />
+      <span className="paused-note__text">Proactive work is paused</span>
+      <button type="button" className="paused-note__link" onClick={() => useConfigUI.getState().setView('objectives')}>Objectives</button>
+    </div>
+  );
+}
 
 export function Sidebar() {
   const bots = useStore((s) => s.bots);
@@ -109,6 +133,7 @@ export function Sidebar() {
         <MemoryIsland />
         <DocumentsIsland />
         <MeetingsIsland />
+        {!collapsed && <PausedNotice />}
         <ChannelsSection />
         {!collapsed && (
           <div className="bot-section__head">
