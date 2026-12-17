@@ -69,10 +69,7 @@ struct MemoryRootView: View {
                 AddMemorySheetButton(
                     isAdding: $isAdding,
                     onAdd: { kind, subject, text in
-                        guard !isAdding else { return nil }
-                        isAdding = true
-                        defer { isAdding = false }
-                        return await model.add(kind: kind, subject: subject, text: text)
+                        await model.add(kind: kind, subject: subject, text: text)
                     }
                 )
             }
@@ -380,7 +377,10 @@ private struct AddMemorySheet: View {
                     isSubmitting = true
                     submitError = nil
                     Task {
-                        defer { isSubmitting = false }
+                        defer {
+                            isAdding = false
+                            isSubmitting = false
+                        }
                         if let message = await onAdd(kind, trimmedSubject, trimmedText) {
                             submitError = message
                         } else {
