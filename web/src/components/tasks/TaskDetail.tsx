@@ -9,7 +9,7 @@ import { Menu } from '../Menu';
 import { Icon } from '../Icon';
 import { TranscriptBody } from '../Transcript';
 import { AttachmentBar } from '../files/AttachmentBar';
-import { chipsBlock, sendIds, useAttachments } from '../files/attachments';
+import { chipsBlock, isUnknownFailure, sendIds, useAttachments } from '../files/attachments';
 import { draftReady, tasksApi, type WorkspaceTask, type TaskDraft } from './tasksApi';
 import { DraftCard } from './DraftCard';
 import { TaskTimeline } from './TaskTimeline';
@@ -128,7 +128,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const send = async () => {
     const list = useAttachments.getState().byTarget[target] ?? [];
     const t = reply.trim();
-    if (sending || chipsBlock(list) || (!t && list.length === 0)) return;
+    if (list.some((c) => c.sending) || chipsBlock(list) || (!t && list.length === 0)) return;
     const sentId = task.id;
     const keys = list.map((c) => c.key);
     const ids = sendIds(list);
@@ -143,8 +143,10 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
       useAttachments.getState().dropSent(target, keys);
       if (currentTask.current === sentId) setReply('');
     } catch (e) {
-      if (e instanceof ApiError) useAttachments.getState().markSending(target, keys, false);
-      else useAttachments.getState().markSent(target, keys);
+      // A definite server refusal (4xx) frees the chips again; a network failure or a 5xx may have
+      // reached the server, so the chips are marked possibly sent and never deleted.
+      if (isUnknownFailure(e)) useAttachments.getState().markSent(target, keys);
+      else useAttachments.getState().markSending(target, keys, false);
       if (currentTask.current === sentId) setReplyErr(errorMessage(e, 'Reply failed to send.'));
     } finally {
       setSending(false);
@@ -191,18 +193,24 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const canSend = reply.trim().length > 0 || chipList.length > 0;
   const blocked = chipsBlock(chipList);
 
-  // Drag-and-drop onto the composer adds files; dropping anything else is refused so the browser
-  // does not navigate away with the file.
-  const onDragOver = (e: DragEvent) => { e.preventDefault(); };
+  // Drag-and-drop onto the composer adds files; only a drag that carries files is refused here
+  // (preventDefault), so other drags keep the browser's default behaviour.
+  const hasFiles = (e: DragEvent): boolean =>
+    Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  const onDragOver = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
   const onDrop = (e: DragEvent) => {
+    if (!hasFiles(e)) return;
     e.preventDefault();
-    const files = Array.from(e.dataTransfer.files ?? []);
-    if (files.length) addUploads(target, files);
+    addUploads(target, Array.from(e.dataTransfer.files ?? []));
   };
-  // Pasting files adds them; pasting plain text is left to the textarea.
+  // Pasting files adds them. Plain text is left to the textarea; a paste with both files and text
+  // keeps the text, so only files-only pastes are intercepted.
   const onPaste = (e: ClipboardEvent) => {
     const files = Array.from(e.clipboardData?.files ?? []);
-    if (files.length) { e.preventDefault(); addUploads(target, files); }
+    if (files.length === 0) return;
+    if (e.clipboardData?.getData('text/plain')) return;
+    e.preventDefault();
+    addUploads(target, files);
   };
 
   const hasReadyDraft = task.state === 'todo' && draftReady(drafts ?? []);
@@ -323,7 +331,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
 
       <div className="task-detail__composer" onDragOver={onDragOver} onDrop={onDrop}>
         {replyErr && <div className="task-detail__composer-err" role="alert">{replyErr}</div>}
-        <AttachmentBar target={target} />
+        <AttachmentBar key={target} target={target} />
         <div className="task-detail__composer-box">
           <textarea
             ref={composerRef}

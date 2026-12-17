@@ -115,9 +115,17 @@ export function sendIds(chips: Chip[]): { fileIds: string[]; documentIds: string
   };
 }
 
-/** True while any chip blocks a send: still uploading, still being read, or errored. */
+/** True while any chip blocks a send: still uploading, still being read, errored, or being sent
+ *  (the store-level `sending` flag survives a remount of the composer). */
 export function chipsBlock(chips: Chip[]): boolean {
-  return chips.some((c) => c.status === 'uploading' || c.status === 'processing' || !!c.error);
+  return chips.some((c) => c.sending || c.status === 'uploading' || c.status === 'processing' || !!c.error);
+}
+
+/** True when a send failed in a way that leaves the server's state unknown (network failure,
+ *  5xx): the request may have reached it, so its files must never be deleted afterwards. */
+export function isUnknownFailure(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return true;
+  return e.status >= 500;
 }
 
 export const useAttachments = create<AttachmentsState>((set, get) => ({
@@ -177,7 +185,14 @@ export const useAttachments = create<AttachmentsState>((set, get) => ({
   removeChip: (target, key) => {
     const chip = chipsOf(get(), target).find((c) => c.key === key);
     if (!chip || chip.sending) return;
-    set((s) => ({ byTarget: { ...s.byTarget, [target]: (s.byTarget[target] ?? []).filter((c) => c.key !== key) } }));
+    set((s) => {
+      const errorLine = { ...s.errorLine };
+      if (errorLine[target]) errorLine[target] = null;
+      return {
+        byTarget: { ...s.byTarget, [target]: (s.byTarget[target] ?? []).filter((c) => c.key !== key) },
+        errorLine,
+      };
+    });
     // Only an upload that was never sent is deleted now. An upload still in flight is deleted when
     // its POST returns (see startUpload); a chip a failed send may have consumed is left alone —
     // the server cleans unsent uploads itself.
@@ -192,9 +207,12 @@ export const useAttachments = create<AttachmentsState>((set, get) => ({
     byTarget: { ...s.byTarget, [target]: (s.byTarget[target] ?? []).map((c) => (keys.includes(c.key) ? { ...c, sending: false, sent: true } : c)) },
   })),
 
-  dropSent: (target, keys) => set((s) => ({
-    byTarget: { ...s.byTarget, [target]: (s.byTarget[target] ?? []).filter((c) => !keys.includes(c.key)) },
-  })),
+  dropSent: (target, keys) => set((s) => {
+    const chips = (s.byTarget[target] ?? []).filter((c) => !keys.includes(c.key));
+    const errorLine = { ...s.errorLine };
+    if (errorLine[target]) errorLine[target] = null;
+    return { byTarget: { ...s.byTarget, [target]: chips }, errorLine };
+  }),
 
   clearErrorLine: (target) => setErrorLine(set, target, null),
 }));

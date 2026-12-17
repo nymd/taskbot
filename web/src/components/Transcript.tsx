@@ -102,9 +102,17 @@ const Bubble = memo(function Bubble({ row, side }: { row: Row; side: 'left' | 'r
         {attachments.length > 0 && (
           <div className="bubble__attachments">
             {attachments.map((a) => (
-              <a key={a.id} className="bubble__attachment" href={`/api/files/${a.id}/content`} target="_blank" rel="noreferrer noopener" title={a.summary || a.name}>
+              <a
+                key={a.id}
+                className="bubble__attachment"
+                href={`/api/files/${a.id}/content`}
+                target="_blank"
+                rel="noreferrer noopener"
+                title={[a.name, a.summary].filter(Boolean).join(' — ')}
+              >
                 <Icon name="file" size={12} opacity={0.66} />
-                <span>{a.summary || a.name}</span>
+                <span className="bubble__attachment-name">{a.name}</span>
+                {a.summary && <span className="bubble__attachment-summary">{a.summary}</span>}
               </a>
             ))}
           </div>

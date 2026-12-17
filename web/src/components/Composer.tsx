@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import type { Bot } from '@shared/types';
-import { api, ApiError } from '../lib/api';
+import { api } from '../lib/api';
 import { displayName, useStore } from '../store';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
 import { endCall, isCallActive, startCall, useVoice } from '../voice/call';
 import { useDictation } from '../voice/dictation';
 import { AttachmentBar } from './files/AttachmentBar';
-import { chipsBlock, sendIds, useAttachments } from './files/attachments';
+import { chipsBlock, isUnknownFailure, sendIds, useAttachments } from './files/attachments';
 
 const MAX_H = 200;
 const drafts = new Map<string, string>();
@@ -77,7 +77,7 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   const send = async () => {
     const list = useAttachments.getState().byTarget[target] ?? [];
     const t = text.trim();
-    if (sending || chipsBlock(list) || (!t && list.length === 0)) return;
+    if (list.some((c) => c.sending) || chipsBlock(list) || (!t && list.length === 0)) return;
     const sentId = bot.id;
     const keys = list.map((c) => c.key);
     const ids = sendIds(list);
@@ -92,8 +92,10 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
       drafts.delete(sentId);
       if (currentBot.current === sentId) setText('');
     } catch (e) {
-      if (e instanceof ApiError) useAttachments.getState().markSending(target, keys, false);
-      else useAttachments.getState().markSent(target, keys);
+      // A definite server refusal (4xx) frees the chips again; a network failure or a 5xx may have
+      // reached the server, so the chips are marked possibly sent and never deleted.
+      if (isUnknownFailure(e)) useAttachments.getState().markSent(target, keys);
+      else useAttachments.getState().markSending(target, keys, false);
       if (currentBot.current === sentId) setError((e as Error).message || 'Message failed to send');
     } finally {
       setSending(false);
@@ -127,24 +129,30 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   const blocked = chipsBlock(chipList);
   const multiline = text.includes('\n') || (ref.current?.scrollHeight ?? 0) > 30;
 
-  // Drag-and-drop onto the composer adds files; dropping anything else is refused so the browser
-  // does not navigate away with the file.
-  const onDragOver = (e: DragEvent) => { e.preventDefault(); };
+  // Drag-and-drop onto the composer adds files; only a drag that carries files is refused here
+  // (preventDefault), so other drags keep the browser's default behaviour.
+  const hasFiles = (e: DragEvent): boolean =>
+    Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  const onDragOver = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
   const onDrop = (e: DragEvent) => {
+    if (!hasFiles(e)) return;
     e.preventDefault();
-    const files = Array.from(e.dataTransfer.files ?? []);
-    if (files.length) addUploads(target, files);
+    addUploads(target, Array.from(e.dataTransfer.files ?? []));
   };
-  // Pasting files adds them; pasting plain text is left to the textarea.
+  // Pasting files adds them. Plain text is left to the textarea; a paste with both files and text
+  // keeps the text, so only files-only pastes are intercepted.
   const onPaste = (e: ClipboardEvent) => {
     const files = Array.from(e.clipboardData?.files ?? []);
-    if (files.length) { e.preventDefault(); addUploads(target, files); }
+    if (files.length === 0) return;
+    if (e.clipboardData?.getData('text/plain')) return;
+    e.preventDefault();
+    addUploads(target, files);
   };
 
   return (
     <div className="composer-area" onDragOver={onDragOver} onDrop={onDrop}>
       {error && <div className="composer__error">{error} <button type="button" className="link-btn" onClick={() => setError(null)}>Dismiss</button></div>}
-      <AttachmentBar target={target} />
+      <AttachmentBar key={target} target={target} />
       <div className={`composer${multiline ? ' is-multiline' : ''}`}>
         <div className="composer__left">
           <span className="composer__plus-anchor">

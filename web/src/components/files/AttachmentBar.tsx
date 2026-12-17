@@ -16,7 +16,9 @@ function chipState(chip: Chip): string {
   }
 }
 
-/** Draft attachments of one composer: chips, an attach button and the earlier-results picker. */
+/** Draft attachments of one composer: chips, an attach button and the earlier-results picker.
+ *  Mount it keyed by target (`<AttachmentBar key={target} …/>`) so local state such as the open
+ *  picker resets when the composer switches to another bot or task. */
 export function AttachmentBar({ target }: { target: string }) {
   const chips = useAttachments((s) => s.byTarget[target]);
   const errorLine = useAttachments((s) => s.errorLine[target]);

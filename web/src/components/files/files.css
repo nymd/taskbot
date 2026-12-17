@@ -91,7 +91,9 @@
   font-size: 12px; line-height: 16px; letter-spacing: 0.12px;
 }
 .bubble__attachment:hover { color: var(--color-text-primary); background: var(--color-bg-elevated-hover); }
-.bubble__attachment > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble__attachment-name,
+.bubble__attachment-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble__attachment-summary { color: var(--color-text-tertiary, inherit); }
 
 /* ---------- phone: 44px targets ---------- */
 
