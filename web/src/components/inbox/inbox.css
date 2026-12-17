@@ -59,7 +59,13 @@
 
 .inbox-filter-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px; background: var(--color-bg-subtle); color: var(--color-text-secondary); font-size: 13px; line-height: 19px; margin-bottom: 12px; }
 
-.inbox-settings { margin-top: 24px; padding: 14px 16px; border-radius: 10px; box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); }
+/* Delivery settings live behind one bell in the header; the list only carries a quiet status line. */
+.inbox-delivery { position: relative; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.inbox-delivery__status { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.inbox-delivery__bell { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--color-icon-secondary); cursor: pointer; }
+.inbox-delivery__bell:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.inbox-delivery__bell[aria-expanded="true"] { background: var(--color-bg-active); color: var(--color-text-primary); }
+.inbox-settings { position: absolute; top: 40px; right: 0; z-index: 20; width: min(360px, calc(100vw - 40px)); padding: 14px 16px; border-radius: 10px; box-shadow: 0 8px 24px #1C1C1C1F, var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); }
 .inbox-settings__heading { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 20px; color: var(--color-text-primary); }
 .inbox-settings__hint { margin: 0 0 10px; font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }
 .inbox-settings__toggle { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; line-height: 18px; cursor: pointer; color: var(--color-text-secondary); }

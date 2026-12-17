@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Bot, InboxItem, InboxPriority, InboxSettings } from '@shared/types';
 import { relativeShort, clock } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
@@ -212,8 +212,11 @@ function friendlySaveError(e: unknown, timezone: string): string {
   return raw || 'Could not save settings.';
 }
 
-/** Collapsed-by-default settings section that scrolls with the list; controls when urgent pushes are sent. */
-function SettingsSection() {
+/**
+ * Delivery settings behind one bell button. The header keeps a single quiet status line; the panel is a
+ * popover, so it never competes with the list or shows up when it has nothing to say.
+ */
+function DeliveryBell() {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<InboxSettings | null>(null);
   const [draft, setDraft] = useState<InboxSettings | null>(null);
@@ -222,13 +225,24 @@ function SettingsSection() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    inboxApi.settings().then((s) => { if (alive) { setSettings(s); setDraft(s); } })
-      .catch(() => { if (alive) setLoadFailed(true); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+  const ref = useRef<HTMLDivElement>(null);
+  const load = useCallback(() => {
+    setLoading(true);
+    setLoadFailed(false);
+    inboxApi.settings()
+      .then((s) => { setSettings(s); setDraft(s); })
+      .catch(() => setLoadFailed(true))
+      .finally(() => setLoading(false));
   }, []);
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open]);
   const save = async () => {
     if (!draft) return;
     setBusy(true); setError(null); setSaved(false);
@@ -236,51 +250,55 @@ function SettingsSection() {
     catch (e) { setError(friendlySaveError(e, draft.timezone)); }
     finally { setBusy(false); }
   };
-  if (loading) return <section className="inbox-settings"><h2 className="inbox-settings__heading">When we send urgent pushes</h2><div className="inbox-approval__loading">Loading…</div></section>;
-  if (loadFailed || !settings || !draft) {
-    return (
-      <section className="inbox-settings">
-        <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
-        {loadFailed && <div className="inbox-strip__msg" role="alert">Could not load your settings.</div>}
-        <PushToggle />
-      </section>
-    );
-  }
-  const zoneDiffers = browserZone && browserZone !== settings.timezone;
+  const status = settings ? `${settings.workStart}–${settings.workEnd}` : 'Loading…';
   return (
-    <section className="inbox-settings">
-      <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
-      <p className="inbox-settings__hint">Outside these hours, urgent items wait until your working window opens before you are pushed. Set your working window and timezone below.</p>
-      <button type="button" className="inbox-settings__toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <Icon name={open ? 'chev_down' : 'chev_right'} size={14} />
-        <span>{open ? 'Hide settings' : 'Working hours and timezone'}</span>
+    <div className="inbox-delivery" ref={ref}>
+      <div className="inbox-delivery__status">Urgent alerts only · {status}</div>
+      <button
+        type="button"
+        className="inbox-delivery__bell"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="Delivery settings"
+        title="Delivery settings"
+      >
+        <Icon name="star" size={16} opacity={0.7} />
       </button>
-      <PushToggle />
       {open && (
-        <div className="inbox-settings__body">
-          <div className="inbox-strip__row">
-            <div className="inbox-strip__hours">
-              <label className="inbox-strip__label" htmlFor="inbox-work-start">Working hours</label>
-              <div className="inbox-strip__hours-controls">
-                <input id="inbox-work-start" type="time" className="text-input" aria-label="Working hours start" value={draft.workStart} onChange={(e) => setDraft({ ...draft, workStart: e.target.value })} />
-                <span className="inbox-strip__to">to</span>
-                <input id="inbox-work-end" type="time" className="text-input" aria-label="Working hours end" value={draft.workEnd} onChange={(e) => setDraft({ ...draft, workEnd: e.target.value })} />
+        <div className="inbox-settings" role="dialog" aria-label="Delivery settings">
+          <h2 className="inbox-settings__heading">When we send urgent pushes</h2>
+          <p className="inbox-settings__hint">Outside these hours, urgent items wait until your working window opens before you are pushed.</p>
+          {loading && <div className="inbox-approval__loading">Loading…</div>}
+          {loadFailed && <div className="inbox-strip__msg" role="alert">Could not load your settings.</div>}
+          {!loading && !loadFailed && draft && (
+            <div className="inbox-settings__body">
+              <div className="inbox-strip__row">
+                <div className="inbox-strip__hours">
+                  <label className="inbox-strip__label" htmlFor="inbox-work-start">Working hours</label>
+                  <div className="inbox-strip__hours-controls">
+                    <input id="inbox-work-start" type="time" className="text-input" aria-label="Working hours start" value={draft.workStart} onChange={(e) => setDraft({ ...draft, workStart: e.target.value })} />
+                    <span className="inbox-strip__to">to</span>
+                    <input id="inbox-work-end" type="time" className="text-input" aria-label="Working hours end" value={draft.workEnd} onChange={(e) => setDraft({ ...draft, workEnd: e.target.value })} />
+                  </div>
+                </div>
+                <div className="inbox-strip__field">
+                  <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
+                  <input id="inbox-timezone" type="text" className="text-input" value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
+                </div>
+                {browserZone && browserZone !== settings?.timezone && (
+                  <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft, timezone: browserZone })}>Use {browserZone}</button>
+                )}
+                <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy} onClick={save}>Save</button>
               </div>
+              {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
+              {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
+              <PushToggle />
             </div>
-            <div className="inbox-strip__field">
-              <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
-              <input id="inbox-timezone" type="text" className="text-input" value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
-            </div>
-            {zoneDiffers && (
-              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft, timezone: browserZone })}>Use {browserZone}</button>
-            )}
-            <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy} onClick={save}>Save</button>
-          </div>
-          {error && <div className="inbox-strip__msg" role="alert">{error}</div>}
-          {!error && saved && <div className="inbox-strip__msg is-ok">Saved.</div>}
+          )}
         </div>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -385,6 +403,7 @@ export function InboxView() {
           </button>
         )}
         <div className="tasks-view__title">Needs you</div>
+        <DeliveryBell />
       </header>
       <div className="tasks-view__area-bar">
         <AreaFilterBar value={area} onChange={setAreaFilter} label="Filter your inbox by area" />
@@ -431,7 +450,6 @@ export function InboxView() {
               {updates.map((item) => <ItemRow key={item.id} item={item} bots={botIds} botList={bots} />)}
             </section>
           )}
-          <SettingsSection />
         </div>
       </div>
     </main>
