@@ -87,8 +87,11 @@ function pickAccount(accounts: AppAccount[], account: string | null): AppAccount
   return accounts.length === 1 ? accounts[0] : null;
 }
 
-/** The address or label shown to the owner: the account's alias, else displayName, else its id. */
-const fromLabel = (a: AppAccount): string => a.alias ?? a.displayName ?? a.id;
+/** The address shown to the owner: the alias paired with the account address, the address alone, else the alias or id. */
+const fromLabel = (a: AppAccount): string => {
+  if (a.displayName) return a.alias ? `${a.alias} <${a.displayName}>` : a.displayName;
+  return a.alias ?? a.id;
+};
 
 function draftJson(r: any, accounts: AppAccount[]): TaskDraft {
   const resolved = pickAccount(accounts, r.account ?? null);

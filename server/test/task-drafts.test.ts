@@ -189,6 +189,23 @@ test('from falls back to displayName then id when there is no alias', async () =
   assert.equal((await draftsOf(taskId))[0].from, 'Display Name');
 });
 
+test('from pairs the alias with the account address, or is the address alone, or stays the label without one', async () => {
+  accounts([{ id: 'acct_lab', toolkit: { slug: 'gmail' }, status: 'ACTIVE', alias: 'personal', state: { val: { displayName: 'me@gmail.test' } } }]);
+  const labelled = mkTask('from alias and address');
+  await propose(labelled, { to: ['a@b.test'], subject: 's', body: 'b' });
+  assert.equal((await draftsOf(labelled))[0].from, 'personal <me@gmail.test>');
+
+  accounts([{ id: 'acct_addr', toolkit: { slug: 'gmail' }, status: 'ACTIVE', state: { val: { displayName: 'solo@gmail.test' } } }]);
+  const bare = mkTask('from address alone');
+  await propose(bare, { to: ['a@b.test'], subject: 's', body: 'b' });
+  assert.equal((await draftsOf(bare))[0].from, 'solo@gmail.test');
+
+  accounts([gmail('acct_plain', 'plain')]);
+  const plain = mkTask('from label without address');
+  await propose(plain, { to: ['a@b.test'], subject: 's', body: 'b' });
+  assert.equal((await draftsOf(plain))[0].from, 'plain');
+});
+
 test('the tool is never created by a self-origin call', async () => {
   const taskId = mkTask('self origin');
   const bot = threadBotOf(taskId);
