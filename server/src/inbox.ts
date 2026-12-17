@@ -5,6 +5,7 @@ import { newId } from './lib/ids.js';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { notifyUser } from './push.js';
 import { notifyDevices } from './apns.js';
+import { isFullyPaused } from './agent/origin.js';
 import type { InboxItem, InboxKind, InboxPriority, InboxSettings, InboxStatus } from './types.js';
 import { parseArea, type Area } from './area.js';
 
@@ -369,20 +370,27 @@ inboxApi.patch('/:id', async (c) => {
     if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= clock()) return c.json({ error: 'snoozed needs a snoozedUntil in the future' }, 400);
     snoozedUntil = raw;
   }
-  const t = clock();
-  db.prepare('UPDATE inbox_items SET status=?, snoozed_until=?, updated_at=? WHERE id=?').run(status, snoozedUntil, t, row.id);
-  if (status === 'dismissed') bumpDismissals(userId, row.source);
-  if (status === 'done') resetDismissals(userId, row.source);
   // Dismissing or finishing a self approval's item means "no": deny the still-pending approval so the
   // bot is unblocked instead of waiting on something the user already answered. Snoozing changes nothing.
+  // That denial is a decision like POST /approvals/:id, so a full pause refuses it before anything is
+  // written. Look the approval up first; the write below stays behind the gate.
+  let deniedApproval = '';
   if ((status === 'dismissed' || status === 'done') && approvalDismissFn && row.source === 'approval' && typeof row.dedupe_key === 'string' && row.dedupe_key.startsWith('approval:')) {
     const approvalId = row.dedupe_key.slice('approval:'.length);
     if (approvalId) {
       const ap = db.prepare('SELECT a.id, a.status, b.user_id FROM approvals a JOIN bots b ON b.id=a.bot_id WHERE a.id=?').get(approvalId) as any;
       if (ap && ap.status === 'pending' && ap.user_id === userId) {
-        try { approvalDismissFn(userId, approvalId); } catch (e) { console.warn('[inbox] approval dismiss handler failed', (e as Error).message); }
+        if (isFullyPaused(userId)) return c.json({ error: 'Taskbot is paused.' }, 409);
+        deniedApproval = approvalId;
       }
     }
+  }
+  const t = clock();
+  db.prepare('UPDATE inbox_items SET status=?, snoozed_until=?, updated_at=? WHERE id=?').run(status, snoozedUntil, t, row.id);
+  if (status === 'dismissed') bumpDismissals(userId, row.source);
+  if (status === 'done') resetDismissals(userId, row.source);
+  if (deniedApproval && approvalDismissFn) {
+    try { approvalDismissFn(userId, deniedApproval); } catch (e) { console.warn('[inbox] approval dismiss handler failed', (e as Error).message); }
   }
   hub.emit(userId, { type: 'inbox' });
   return c.json({ item: rowItem(db.prepare('SELECT * FROM inbox_items WHERE id=?').get(row.id)) });

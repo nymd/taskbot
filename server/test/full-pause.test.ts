@@ -7,6 +7,7 @@ import { appendRow, loadHistory } from '../src/store.js';
 import { toolMap } from '../src/agent/tools.js';
 import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setFullPause } from '../src/agent/origin.js';
+import { fileItem } from '../src/inbox.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { initChannels } from '../src/channels.js';
@@ -392,5 +393,41 @@ test('a pause pressed during a voice upload is still honoured: /preview and /stt
     assert.equal(xaiCalls, 0, 'neither upload reached xAI');
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+// ---------- 7. the inbox's approval denial is a decision too ----------
+
+test('dismissing or completing a self-approval inbox item while paused 409s and writes nothing; after the pause it denies the approval', async () => {
+  const { userId, botId, cookie } = seed();
+  try {
+    const approvalId = 'ap_fp_inb';
+    db.prepare('INSERT INTO approvals(id,bot_id,row_seq,call_id,tool,status,created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(approvalId, botId, 1, 'call_fp_inb', 'shell', 'pending', now());
+    const item = fileItem(userId, { kind: 'decision', title: 'Approval waiting', source: 'approval', dedupeKey: `approval:${approvalId}` }).item;
+    const patch = (status: string) =>
+      app.request(`/api/inbox/${item.id}`, { method: 'PATCH', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ status }) });
+    const itemStatus = () => (db.prepare('SELECT status FROM inbox_items WHERE id=?').get(item.id) as any).status as string;
+
+    assert.equal((await post('/api/autonomy/full-pause', cookie)).status, 200);
+    for (const status of ['dismissed', 'done']) {
+      const res = await patch(status);
+      assert.equal(res.status, 409, `${status}: expected 409`);
+      assert.deepEqual(await res.json(), PAUSED);
+    }
+    assert.equal(itemStatus(), 'open', 'the item was not written');
+    assert.equal(approvalStatus(approvalId), 'pending', 'the approval was not decided');
+
+    // Once the pause is lifted the same dismiss denies the approval and closes the item.
+    setFullPause(userId, false);
+    setModelCallForTests(async () => ({ output: [done] }));
+    const res = await patch('dismissed');
+    assert.equal(res.status, 200);
+    assert.equal(((await res.json()) as any).item.status, 'dismissed');
+    assert.equal(approvalStatus(approvalId), 'denied');
+    await settled(botId);
+  } finally {
+    db.prepare('DELETE FROM inbox_items WHERE user_id=?').run(userId);
+    db.prepare('DELETE FROM inbox_sources WHERE user_id=?').run(userId);
   }
 });
