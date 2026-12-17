@@ -100,6 +100,10 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     }
   };
 
+  // "Hide" only works for a plain draft: hiding it away is reversible, and the collapsed card can
+  // bring it back. A failed or unknown draft has a possible send outcome, so it stays put.
+  const hideable = draft.status === 'draft';
+
   if (dismissed && draft.status === 'draft' && !editing) {
     return (
       <div className="draft-card draft-card--dismissed">
@@ -182,9 +186,11 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
         <div className="draft-card__title">{draft.status === 'sent' ? 'Email — sent' : 'Email'}</div>
         {!editing && draft.status !== 'sent' && (
           <span className="draft-card__top-actions">
-            <button type="button" className="link-btn link-btn--small draft-card__hide" onClick={() => setDismissed(true)} aria-label="Hide this draft" title="Hide it from the task for now — nothing is deleted">
-              Hide
-            </button>
+            {hideable && (
+              <button type="button" className="link-btn link-btn--small draft-card__hide" onClick={() => setDismissed(true)} aria-label="Hide this draft" title="Hide it from the task for now — nothing is deleted">
+                Hide
+              </button>
+            )}
             <button type="button" className="draft-card__close icon-btn icon-btn--plain" onClick={discard} disabled={busy} aria-label="Discard draft" title="Discard this draft for good">
               <Icon name="close" size={14} opacity={0.66} />
             </button>
