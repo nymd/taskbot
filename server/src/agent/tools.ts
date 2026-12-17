@@ -106,10 +106,17 @@ async function onScreen<T>(ctx: ToolCtx, fn: (computerId: string, screenId: stri
   return fn(computerId, screenId);
 }
 
-function botByName(userId: string, name: string) {
+function botByName(userId: string, name: string, callerBotId: string) {
   // A channel thread is not a team member: a name never resolves to one, even when it is named
   // like the user's primary Bot.
-  return db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").get(userId, name.trim()) as any;
+  const row = db.prepare("SELECT * FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").get(userId, name.trim()) as any;
+  if (!row) return undefined;
+  // A Bot at or below a channel thread belongs to that channel: outside it the name does not resolve,
+  // so the main chat cannot reach into a channel and one channel cannot reach into another. A Bot in
+  // the main scope stays resolvable from a channel, where the send checks refuse it.
+  const root = channelRootOf(row.id);
+  if (root && root !== channelRootOf(callerBotId)) return undefined;
+  return row;
 }
 
 // A task records the thread that created it (create_task run from a task thread or a helper below
@@ -670,8 +677,14 @@ export const TOOLS: ToolDef[] = [
         const parent = db.prepare('SELECT * FROM bots WHERE id=?').get(senderParent) as any;
         if (parent && String(parent.name).toLowerCase() === a.bot_name.trim().toLowerCase()) target = parent;
       }
-      if (!target) target = botByName(ctx.userId, a.bot_name);
-      if (!target) return { output: `No bot named "${a.bot_name}". Team: ${names}` };
+      if (!target) target = botByName(ctx.userId, a.bot_name, ctx.botId);
+      if (!target) {
+        // The name can still be a real Bot, just one this Bot cannot reach: say so plainly instead of
+        // "no such Bot", so the model does not hunt for a typo that is not there.
+        const exists = db.prepare("SELECT 1 FROM bots WHERE user_id=? AND lower(name)=lower(?) AND NOT (COALESCE(hidden,0)=1 AND COALESCE(label,'')='Channel')").get(ctx.userId, a.bot_name.trim());
+        if (exists) return { output: `"${a.bot_name}" is not an active Bot you can message.`, summary: 'Not allowed' };
+        return { output: `No bot named "${a.bot_name}". Team: ${names}` };
+      }
       // A Bot in a channel and a Bot in the main chat are not on the same team: a name only resolves to
       // a Bot in the sender's own scope, so channel content never crosses between them.
       if ((channelRootOf(target.id) ?? null) !== (channelRootOf(ctx.botId) ?? null) && target.id !== senderParent)
@@ -733,6 +746,9 @@ export const TOOLS: ToolDef[] = [
     impl: async (a, ctx) => {
       const sub = db.prepare('SELECT id, name FROM bots WHERE id=? AND parent_bot_id=?').get(a.subagent_id, ctx.botId) as any;
       if (!sub) return { output: 'No such subagent.' };
+      // A helper belongs to the scope that started it; the parent check above already keeps one out of
+      // another channel, this keeps the rule visible if that lookup ever widens.
+      if ((channelRootOf(sub.id) ?? null) !== (channelRootOf(ctx.botId) ?? null)) return { output: 'No such subagent.', summary: 'Not allowed' };
       const queued = ctx.enqueueBotMessage(ctx.botId, sub.id, String(a.message), ctx.depth + 1);
       if (!queued) return { output: `Not sent: ${sub.name} cannot take a message right now (it is waiting on the user, background work is paused, or today's background limit is used up). No reply will come. Carry on without it, or tell the user.`, summary: 'Not sent' };
       return { output: 'Sent.' };
@@ -761,7 +777,7 @@ export const TOOLS: ToolDef[] = [
       const ids: string[] = [];
       const missing: string[] = [];
       for (const n of (a.bot_names ?? []) as string[]) {
-        const b = botByName(ctx.userId, n);
+        const b = botByName(ctx.userId, n, ctx.botId);
         // Task threads and channel threads are not team members: a group cannot include one.
         if (b && b.kind !== 'room' && !isTaskThreadRow(b) && !isChannelThreadRow(b)) ids.push(b.id); else missing.push(n);
       }
@@ -1057,11 +1073,14 @@ function restrictedGate(userId: string, botId: string, toolName: string, args: a
   // A helper reporting back to the Bot that started it never asks; every other target does.
   if (toolName === 'send_to_bot') {
     const parent = (db.prepare('SELECT parent_bot_id FROM bots WHERE id=?').get(botId) as any)?.parent_bot_id;
-    const target = parent ? botByName(userId, String(args?.bot_name ?? '')) : null;
+    const name = String(args?.bot_name ?? '');
+    const target = parent ? botByName(userId, name, botId) : null;
     if (target && target.id === parent) return null;
-    // Under a channel the tool itself refuses every target but the sender's own parent, so a card
-    // would only park a call that cannot be sent anyway: the refusal stands in without one.
+    // Under a channel the tool itself refuses every target but the sender's own parent, and a name that
+    // does not resolve in the sender's scope is refused too: a card would only park a call that cannot
+    // be sent anyway.
     if (channelRootOf(botId)) return null;
+    if (!botByName(userId, name, botId)) return null;
     return ask('send_to_bot', RESTRICTED_ASK_TOOLS.get('send_to_bot') ?? 'Message a Bot');
   }
   const builtIn = RESTRICTED_ASK_TOOLS.get(toolName);
