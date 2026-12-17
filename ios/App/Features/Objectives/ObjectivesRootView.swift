@@ -693,6 +693,8 @@ private struct CommitmentsCommitmentHeaderView: View {
             }
             Spacer()
         }
+    }
+
     /// The direction sentence. An unknown direction is not "Proposed" (that is the `proposed`
     /// status) and never claims to be owed to the user.
     private func directionLabel(_ direction: CommitmentDirection) -> String {
