@@ -145,12 +145,13 @@ function sessionCookie(userId: string): string {
   return `grokbot_session=${t}`;
 }
 
-/** A working-hours window around the real UTC hour: inside or outside the current minute. */
+/** A working-hours window around the real UTC hour, safe across an hour boundary: the inside
+ *  window spans the current and the next hour; the outside window can contain neither. */
 function setWorkHours(userId: string, inside: boolean) {
   const h = new Date().getUTCHours();
   const f = (x: number) => `${String(((x % 24) + 24) % 24).padStart(2, '0')}:00`;
-  const start = inside ? f(h - 1) : f(h + 1);
-  const end = inside ? f(h + 1) : f(h + 2);
+  const start = inside ? f(h - 1) : f(h + 2);
+  const end = inside ? f(h + 2) : f(h + 3);
   db.prepare(
     `INSERT INTO inbox_settings(user_id,work_start,work_end,timezone) VALUES (?,?,?,?)
      ON CONFLICT(user_id) DO UPDATE SET work_start=excluded.work_start, work_end=excluded.work_end, timezone=excluded.timezone`,
