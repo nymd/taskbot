@@ -1,0 +1,171 @@
+import SwiftUI
+import TaskbotKit
+
+/// One document's detail: a version picker, the selected version's origin, status, created time,
+/// its rendered body, Accept (only when proposed) and Delete. The shared model can hold another
+/// document's detail, so everything here is gated on `detail.item.id` matching this screen's id.
+struct DocumentDetailView: View {
+    let documentID: String
+    let model: DocumentsModel
+
+    @State private var deleteTarget: DeliverableSummary?
+    @Environment(AppSession.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    /// The detail, but only while it belongs to this screen's document.
+    private var detail: DeliverableDetailResponse? {
+        guard let detail = model.detail, detail.item.id == documentID else { return nil }
+        return detail
+    }
+
+    private var detailError: String? {
+        model.detailError ?? model.actionError
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.l) {
+                content
+                if let detailError {
+                    errorBanner(detailError)
+                }
+            }
+            .padding(Spacing.l)
+        }
+        .background(Theme.background)
+        .navigationTitle(detail?.item.title ?? "Document")
+        .confirmationDialog(
+            "Delete this document?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let target = deleteTarget {
+                    deleteTarget = nil
+                    remove(target)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                deleteTarget = nil
+            }
+        } message: {
+            if let target = deleteTarget {
+                Text(target.title)
+            }
+        }
+        .onAppear {
+            model.onUnauthorized = { session.handleUnauthorized() }
+            if case .signedIn(let client) = session.state {
+                model.setClient(client)
+            }
+        }
+        .task(id: documentID) {
+            await model.loadDetail(id: documentID)
+        }
+        .refreshable {
+            await model.loadDetail(id: documentID)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let detail {
+            versionPicker(detail)
+            if let version = model.currentVersion {
+                metaRow(version)
+                DocumentsBodyView(text: version.text)
+                actionRow(version)
+            }
+        } else if model.isDetailLoading {
+            ProgressView("Loading…")
+                .frame(maxWidth: .infinity)
+                .padding(.top, Spacing.xl)
+        } else if detailError != nil {
+            EmptyStateView(symbol: "doc.text.magnifyingglass", title: "Could not load the document.", message: nil)
+        }
+    }
+
+    private func errorBanner(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(Theme.danger)
+            Button("Retry") {
+                Task { await model.loadDetail(id: documentID) }
+            }
+            .font(.footnote.weight(.medium))
+        }
+    }
+
+    private func versionPicker(_ detail: DeliverableDetailResponse) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text("Version")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+            Picker("Version", selection: Binding(
+                get: { model.selectedVersion ?? 0 },
+                set: { model.selectVersion($0) }
+            )) {
+                ForEach(detail.versions, id: \.version) { version in
+                    Text(pickerLabel(version)).tag(version.version)
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(Theme.textPrimary)
+        }
+    }
+
+    private func pickerLabel(_ version: DeliverableVersion) -> String {
+        "v\(version.version) — \(version.title)" + (version.status == .proposed ? " (proposed)" : "")
+    }
+
+    private func metaRow(_ version: DeliverableVersion) -> some View {
+        HStack(spacing: Spacing.s) {
+            StatusPill(text: originLabel(version.origin), tone: .neutral)
+            StatusPill(
+                text: version.status == .proposed ? "Proposed" : "Accepted",
+                tone: version.status == .proposed ? .link : .ready
+            )
+            Text(Formatting.relativeShort(version.createdAt))
+                .font(.caption)
+                .foregroundStyle(Theme.textTertiary)
+        }
+    }
+
+    private func originLabel(_ origin: DeliverableOrigin) -> String {
+        switch origin {
+        case .user: return "Yours"
+        case .routine: return "Routine"
+        case .self: return "Bot"
+        case .unknown: return "Unknown"
+        }
+    }
+
+    private func actionRow(_ version: DeliverableVersion) -> some View {
+        HStack(spacing: Spacing.m) {
+            if version.status == .proposed {
+                PrimaryButton(title: "Accept") {
+                    Task { await model.acceptVersion(id: documentID, version: version.version) }
+                }
+            }
+            SecondaryButton(title: "Delete", role: .destructive) {
+                deleteTarget = model.detail?.item
+            }
+        }
+    }
+
+    private func remove(_ document: DeliverableSummary) {
+        Task {
+            if await model.delete(id: document.id) {
+                dismiss()
+            }
+        }
+    }
+}
+
+#Preview {
+    NavigationStack {
+        DocumentDetailView(documentID: "dlv_1", model: DocumentsModel())
+    }
+    .environment(AppSession())
+}
