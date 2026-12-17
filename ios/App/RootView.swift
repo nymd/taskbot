@@ -1,10 +1,19 @@
 import SwiftUI
 import TaskbotKit
 
+/// Tab identifiers for the root `TabView`.
+enum Tab: Hashable {
+    case needsYou
+    case tasks
+    case chats
+    case more
+}
+
 /// The app's root: a pairing gate around the tab shell.
 struct RootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: Tab = .needsYou
 
     var body: some View {
         Group {
@@ -27,20 +36,23 @@ struct RootView: View {
     }
 
     private var signedInShell: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             NavigationStack {
-                NeedsYouView()
+                NeedsYouRootView(selectedTab: $selectedTab)
             }
             .tabItem {
                 Label("Needs you", systemImage: "tray")
             }
             .badge(session.inbox.badge)
+            .tag(Tab.needsYou)
+
             NavigationStack {
-                TasksRootView()
+                TasksRootView(selectedTab: $selectedTab)
             }
             .tabItem {
                 Label("Tasks", systemImage: "checklist")
             }
+            .tag(Tab.tasks)
 
             NavigationStack {
                 ChatsRootView()
@@ -48,6 +60,7 @@ struct RootView: View {
             .tabItem {
                 Label("Chats", systemImage: "bubble.left.and.bubble.right")
             }
+            .tag(Tab.chats)
 
             NavigationStack {
                 MoreRootView()
@@ -55,11 +68,23 @@ struct RootView: View {
             .tabItem {
                 Label("More", systemImage: "ellipsis")
             }
+            .tag(Tab.more)
         }
         .background(Theme.background)
         .safeAreaInset(edge: .top, spacing: 0) {
             if session.isOffline {
                 OfflineBanner()
+            }
+        }
+        .onChange(of: session.pendingLink, initial: true) { _, link in
+            guard let link else { return }
+            switch link.kind {
+            case .approval, .inbox:
+                selectedTab = .needsYou
+            case .task:
+                selectedTab = .tasks
+            case .question:
+                selectedTab = .chats
             }
         }
     }

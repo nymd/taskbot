@@ -17,6 +17,7 @@ final class InboxStore {
 
     private var client: TaskbotClient?
     private var reloadAgain = false
+    private var runningReload: Task<Void, Never>?
 
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
@@ -31,6 +32,12 @@ final class InboxStore {
         items = []
         loadError = nil
         setClient(nil)
+        runningReload = nil
+    }
+
+    /// Awaits any in-flight reload so the caller can inspect a consistent item list.
+    func awaitInFlight() async {
+        await runningReload?.value
     }
 
     /// Fetches the open inbox. Overlapping requests are coalesced: at most one reload runs at a
@@ -42,6 +49,15 @@ final class InboxStore {
             reloadAgain = true
             return
         }
+        let task = Task { @MainActor [weak self] in
+            await self?.performReload()
+        }
+        runningReload = task
+        await task.value
+        runningReload = nil
+    }
+
+    private func performReload() async {
         isLoading = true
         defer { isLoading = false }
         repeat {

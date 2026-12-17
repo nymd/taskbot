@@ -7,11 +7,16 @@ struct TaskbotApp: App {
     /// `.task`, so re-evaluating this view cannot create a second session.
     @State private var session = AppSession()
 
+    @UIApplicationDelegateAdaptor(PushController.self) private var pushController
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(session)
                 .preferredColorScheme(nil)
+                .task {
+                    pushController.session = session
+                }
         }
     }
 }

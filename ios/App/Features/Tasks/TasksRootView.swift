@@ -1,17 +1,28 @@
 import SwiftUI
 import TaskbotKit
 
+/// A wrapper to differentiate push-link navigation from other String-based destinations.
+struct LinkedTaskID: Hashable {
+    let id: String
+}
+
 /// The Tasks tab: the task list, with the detail pushed through `navigationDestination`.
 /// The shell wraps this in a `NavigationStack`, so no stack is added here.
 struct TasksRootView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = TasksModel()
+    @State private var linkedTask: LinkedTaskID?
+    @Binding var selectedTab: Tab
 
     var body: some View {
         TaskListView(model: model)
             .navigationDestination(for: String.self) { taskID in
                 TaskDetailView(taskID: taskID, model: model)
+            }
+            .navigationDestination(item: $linkedTask) { linked in
+                TaskDetailView(taskID: linked.id, model: model)
+                    .id(linked.id)
             }
             .task {
                 await connect()
@@ -29,6 +40,10 @@ struct TasksRootView: View {
                     Task { await connect() }
                 }
             }
+            .onChange(of: session.pendingLink, initial: true) { _, link in
+                guard let link, link.kind == .task else { return }
+                Task { await openLinkedTask(link.id) }
+            }
     }
 
     private var isSignedIn: Bool {
@@ -41,9 +56,19 @@ struct TasksRootView: View {
         model.setClient(client)
         await model.reload()
     }
+
+    private func openLinkedTask(_ id: String) async {
+        guard case .signedIn(let client) = session.state else { return }
+        model.setClient(client)
+        await model.reload()
+        if model.task(id: id) != nil {
+            linkedTask = LinkedTaskID(id: id)
+        }
+        session.pendingLink = nil
+    }
 }
 
 #Preview {
-    TasksRootView()
+    TasksRootView(selectedTab: .constant(.tasks))
         .environment(AppSession())
 }
