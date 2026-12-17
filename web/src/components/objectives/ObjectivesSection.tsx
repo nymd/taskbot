@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Objective } from '@shared/types';
-import { useVersion } from '../../configStore';
+import type { InboxItem, Objective } from '@shared/types';
+import { useConfigUI, useVersion } from '../../configStore';
+import { useStore } from '../../store';
 import { objectivesApi } from './api';
+import { inboxApi } from '../inbox/inboxApi';
 import { Glyph } from '../config/glyphs';
+import { Icon } from '../Icon';
 import { ConfirmButton, nextRunLabel } from '../config/ui';
 
 const FINISHED: Objective['status'][] = ['done', 'canceled'];
@@ -36,6 +39,28 @@ export function Section({ title, children, error, onRetry }: { title: string; ch
   );
 }
 
+/** Open items linked to an objective, newest first. The server files an inbox item (source "objective") whenever an objective is blocked, so a blocker usually has a linked request. */
+export function useObjectiveInboxItems(): InboxItem[] | null {
+  const v = useVersion('inbox');
+  const [items, setItems] = useState<InboxItem[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    inboxApi.list()
+      .then((r) => { if (alive) setItems(r.items.filter((i) => i.source === 'objective' && i.status === 'open')); })
+      .catch(() => { if (alive) setItems([]); });
+    return () => { alive = false; };
+  }, [v]);
+  return items;
+}
+
+/** A blocked objective files an inbox item whose dedupe key is `objective:<id>:<hash>`. */
+function blockerItemFor(items: InboxItem[] | null, o: Objective): InboxItem | null {
+  if (!items || o.status !== 'blocked' || !o.blocker) return null;
+  const prefix = `objective:${o.id}:`;
+  const match = items.find((i) => i.dedupeKey.startsWith(prefix) && i.body === o.blocker) ?? items.find((i) => i.dedupeKey.startsWith(prefix));
+  return match ?? null;
+}
+
 export function useObjectives() {
   const v = useVersion('objectives');
   const [objectives, setObjectives] = useState<Objective[] | null>(null);
@@ -56,12 +81,44 @@ export function useObjectives() {
   return { objectives, error, reload: useCallback(() => { cleanup.current?.(); cleanup.current = reload(); }, [reload]), setError };
 }
 
-function ObjectiveRow({ o, onChanged }: { o: Objective; onChanged: () => void }) {
+/** Scroll position of the objectives list, kept while the user reviews a blocker elsewhere. */
+let savedScrollTop: number | null = null;
+
+export function saveObjectivesScroll() {
+  const el = document.querySelector<HTMLElement>('.tasks-view__scroll');
+  if (el) savedScrollTop = el.scrollTop;
+}
+
+export function restoreObjectivesScroll() {
+  if (savedScrollTop === null) return;
+  const el = document.querySelector<HTMLElement>('.tasks-view__scroll');
+  if (el) el.scrollTop = savedScrollTop;
+  savedScrollTop = null;
+}
+
+function openInbox() {
+  saveObjectivesScroll();
+  useStore.getState().set({ mobilePane: 'chat' });
+  useConfigUI.getState().setView('inbox');
+}
+
+function ObjectiveRow({ o, blockerItem, onChanged }: { o: Objective; blockerItem: InboxItem | null; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLSpanElement | null>(null);
   const done = o.steps.filter((s) => s.done).length;
   const hasDetail = Boolean(o.detail) || o.steps.length > 0 || Boolean(o.evidence);
   const [err, setErr] = useState<string | null>(null);
-  const act = (fn: () => Promise<unknown>) => { setErr(null); fn().then(onChanged).catch((e: Error) => setErr(e.message)); };
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
+  }, [menuOpen]);
+  const act = (fn: () => Promise<unknown>) => { setErr(null); setMenuOpen(false); fn().then(onChanged).catch((e: Error) => setErr(e.message)); };
+  const blocked = o.status === 'blocked';
   return (
     <div className={`obj-row is-${o.status}`}>
       <button type="button" className="obj-row__open" onClick={() => hasDetail && setOpen((v) => !v)} aria-expanded={open} disabled={!hasDetail}>
@@ -70,22 +127,44 @@ function ObjectiveRow({ o, onChanged }: { o: Objective; onChanged: () => void })
           <span className="obj-row__title">{o.title}</span>
           <span className="obj-row__meta">
             {o.steps.length > 0 && <span>{done} / {o.steps.length} steps</span>}
-            {o.status === 'blocked' && o.blocker && <>{o.steps.length > 0 && <span aria-hidden>·</span>}<span className="obj-row__blocker">Blocked: {o.blocker}</span></>}
-            {o.nextCheckAt != null && <>{(o.steps.length > 0 || (o.status === 'blocked' && o.blocker)) && <span aria-hidden>·</span>}<span>{nextRunLabel(o.nextCheckAt)}</span></>}
+            {blocked && o.blocker && <>{o.steps.length > 0 && <span aria-hidden>·</span>}<span className="obj-row__blocker">Blocked: {o.blocker}</span></>}
+            {o.nextCheckAt != null && <>{(o.steps.length > 0 || (blocked && o.blocker)) && <span aria-hidden>·</span>}<span>{nextRunLabel(o.nextCheckAt)}</span></>}
           </span>
         </span>
       </button>
       <span className="obj-row__group">
         <span className={`task-chip is-${o.status}`}>{statusLabel(o.status)}</span>
+        {blocked && blockerItem && (
+          <button type="button" className="cfg-btn cfg-btn--primary obj-row__act" onClick={openInbox}>Review request</button>
+        )}
+        {blocked && !blockerItem && (
+          <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => { if (hasDetail) setOpen(true); }}>View blocker</button>
+        )}
         {PAUSABLE.includes(o.status) && <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => act(() => objectivesApi.setStatus(o.id, 'paused'))}>Pause</button>}
-        {RESUMABLE.includes(o.status) && <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => act(() => objectivesApi.setStatus(o.id, 'active'))}>Resume</button>}
-        {!FINISHED.includes(o.status) && <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Cancel objective" title="Cancel this objective" onConfirm={() => act(() => objectivesApi.setStatus(o.id, 'canceled'))}>Cancel</ConfirmButton>}
-        <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Delete objective" title="Delete this objective" onConfirm={() => act(() => objectivesApi.remove(o.id))}>Delete</ConfirmButton>
+        {RESUMABLE.includes(o.status) && !blocked && <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => act(() => objectivesApi.setStatus(o.id, 'active'))}>Resume</button>}
+        {!FINISHED.includes(o.status) && (
+          <span className="obj-row__menu" ref={menuRef}>
+            <button type="button" className="icon-btn icon-btn--bordered obj-row__kebab" aria-label={`More actions for ${o.title}`} aria-expanded={menuOpen} aria-haspopup="menu" onClick={() => setMenuOpen((v) => !v)}>
+              <Icon name="more" size={18} />
+            </button>
+            {menuOpen && (
+              <span className="obj-row__menu-list" role="menu">
+                <span role="menuitem" className="obj-row__menu-item">
+                  <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Cancel objective" title="Cancel this objective" onConfirm={() => act(() => objectivesApi.setStatus(o.id, 'canceled'))}>Cancel</ConfirmButton>
+                </span>
+                <span role="menuitem" className="obj-row__menu-item">
+                  <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Delete objective" title="Delete this objective" onConfirm={() => act(() => objectivesApi.remove(o.id))}>Delete</ConfirmButton>
+                </span>
+              </span>
+            )}
+          </span>
+        )}
       </span>
       {err && <div className="cfg-error cfg-error--small obj-row__err">{err}</div>}
       {open && hasDetail && (
         <div className="obj-row__detail">
           {o.detail && <div className="obj-row__detail-text">{o.detail}</div>}
+          {blocked && o.blocker && <div className="obj-row__detail-text obj-row__blocker">{o.blocker}</div>}
           {o.steps.length > 0 && (
             <ul className="obj-row__steps">
               {o.steps.map((s, i) => <li key={i} className={s.done ? 'is-done' : ''}>{s.text}</li>)}
@@ -100,6 +179,7 @@ function ObjectiveRow({ o, onChanged }: { o: Objective; onChanged: () => void })
 
 export function ObjectivesSection() {
   const { objectives, error, reload } = useObjectives();
+  const items = useObjectiveInboxItems();
   const [showFinished, setShowFinished] = useState(false);
   if (error && objectives === null) {
     return <Section title="Objectives" error={error} onRetry={reload}><div className="cfg-empty cfg-empty--flat">Could not load objectives.</div></Section>;
@@ -107,18 +187,19 @@ export function ObjectivesSection() {
   const list = objectives ?? [];
   const open = list.filter((o) => !FINISHED.includes(o.status));
   const finished = list.filter((o) => FINISHED.includes(o.status));
+  const blockerFor = useMemo(() => (o: Objective) => blockerItemFor(items, o), [items]);
   return (
     <Section title="Objectives" error={error} onRetry={reload}>
       {objectives === null ? <div className="cfg-empty cfg-empty--flat">Loading…</div> : (
         <>
           {open.length === 0 && <div className="cfg-empty cfg-empty--flat">No open objectives.</div>}
-          <div className="obj-list">{open.map((o) => <ObjectiveRow key={o.id} o={o} onChanged={reload} />)}</div>
+          <div className="obj-list">{open.map((o) => <ObjectiveRow key={o.id} o={o} blockerItem={blockerFor(o)} onChanged={reload} />)}</div>
           {finished.length > 0 && (
             <>
               <button type="button" className="link-btn obj-finished-toggle" aria-expanded={showFinished} onClick={() => setShowFinished((v) => !v)}>
                 {showFinished ? 'Hide' : 'Show'} Finished ({finished.length})
               </button>
-              {showFinished && <div className="obj-list">{finished.map((o) => <ObjectiveRow key={o.id} o={o} onChanged={reload} />)}</div>}
+              {showFinished && <div className="obj-list">{finished.map((o) => <ObjectiveRow key={o.id} o={o} blockerItem={blockerFor(o)} onChanged={reload} />)}</div>}
             </>
           )}
         </>

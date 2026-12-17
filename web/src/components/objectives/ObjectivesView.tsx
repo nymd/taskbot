@@ -1,4 +1,5 @@
 import { useConfigUI } from '../../configStore';
+import { useEffect } from 'react';
 import { useFormFactor, useStore } from '../../store';
 import { Glyph } from '../config/glyphs';
 import { Icon } from '../Icon';
@@ -8,13 +9,14 @@ import { AutonomySection } from './AutonomySection';
 import { BriefingsSection } from '../briefings/BriefingsSection';
 import { CommitmentsSection } from '../briefings/CommitmentsSection';
 import { DelegationsSection } from '../delegations/DelegationsSection';
-import { ObjectivesSection, useObjectives } from './ObjectivesSection';
+import { ObjectivesSection, useObjectives, restoreObjectivesScroll } from './ObjectivesSection';
 import { PermissionsSection } from './PermissionsSection';
 import { ScannerSection } from './ScannerSection';
 
 /** Full objectives view in the main column (sidebar → Objectives). */
 export function ObjectivesView() {
   const formFactor = useFormFactor();
+  useEffect(restoreObjectivesScroll, []);
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">
