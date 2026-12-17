@@ -92,5 +92,11 @@ enum ChatErrorText {
 }
 
 #Preview("ChatsModel") {
-    ChatsModel()
+    Text("ChatsModel preview")
+}
+
+extension ChatsModel {
+    @MainActor static func previewStub() -> ChatsModel {
+        ChatsModel()
+    }
 }
