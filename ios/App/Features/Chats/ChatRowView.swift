@@ -47,7 +47,7 @@ struct ChatRowView: View {
                             .font(.body)
                             .foregroundStyle(Theme.textPrimary)
                             .padding(Spacing.m)
-                            .background(Theme.link.opacity(0.15), in RoundedRectangle(cornerRadius: Radii.medium))
+                            .background(Theme.link.opacity(0.15), in: RoundedRectangle(cornerRadius: Radii.medium))
                         Text("…")
                             .font(.footnote)
                             .foregroundStyle(Theme.textTertiary)
@@ -56,7 +56,7 @@ struct ChatRowView: View {
                             .font(.body)
                             .foregroundStyle(Theme.textPrimary)
                             .padding(Spacing.m)
-                            .background(Theme.link.opacity(0.15), in RoundedRectangle(cornerRadius: Radii.medium))
+                            .background(Theme.link.opacity(0.15), in: RoundedRectangle(cornerRadius: Radii.medium))
                     }
                 }
             }
@@ -91,13 +91,13 @@ struct ChatRowView: View {
                     .foregroundStyle(Theme.textTertiary)
             }
             .padding(Spacing.m)
-            .background(Theme.surface, in RoundedRectangle(cornerRadius: Radii.medium))
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
         } else {
             Text(body.text)
                 .font(.body)
                 .foregroundStyle(Theme.textPrimary)
                 .padding(Spacing.m)
-                .background(Theme.surface, in RoundedRectangle(cornerRadius: Radii.medium))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
         }
     }
 
@@ -153,7 +153,7 @@ struct ChatRowView: View {
         }
         .padding(Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in RoundedRectangle(cornerRadius: Radii.medium))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
     }
 
     @ViewBuilder
@@ -210,7 +210,7 @@ struct ChatRowView: View {
         }
         .padding(Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in RoundedRectangle(cornerRadius: Radii.medium))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
     }
 
     private func answerQuestion(_ card: QuestionCard, with answer: String) async {
