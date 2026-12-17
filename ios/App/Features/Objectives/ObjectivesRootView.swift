@@ -19,18 +19,45 @@ struct ObjectivesRootView: View {
     @State private var dropCommitmentTarget: Commitment?
     @State private var cancelDelegationTarget: Delegation?
 
-    private var openObjectives: [Objective] { ObjectivesDisplay.openObjectives(from: model.objectives) }
-    private var finishedObjectives: [Objective] { ObjectivesDisplay.finishedObjectives(from: model.objectives) }
-    private var commitmentGroups: (proposed: [Commitment], owe: [Commitment], owed: [Commitment]) {
-        ObjectivesDisplay.commitmentGroups(from: model.commitments)
+    private var openObjectives: [Objective] {
+        ObjectivesDisplay.openObjectives(from: model.objectives)
     }
-    private var delegationGroups: (review: [Delegation], inProgress: [Delegation], finished: [Delegation]) {
-        ObjectivesDisplay.delegationGroups(from: model.delegations)
+
+    private var finishedObjectives: [Objective] {
+        ObjectivesDisplay.finishedObjectives(from: model.objectives)
+    }
+
+    private var proposedCommitments: [Commitment] {
+        ObjectivesDisplay.commitmentGroups(from: model.commitments).proposed
+    }
+
+    private var oweCommitments: [Commitment] {
+        ObjectivesDisplay.commitmentGroups(from: model.commitments).owe
+    }
+
+    private var owedCommitments: [Commitment] {
+        ObjectivesDisplay.commitmentGroups(from: model.commitments).owed
+    }
+
+    private var reviewDelegations: [Delegation] {
+        ObjectivesDisplay.delegationGroups(from: model.delegations).review
+    }
+
+    private var inProgressDelegations: [Delegation] {
+        ObjectivesDisplay.delegationGroups(from: model.delegations).inProgress
+    }
+
+    private var finishedDelegations: [Delegation] {
+        ObjectivesDisplay.delegationGroups(from: model.delegations).finished
+    }
+
+    private var isLoadingFirst: Bool {
+        model.isLoading && model.objectives.isEmpty && model.commitments.isEmpty && model.delegations.isEmpty
     }
 
     var body: some View {
         Group {
-            if model.isLoading && model.objectives.isEmpty && model.commitments.isEmpty && model.delegations.isEmpty {
+            if isLoadingFirst {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -64,7 +91,7 @@ struct ObjectivesRootView: View {
             Button("Cancel objective", role: .destructive) {
                 if let objective = cancelObjectiveTarget {
                     cancelObjectiveTarget = nil
-                    run("Could not cancel the objective.", model.cancelObjective(objective))
+                    run("Could not cancel the objective.") { try await model.cancelObjective(objective) }
                 }
             }
             Button("Keep it", role: .cancel) { cancelObjectiveTarget = nil }
@@ -79,7 +106,7 @@ struct ObjectivesRootView: View {
             Button("Delete", role: .destructive) {
                 if let objective = deleteObjectiveTarget {
                     deleteObjectiveTarget = nil
-                    run("Could not delete the objective.", model.deleteObjective(objective))
+                    run("Could not delete the objective.") { try await model.deleteObjective(objective) }
                 }
             }
             Button("Keep it", role: .cancel) { deleteObjectiveTarget = nil }
@@ -94,7 +121,7 @@ struct ObjectivesRootView: View {
             Button("Discard", role: .destructive) {
                 if let commitment = discardCommitmentTarget {
                     discardCommitmentTarget = nil
-                    run("Could not discard the commitment.", model.discardCommitment(commitment))
+                    run("Could not discard the commitment.") { try await model.discardCommitment(commitment) }
                 }
             }
             Button("Keep it", role: .cancel) { discardCommitmentTarget = nil }
@@ -109,7 +136,7 @@ struct ObjectivesRootView: View {
             Button("Drop", role: .destructive) {
                 if let commitment = dropCommitmentTarget {
                     dropCommitmentTarget = nil
-                    run("Could not drop the commitment.", model.dropCommitment(commitment))
+                    run("Could not drop the commitment.") { try await model.dropCommitment(commitment) }
                 }
             }
             Button("Keep it", role: .cancel) { dropCommitmentTarget = nil }
@@ -124,7 +151,7 @@ struct ObjectivesRootView: View {
             Button("Cancel delegation", role: .destructive) {
                 if let delegation = cancelDelegationTarget {
                     cancelDelegationTarget = nil
-                    run("Could not cancel the delegation.", model.cancelDelegation(delegation))
+                    run("Could not cancel the delegation.") { try await model.cancelDelegation(delegation) }
                 }
             }
             Button("Keep it", role: .cancel) { cancelDelegationTarget = nil }
@@ -137,9 +164,47 @@ struct ObjectivesRootView: View {
 
     private var list: some View {
         List {
-            objectivesSection
-            commitmentsSection
-            delegationsSection
+            ObjectivesSectionView(
+                openObjectives: openObjectives,
+                finishedObjectives: finishedObjectives,
+                showFinished: $showFinished,
+                expandedObjectiveIDs: $expandedObjectiveIDs,
+                error: actionError ?? model.loadError,
+                onPause: { objective in
+                    run("Could not pause the objective.") { try await model.pauseObjective(objective) }
+                },
+                onResume: { objective in
+                    run("Could not resume the objective.") { try await model.resumeObjective(objective) }
+                },
+                onCancel: { objective in cancelObjectiveTarget = objective },
+                onDelete: { objective in deleteObjectiveTarget = objective }
+            )
+            CommitmentsSectionView(
+                proposed: proposedCommitments,
+                owe: oweCommitments,
+                owed: owedCommitments,
+                onTrack: { commitment in
+                    run("Could not track the commitment.") { try await model.trackCommitment(commitment) }
+                },
+                onDiscard: { commitment in discardCommitmentTarget = commitment },
+                onDone: { commitment in
+                    run("Could not complete the commitment.") { try await model.completeCommitment(commitment) }
+                },
+                onDrop: { commitment in dropCommitmentTarget = commitment }
+            )
+            DelegationsSectionView(
+                review: reviewDelegations,
+                inProgress: inProgressDelegations,
+                finished: finishedDelegations,
+                expandedDelegationIDs: $expandedDelegationIDs,
+                onAccept: { delegation in
+                    run("Could not accept the delegation.") { try await model.acceptDelegation(delegation) }
+                },
+                onReject: { delegation in
+                    run("Could not reject the delegation.") { try await model.rejectDelegation(delegation) }
+                },
+                onCancel: { delegation in cancelDelegationTarget = delegation }
+            )
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -148,318 +213,7 @@ struct ObjectivesRootView: View {
         }
     }
 
-    @ViewBuilder
-    private var objectivesSection: some View {
-        Section {
-            if let error = actionError ?? model.loadError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.danger)
-                    .listRowBackground(Color.clear)
-            }
-            if openObjectives.isEmpty {
-                Text("No open objectives.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textSecondary)
-                    .listRowBackground(Color.clear)
-            } else {
-                ForEach(openObjectives, id: \.id) { objective in
-                    objectiveRow(objective)
-                }
-            }
-            if !finishedObjectives.isEmpty {
-                Button {
-                    showFinished.toggle()
-                } label: {
-                    Text(showFinished ? "Hide Finished (\(finishedObjectives.count))" : "Show Finished (\(finishedObjectives.count))")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.link)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, Spacing.xs)
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                if showFinished {
-                    ForEach(finishedObjectives, id: \.id) { objective in
-                        objectiveRow(objective, collapsed: true)
-                    }
-                }
-            }
-        } header: {
-            SectionHeader(title: "Objectives", count: openObjectives.count)
-        }
-    }
-
-    @ViewBuilder
-    private func objectiveRow(_ objective: Objective, collapsed: Bool = false) -> some View {
-        let isExpanded = collapsed ? false : expandedObjectiveIDs.contains(objective.id)
-        let doneSteps = objective.steps.filter(\.done).count
-        let hasDetail = !objective.detail.isEmpty || !objective.steps.isEmpty || !objective.evidence.isEmpty
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(alignment: .top, spacing: Spacing.s) {
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(objective.title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Theme.textPrimary)
-                    HStack(spacing: Spacing.s) {
-                        StatusPill(text: ObjectivesDisplay.objectiveStatusLabel(objective.status), tone: ObjectivesDisplay.objectiveStatusTone(objective.status))
-                        if !objective.steps.isEmpty {
-                            Text("\(doneSteps) / \(objective.steps.count) steps")
-                                .font(.caption)
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                        if objective.status == .blocked, !objective.blocker.isEmpty {
-                            Text("Blocked: \(objective.blocker)")
-                                .font(.caption)
-                                .foregroundStyle(Theme.danger)
-                        }
-                    }
-                }
-                Spacer()
-            }
-            if hasDetail {
-                Button {
-                    if expandedObjectiveIDs.contains(objective.id) {
-                        expandedObjectiveIDs.remove(objective.id)
-                    } else {
-                        expandedObjectiveIDs.insert(objective.id)
-                    }
-                } label: {
-                    Text(isExpanded ? "Hide details" : "Show details")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.link)
-                }
-                .buttonStyle(.plain)
-                if isExpanded {
-                    objectiveDetail(objective)
-                }
-            }
-            objectivesActions(objective)
-        }
-        .padding(.vertical, Spacing.xs)
-        .listRowBackground(Color.clear)
-    }
-
-    @ViewBuilder
-    private func objectiveDetail(_ objective: Objective) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            if !objective.detail.isEmpty {
-                Text(objective.detail)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            if !objective.steps.isEmpty {
-                ForEach(Array(objective.steps.enumerated()), id: \.offset) { _, step in
-                    HStack(spacing: Spacing.s) {
-                        Image(systemName: step.done ? "checkmark.circle.fill" : "circle")
-                            .font(.caption)
-                            .foregroundStyle(step.done ? Theme.ready : Theme.textTertiary)
-                        Text(step.text)
-                            .font(.subheadline)
-                            .foregroundStyle(step.done ? Theme.textTertiary : Theme.textSecondary)
-                            .strikethrough(step.done)
-                    }
-                }
-            }
-            if !objective.evidence.isEmpty {
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("Evidence")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.textTertiary)
-                    Text(objective.evidence)
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textSecondary)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func objectivesActions(_ objective: Objective) -> some View {
-        HStack(spacing: Spacing.s) {
-            switch objective.status {
-            case .active, .waiting, .verifying:
-                smallButton("Pause") { run("Could not pause the objective.", model.pauseObjective(objective)) }
-            case .paused, .blocked:
-                smallButton("Resume") { run("Could not resume the objective.", model.resumeObjective(objective)) }
-            default:
-                EmptyView()
-            }
-            if objective.status != .done && objective.status != .canceled {
-                smallButton("Cancel") { cancelObjectiveTarget = objective }
-            }
-            smallButton("Delete") { deleteObjectiveTarget = objective }
-        }
-    }
-
-    // MARK: - commitments
-
-    @ViewBuilder
-    private var commitmentsSection: some View {
-        let groups = commitmentGroups
-        Section {
-            ForEach(groups.proposed, id: \.id) { commitment in
-                commitmentRow(commitment, proposed: true)
-            }
-            ForEach(groups.owe, id: \.id) { commitment in
-                commitmentRow(commitment, proposed: false)
-            }
-            ForEach(groups.owed, id: \.id) { commitment in
-                commitmentRow(commitment, proposed: false)
-            }
-            if groups.proposed.isEmpty, groups.owe.isEmpty, groups.owed.isEmpty {
-                Text("No commitments.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textSecondary)
-                    .listRowBackground(Color.clear)
-            }
-        } header: {
-            SectionHeader(title: "Commitments", count: groups.proposed.count + groups.owe.count + groups.owed.count)
-        }
-    }
-
-    @ViewBuilder
-    private func commitmentRow(_ commitment: Commitment, proposed: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(commitment.summary)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Theme.textPrimary)
-                    HStack(spacing: Spacing.s) {
-                        Text(proposed ? "Proposed" : (commitment.direction == .byUser ? "You owe" : "Owed to you"))
-                            .font(.caption)
-                            .foregroundStyle(Theme.textSecondary)
-                        if !commitment.counterparty.isEmpty {
-                            Text(commitment.counterparty)
-                                .font(.caption)
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                        if let dueAt = commitment.dueAt {
-                            Text(Formatting.dueLabel(dueAt))
-                                .font(.caption)
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                    }
-                }
-                Spacer()
-            }
-            HStack(spacing: Spacing.s) {
-                if proposed {
-                    smallButton("Track") { run("Could not track the commitment.", model.trackCommitment(commitment)) }
-                    smallButton("Discard") { discardCommitmentTarget = commitment }
-                } else {
-                    smallButton("Done") { run("Could not complete the commitment.", model.completeCommitment(commitment)) }
-                    smallButton("Drop") { dropCommitmentTarget = commitment }
-                }
-            }
-        }
-        .padding(.vertical, Spacing.xs)
-        .listRowBackground(Color.clear)
-    }
-
-    // MARK: - delegations
-
-    @ViewBuilder
-    private var delegationsSection: some View {
-        let groups = delegationGroups
-        Section {
-            ForEach(groups.review, id: \.id) { delegation in
-                delegationRow(delegation)
-            }
-            ForEach(groups.inProgress, id: \.id) { delegation in
-                delegationRow(delegation)
-            }
-            ForEach(groups.finished, id: \.id) { delegation in
-                delegationRow(delegation)
-            }
-            if groups.review.isEmpty, groups.inProgress.isEmpty, groups.finished.isEmpty {
-                Text("Nothing delegated yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textSecondary)
-                    .listRowBackground(Color.clear)
-            }
-        } header: {
-            SectionHeader(title: "Delegated work", count: groups.review.count + groups.inProgress.count + groups.finished.count)
-        }
-    }
-
-    @ViewBuilder
-    private func delegationRow(_ delegation: Delegation) -> some View {
-        let isExpanded = expandedDelegationIDs.contains(delegation.id)
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    HStack(spacing: Spacing.s) {
-                        Text(ObjectivesDisplay.executorLabel(delegation.executor))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Theme.textSecondary)
-                        if !delegation.project.isEmpty {
-                            Text(delegation.project)
-                                .font(.caption)
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                        StatusPill(text: ObjectivesDisplay.delegationStatusLabel(delegation.status), tone: ObjectivesDisplay.delegationStatusTone(delegation.status))
-                    }
-                    Text(delegation.brief)
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textSecondary)
-                }
-                Spacer()
-            }
-            if !delegation.result.isEmpty {
-                Button {
-                    if expandedDelegationIDs.contains(delegation.id) {
-                        expandedDelegationIDs.remove(delegation.id)
-                    } else {
-                        expandedDelegationIDs.insert(delegation.id)
-                    }
-                } label: {
-                    Text(isExpanded ? "Hide result" : "Show result")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.link)
-                }
-                .buttonStyle(.plain)
-                if isExpanded {
-                    Text(delegation.result)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.textSecondary)
-                        .textSelection(.enabled)
-                }
-            }
-            if delegation.status == .review {
-                HStack(spacing: Spacing.s) {
-                    smallButton("Accept") { run("Could not accept the delegation.", model.acceptDelegation(delegation)) }
-                    smallButton("Reject") { run("Could not reject the delegation.", model.rejectDelegation(delegation)) }
-                }
-            }
-            if delegation.status == .running {
-                HStack(spacing: Spacing.s) {
-                    smallButton("Cancel") { cancelDelegationTarget = delegation }
-                }
-            }
-        }
-        .padding(.vertical, Spacing.xs)
-        .listRowBackground(Color.clear)
-    }
-
     // MARK: - shared
-
-    private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.textPrimary)
-                .padding(.horizontal, Spacing.m)
-                .padding(.vertical, Spacing.s)
-                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radii.small)
-                        .stroke(Theme.border, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-    }
 
     private func run(_ fallback: String, _ operation: @escaping @MainActor () async throws -> Void) {
         Task {
@@ -489,6 +243,536 @@ struct ObjectivesRootView: View {
                 await connect()
             }
         }
+    }
+}
+
+/// The objectives section, including the collapsible finished group.
+private struct ObjectivesSectionView: View {
+    let openObjectives: [Objective]
+    let finishedObjectives: [Objective]
+    @Binding var showFinished: Bool
+    @Binding var expandedObjectiveIDs: Set<String>
+    let error: String?
+    let onPause: @MainActor (Objective) async -> Void
+    let onResume: @MainActor (Objective) async -> Void
+    let onCancel: (Objective) -> Void
+    let onDelete: (Objective) -> Void
+
+    var body: some View {
+        Section {
+            if let error {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+                    .listRowBackground(Color.clear)
+            }
+            if openObjectives.isEmpty {
+                Text("No open objectives.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                    .listRowBackground(Color.clear)
+            } else {
+                ForEach(openObjectives, id: \.id) { objective in
+                    ObjectivesObjectiveRowView(
+                        objective: objective,
+                        collapsed: false,
+                        isExpanded: expandedObjectiveIDs.contains(objective.id),
+                        onToggleExpanded: toggleExpanded,
+                        onPause: onPause,
+                        onResume: onResume,
+                        onCancel: onCancel,
+                        onDelete: onDelete
+                    )
+                }
+            }
+            if !finishedObjectives.isEmpty {
+                finishedToggleRow
+                if showFinished {
+                    ForEach(finishedObjectives, id: \.id) { objective in
+                        ObjectivesObjectiveRowView(
+                            objective: objective,
+                            collapsed: true,
+                            isExpanded: false,
+                            onToggleExpanded: toggleExpanded,
+                            onPause: onPause,
+                            onResume: onResume,
+                            onCancel: onCancel,
+                            onDelete: onDelete
+                        )
+                    }
+                }
+            }
+        } header: {
+            SectionHeader(title: "Objectives", count: openObjectives.count)
+        }
+    }
+
+    private var finishedToggleRow: some View {
+        Button {
+            showFinished.toggle()
+        } label: {
+            Text(showFinished ? "Hide Finished (\(finishedObjectives.count))" : "Show Finished (\(finishedObjectives.count))")
+                .font(.subheadline)
+                .foregroundStyle(Theme.link)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, Spacing.xs)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.clear)
+    }
+
+    private func toggleExpanded(_ id: String) {
+        if expandedObjectiveIDs.contains(id) {
+            expandedObjectiveIDs.remove(id)
+        } else {
+            expandedObjectiveIDs.insert(id)
+        }
+    }
+}
+
+/// One objective row: title, status, steps, expandable detail and the pause/resume/cancel/delete
+/// actions.
+private struct ObjectivesObjectiveRowView: View {
+    let objective: Objective
+    let collapsed: Bool
+    let isExpanded: Bool
+    let onToggleExpanded: (String) -> Void
+    let onPause: @MainActor (Objective) async -> Void
+    let onResume: @MainActor (Objective) async -> Void
+    let onCancel: (Objective) -> Void
+    let onDelete: (Objective) -> Void
+
+    private var doneSteps: Int {
+        objective.steps.filter(\.done).count
+    }
+
+    private var hasDetail: Bool {
+        !objective.detail.isEmpty || !objective.steps.isEmpty || !objective.evidence.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            ObjectivesObjectiveHeaderView(objective: objective, doneSteps: doneSteps)
+            if hasDetail {
+                detailButton
+                if isExpanded {
+                    ObjectivesObjectiveDetailRow(objective: objective)
+                }
+            }
+            actionsRow
+        }
+        .padding(.vertical, Spacing.xs)
+        .listRowBackground(Color.clear)
+    }
+
+    private var detailButton: some View {
+        Button {
+            onToggleExpanded(objective.id)
+        } label: {
+            Text(isExpanded ? "Hide details" : "Show details")
+                .font(.subheadline)
+                .foregroundStyle(Theme.link)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var actionsRow: some View {
+        HStack(spacing: Spacing.s) {
+            switch objective.status {
+            case .active, .waiting, .verifying:
+                ObjectivesSmallButtonView(title: "Pause") {
+                    await onPause(objective)
+                }
+            case .paused, .blocked:
+                ObjectivesSmallButtonView(title: "Resume") {
+                    await onResume(objective)
+                }
+            default:
+                EmptyView()
+            }
+            if objective.status != .done, objective.status != .canceled {
+                ObjectivesSmallButtonView(title: "Cancel") {
+                    onCancel(objective)
+                }
+            }
+            ObjectivesSmallButtonView(title: "Delete") {
+                onDelete(objective)
+            }
+        }
+    }
+}
+
+private struct ObjectivesObjectiveHeaderView: View {
+    let objective: Objective
+    let doneSteps: Int
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Spacing.s) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(objective.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
+                ObjectivesObjectiveMetaRow(objective: objective, doneSteps: doneSteps)
+            }
+            Spacer()
+        }
+    }
+}
+
+private struct ObjectivesObjectiveMetaRow: View {
+    let objective: Objective
+    let doneSteps: Int
+
+    var body: some View {
+        HStack(spacing: Spacing.s) {
+            StatusPill(text: ObjectivesDisplay.objectiveStatusLabel(objective.status), tone: ObjectivesDisplay.objectiveStatusTone(objective.status))
+            if !objective.steps.isEmpty {
+                Text("\(doneSteps) / \(objective.steps.count) steps")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            if objective.status == .blocked, !objective.blocker.isEmpty {
+                Text("Blocked: \(objective.blocker)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.danger)
+            }
+        }
+    }
+}
+
+private struct ObjectivesObjectiveDetailRow: View {
+    let objective: Objective
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            if !objective.detail.isEmpty {
+                Text(objective.detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            if !objective.steps.isEmpty {
+                ForEach(Array(objective.steps.enumerated()), id: \.offset) { _, step in
+                    ObjectivesStepRow(step: step)
+                }
+            }
+            if !objective.evidence.isEmpty {
+                ObjectivesEvidenceRow(evidence: objective.evidence)
+            }
+        }
+    }
+}
+
+private struct ObjectivesStepRow: View {
+    let step: ObjectiveStep
+
+    var body: some View {
+        HStack(spacing: Spacing.s) {
+            Image(systemName: step.done ? "checkmark.circle.fill" : "circle")
+                .font(.caption)
+                .foregroundStyle(step.done ? Theme.ready : Theme.textTertiary)
+            Text(step.text)
+                .font(.subheadline)
+                .foregroundStyle(step.done ? Theme.textTertiary : Theme.textSecondary)
+                .strikethrough(step.done)
+        }
+    }
+}
+
+private struct ObjectivesEvidenceRow: View {
+    let evidence: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text("Evidence")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.textTertiary)
+            Text(evidence)
+                .font(.subheadline)
+                .foregroundStyle(Theme.textSecondary)
+        }
+    }
+}
+
+/// The commitments section: proposals first, then "You owe" and "Owed to you" rows.
+private struct CommitmentsSectionView: View {
+    let proposed: [Commitment]
+    let owe: [Commitment]
+    let owed: [Commitment]
+    let onTrack: @MainActor (Commitment) async -> Void
+    let onDiscard: (Commitment) -> Void
+    let onDone: @MainActor (Commitment) async -> Void
+    let onDrop: (Commitment) -> Void
+
+    private var count: Int {
+        proposed.count + owe.count + owed.count
+    }
+
+    var body: some View {
+        Section {
+            ForEach(proposed, id: \.id) { commitment in
+                CommitmentsProposalRowView(commitment: commitment, onTrack: onTrack, onDiscard: onDiscard)
+            }
+            ForEach(owe, id: \.id) { commitment in
+                CommitmentsOpenRowView(commitment: commitment, onDone: onDone, onDrop: onDrop)
+            }
+            ForEach(owed, id: \.id) { commitment in
+                CommitmentsOpenRowView(commitment: commitment, onDone: onDone, onDrop: onDrop)
+            }
+            if count == 0 {
+                Text("No commitments.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                    .listRowBackground(Color.clear)
+            }
+        } header: {
+            SectionHeader(title: "Commitments", count: count)
+        }
+    }
+}
+
+private struct CommitmentsProposalRowView: View {
+    let commitment: Commitment
+    let onTrack: @MainActor (Commitment) async -> Void
+    let onDiscard: (Commitment) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            CommitmentsCommitmentHeaderView(commitment: commitment, proposed: true)
+            HStack(spacing: Spacing.s) {
+                ObjectivesSmallButtonView(title: "Track") {
+                    await onTrack(commitment)
+                }
+                ObjectivesSmallButtonView(title: "Discard") {
+                    onDiscard(commitment)
+                }
+            }
+        }
+        .padding(.vertical, Spacing.xs)
+        .listRowBackground(Color.clear)
+    }
+}
+
+private struct CommitmentsOpenRowView: View {
+    let commitment: Commitment
+    let onDone: @MainActor (Commitment) async -> Void
+    let onDrop: (Commitment) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            CommitmentsCommitmentHeaderView(commitment: commitment, proposed: false)
+            HStack(spacing: Spacing.s) {
+                ObjectivesSmallButtonView(title: "Done") {
+                    await onDone(commitment)
+                }
+                ObjectivesSmallButtonView(title: "Drop") {
+                    onDrop(commitment)
+                }
+            }
+        }
+        .padding(.vertical, Spacing.xs)
+        .listRowBackground(Color.clear)
+    }
+}
+
+private struct CommitmentsCommitmentHeaderView: View {
+    let commitment: Commitment
+    let proposed: Bool
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(commitment.summary)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
+                HStack(spacing: Spacing.s) {
+                    Text(proposed ? "Proposed" : (commitment.direction == .byUser ? "You owe" : "Owed to you"))
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                    if !commitment.counterparty.isEmpty {
+                        Text(commitment.counterparty)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    if let dueAt = commitment.dueAt {
+                        Text(Formatting.dueLabel(dueAt))
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                }
+            }
+            Spacer()
+        }
+    }
+}
+
+/// The delegations section: review, in progress and the latest finished runs.
+private struct DelegationsSectionView: View {
+    let review: [Delegation]
+    let inProgress: [Delegation]
+    let finished: [Delegation]
+    @Binding var expandedDelegationIDs: Set<String>
+    let onAccept: @MainActor (Delegation) async -> Void
+    let onReject: @MainActor (Delegation) async -> Void
+    let onCancel: (Delegation) -> Void
+
+    private var count: Int {
+        review.count + inProgress.count + finished.count
+    }
+
+    var body: some View {
+        Section {
+            ForEach(review, id: \.id) { delegation in
+                DelegationRowView(
+                    delegation: delegation,
+                    isExpanded: expandedDelegationIDs.contains(delegation.id),
+                    onToggleExpanded: toggleExpanded,
+                    onAccept: onAccept,
+                    onReject: onReject,
+                    onCancel: onCancel
+                )
+            }
+            ForEach(inProgress, id: \.id) { delegation in
+                DelegationRowView(
+                    delegation: delegation,
+                    isExpanded: expandedDelegationIDs.contains(delegation.id),
+                    onToggleExpanded: toggleExpanded,
+                    onAccept: onAccept,
+                    onReject: onReject,
+                    onCancel: onCancel
+                )
+            }
+            ForEach(finished, id: \.id) { delegation in
+                DelegationRowView(
+                    delegation: delegation,
+                    isExpanded: expandedDelegationIDs.contains(delegation.id),
+                    onToggleExpanded: toggleExpanded,
+                    onAccept: onAccept,
+                    onReject: onReject,
+                    onCancel: onCancel
+                )
+            }
+            if count == 0 {
+                Text("Nothing delegated yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+                    .listRowBackground(Color.clear)
+            }
+        } header: {
+            SectionHeader(title: "Delegated work", count: count)
+        }
+    }
+
+    private func toggleExpanded(_ id: String) {
+        if expandedDelegationIDs.contains(id) {
+            expandedDelegationIDs.remove(id)
+        } else {
+            expandedDelegationIDs.insert(id)
+        }
+    }
+}
+
+private struct DelegationRowView: View {
+    let delegation: Delegation
+    let isExpanded: Bool
+    let onToggleExpanded: (String) -> Void
+    let onAccept: @MainActor (Delegation) async -> Void
+    let onReject: @MainActor (Delegation) async -> Void
+    let onCancel: (Delegation) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            DelegationRowHeaderView(delegation: delegation)
+            if !delegation.result.isEmpty {
+                resultButton
+                if isExpanded {
+                    Text(delegation.result)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .textSelection(.enabled)
+                }
+            }
+            if delegation.status == .review {
+                HStack(spacing: Spacing.s) {
+                    ObjectivesSmallButtonView(title: "Accept") {
+                        await onAccept(delegation)
+                    }
+                    ObjectivesSmallButtonView(title: "Reject") {
+                        await onReject(delegation)
+                    }
+                }
+            }
+            if delegation.status == .running {
+                HStack(spacing: Spacing.s) {
+                    ObjectivesSmallButtonView(title: "Cancel") {
+                        onCancel(delegation)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, Spacing.xs)
+        .listRowBackground(Color.clear)
+    }
+
+    private var resultButton: some View {
+        Button {
+            onToggleExpanded(delegation.id)
+        } label: {
+            Text(isExpanded ? "Hide result" : "Show result")
+                .font(.subheadline)
+                .foregroundStyle(Theme.link)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct DelegationRowHeaderView: View {
+    let delegation: Delegation
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                HStack(spacing: Spacing.s) {
+                    Text(ObjectivesDisplay.executorLabel(delegation.executor))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.textSecondary)
+                    if !delegation.project.isEmpty {
+                        Text(delegation.project)
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
+                    }
+                    StatusPill(text: ObjectivesDisplay.delegationStatusLabel(delegation.status), tone: ObjectivesDisplay.delegationStatusTone(delegation.status))
+                }
+                Text(delegation.brief)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            Spacer()
+        }
+    }
+}
+
+/// A small pill-shaped action button used across the Objectives rows.
+private struct ObjectivesSmallButtonView: View {
+    let title: String
+    let action: () async -> Void
+
+    var body: some View {
+        Button {
+            Task { await action() }
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.textPrimary)
+                .padding(.horizontal, Spacing.m)
+                .padding(.vertical, Spacing.s)
+                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: Radii.small))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radii.small)
+                        .stroke(Theme.border, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
     }
 }
 

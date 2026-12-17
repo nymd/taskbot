@@ -178,7 +178,7 @@ final class ObjectivesModel {
             self.delegations = try await delegations
             loadError = nil
         } catch {
-            loadError = errorMessage(from: error, fallback: "Could not load objectives.")
+            loadError = Self.errorMessage(from: error, fallback: "Could not load objectives.")
             handleUnauthorizedIfNeeded(error)
         }
         startPollingIfNeeded()
