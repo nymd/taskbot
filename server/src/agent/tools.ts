@@ -33,11 +33,12 @@ import { env } from '../env.js';
 import { isRestrictedBot, isTaskThreadRow, taskBotFor, taskOfThread, threadRootOf } from '../task-threads.js';
 import { notifyDevices } from '../apns.js';
 import { inWorkingHours } from '../inbox.js';
-import { channelRootOf, isChannelThreadRow } from '../channels.js';
+import { channelRootOf, channelScopeOf, isChannelThreadRow } from '../channels.js';
 import { parseWhen, searchHistory, readHistory, readHistoryEntry, type HistoryHit } from './history-search.js';
 import { getBriefingSettings } from '../briefings.js';
 import { searchMeetings, readMeeting } from '../meetings/search.js';
-import type { ActivityKind } from '../types.js';
+import type { ActivityKind, FilePart } from '../types.js';
+import { createFile, deleteFile, replaceParts } from '../files/store.js';
 import { Cron } from 'croner';
 
 /** Validate a cron schedule and reject anything that would run more often than once a minute.
@@ -109,6 +110,35 @@ async function onScreen<T>(ctx: ToolCtx, fn: (computerId: string, screenId: stri
   const { computerId, screenId } = await screenFor(ctx.userId, ctx.botId);
   return fn(computerId, screenId);
 }
+
+/** Characters of text one part of a saved file's server copy holds. */
+const SAVED_TEXT_PAGE = 12_000;
+/** Characters of text a saved file's server copy holds in full; the rest stays only in the file. */
+const SAVED_TEXT_MAX = 200_000;
+
+/** Split saved text into parts for the server copy: at most SAVED_TEXT_PAGE characters each, never
+ *  cutting a surrogate pair. Empty text is one part with empty text. Past SAVED_TEXT_MAX one
+ *  skipped part says the rest is only in the file. */
+function savedTextParts(text: string): FilePart[] {
+  let end = Math.min(text.length, SAVED_TEXT_MAX);
+  if (end < text.length && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
+  const stored = text.slice(0, end);
+  const parts: FilePart[] = [];
+  let start = 0;
+  do {
+    let stop = Math.min(stored.length, start + SAVED_TEXT_PAGE);
+    if (stop < stored.length && stop - 1 > start && stored.charCodeAt(stop - 1) >= 0xd800 && stored.charCodeAt(stop - 1) <= 0xdbff) stop--;
+    parts.push({ ord: parts.length, label: `text ${parts.length + 1}`, kind: 'text', text: stored.slice(start, stop), status: 'ok', note: '' });
+    start = stop;
+  } while (start < stored.length);
+  if (text.length > end) {
+    parts.push({ ord: parts.length, label: `text ${parts.length + 1}`, kind: 'text', text: '', status: 'skipped', note: `${text.length - end} more characters are only in the file on the computer.` });
+  }
+  return parts;
+}
+
+const mimeOfSaved = (name: string): string =>
+  /\.csv$/i.test(name) ? 'text/csv' : /\.md$/i.test(name) ? 'text/markdown' : 'text/plain';
 
 function botByName(userId: string, name: string, callerBotId: string) {
   // A channel thread is not a team member: a name never resolves to one, even when it is named
@@ -250,16 +280,54 @@ export const TOOLS: ToolDef[] = [
     activity: 'drafting_file',
     label: 'Saving notes',
     impl: async (a, ctx) => {
+      const content = String(a.content);
       const name = String(a.filename).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'file.txt';
       const dir = `/root/taskbot/files/${ctx.botId}`;
-      const b64 = Buffer.from(String(a.content), 'utf8').toString('base64');
+      const b64 = Buffer.from(content, 'utf8').toString('base64');
       // Chunk the base64 so very large files don't exceed a single command's size.
-      await onScreen(ctx, async (c, s) => {
+      const res = await onScreen(ctx, async (c, s) => {
         await orgo.bash(c, s, `mkdir -p ${dir} && : > ${dir}/${name}.b64`, 30);
         for (let i = 0; i < b64.length; i += 60000) await orgo.bash(c, s, `printf '%s' '${b64.slice(i, i + 60000)}' >> ${dir}/${name}.b64`, 30);
         return orgo.bash(c, s, `base64 -d ${dir}/${name}.b64 > ${dir}/${name} && rm ${dir}/${name}.b64 && wc -c ${dir}/${name}`, 30);
       });
-      return { output: JSON.stringify({ ok: true, path: `${dir}/${name}` }), summary: `Saved ${name}` };
+      if (res.exit_code !== 0) {
+        return { output: JSON.stringify({ ok: false, message: `The file was not saved: the command on your computer exited with ${res.exit_code}.` }), summary: 'Save failed' };
+      }
+      const out: Record<string, unknown> = { ok: true, path: `${dir}/${name}` };
+      const bytes = Buffer.byteLength(content, 'utf8');
+      if (bytes > env.fileMaxMb * 1024 * 1024) {
+        out.note = `The server copy was skipped: the file is over the ${env.fileMaxMb} MB limit and stays on your computer only.`;
+        return { output: JSON.stringify(out), summary: `Saved ${name}` };
+      }
+      // The server copy keeps the file downloadable while the computer sleeps. Its failure never
+      // fails the tool: the file on the computer is the primary copy.
+      try {
+        const root = threadRootOf(ctx.botId);
+        const taskId = root ? taskOfThread(root)?.id ?? null : null;
+        const file = createFile({
+          userId: ctx.userId,
+          name,
+          mime: mimeOfSaved(name),
+          bytes: Buffer.from(content, 'utf8'),
+          kind: 'result',
+          assign: { botId: ctx.botId, channelBotId: channelScopeOf(ctx.botId), taskId },
+        });
+        const parts = savedTextParts(content);
+        let stored: boolean;
+        try {
+          stored = replaceParts(file.id, content.length > SAVED_TEXT_MAX ? 'partial' : 'ready', parts);
+        } catch {
+          stored = false;
+        }
+        if (!stored) {
+          deleteFile(ctx.userId, file.id);
+          throw new Error('the server copy failed');
+        }
+        out.file_id = file.id;
+      } catch {
+        out.copy_error = 'The server copy failed; the file is saved on your computer only.';
+      }
+      return { output: JSON.stringify(out), summary: `Saved ${name}` };
     },
   },
   {
