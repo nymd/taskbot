@@ -6,6 +6,7 @@ struct NeedsYouView: View {
     @Environment(AppSession.self) private var session
 
     @State private var actionError: String?
+    @State private var declineTarget: InboxItem?
 
     var body: some View {
         List {
@@ -68,6 +69,25 @@ struct NeedsYouView: View {
         .navigationDestination(for: InboxItem.self) { item in
             InboxItemDetailView(itemID: item.id)
         }
+        .confirmationDialog(
+            "Decline this request?",
+            isPresented: Binding(get: { declineTarget != nil }, set: { if !$0 { declineTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Decline", role: .destructive) {
+                if let item = declineTarget {
+                    declineTarget = nil
+                    update(item.id, status: .dismissed)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                declineTarget = nil
+            }
+        } message: {
+            if let item = declineTarget {
+                Text(item.title)
+            }
+        }
         .task {
             await session.inbox.reload()
         }
@@ -77,11 +97,13 @@ struct NeedsYouView: View {
     private func rowSwipeActions(for item: InboxItem) -> some View {
         if InboxActions.isApproval(source: item.source) {
             Button {
-                update(item.id, status: .dismissed)
+                declineTarget = item
             } label: {
                 Label("Decline", systemImage: "xmark")
             }
             .tint(Theme.danger)
+
+            snoozeActions(for: item)
         } else {
             Group {
                 Button {
@@ -97,14 +119,29 @@ struct NeedsYouView: View {
                     Label("Dismiss", systemImage: "xmark")
                 }
                 .tint(Theme.textSecondary)
+
+                snoozeActions(for: item)
             }
         }
     }
 
-    private func update(_ id: String, status: InboxStatus) {
+    private func snoozeActions(for item: InboxItem) -> some View {
+        Menu {
+            ForEach(InboxActions.snoozeTargets(), id: \.label) { target in
+                Button(target.label) {
+                    update(item.id, status: .snoozed, snoozedUntil: target.at)
+                }
+            }
+        } label: {
+            Label("Snooze", systemImage: "clock")
+        }
+        .tint(Theme.textSecondary)
+    }
+
+    private func update(_ id: String, status: InboxStatus, snoozedUntil: Int? = nil) {
         Task {
             do {
-                try await session.inbox.update(id, status: status)
+                try await session.inbox.update(id, status: status, snoozedUntil: snoozedUntil)
                 actionError = nil
             } catch {
                 actionError = "Could not update this item."
