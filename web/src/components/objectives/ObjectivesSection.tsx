@@ -96,7 +96,16 @@ export function stopWaitingForScroll() {
   savedScrollTop = null;
 }
 
-/** Restores the saved position; the list may still be loading, so keep trying while it grows. */
+/** The objectives list counts as rendered when its section is on screen and no longer shows the loading placeholder. */
+function objectivesListRendered(root: HTMLElement): boolean {
+  const section = Array.from(root.querySelectorAll<HTMLElement>('.obj-section'))
+    .find((s) => s.querySelector('.section-label')?.textContent?.trim() === 'Objectives');
+  if (!section) return false;
+  const empty = section.querySelector<HTMLElement>('.cfg-empty--flat');
+  return !(empty && empty.textContent?.trim() === 'Loading…');
+}
+
+/** Restores the saved position; the list may still be loading, so keep trying until the objectives list itself has rendered. */
 export function restoreObjectivesScroll(): void {
   if (savedScrollTop === null) return;
   const el = document.querySelector<HTMLElement>('.tasks-view__scroll');
@@ -104,6 +113,7 @@ export function restoreObjectivesScroll(): void {
   const apply = () => {
     const target = document.querySelector<HTMLElement>('.tasks-view__scroll');
     if (!target || savedScrollTop === null) return false;
+    if (!objectivesListRendered(target)) return false;
     target.scrollTop = savedScrollTop;
     return true;
   };
@@ -127,7 +137,7 @@ function nextActionLabel(o: Objective, blockerItem: InboxItem | null): string | 
       ? 'Review the linked request to unblock this'
       : `Waiting on you: ${o.blocker || 'a decision'}`;
   }
-  if (o.status === 'waiting' || o.status === 'verifying') return 'Waiting for your reply';
+  if (o.status === 'waiting' || o.status === 'verifying') return 'No action needed yet';
   if (o.status === 'active') {
     const nextStep = o.steps.find((s: ObjectiveStep) => !s.done);
     return nextStep ? `Next step: ${nextStep.text}` : null;

@@ -223,8 +223,8 @@ function PermissionsSection() {
                 <div className="cfg-row__text">
                   <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}{h.account ? ` · ${h.account} account` : ''}</div>
                   <div className="cfg-row__sub">
-                    {p.mode === 'always_allow' ? 'Always allowed for this Bot' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'}
-                    {p.mode === 'always_allow' && ' · applies to every conversation and to routine runs'} · <code className="cfg-code">{p.tool}</code>
+                    {p.mode === 'always_allow' ? 'Always allowed for all your Bots' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'}
+                    {p.mode === 'always_allow' && ' · in conversations and routine runs · task threads, delegation and coding shell calls still ask'} · <code className="cfg-code">{p.tool}</code>
                   </div>
                 </div>
                 <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => configApi.deletePolicy(p.tool).then(load).catch((e: Error) => setPoliciesError(e.message))}>Ask again</button>
@@ -232,11 +232,11 @@ function PermissionsSection() {
             );
           })}
         </div>
-        <div className="cfg-field__hint">These rules cover every conversation and the routine runs a Bot does on its own. Standing permissions below can narrow what counts as allowed when a Bot works unattended.</div>
+        <div className="cfg-field__hint">These rules apply to all your Bots, in conversations and in routine runs. Standing permissions below apply to all your Bots too; a rule set to “also allow when taskbot works on its own” extends approval to runs done with nobody watching.</div>
       </section>
       <section className="cfg-section">
         <div className="cfg-section__label">Standing permissions</div>
-        <StandingPermissions embedded onRetry={() => setRetry((n) => n + 1)} />
+        <StandingPermissions key={retry} embedded onRetry={() => setRetry((n) => n + 1)} />
       </section>
     </>
   );
