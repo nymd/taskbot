@@ -92,6 +92,10 @@ final class AutomationModel {
     private(set) var permissionsState: AutomationLoadState<[AutomationPermissionRule]> = .loading
     private(set) var routinesState: AutomationLoadState<[AutomationRoutineRow]> = .loading
 
+    /// A per-bot note from a load that succeeded for every other bot; it is part of the load, not
+    /// an action error, so toggling or re-entering the screen does not clear it.
+    private(set) var routinesLoadNote: String?
+
     /// The last failed call per subscreen, so an error only ever shows on the screen that made it.
     private var actionErrors: [AutomationScreen: String] = [:]
 
@@ -481,7 +485,9 @@ final class AutomationModel {
             guard generation == stateGenerations[.routines] else { return }
             routinesState = .loaded(rows)
             if let failedBot {
-                actionErrors[.routines] = "Could not load the routines for \(failedBot)."
+                routinesLoadNote = "Could not load the routines for \(failedBot)."
+            } else {
+                routinesLoadNote = nil
             }
         } catch is CancellationError {
             return

@@ -36,6 +36,9 @@ struct RoutinesView: View {
                     }
                 }
             }
+            if let note = model.routinesLoadNote {
+                AutomationFooterText(text: note, tone: .danger)
+            }
             if let error = model.actionError(for: .routines) {
                 AutomationFooterText(text: error, tone: .danger)
             }
