@@ -309,7 +309,7 @@ test('two concurrent sends of the same rev execute exactly once', async () => {
   assert.equal(draftRow(first.id).status, 'sent');
 });
 
-test('the attempt column keeps an older send answer from touching a newer one', async () => {
+test('no second execute while the first is in flight, and a late success is recorded', async () => {
   setSendDeadlineForTests(60);
   const taskId = mkTask('attempt');
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
@@ -322,26 +322,41 @@ test('the attempt column keeps an older send answer from touching a newer one', 
   assert.equal(draftRow(first.id).status, 'unknown');
   assert.equal(draftRow(first.id).attempt, 1);
 
-  // two checkedSent sends race for the unknown row: one claims attempt 2, the other is 409
-  const s2 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
-  const s3 = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(draftRow(first.id).attempt, 2);
-  assert.equal(draftRow(first.id).status, 'sending');
-  assert.equal(executes.length, 2, 'only the winning attempt executed');
+  // "I checked, send it" while the first call is still running: 409, no second execute
+  const blocked = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
+  assert.equal(blocked.status, 409);
+  assert.equal((await json(blocked)).error, 'the first send is still in progress');
+  const blockedPlain = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 1 });
+  assert.equal(blockedPlain.status, 409);
+  assert.equal(executes.length, 1, 'no second execute call');
+  assert.equal(draftRow(first.id).attempt, 1, 'the row is untouched');
 
-  // the older attempt's late answer must not touch the newer one
-  answers[0]({ data: { results: [{ response: { successful: false, error: { status_code: 400 } } }] }, resultType: 'completed' });
-  await send1;
-  assert.equal(draftRow(first.id).status, 'sending', 'the attempt-1 answer is ignored');
-
-  // the newer attempt's answer lands
-  answers[1](sentResponse());
-  const [a2, a3] = await Promise.all([s2, s3]);
-  assert.deepEqual([a2.status, a3.status].sort(), [200, 409]);
-  const ok = a2.status === 200 ? a2 : a3;
-  assert.equal((await json(ok)).draft.status, 'sent');
+  // the first call succeeds late over the unknown: it is recorded, not discarded
+  answers[0](sentResponse());
+  const r1 = await send1;
+  assert.equal(r1.status, 200);
+  assert.equal((await json(r1)).draft.status, 'sent');
   assert.equal(draftRow(first.id).status, 'sent');
+});
+
+test('once the in-flight call has returned (an empty set, as after a restart) an unknown draft can still be sent with checkedSent', async () => {
+  setSendDeadlineForTests(30);
+  const taskId = mkTask('restart');
+  const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
+  let release!: (r: any) => void;
+  nextResponse = () => new Promise((resolve) => { release = resolve; });
+  const inflight = req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', attempt: 0 });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(draftRow(first.id).status, 'unknown');
+  // the late answer is itself unknown: the row stays unknown and the set is empty again
+  release({ data: {}, resultType: 'completed' });
+  await inflight;
+  assert.equal(draftRow(first.id).status, 'unknown');
+  nextResponse = sentResponse;
+  const again = await req('POST', `/task-drafts/${first.id}/send`, USER, {}, { rev: 1, accountId: 'acct_work', checkedSent: true, attempt: 1 });
+  assert.equal(again.status, 200);
+  assert.equal((await json(again)).draft.status, 'sent');
+  assert.equal(executes.length, 2);
 });
 
 test('a stale attempt is refused: a tab that loaded before another tab attempted cannot send again', async () => {
