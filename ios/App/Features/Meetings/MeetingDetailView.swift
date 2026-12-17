@@ -167,7 +167,7 @@ struct MeetingDetailView: View {
                 }
             }
 
-            SecondaryButton(title: "Delete", role: .destructive, enabled: !isDeleting) {
+            SecondaryButton(title: "Delete", enabled: !isDeleting, role: .destructive) {
                 showDeleteConfirm = true
             }
         }
