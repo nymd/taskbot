@@ -144,7 +144,10 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this item.'); } finally { setBusy(false); } };
   const source = sourceOf(item, botList);
   // "Open the chat to see the full action…" is only honest when the row has no inline Review of its own.
-  const recommendation = item.recommendation && !(approvalId && !unreviewable && !isApproval && item.recommendation === 'Open the chat to see the full action and allow or decline it.')
+  // Every approval row that can be reviewed keeps its own Review button, so the generic line is dropped
+  // there; the unreviewable one (arguments too large to show here) still needs it.
+  const hasInlineReview = !!approvalId && !unreviewable;
+  const recommendation = item.recommendation && !(hasInlineReview && item.recommendation === 'Open the chat to see the full action and allow or decline it.')
     ? item.recommendation
     : firstLine(item.body);
   return (
@@ -167,32 +170,35 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
       </span>
       {open && (
         <div className="inbox-row__body">
-          {/* Safe actions first: they stay pinned under the header so a long briefing cannot push them away. */}
-          <div className="inbox-row__safe">
-            {!reviewing && (
-              snoozeOpen ? (
-                snoozeTargets(new Date()).map((t) => (
-                  <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
-                ))
-              ) : (
-                <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => setSnoozeOpen(true)}>Snooze</button>
-              )
-            )}
-            {item.botId && (
-              <button
-                type="button"
-                className="cfg-btn cfg-btn--secondary inbox-row__action"
-                disabled={!bot && !channel}
-                title={bot || channel ? undefined : 'This Bot is no longer available'}
-                aria-label={bot || channel ? `Open the conversation with ${source ?? 'the bot'}` : undefined}
-                onClick={() => {
-                  if (channel) openChannel(channel.id);
-                  else if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); }
-                }}
-              >
-                Open chat
-              </button>
-            )}
+          {/* Safe actions first, in one sticky block with the header above them, so a long briefing cannot
+              push them away and nothing slides out from under the other. */}
+          <div className="inbox-row__pin">
+            <div className="inbox-row__safe">
+              {!reviewing && (
+                snoozeOpen ? (
+                  snoozeTargets(new Date()).map((t) => (
+                    <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
+                  ))
+                ) : (
+                  <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => setSnoozeOpen(true)}>Snooze</button>
+                )
+              )}
+              {item.botId && (
+                <button
+                  type="button"
+                  className="cfg-btn cfg-btn--secondary inbox-row__action"
+                  disabled={!bot && !channel}
+                  title={bot || channel ? undefined : 'This Bot is no longer available'}
+                  aria-label={bot || channel ? `Open the conversation with ${source ?? 'the bot'}` : undefined}
+                  onClick={() => {
+                    if (channel) openChannel(channel.id);
+                    else if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); }
+                  }}
+                >
+                  Open chat
+                </button>
+              )}
+            </div>
           </div>
           {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
           {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} onPairStateChange={setApprovalPairVisible} onReviewChange={setReviewSettled} />}
@@ -300,7 +306,7 @@ function DeliveryBell() {
                 <label className="inbox-strip__label" htmlFor="inbox-timezone">Timezone</label>
                 <input id="inbox-timezone" type="text" className="text-input" value={draft?.timezone ?? ''} disabled={!draft || busy} onChange={(e) => draft && setDraft({ ...draft, timezone: e.target.value })} />
               </div>
-              {browserZone && browserZone !== settings?.timezone && (
+              {browserZone && settings && browserZone !== settings.timezone && (
                 <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => setDraft({ ...draft ?? { workStart: '08:00', workEnd: '18:00', timezone: '' }, timezone: browserZone })}>Use {browserZone}</button>
               )}
               <button type="button" className="cfg-btn cfg-btn--primary" disabled={busy || !draft} onClick={save}>Save</button>
@@ -404,9 +410,14 @@ export function InboxView() {
   const botIds = new Set(bots.map((b) => b.id));
   const open = useMemo(() => (items ?? []).filter((i) => i.status === 'open'), [items]);
   const shown = useMemo(() => open.filter((i) => passesFilter(i, area)), [open, area]);
-  const hidden = open.length - shown.length;
   const asking = useMemo(() => shown.filter(asksForDecision), [shown]);
   const updates = useMemo(() => shown.filter((i) => !asksForDecision(i)), [shown]);
+  // The hidden count speaks only of the decision list: an informational briefing kept out of the area filter
+  // is not an item that "needs you", so it must not be counted.
+  const hiddenAsking = useMemo(
+    () => open.filter((i) => !passesFilter(i, area) && asksForDecision(i)).length,
+    [open, area],
+  );
   return (
     <main className="chat tasks-view tasks-view--inbox">
       <header className="tasks-view__header">
@@ -436,16 +447,16 @@ export function InboxView() {
             </div>
           )}
           {items === null && !error && <div className="cfg-empty">Loading…</div>}
-          {items !== null && !error && area !== 'all' && hidden > 0 && (
+          {items !== null && !error && area !== 'all' && hiddenAsking > 0 && (
             <div className="inbox-filter-note">
-              <span>The {AREA_FILTER_LABEL[area]} filter is hiding {hidden === 1 ? 'an item' : `${hidden} items`} that need you.</span>
+              <span>The {AREA_FILTER_LABEL[area]} filter is hiding {hiddenAsking === 1 ? 'an item' : `${hiddenAsking} items`} that need you.</span>
               <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" onClick={() => setAreaFilter('all')}>Show all</button>
             </div>
           )}
           {items !== null && shown.length === 0 && !error && (
             <div className="tasks-empty">
               <Icon name="star" size={28} opacity={0.35} />
-              {area !== 'all' && hidden > 0 ? (
+              {area !== 'all' && hiddenAsking > 0 ? (
                 <div className="tasks-empty__title">No {AREA_FILTER_LABEL[area].toLowerCase()} items</div>
               ) : (
                 <div className="tasks-empty__title">Nothing needs you right now.</div>
