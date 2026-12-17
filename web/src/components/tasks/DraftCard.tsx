@@ -36,11 +36,13 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   const [err, setErr] = useState<string | null>(null);
   // After a 409 the draft changed on the server: record the rev that 409'd. "Review changes"
   // is disabled until the refetched draft has a newer rev; Send and Save stay disabled until
-  // the user has pressed "Review changes" for the current rev, and a rev that changes again
-  // after the press requires it again.
+  // the user has pressed "Review changes" for the current rev, and a rev, attempt or accountId
+  // that changes again after the press requires it again.
   const [staleRev, setStaleRev] = useState<number | null>(null);
   const [reviewedRev, setReviewedRev] = useState<number | null>(null);
-  const needsReview = staleRev !== null || (reviewedRev !== null && draft.rev > reviewedRev);
+  const [reviewedAttempt, setReviewedAttempt] = useState<number | null>(null);
+  const [reviewedAccountId, setReviewedAccountId] = useState<string | null>(null);
+  const needsReview = staleRev !== null || (reviewedRev !== null && (draft.rev > reviewedRev || draft.attempt !== reviewedAttempt || draft.accountId !== reviewedAccountId));
   const canReview = staleRev === null || draft.rev > staleRev;
 
   const syncFields = (d: TaskDraft) => {
@@ -68,6 +70,8 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     setErr(null);
     setStaleRev(null);
     setReviewedRev(draft.rev);
+    setReviewedAttempt(draft.attempt);
+    setReviewedAccountId(draft.accountId);
   };
 
   const discard = async () => {
@@ -117,7 +121,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
     setBusy(true);
     setErr(null);
     try {
-      await tasksApi.sendDraft(draft.id, draft.rev, checkedSent);
+      await tasksApi.sendDraft(draft, checkedSent);
       onChanged();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {

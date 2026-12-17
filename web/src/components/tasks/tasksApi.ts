@@ -20,6 +20,7 @@ export interface TaskDraft {
   id: string;
   taskId: string;
   account: string | null;
+  accountId: string | null;
   from: string | null;
   to: string[];
   cc: string[];
@@ -28,6 +29,7 @@ export interface TaskDraft {
   body: string;
   threadId: string | null;
   rev: number;
+  attempt: number;
   status: 'draft' | 'sending' | 'unknown' | 'failed' | 'sent' | 'discarded';
   error: string | null;
   updatedAt: number;
@@ -47,6 +49,6 @@ export const tasksApi = {
   reply: (id: string, text: string) => req<{ task: WorkspaceTask }>('POST', `/tasks/${encodeURIComponent(id)}/reply`, { text }),
   drafts: (taskId: string) => req<{ drafts: TaskDraft[] }>('GET', `/tasks/${encodeURIComponent(taskId)}/drafts`),
   updateDraft: (id: string, rev: number, patch: TaskDraftPatch) => req<{ draft: TaskDraft }>('PATCH', `/task-drafts/${encodeURIComponent(id)}`, { rev, ...patch }),
-  sendDraft: (id: string, rev: number, checkedSent?: true) => req<{ draft: TaskDraft }>('POST', `/task-drafts/${encodeURIComponent(id)}/send`, checkedSent ? { rev, checkedSent } : { rev }),
+  sendDraft: (draft: TaskDraft, checkedSent?: true) => req<{ draft: TaskDraft }>('POST', `/task-drafts/${encodeURIComponent(draft.id)}/send`, checkedSent ? { rev: draft.rev, accountId: draft.accountId, attempt: draft.attempt, checkedSent: true } : { rev: draft.rev, accountId: draft.accountId, attempt: draft.attempt }),
   discardDraft: (id: string, rev: number) => req<{ draft: TaskDraft }>('POST', `/task-drafts/${encodeURIComponent(id)}/discard`, { rev }),
 };
