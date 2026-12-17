@@ -100,6 +100,7 @@ afterEach(async () => {
   setPaused('att_marker', false);
   setPaused('att_name', false);
   setPaused('att_cap', false);
+  setPaused('att_share', false);
   setPaused('att_doc', false);
   setPaused('att_task', false);
   setPaused('att_room', false);
@@ -291,7 +292,9 @@ test('per-file and per-block caps clip with a note', async () => {
   await settled(botId);
   const oneFile = blockOf(captures[0].content);
   assert.ok(oneFile.length <= 30_000, 'one file stays within the block cap');
-  assert.ok(oneFile.includes('8000 more characters'), 'the clipped part is announced');
+  const announced = oneFile.match(/(\d+) more characters of big\.txt, use read_file with id/);
+  assert.ok(announced, 'the clipped part is announced with the file id');
+  assert.ok(Number(announced[1]) >= 8_000 && Number(announced[1]) <= 8_500, 'the count covers what was left out');
   assert.ok(!oneFile.includes('A'.repeat(13_000)), 'no more than 12000 characters of the file appear');
 
   captures.length = 0;
@@ -304,6 +307,30 @@ test('per-file and per-block caps clip with a note', async () => {
   const three = blockOf(captures[0].content);
   assert.ok(three.length <= 30_000, 'the block cap holds');
   assert.ok(three.includes('use read_file for the rest'), 'the block truncation note is present');
+});
+
+test('the block cap keeps every attachment identifiable', async () => {
+  const { userId, cookie } = seedUser('att_share');
+  const botId = primaryBotOf(userId);
+  const names = ['s1.txt', 's2.txt', 's3.txt', 's4.txt'];
+  const ids = names.map((n, i) => readyFile(userId, n, `${'C'.repeat(14_900)}${i}`));
+
+  const res = await post(`/api/bots/${botId}/messages`, cookie, { text: 'four big files', fileIds: ids });
+  assert.equal(res.status, 200);
+  await settled(botId);
+  const block = blockOf(captures[0].content);
+  assert.ok(block.length <= 30_000, 'the block cap holds');
+  const order = ids.map((id, i) => {
+    const at = block.indexOf(`file: ${id}`);
+    assert.ok(at > 0, `the id of ${names[i]} survives the cap`);
+    assert.ok(block.slice(at, at + 400).includes(`name: ${names[i]}`), `the name of ${names[i]} survives the cap`);
+    assert.ok(block.slice(at, at + 400).includes('status: ready'), `the status of ${names[i]} survives the cap`);
+    return at;
+  });
+  assert.ok(order.every((at, i) => i === 0 || at > order[i - 1]), 'the sections keep their order');
+  assert.ok(block.includes('use read_file for the rest'), 'the trimming is announced');
+  assert.ok(block.trimEnd().endsWith('>>'), 'the block ends with its closing marker');
+  assert.ok(!block.includes('C'.repeat(14_900)), 'no file shows more than its share');
 });
 
 test('a channel thread copies the file instead of moving it', async () => {
