@@ -78,12 +78,18 @@ final class ConnectionsModel {
         var failure: Error?
         do {
             apps = try await client.connectionApps()
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             failure = failure ?? error
         }
         do {
             policies = try await client.connectionPolicies()
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             failure = failure ?? error
         }
         if let failure {
@@ -112,7 +118,10 @@ final class ConnectionsModel {
             let account = try await client.renameConnectionAccount(slug: slug, accountID: accountID, alias: alias)
             replace(account)
             return account
+        } catch is CancellationError {
+            throw error
         } catch {
+            if Task.isCancelled { throw error }
             await reload()
             throw error
         }
@@ -124,7 +133,10 @@ final class ConnectionsModel {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         do {
             try await client.disconnectConnectionAccount(slug: slug, accountID: accountID)
+        } catch is CancellationError {
+            throw error
         } catch {
+            if Task.isCancelled { throw error }
             await reload()
             throw error
         }
@@ -137,7 +149,10 @@ final class ConnectionsModel {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         do {
             try await client.disconnectConnection(slug: slug)
+        } catch is CancellationError {
+            throw error
         } catch {
+            if Task.isCancelled { throw error }
             await reload()
             throw error
         }
@@ -154,6 +169,7 @@ final class ConnectionsModel {
     }
 
     static func errorMessage(from error: Error, fallback: String) -> String {
+        if error is CancellationError { return fallback }
         guard let error = error as? TaskbotError else { return fallback }
         switch error {
         case .conflict(let message), .server(_, let message), .decoding(let message), .transport(let message):

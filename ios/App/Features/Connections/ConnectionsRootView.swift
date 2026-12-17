@@ -95,9 +95,6 @@ struct ConnectionsRootView: View {
             if !model.hasLoaded && model.loadError == nil {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.isLoading && model.apps.isEmpty && model.policies.isEmpty {
-                ProgressView("Loading…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.loadError != nil && model.apps.isEmpty && model.policies.isEmpty {
                 failedState
             } else if model.apps.isEmpty && model.policies.isEmpty {

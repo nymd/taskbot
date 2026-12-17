@@ -49,6 +49,9 @@ final class AutomationModel {
     /// Set when a scan or a check-in starts, so the row can say so.
     private(set) var isActing = false
 
+    /// True while a check-in-times commit is in flight, so the rows can disable themselves.
+    private(set) var isSavingTimes = false
+
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
     var onUnauthorized: (@MainActor () -> Void)?
 
@@ -64,6 +67,9 @@ final class AutomationModel {
     private var writeQueue: Task<Void, Never>?
 
     func setClient(_ client: TaskbotClient?) {
+        if let client, let existing = self.client, ObjectIdentifier(client) == ObjectIdentifier(existing) {
+            return
+        }
         self.client = client
         hasLoadedOnce = false
     }
@@ -76,17 +82,39 @@ final class AutomationModel {
     }
 
     /// Starts the load once: a second call while one runs is ignored, so pushing a subscreen
-    /// never cancels the root's load and popping it never starts a second one.
+    /// never cancels the root's load and popping it never starts a second one. A pending time
+    /// commit is drained first, so a reload can never drop it silently.
     func startLoad() {
         guard client != nil, loadTask == nil else { return }
         let task: Task<Void, Never> = Task { [weak self] in
             guard let self else { return }
+            await self.drainPendingCommits()
             await self.reload(reset: !self.hasLoadedOnce)
         }
         loadTask = task
         Task { [weak self] in
             _ = await task.result
             if let self, self.loadTask == task { self.loadTask = nil }
+        }
+    }
+
+    /// Sends any pending time-picker commits through the write queue before a load starts, so a
+    /// pending commit is never dropped silently.
+    private func drainPendingCommits() async {
+        guard !pendingTimeCommits.isEmpty else { return }
+        let pending = pendingTimeCommits
+        pendingTimeCommits = [:]
+        timeCommitTask?.cancel()
+        timeCommitTask = nil
+        await serialized {
+            for (key, item) in pending.sorted(by: { $0.key < $1.key }) {
+                guard !Task.isCancelled else { return }
+                guard item.ready else {
+                    self.actionError = "Wait for the screen to finish loading before changing a time."
+                    continue
+                }
+                await item.apply(item.value)
+            }
         }
     }
 
@@ -347,7 +375,13 @@ final class AutomationModel {
             let updated = try await client.setAutonomyPaused(paused: paused)
             pauseState = .loaded(updated.paused)
             actionError = nil
+        } catch is CancellationError {
+            pauseState = previous
         } catch {
+            if Task.isCancelled {
+                pauseState = previous
+                return
+            }
             pauseState = previous
             actionError = Self.errorText(from: error, fallback: "Could not change the pause switch.")
             reportUnauthorized(error)
@@ -367,7 +401,10 @@ final class AutomationModel {
         do {
             budgetState = .loaded(try await client.setAutonomyBudget(perDay: perDay))
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not save the background budget.")
             reportUnauthorized(error)
         }
@@ -380,7 +417,10 @@ final class AutomationModel {
         do {
             scannerState = .loaded(try await client.updateScanner(enabled: enabled))
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not change the scan settings.")
             reportUnauthorized(error)
         }
@@ -395,7 +435,10 @@ final class AutomationModel {
         do {
             scannerState = .loaded(try await client.updateScanner(intervalMin: intervalMin))
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not save the scan interval.")
             reportUnauthorized(error)
         }
@@ -411,7 +454,10 @@ final class AutomationModel {
                 ? "Started. Taskbot is looking across your connected apps."
                 : "Nothing started. Taskbot is paused, busy, or has no connected apps."
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not start the scan.")
             reportUnauthorized(error)
         }
@@ -438,7 +484,10 @@ final class AutomationModel {
             )
             briefingsState = .loaded(updated)
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not save the briefings.")
             reportUnauthorized(error)
         }
@@ -455,22 +504,35 @@ final class AutomationModel {
         do {
             checkinsState = .loaded(try await client.updateCheckins(enabled: enabled))
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not change the check-ins.")
             reportUnauthorized(error)
         }
     }
 
     /// Saves the whole list of times; the server drops times that are not `HH:MM` and keeps six.
+    /// Serialized through the write queue so two quick removals never interleave and bring a
+    /// removed time back.
     func setCheckinTimes(_ times: [String]) async {
-        guard let client, case .loaded = checkinsState else { return }
-        do {
-            checkinsState = .loaded(try await client.updateCheckins(times: times))
-            actionError = nil
-        } catch {
-            actionError = Self.errorText(from: error, fallback: "Could not save the check-in times.")
-            reportUnauthorized(error)
+        guard case .loaded = checkinsState else { return }
+        isSavingTimes = true
+        await serialized {
+            guard let client, case .loaded = self.checkinsState else { return }
+            do {
+                self.checkinsState = .loaded(try await client.updateCheckins(times: times))
+                self.actionError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                if Task.isCancelled { return }
+                self.actionError = Self.errorText(from: error, fallback: "Could not save the check-in times.")
+                self.reportUnauthorized(error)
+            }
         }
+        isSavingTimes = false
     }
 
     func useDeviceTimezoneForCheckins() async {
@@ -478,7 +540,10 @@ final class AutomationModel {
         do {
             checkinsState = .loaded(try await client.updateCheckins(timezone: AutomationShared.deviceTimezone))
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not change the check-in timezone.")
             reportUnauthorized(error)
         }
@@ -492,7 +557,10 @@ final class AutomationModel {
             try await client.checkInNow()
             checkinNote = "Check-in sent."
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not check in now.")
             reportUnauthorized(error)
         }
@@ -505,7 +573,10 @@ final class AutomationModel {
         do {
             hoursState = .loaded(try await client.updateNotificationHours(workStart: workStart, workEnd: workEnd))
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not save the notification hours.")
             reportUnauthorized(error)
         }
@@ -518,7 +589,10 @@ final class AutomationModel {
         do {
             hoursState = .loaded(try await client.updateNotificationHours(timezone: AutomationShared.deviceTimezone))
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not change the timezone.")
             reportUnauthorized(error)
         }
@@ -535,8 +609,11 @@ final class AutomationModel {
             let routine = try await client.setRoutineEnabled(id: row.id, enabled: enabled)
             replaceRoutine(routine)
             actionError = nil
+        } catch is CancellationError {
+            markBusy(row.id, busy: false)
         } catch {
             markBusy(row.id, busy: false)
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not change the routine.")
             reportUnauthorized(error)
         }
@@ -549,7 +626,12 @@ final class AutomationModel {
         do {
             try await client.runRoutine(id: row.id)
             actionError = nil
+        } catch is CancellationError {
+            markBusy(row.id, busy: false)
+            return
         } catch {
+            markBusy(row.id, busy: false)
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not run the routine.")
             reportUnauthorized(error)
         }
@@ -562,7 +644,10 @@ final class AutomationModel {
             try await client.deleteRoutine(id: row.id)
             routinesState = .loaded(routines.filter { $0.id != row.id })
             actionError = nil
+        } catch is CancellationError {
+            return
         } catch {
+            if Task.isCancelled { return }
             actionError = Self.errorText(from: error, fallback: "Could not delete the routine.")
             reportUnauthorized(error)
         }

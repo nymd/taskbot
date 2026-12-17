@@ -64,7 +64,7 @@ struct CheckinsView: View {
                                         .foregroundStyle(Theme.danger)
                                 }
                                 .buttonStyle(.borderless)
-                                .disabled(!isReady)
+                                .disabled(!isReady || model.isSavingTimes)
                                 .accessibilityLabel("Remove \(time)")
                             }
                         }
@@ -81,7 +81,7 @@ struct CheckinsView: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.link)
                         .buttonStyle(.borderless)
-                        .disabled(!isReady || checkins.times.count >= 6)
+                        .disabled(!isReady || model.isSavingTimes || checkins.times.count >= 6)
                     }
                 }
                 Section("Timezone") {
