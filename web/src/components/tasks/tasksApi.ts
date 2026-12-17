@@ -7,6 +7,8 @@ import { req } from '../../lib/api';
  */
 export type WorkspaceTask = Omit<Task, 'state'> & {
   state: Task['state'] | 'ready';
+  /** The bot that owns the task. Distinct from `threadBotId`, which may be a hidden thread bot. */
+  botId?: string;
   area?: 'work' | 'personal' | null;
   summary?: string;
   description?: string;

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Row } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
 import { relativeShort } from '../../lib/time';
-import { useVersion } from '../../configStore';
+import { useConfigUI, useVersion } from '../../configStore';
 import { sortedRows, useStore } from '../../store';
 import { AreaTag, areaOf, type RowWithArea } from '../AreaTag';
 import { Menu } from '../Menu';
@@ -76,6 +76,8 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
   const v = useVersion('tasks');
   const sseConnected = useStore((s) => s.sseConnected);
   const loadRows = useStore((s) => s.loadRows);
+  // "Open chat" only makes sense while the owning bot still exists in the sidebar's list.
+  const ownsBot = useStore((s) => !!task.botId && s.bots.some((b) => b.id === task.botId));
   const [reply, setReply] = useState('');
   const [replyErr, setReplyErr] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -151,6 +153,12 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
     }
   };
 
+  const openChat = () => {
+    if (!task.botId) return;
+    useStore.getState().selectBot(task.botId);
+    useConfigUI.getState().setView('chat');
+  };
+
   const area = areaOf(task as RowWithArea);
   const desc = task.description || task.note || '';
 
@@ -179,6 +187,11 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           </button>
         )}
         <div className="task-detail__head-spacer" />
+        {ownsBot && (
+          <button type="button" className="task-detail__open-chat icon-btn icon-btn--plain" onClick={openChat} aria-label="Open chat" title="Open chat">
+            <Icon name="chat_filled" size={18} opacity={0.66} />
+          </button>
+        )}
         <span className="task-detail__menu-anchor">
           <button type="button" className="task-detail__menu-btn icon-btn icon-btn--plain" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
             <Icon name="more" size={18} opacity={0.66} />
@@ -207,6 +220,12 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
             </Fragment>
           ))}
           <AreaTag row={task as RowWithArea} target={{ kind: 'task', id: task.id }} value={area} size="sm" />
+          {ownsBot && (
+            <Fragment key="open-chat">
+              <span className="task-detail__meta-sep">·</span>
+              <button type="button" className="link-btn link-btn--small task-detail__open-chat-link" onClick={openChat}>Open chat</button>
+            </Fragment>
+          )}
         </div>
 
         {task.state === 'todo' && !task.threadBotId && (

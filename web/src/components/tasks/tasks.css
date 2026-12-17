@@ -114,6 +114,8 @@
 .task-detail__navbtn:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .task-detail__navbtn:disabled { opacity: 0.35; cursor: default; }
 .task-detail__check { flex-shrink: 0; }
+.task-detail__open-chat { flex-shrink: 0; min-width: 32px; min-height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.task-detail__open-chat-link { flex-shrink: 0; white-space: nowrap; padding: 0; color: var(--color-text-secondary); }
 .task-detail__menu-anchor { position: relative; display: inline-flex; flex-shrink: 0; }
 .task-detail__menu-btn { flex-shrink: 0; }
 
@@ -194,7 +196,7 @@
   .ws-search-toggle, .ws-section__head, .ws-more, .task-detail__navbtn { min-height: 32px; }
   .ws-row__start { min-height: 32px; }
   .ws-row .area-tag--btn { min-height: 32px; }
-  .task-detail__check, .task-detail__menu-btn { min-width: 32px; min-height: 32px; }
+  .task-detail__check, .task-detail__menu-btn, .task-detail__open-chat { min-width: 32px; min-height: 32px; }
   .task-detail .btn, .task-detail .area-tag--btn { min-height: 32px; }
   .earlier-steps { min-height: 32px; }
   /* two classes beat `.icon-btn--plain` (styles/base.css), which sizes the Discard button at 24x24 */
