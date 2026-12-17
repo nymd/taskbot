@@ -153,10 +153,11 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         <Field label="Thinking effort" hint={EFFORT_HINT[draft.effort]}>
           <Segmented label="Thinking effort" value={draft.effort} options={EFFORTS} onChange={(v) => put('effort', v)} />
         </Field>
-        <Field label="Used as" hint={draft.mode === 'personal'
-          ? 'Private: what this Bot learns stays with your account. It works on the same computer and the same browser and file access as always; only its memory is kept to itself.'
-          : 'Shared: the whole team uses it and what it learns is shared. It still runs on its own computer, with the same browser and file access — sharing here means shared memory, not shared access.'}>
+        <Field label="Used as">
           <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Private' }, { value: 'teammate', label: 'Shared' }]} onChange={(v) => put('mode', v)} />
+          <div className="cfg-field__hint cfg-mode-hint">{draft.mode === 'personal'
+            ? 'Private: this Bot’s memories stay with your account; other Bots cannot see what it learns. Its computer, browser and file access are the same either way — sharing here is about memory, not access.'
+            : 'Shared: the whole team uses this Bot and what it learns is shared with them. It still works on its own computer with the same browser and file access; nothing about that changes here.'}</div>
         </Field>
       </section>
 
