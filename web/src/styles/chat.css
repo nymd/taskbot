@@ -123,11 +123,9 @@
 }
 .check-run__toggle:hover { background: var(--color-bg-hover); color: var(--color-text-secondary); }
 .check-run__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-success); flex-shrink: 0; }
-.check-run__dot.is-failed { background: var(--color-danger); }
 .check-run__chev { transition: transform 160ms var(--ease-out); }
 .check-run.is-open .check-run__chev { transform: rotate(180deg); }
 .check-run__list { list-style: none; margin: 6px 0 4px 12px; padding: 0 0 0 12px; border-left: 1px solid var(--color-border-tertiary); display: flex; flex-direction: column; gap: 6px; }
-.check-run__notice { font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); }
 
 /* ---------- tool-call steps (collapsed) ---------- */
 .steps { display: flex; flex-direction: column; align-items: flex-start; margin: -4px 0; }

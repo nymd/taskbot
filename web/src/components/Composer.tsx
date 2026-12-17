@@ -11,10 +11,12 @@ const MAX_H = 200;
 const drafts = new Map<string, string>();
 const PREFILL_EVENT = 'taskbot:prefill-composer';
 
-/** Fill a bot's composer with `text` and focus it. Fills only: the user still presses send. */
+/** Append `text` to a bot's composer draft and focus it. Fills only: the user still presses send.
+ *  It never overwrites what is already typed there. */
 export function prefillComposer(botId: string, text: string) {
-  drafts.set(botId, text);
-  window.dispatchEvent(new CustomEvent(PREFILL_EVENT, { detail: { botId } }));
+  const cur = drafts.get(botId) ?? '';
+  drafts.set(botId, cur.trim() ? `${cur}\n${text}` : text);
+  window.dispatchEvent(new CustomEvent(PREFILL_EVENT, { detail: { botId, text } }));
 }
 
 export function Composer({ bot, running, placeholder }: { bot: Bot; running: boolean; placeholder?: string }) {
@@ -29,12 +31,13 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   useEffect(() => { setText(drafts.get(bot.id) ?? ''); setError(null); ref.current?.focus(); }, [bot.id]);
   useEffect(() => { drafts.set(bot.id, text); }, [bot.id, text]);
 
-  // A card can ask for a fresh action: its button fills the composer here, without sending.
+  // A card can ask for a fresh action: its button appends to the composer here, without sending
+  // and without discarding what the user already typed.
   useEffect(() => {
     const onPrefill = (e: Event) => {
-      const detail = (e as CustomEvent<{ botId: string }>).detail;
+      const detail = (e as CustomEvent<{ botId: string; text: string }>).detail;
       if (!detail || detail.botId !== bot.id) return;
-      setText(drafts.get(bot.id) ?? '');
+      setText((cur) => (cur.trim() ? `${cur}\n${detail.text}` : detail.text));
       requestAnimationFrame(() => {
         const el = ref.current;
         if (!el) return;
