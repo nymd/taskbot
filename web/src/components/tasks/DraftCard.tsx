@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../lib/api';
 import { Icon } from '../Icon';
 import { tasksApi, type TaskDraft } from './tasksApi';
@@ -39,6 +39,9 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
   // the user has pressed "Review changes" for the current rev, and a rev, attempt or accountId
   // that changes again after the press requires it again.
   const [staleRev, setStaleRev] = useState<number | null>(null);
+  // The rev the form was opened against: Save must send this, not the rev of a draft refetched
+  // mid-edit, or it would silently overwrite a newer agent draft with the older typed text.
+  const editBaseRev = useRef(draft.rev);
   const [reviewedRev, setReviewedRev] = useState<number | null>(null);
   const [reviewedAttempt, setReviewedAttempt] = useState<number | null>(null);
   const [reviewedAccountId, setReviewedAccountId] = useState<string | null>(null);
@@ -67,6 +70,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
 
   const reviewChanges = () => {
     syncFields(draft);
+    editBaseRev.current = draft.rev;
     setErr(null);
     setStaleRev(null);
     setReviewedRev(draft.rev);
@@ -99,7 +103,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
       body,
     };
     try {
-      await tasksApi.updateDraft(draft.id, draft.rev, patch);
+      await tasksApi.updateDraft(draft.id, editBaseRev.current, patch);
       setEditing(false);
       onChanged();
     } catch (e) {
@@ -248,7 +252,7 @@ export function DraftCard({ draft, onChanged }: { draft: TaskDraft; onChanged: (
                 I checked, send it
               </button>
             ) : (
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setEditing(true)} disabled={busy}>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => { editBaseRev.current = draft.rev; setEditing(true); }} disabled={busy}>
                 Edit
               </button>
             )}
