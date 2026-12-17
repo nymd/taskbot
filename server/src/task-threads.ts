@@ -1,7 +1,7 @@
 import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
-import { appendRow, toTask } from './store.js';
+import { appendRow, toTask, getLive } from './store.js';
 import { resolveByKey } from './inbox.js';
 import { approvalKey, enqueue, interrupt } from './agent/loop.js';
 
@@ -223,6 +223,14 @@ export function deleteTaskThread(botId: string): void {
   }
 }
 
+/** Whether any Bot of the thread (the thread itself or one of its helpers) still holds a turn
+ *  running or queued: a live isRunning flag is its running turn, a queue entry its queued one.
+ *  The turn that just ended has already cleared its own flag, so calling this from a bot's own
+ *  finally sees the work that is still in flight. */
+export function threadBusyBelow(root: string): boolean {
+  return subtreeOf(root).some((id) => getLive(id).isRunning);
+}
+
 /**
  * After a thread's turn ends (runTurn's finally): the task is ready for review with the turn's last
  * text as its one-line summary, or waiting on the user when the turn errored or was stopped, or when
@@ -234,6 +242,9 @@ export function taskTurnSettled(botId: string, info: { lastText: string; errored
   if (!root) return;
   const t = db.prepare('SELECT id, bot_id, state FROM tasks WHERE thread_bot_id=?').get(root) as any;
   if (!t || t.state === 'done' || info.queued) return;
+  // Only the thread's own settle may set the task ready, and only when nothing in the thread's
+  // subtree holds a running or queued turn: a helper finishing early leaves the task working.
+  if (botId === root && threadBusyBelow(root)) return;
   if (info.errored || taskWaitingOnUser(root)) {
     db.prepare("UPDATE tasks SET state='needs_input', updated_at=? WHERE id=?").run(now(), t.id);
   } else if (botId !== root && taskWaitingOnUser(botId)) {

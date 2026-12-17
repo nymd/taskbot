@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
 import { api } from '../src/routes.js';
-import { emitBot, listRows } from '../src/store.js';
+import { emitBot, listRows, setLive } from '../src/store.js';
 import { interrupt, isBotBusy, resolveApproval, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
@@ -11,7 +11,7 @@ import { listItems } from '../src/inbox.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { orgo } from '../src/orgo.js';
 import { hub } from '../src/lib/hub.js';
-import { policyFor } from '../src/agent/tools.js';
+import { policyFor, TOOLS } from '../src/agent/tools.js';
 import {
   createTask,
   deleteTaskThread,
@@ -303,6 +303,36 @@ test('create_task from a thread belongs to the owning task Bot', () => {
   assert.equal(taskBotFor('b_tt9'), 'b_tt9');
 });
 
+test('update_task from a thread reaches the owning task, and an unknown id is refused', async () => {
+  seed('b_tt23', true);
+  const task = mkTask('u_b_tt23', 'Scoped update');
+  const thread = ensureTaskThread(task.id);
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_tt23_child', 'u_b_tt23', 'H', thread, t, t);
+  const ctxOf = (botId: string) => ({ userId: 'u_b_tt23', botId, enqueueBotMessage: () => false, depth: 0, origin: 'user' as const });
+  const update = TOOLS.find((t) => t.name === 'update_task')!;
+  const out = await update.impl({ task_id: task.id, state: 'done' }, ctxOf('b_tt23_child'));
+  assert.equal(out.output, 'Updated.');
+  assert.equal(taskRow(task.id).state, 'done');
+  const missing = await update.impl({ task_id: 'task_nope', state: 'done' }, ctxOf('b_tt23_child'));
+  assert.equal(missing.output, 'No task with that id.');
+});
+
+test('web reads and searches ask on a restricted bot', () => {
+  seed('b_tt24', true);
+  const task = mkTask('u_b_tt24', 'Web gate');
+  const thread = ensureTaskThread(task.id);
+  for (const [tool, args] of [
+    ['read_webpage', { url: 'https://x.test/a' }],
+    ['search_web', { query: 'q' }],
+  ] as const) {
+    assert.equal(policyFor('u_b_tt24', tool, args, { origin: 'user', botId: thread }).decision, 'ask', tool);
+    assert.equal(policyFor('u_b_tt24', tool, args, { origin: 'user', botId: 'b_tt24' }).decision, 'allow', tool);
+  }
+  // read_pages is registered only with the reader on; the gate asks for it either way.
+  assert.equal(policyFor('u_b_tt24', 'read_pages', { urls: ['https://x.test/a'], question: 'q' }, { origin: 'user', botId: thread }).decision, 'ask');
+});
+
 test('startup recovery flips working thread tasks to needs_input and leaves others alone', () => {
   seed('b_tt10', true);
   const a = mkTask('u_b_tt10', 'Resumed work');
@@ -360,6 +390,36 @@ test('taskTurnSettled leaves done tasks and queued turns alone', () => {
   db.prepare("UPDATE tasks SET state='done' WHERE id=?").run(task.id);
   taskTurnSettled(thread, { lastText: 'y', errored: true, queued: false });
   assert.equal(taskRow(task.id).state, 'done');
+});
+
+test('a helper settling does not set the task ready while the thread or another helper still runs', () => {
+  seed('b_tt22', true);
+  const task = mkTask('u_b_tt22', 'Helper settle');
+  const thread = ensureTaskThread(task.id);
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_tt22_child', 'u_b_tt22', 'H', thread, t, t);
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_tt22_grand', 'u_b_tt22', 'G', 'b_tt22_child', t, t);
+  db.prepare("UPDATE tasks SET state='working' WHERE id=?").run(task.id);
+
+  // A helper finishing sets the task on its own when nothing else is in flight.
+  taskTurnSettled('b_tt22_child', { lastText: 'helper done', errored: false, queued: false });
+  assert.equal(taskRow(task.id).state, 'ready');
+
+  // The thread's own settle waits while a helper holds a running or queued turn.
+  db.prepare("UPDATE tasks SET state='working' WHERE id=?").run(task.id);
+  setLive('b_tt22_child', { isRunning: true });
+  taskTurnSettled(thread, { lastText: 'thread done', errored: false, queued: false });
+  assert.equal(taskRow(task.id).state, 'working', 'a running helper keeps the task working');
+  setLive('b_tt22_grand', { isRunning: true });
+  setLive('b_tt22_child', { isRunning: false });
+  taskTurnSettled(thread, { lastText: 'thread done', errored: false, queued: false });
+  assert.equal(taskRow(task.id).state, 'working', 'a running grand-helper keeps the task working');
+
+  // Once every helper is idle the thread's own settle sets ready.
+  setLive('b_tt22_grand', { isRunning: false });
+  taskTurnSettled(thread, { lastText: 'thread done', errored: false, queued: false });
+  assert.equal(taskRow(task.id).state, 'ready');
+  assert.equal(taskRow(task.id).summary, 'thread done');
 });
 
 test('task routes validate input, ownership and state', async () => {
