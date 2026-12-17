@@ -152,6 +152,7 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
     : firstLine(item.body);
   return (
     <div className={`inbox-row area-stripe is-${areaOf(item) ?? 'none'}${open ? ' is-open' : ''}`}>
+      <div className="inbox-row__pin">
       <button type="button" className="inbox-row__open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className={`inbox-row__chev${open ? ' is-open' : ''}`} aria-hidden><Icon name={open ? 'chev_down' : 'chev_right'} size={14} /></span>
         <span className="inbox-row__text">
@@ -169,37 +170,36 @@ function ItemRow({ item, bots, botList }: { item: InboxItem; bots: Set<string>; 
         <AreaTag row={item} target={{ kind: 'inbox', id: item.id }} value={areaOf(item)} size="sm" />
       </span>
       {open && (
+        <div className="inbox-row__safe">
+          {!reviewing && (
+            snoozeOpen ? (
+              snoozeTargets(new Date()).map((t) => (
+                <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
+              ))
+            ) : (
+              <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => setSnoozeOpen(true)}>Snooze</button>
+            )
+          )}
+          {item.botId && (
+            <button
+              type="button"
+              className="cfg-btn cfg-btn--secondary inbox-row__action"
+              disabled={!bot && !channel}
+              title={bot || channel ? undefined : 'This Bot is no longer available'}
+              aria-label={bot || channel ? `Open the conversation with ${source ?? 'the bot'}` : undefined}
+              onClick={() => {
+                if (channel) openChannel(channel.id);
+                else if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); }
+              }}
+            >
+              Open chat
+            </button>
+          )}
+        </div>
+      )}
+      </div>
+      {open && (
         <div className="inbox-row__body">
-          {/* Safe actions first, in one sticky block with the header above them, so a long briefing cannot
-              push them away and nothing slides out from under the other. */}
-          <div className="inbox-row__pin">
-            <div className="inbox-row__safe">
-              {!reviewing && (
-                snoozeOpen ? (
-                  snoozeTargets(new Date()).map((t) => (
-                    <button key={t.label} type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => { setSnoozeOpen(false); run(() => patchItem(item, 'snoozed', t.at)); }}>{t.label}</button>
-                  ))
-                ) : (
-                  <button type="button" className="cfg-btn cfg-btn--secondary inbox-row__action" disabled={busy} onClick={() => setSnoozeOpen(true)}>Snooze</button>
-                )
-              )}
-              {item.botId && (
-                <button
-                  type="button"
-                  className="cfg-btn cfg-btn--secondary inbox-row__action"
-                  disabled={!bot && !channel}
-                  title={bot || channel ? undefined : 'This Bot is no longer available'}
-                  aria-label={bot || channel ? `Open the conversation with ${source ?? 'the bot'}` : undefined}
-                  onClick={() => {
-                    if (channel) openChannel(channel.id);
-                    else if (bot) { useStore.getState().selectBot(bot); useConfigUI.getState().setView('chat'); }
-                  }}
-                >
-                  Open chat
-                </button>
-              )}
-            </div>
-          </div>
           {item.body && !reviewing && <div className="inbox-row__text-block">{item.body}</div>}
           {reviewing && approvalId && <ApprovalInline approvalId={approvalId} onDecided={reloadInbox} onPairStateChange={setApprovalPairVisible} onReviewChange={setReviewSettled} />}
           {!reviewing && !reviewSettled && recommendation && (
