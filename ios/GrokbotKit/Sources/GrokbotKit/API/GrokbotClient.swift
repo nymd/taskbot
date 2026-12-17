@@ -333,6 +333,38 @@ public actor GrokbotClient {
         _ = response
     }
 
+    // MARK: - chat
+
+    /// `POST /api/bots/:id/interrupt` -> `{ ok }`. Stops a running turn.
+    public func interrupt(botId: String) async throws {
+        let response: OkResponse = try await send(path: "/bots/\(Self.escaped(botId))/interrupt", method: "POST")
+        _ = response
+    }
+
+    /// `POST /api/bots/:id/cards/:seq/answer` with `{ "answer": String }` -> `{ ok }`.
+    /// - Throws: `.server(400, _)` if the row is not a question card; `.conflict(_)` if the bot's own work is paused.
+    public func answerQuestion(botId: String, seq: Int, answer: String) async throws {
+        struct Body: Encodable { let answer: String }
+        let response: OkResponse = try await send(
+            path: "/bots/\(Self.escaped(botId))/cards/\(seq)/answer",
+            method: "POST",
+            body: Body(answer: answer)
+        )
+        _ = response
+    }
+
+    /// `POST /api/bots/:id/cards/:seq/dismiss` -> `{ ok }`.
+    public func dismissCard(botId: String, seq: Int) async throws {
+        let response: OkResponse = try await send(path: "/bots/\(Self.escaped(botId))/cards/\(seq)/dismiss", method: "POST")
+        _ = response
+    }
+
+    /// `POST /api/bots/:id/fresh` -> `{ ok }`.
+    public func freshConversation(botId: String) async throws {
+        let response: OkResponse = try await send(path: "/bots/\(Self.escaped(botId))/fresh", method: "POST")
+        _ = response
+    }
+
     // MARK: - devices
 
     /// The APNs environment a device registration targets.
