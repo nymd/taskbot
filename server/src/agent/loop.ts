@@ -829,12 +829,8 @@ async function processCalls(ctx: ToolCtx, st: PendingState): Promise<boolean> {
       const title = origin === 'self' ? `Allow ${who} to ${pol.title}?` : `Allow ${who} to ${pol.title.split(': ')[1] ?? pol.title}?`;
       // The card names exactly what "Always allow" would store: a card covering more than one key never
       // names a single one of them (the UI hides "Always allow" for such a card), so the stored tool is
-      // empty there and every key lives in the card's keys list. A rule ask keeps the base keys in the
-      // row's tool and reports no keys list, which is what the grant stores.
+      // empty there and every key lives in the card's keys list. A single key is named as the tool.
       const grantKeys = pol.keys.length === 1 ? pol.keys : [];
-      // The grant keys are exactly the keys an "always" answer stores: with one key the card names it as
-      // the tool; with several, no single tool is named (the UI then hides "Always allow") and every key
-      // lives in the card's keys list.
       const cardBody: any = {
         type: 'card', card: 'approval', approvalId, title,
         detail: fits ? detail : detail.slice(0, MAX_APPROVAL_DETAIL), tool: grantKeys[0] ?? '', toolkit: pol.toolkit, toolkitName: tk?.name, logo: tk?.logo, args, status: 'pending', ...(fits ? {} : { truncated: true }), ...(origin === 'user' ? {} : { origin }),
@@ -1328,18 +1324,18 @@ export function resolveApproval(userId: string, approvalId: string, decision: 'a
   const effective = decision === 'always' && (ap.origin === 'self' || delegateCall || emailSend || truncated || isRestrictedBot(ap.bot_id)) ? 'allow' : decision;
   const status = effective === 'deny' ? 'denied' : effective === 'always' ? 'always' : 'allowed';
   db.prepare('UPDATE approvals SET status=?, resolved_at=? WHERE id=?').run(status, now(), approvalId);
-      if (effective === 'always') {
-        const ins = db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')");
-        // Only a single-key card can be answered with a real "always" (a multi-key card names no tool and
-        // the UI never offers it), and its stored tool column is exactly that one key.
-        const keys = String(ap.tool).split(',').map((s) => s.trim()).filter(Boolean);
-        // A send or a code-running tool never gets a standing row while the email rule is on: it is
-        // blocked whatever the row says. A batch key keeps its row: a pure-draft batch is not blocked.
-        for (const k of keys) {
-          if (emailKeyBlocked(k.split('@')[0])) continue;
-          ins.run(userId, k);
-        }
-      }
+  if (effective === 'always') {
+    const ins = db.prepare("INSERT OR REPLACE INTO policies(user_id,tool,mode) VALUES (?,?,'always_allow')");
+    // Only a single-key card can be answered with a real "always" (a multi-key card names no tool and
+    // the UI never offers it), and its stored tool column is exactly that one key.
+    const keys = String(ap.tool).split(',').map((s) => s.trim()).filter(Boolean);
+    // A send or a code-running tool never gets a standing row while the email rule is on: it is
+    // blocked whatever the row says. A batch key keeps its row: a pure-draft batch is not blocked.
+    for (const k of keys) {
+      if (emailKeyBlocked(k.split('@')[0])) continue;
+      ins.run(userId, k);
+    }
+  }
   const card = getRow(ap.bot_id, ap.row_seq);
   // The row_seq belongs to the current generation: only rewrite the card this approval still owns.
   if (card && card.body.type === 'card' && card.body.card === 'approval' && card.body.approvalId === approvalId) updateRow(ap.bot_id, ap.row_seq, { ...card.body, status });
