@@ -137,7 +137,10 @@ function ComputerSection() {
 
   return (
     <>
-      <PageHead title="Computer" sub="Your Bots share one cloud computer. Each Bot works on its own screen." />
+      <PageHead
+        title="Computer"
+        sub={computer?.orgoId ? 'Your Bots share one cloud computer. Each Bot works on its own screen.' : 'Your Bots have not been given a computer yet — the first Bot that needs one gets a cloud screen.'}
+      />
       <section className="cfg-section">
         <div className="cfg-card">
           <div className="cfg-row">
