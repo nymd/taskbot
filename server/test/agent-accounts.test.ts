@@ -1,7 +1,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { db } from '../src/db.js';
-import { policyFor } from '../src/agent/tools.js';
+import { humanizeSlug, policyFor } from '../src/agent/tools.js';
 
 before(() => {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES(?,?,?,?)').run('u1', 'u1@test.co', 'U1', Date.now());
@@ -67,4 +67,15 @@ test('built-in tool name -> allow with key = name', () => {
   const r = policyFor('u1', 'remember', {});
   assert.equal(r.decision, 'allow');
   assert.equal(r.key, 'remember');
+});
+
+test('known apps read with their proper names, never glued to the first token', () => {
+  assert.equal(humanizeSlug('GOOGLECALENDAR_CREATE_EVENT'), 'Google Calendar: create event');
+  assert.equal(humanizeSlug('googledrive_files_list'), 'Google Drive: files list');
+  assert.equal(humanizeSlug('GMAIL_SEND_EMAIL'), 'Gmail: send email');
+  assert.equal(humanizeSlug('GOOGLEDOKS_LIST'), 'Googledoks: list', 'an unknown app only gets its first letter capitalized');
+  // The card renders the non-self title by splitting on the first ": ": the proper name stays whole before it.
+  const r = policyFor('u1', 'COMPOSIO_MULTI_EXECUTE_TOOL', { tools: [{ tool_slug: 'GOOGLECALENDAR_CREATE_EVENT' }] });
+  assert.equal(r.title, 'Google Calendar: create event');
+  assert.equal(r.title.split(': ')[1], 'create event', 'the rendered part stays the action, with the app name intact');
 });
