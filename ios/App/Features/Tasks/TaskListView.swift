@@ -95,10 +95,6 @@ struct TaskListView: View {
             if case .signedIn(let client) = session.state {
                 model.setClient(client)
             }
-            Task { await model.reload() }
-        }
-        .onDisappear {
-            model.stopPolling()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

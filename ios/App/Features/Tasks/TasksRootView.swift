@@ -5,6 +5,7 @@ import GrokbotKit
 /// The shell wraps this in a `NavigationStack`, so no stack is added here.
 struct TasksRootView: View {
     @Environment(AppSession.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = TasksModel()
 
     var body: some View {
@@ -23,8 +24,10 @@ struct TasksRootView: View {
                     model.stopPolling()
                 }
             }
-            .onDisappear {
-                model.stopPolling()
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, isSignedIn {
+                    Task { await connect() }
+                }
             }
     }
 
