@@ -199,6 +199,24 @@ test('delegationsTick: a paused user run is killed, not left running; another us
   assert.equal(inboxItems('d_fp_paused')[0].title, 'codex run failed');
 });
 
+test('delegationsTick: a resume during the poll spares the run', async () => {
+  seedUser('u_fp_v');
+  seedRow('d_fp_v', 'u_fp_v');
+  setFullPause('u_fp_v', true);
+  handler = (call) => {
+    if (call.command.includes('/cancel')) return { output: '', exit_code: 0 };
+    setFullPause('u_fp_v', false);
+    return { output: 'none\n---\n', exit_code: 0 };
+  };
+
+  await delegationsTick(AT);
+
+  assert.equal(row('d_fp_v').status, 'running', 'the run the user resumed is left running');
+  assert.equal(row('d_fp_v').result, '');
+  assert.equal(killCalls().length, 0, 'the resume is seen before the kill decision');
+  assert.equal(inboxItems('d_fp_v').length, 0);
+});
+
 test('delegationsTick: a paused run that already exited is recorded, not killed', async () => {
   seedUser('u_fp_x');
   seedRow('d_fp_x', 'u_fp_x');

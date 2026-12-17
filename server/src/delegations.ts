@@ -175,7 +175,6 @@ let tickAgain = false;
 async function tickOnce(at: number): Promise<void> {
   const rows = db.prepare(`SELECT * FROM delegations WHERE status='running' ORDER BY created_at`).all() as DelegationRow[];
   for (const row of rows) {
-    const paused = isFullyPaused(row.user_id);
     try {
       const dir = `${DELEGATIONS_DIR}/${row.id}`;
       const command = `if [ -f ${dir}/exit ]; then cat ${dir}/exit; else echo none; fi; echo ---; tail -c 20000 ${dir}/out.txt 2>/dev/null`;
@@ -203,7 +202,8 @@ async function tickOnce(at: number): Promise<void> {
           continue;
         }
       }
-      if (paused) {
+      // Read the pause here: the poll above can take 30 s, and a resume in between must spare the run.
+      if (isFullyPaused(row.user_id)) {
         // A run that already exited was recorded above; anything still going is killed, never left running.
         let killed: boolean;
         try {
