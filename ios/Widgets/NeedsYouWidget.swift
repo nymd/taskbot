@@ -163,8 +163,35 @@ private struct WidgetContent: View {
                         .minimumScaleFactor(0.5)
                 } else if family == .systemSmall {
                     SmallView(summary: summary)
+                } else if family == .accessoryRectangular {
+                    RectangularView(summary: summary)
                 } else {
                     DataWidgetView(summary: summary)
+                }
+            }
+        }
+    }
+}
+
+private struct RectangularView: View {
+    let summary: NeedsSummary
+
+    var body: some View {
+        if summary.count == 0 {
+            Text("Nothing needs you")
+                .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        } else {
+            HStack(spacing: 6) {
+                Text("\(summary.count)")
+                    .font(.headline)
+                    .lineLimit(1)
+                if let title = summary.topTitle {
+                    Text(title)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .privacySensitive()
                 }
             }
         }
