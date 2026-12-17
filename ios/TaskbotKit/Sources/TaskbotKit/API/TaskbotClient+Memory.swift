@@ -34,7 +34,6 @@ extension TaskbotClient {
 
     /// `DELETE /api/shared-memory/:id` -> `{ ok }`.
     public func deleteMemory(id: String) async throws {
-        let response: OkResponse = try await send(path: "/shared-memory/\(Self.escaped(id))", method: "DELETE")
-        _ = response
+        let _: OkResponse = try await send(path: "/shared-memory/\(Self.escaped(id))", method: "DELETE")
     }
 }

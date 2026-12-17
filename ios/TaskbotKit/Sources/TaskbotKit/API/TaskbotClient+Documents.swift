@@ -14,16 +14,14 @@ extension TaskbotClient {
 
     /// `POST /api/deliverables/:id/versions/:version/accept` -> `{ ok }`.
     public func acceptDocumentVersion(id: String, version: Int) async throws {
-        let response: OkResponse = try await send(
+        let _: OkResponse = try await send(
             path: "/deliverables/\(Self.escaped(id))/versions/\(version)/accept",
             method: "POST"
         )
-        _ = response
     }
 
     /// `DELETE /api/deliverables/:id` -> `{ ok }`. Deletes the whole document.
     public func deleteDocument(id: String) async throws {
-        let response: OkResponse = try await send(path: "/deliverables/\(Self.escaped(id))", method: "DELETE")
-        _ = response
+        let _: OkResponse = try await send(path: "/deliverables/\(Self.escaped(id))", method: "DELETE")
     }
 }
