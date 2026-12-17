@@ -9,6 +9,8 @@ import { useConfigUI, type AppSection, type Theme } from '../../configStore';
 import { useStore } from '../../store';
 import { computerStatusText } from '../DetailsPanel';
 import { AccountLine } from '../modals/ConnectAppsModal';
+import { StandingPermissions } from '../objectives/PermissionsSection';
+import { humanizeTool } from '../objectives/toolText';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
 import { Glyph } from './glyphs';
@@ -187,22 +189,15 @@ function ComputerSection() {
 
 // ---------------------------------------------------------------------------
 
-function humanizeTool(slug: string): { app: string; action: string; account: string | null } {
-  const [tool, account] = slug.split('@');
-  const parts = tool.split(/[_:]/).filter(Boolean);
-  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-  if (parts.length < 2) return { app: cap(tool), action: '', account: account ?? null };
-  return { app: cap(parts[0]), action: cap(parts.slice(1).join(' ')), account: account ?? null };
-}
-
 function PermissionsSection() {
   const [policies, setPolicies] = useState<{ tool: string; mode: string }[] | null>(null);
   const load = useCallback(() => { configApi.policies().then((r) => setPolicies(r.policies)).catch(() => setPolicies([])); }, []);
   useEffect(() => { load(); }, [load]);
   return (
     <>
-      <PageHead title="Permissions" sub="Actions your Bots can take without asking first. Remove one and they’ll ask again next time." />
+      <PageHead title="Permissions" sub="What your Bots may do without asking, in this conversation and when they work on their own." />
       <section className="cfg-section">
+        <div className="cfg-section__label">Approved actions</div>
         <div className="cfg-card">
           {policies === null ? <div className="cfg-empty cfg-empty--flat">Loading…</div> : policies.length === 0 ? (
             <div className="cfg-empty cfg-empty--flat">Nothing here yet. When you choose “Always allow” on an approval, it shows up here.</div>
@@ -212,13 +207,21 @@ function PermissionsSection() {
               <div key={p.tool} className="cfg-row">
                 <div className="cfg-row__text">
                   <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}{h.account ? ` · ${h.account} account` : ''}</div>
-                  <div className="cfg-row__sub">{p.mode === 'always_allow' ? 'Always allowed' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'} · <code className="cfg-code">{p.tool}</code></div>
+                  <div className="cfg-row__sub">
+                    {p.mode === 'always_allow' ? 'Always allowed in this conversation' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'}
+                    {p.mode === 'always_allow' && ' · asks first when taskbot works on its own'} · <code className="cfg-code">{p.tool}</code>
+                  </div>
                 </div>
                 <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => configApi.deletePolicy(p.tool).then(load).catch(() => {})}>Ask again</button>
               </div>
             );
           })}
         </div>
+        <div className="cfg-field__hint">These rules apply to your conversations. Standing permissions below can also apply when taskbot works unattended.</div>
+      </section>
+      <section className="cfg-section">
+        <div className="cfg-section__label">Standing permissions</div>
+        <StandingPermissions embedded onRetry={() => {}} />
       </section>
     </>
   );
