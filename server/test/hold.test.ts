@@ -285,7 +285,7 @@ test('an old autonomy_settings table gains paused_all and the pause switches beh
   assert.equal(out.oldFullyPaused, false, 'the old self pause is not a full pause');
   assert.equal(out.oldPaused, true, 'the old self pause still pauses self work');
   assert.deepEqual(out.oldAfterPause, [true, true], 'a full pause stops everything');
-  assert.deepEqual(out.oldAfterUnpause, [false, false], 'unpausing everything also clears the self pause');
+  assert.deepEqual(out.oldAfterUnpause, [false, true], 'unpausing everything leaves the user\u2019s own self pause alone');
   assert.deepEqual(out.newAfterPause, [true, true]);
   assert.deepEqual(out.newAfterUnpause, [false, false]);
   assert.deepEqual(out.selfPauseIsNotFull, [false, true], 'a self pause alone never looks like a full pause');

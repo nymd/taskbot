@@ -33,8 +33,8 @@ export function isFullyPaused(userId: string): boolean {
 }
 
 export function setFullPause(userId: string, paused: boolean): void {
-  db.prepare('INSERT INTO autonomy_settings(user_id,paused,paused_all) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET paused=excluded.paused, paused_all=excluded.paused_all')
-    .run(userId, paused ? 1 : 0, paused ? 1 : 0);
+  db.prepare('INSERT INTO autonomy_settings(user_id,paused_all) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET paused_all=excluded.paused_all')
+    .run(userId, paused ? 1 : 0);
 }
 
 export function isPaused(userId: string): boolean {
