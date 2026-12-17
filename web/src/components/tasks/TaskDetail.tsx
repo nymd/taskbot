@@ -201,10 +201,14 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           <button type="button" className="task-detail__menu-btn icon-btn icon-btn--plain" onClick={() => setMenu(!menu)} aria-label="More actions" aria-expanded={menu}>
             <Icon name="more" size={18} opacity={0.66} />
           </button>
-          {menu && <Menu align="right" onClose={() => setMenu(false)} items={[
-            { label: 'Mark done', hint: 'Not reversible — it stays in the list under Resolved', onSelect: complete },
-            { label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove },
-          ]} />}
+          {menu && <Menu align="right" onClose={() => setMenu(false)} items={
+            task.state === 'done'
+              ? [{ label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove }]
+              : [
+                  { label: 'Mark done', hint: 'Not reversible — it stays in the list under Resolved', onSelect: complete },
+                  { label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove },
+                ]
+          } />}
         </span>
         <div className="task-detail__nav">
           {count > 0 && <span className="task-detail__pos">{index >= 0 ? index + 1 : 1} of {count}</span>}
