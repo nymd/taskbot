@@ -419,28 +419,26 @@ async function runTurn(botId: string, trigger: Trigger) {
     addHold(userId, botId, trigger, 'approval');
     return;
   }
-  // A held resume from an approval during a full pause: release it first. The resume is queued behind
-  // this turn, so this turn defers itself: it enqueues the resume, then itself after it, and touches
-  // nothing else (no live state, no history, no pending batch). Carrying on would find the parked
-  // batch and close it as "Skipped" before the approved action ever ran.
+  // A held resume from an approval during a full pause: run it inline, in this turn, before the
+  // current trigger. The resume takes the code path a `resume` trigger takes: it finishes the parked
+  // batch (the approved action runs) and lets the model continue. Only then does the current trigger
+  // proceed. Nothing is re-enqueued, so the queue keeps its order: a message queued behind this turn
+  // still runs after it. Carrying on without the resume would find the parked batch and close it as
+  // "Skipped" before the approved action ever ran.
   if (trigger.type !== 'resume') {
-    const held = readHeldForBot(botId);
-    let releasedResume = false;
-    for (const h of held) {
-      if (h.trigger.type === 'resume') {
-        const claimed = claimHeld(h.id);
-        if (claimed) {
-          enqueue(botId, claimed.trigger);
-          releasedResume = true;
+    const held = readHeldForBot(botId).find((h) => h.trigger.type === 'resume');
+    if (held) {
+      const claimed = claimHeld(held.id);
+      if (claimed) {
+        await runTurn(botId, claimed.trigger);
+        if (!getBotRow(botId)) return;
+        // A full pause may have started while the resume ran: this trigger then meets the pause gate
+        // like any trigger that arrives during a pause, and is held.
+        if (isFullyPaused(userId)) {
+          addHold(userId, botId, trigger, 'paused');
+          return;
         }
       }
-    }
-    if (releasedResume) {
-      // Defer: re-enqueue this trigger after the resume. The resume is already queued, so enqueueing
-      // this trigger now chains it behind the resume. The current turn returns, the resume runs,
-      // then this trigger runs.
-      enqueue(botId, trigger);
-      return;
     }
   }
   const ctrl = new AbortController();
@@ -533,22 +531,31 @@ async function runTurn(botId: string, trigger: Trigger) {
       if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
       const nudged = silentSteps >= PROGRESS_NUDGE_STEPS;
       const run = modelCallForTests ?? callModel;
-      // A full pause may have started while buildPreparedInput (which compacts) ran: stop before the model call.
-      const prepared = await buildPreparedInput(botId, system, origin);
-      if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
       const result = await withOverflowRecovery(
-        async () => run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined, prepared),
+        async () => {
+          // Rebuilt on every attempt: a retry after compaction must send the compacted history, and the
+          // nudge is appended to a fresh input each time.
+          const prepared = await buildPreparedInput(botId, system, origin);
+          // A full pause may have started while buildPreparedInput (which compacts) ran: stop before the model call.
+          if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
+          return run(ctx, tools, system, ctrl.signal, nudged ? PROGRESS_NUDGE : undefined, prepared);
+        },
         {
           budget: () => contextBudget(botId, { refresh: true }),
           compact: async (limit, transcriptChars) => {
             const before = loadHistory(botId);
             const after = await maybeCompact(botId, before, { force: true, limit, transcriptChars });
-            // A full pause may have started while compaction ran: stop the retry.
-            if (isFullyPaused(userId)) throw new Error('stopped');
+            // A full pause may have started while compaction ran: abort first so the notice reads "Stopped.".
+            if (isFullyPaused(userId)) { ctrl.abort(); throw new Error('stopped'); }
             return after !== before;
           },
           notice: (text) => appendRow(botId, 'notice', { type: 'notice', text, tone: 'info' }),
-          isPaused: () => isFullyPaused(userId),
+          // A full pause may have started while the model call ran: abort first so the notice reads "Stopped.".
+          isPaused: () => {
+            const paused = isFullyPaused(userId);
+            if (paused) ctrl.abort();
+            return paused;
+          },
         },
         ctrl.signal,
       );
