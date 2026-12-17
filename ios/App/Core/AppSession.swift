@@ -24,11 +24,27 @@ final class AppSession {
 
     private var streamTask: Task<Void, Never>?
     private var offlineTask: Task<Void, Never>?
+    private var inboxReloadTask: Task<Void, Never>?
+    private var didStart = false
 
     private static let offlineAfter: TimeInterval = 45
 
-    init() {
+    /// `init` has no side effects, so SwiftUI re-evaluating the app struct cannot create a
+    /// second live session. The root view calls `start()` once from its `.task`.
+    func start() {
+        guard !didStart else { return }
+        didStart = true
         restore()
+    }
+
+    /// Cancels everything the session owns: the stream, the offline watch and inbox reloads.
+    func stop() {
+        streamTask?.cancel()
+        streamTask = nil
+        offlineTask?.cancel()
+        offlineTask = nil
+        inboxReloadTask?.cancel()
+        inboxReloadTask = nil
     }
 
     /// Restores a saved session from the Keychain and starts the event stream.
@@ -50,10 +66,7 @@ final class AppSession {
 
     /// Clears the Keychain, stops the stream and shows the pairing screen.
     func signOut() {
-        streamTask?.cancel()
-        streamTask = nil
-        offlineTask?.cancel()
-        offlineTask = nil
+        stop()
         token = nil
         baseURL = nil
         lastEventAt = nil
@@ -66,7 +79,7 @@ final class AppSession {
     /// Called when `RootView` sees `scenePhase == .active`.
     func sceneBecameActive() {
         guard case .signedIn = state else { return }
-        Task { await inbox.reload() }
+        reloadInbox()
     }
 
     /// Signs out after a `GrokbotError.unauthorized` from a call or the event stream.
@@ -86,11 +99,18 @@ final class AppSession {
         }
         startStream(token: token, baseURL: url)
         startOfflineWatch()
-        Task { await inbox.reload() }
+        reloadInbox()
+    }
+
+    private func reloadInbox() {
+        inboxReloadTask = Task { @MainActor [weak self] in
+            await self?.inbox.reload()
+        }
     }
 
     private func startStream(token: String, baseURL: URL) {
         streamTask?.cancel()
+        lastEventAt = Date()
         let stream = EventStream(baseURL: baseURL, token: token)
         streamTask = Task { @MainActor [weak self] in
             do {
@@ -125,7 +145,7 @@ final class AppSession {
         isOffline = false
         switch event {
         case .inbox:
-            Task { await inbox.reload() }
+            reloadInbox()
         default:
             break
         }
@@ -133,18 +153,15 @@ final class AppSession {
 
     private func startOfflineWatch() {
         offlineTask?.cancel()
-        offlineTask = Task { [weak self] in
+        offlineTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 if Task.isCancelled { return }
-                await MainActor.run {
-                    guard let self else { return }
-                    if let last = self.lastEventAt, Date().timeIntervalSince(last) > Self.offlineAfter {
-                        self.isOffline = true
-                    }
+                guard let self else { return }
+                if let last = self.lastEventAt, Date().timeIntervalSince(last) > Self.offlineAfter {
+                    self.isOffline = true
                 }
             }
         }
     }
 }
-

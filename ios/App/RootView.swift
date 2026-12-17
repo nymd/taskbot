@@ -16,6 +16,9 @@ struct RootView: View {
             }
         }
         .tint(Theme.link)
+        .task {
+            session.start()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 session.sceneBecameActive()
