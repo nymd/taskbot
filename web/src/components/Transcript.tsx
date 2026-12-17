@@ -71,7 +71,7 @@ function buildItems(rows: Row[]): Item[] {
       continue;
     }
     if (b.type === 'message') {
-      if (!b.text && !b.streaming) continue;
+      if (!b.text && !b.streaming && !(b.attachments && b.attachments.length > 0)) continue;
       const side = b.role === 'user' && (!b.from || b.from.kind === 'voice') ? 'right' : 'left';
       const sender = b.from ? `${b.from.kind}:${b.from.id}` : b.role;
       const lastRow = last?.kind === 'group' ? last.rows[last.rows.length - 1] : null;
@@ -94,10 +94,29 @@ function buildItems(rows: Row[]): Item[] {
 
 const Bubble = memo(function Bubble({ row, side }: { row: Row; side: 'left' | 'right' }) {
   const b = row.body as MessageBody;
+  const attachments = b.attachments ?? [];
   return (
     <div className={`bubble-wrap is-${side}`}>
       <div className={`bubble is-${side === 'right' ? 'user' : 'agent'}${b.streaming ? ' is-streaming' : ''}`}>
-        {side === 'right' ? <div className="bubble__plain">{b.text}</div> : <Markdown text={b.text || ' '} />}
+        {b.text && (side === 'right' ? <div className="bubble__plain">{b.text}</div> : <Markdown text={b.text} />)}
+        {attachments.length > 0 && (
+          <div className="bubble__attachments">
+            {attachments.map((a) => (
+              <a
+                key={a.id}
+                className="bubble__attachment"
+                href={`/api/files/${a.id}/content`}
+                target="_blank"
+                rel="noreferrer noopener"
+                title={[a.name, a.summary].filter(Boolean).join(' — ')}
+              >
+                <Icon name="file" size={12} opacity={0.66} />
+                <span className="bubble__attachment-name">{a.name}</span>
+                {a.summary && <span className="bubble__attachment-summary">{a.summary}</span>}
+              </a>
+            ))}
+          </div>
+        )}
         {b.citations && b.citations.length > 0 && (
           <div className="bubble__cites">
             {b.citations.slice(0, 6).map((c, i) => {

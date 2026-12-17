@@ -20,7 +20,8 @@ function conversationText(bot: Bot, rows: Row[]): string {
     const b = r.body;
     if (b.type !== 'message') continue;
     const sender = b.from ? b.from.name : b.role === 'user' ? 'You' : bot.name;
-    out.push(`${sender}: ${b.text}`);
+    const attach = b.attachments && b.attachments.length > 0 ? ` [attachments: ${b.attachments.map((a) => a.name).join(', ')}]` : '';
+    out.push(`${sender}: ${b.text}${attach}`);
   }
   return out.join('\n\n');
 }

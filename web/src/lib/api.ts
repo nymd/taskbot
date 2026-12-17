@@ -1,4 +1,4 @@
-import type { AppAccount, AppGroup, Bot, ComputerState, ConversationSummary, LiveState, MeetingDetail, MeetingSummary, Routine, Row, Toolkit, User } from '@shared/types';
+import type { AppAccount, AppGroup, Bot, CollectionItem, ComputerState, ConversationSummary, FileInfo, LiveState, MeetingDetail, MeetingSummary, Routine, Row, Toolkit, User } from '@shared/types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -22,6 +22,9 @@ export async function req<T>(method: string, path: string, body?: unknown): Prom
 
 export interface AppsResponse { apps: Toolkit[]; connected: string[]; categories: string[]; total: number; accounts: Record<string, AppAccount[]>; connectedApps?: Toolkit[]; groups?: AppGroup[] }
 
+/** Attachment ids of a message or task reply; spread into the request body. */
+export interface AttachmentIds { fileIds?: string[]; documentIds?: string[] }
+
 export interface RoomMember { id: string; name: string; label: string; avatarShape: string; avatarColor: string }
 
 export const api = {
@@ -33,7 +36,7 @@ export const api = {
   createBot: (b: Pick<Bot, 'name' | 'avatarShape' | 'avatarColor' | 'mode'>) => req<{ bot: Bot }>('POST', '/bots', b),
   markRead: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/read`),
   rows: (id: string) => req<{ generation: number; rows: Row[] }>('GET', `/bots/${id}/rows`),
-  send: (id: string, text: string) => req<{ row: Row }>('POST', `/bots/${id}/messages`, { text }),
+  send: (id: string, text: string, extra?: AttachmentIds) => req<{ row: Row }>('POST', `/bots/${id}/messages`, { text, ...extra }),
   interrupt: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/interrupt`),
   fresh: (id: string) => req<{ ok: true }>('POST', `/bots/${id}/fresh`),
   conversations: (id: string) => req<{ conversations: ConversationSummary[] }>('GET', `/bots/${id}/conversations`),
@@ -72,6 +75,25 @@ export const api = {
   roomMembers: (id: string) => req<{ members: RoomMember[] }>('GET', `/rooms/${id}/members`),
   setRoomMembers: (id: string, botIds: string[]) => req<{ ok: true; members: string[] }>('PUT', `/rooms/${id}/members`, { botIds }),
   createRoom: (name: string, botIds: string[]) => req<{ id: string }>('POST', '/rooms', { name, botIds }),
+};
+
+/** Uploaded files and the earlier-results collection. `upload` is multipart, so it is its own
+ *  fetch without a Content-Type header (the browser sets the multipart boundary). */
+export const filesApi = {
+  upload: async (file: File): Promise<FileInfo> => {
+    const body = new FormData();
+    body.append('file', file);
+    const res = await fetch('/api/files', { method: 'POST', credentials: 'include', body });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try { msg = ((await res.json()) as { error?: string }).error ?? msg; } catch { /* not json */ }
+      throw new ApiError(res.status, msg);
+    }
+    return ((await res.json()) as { file: FileInfo }).file;
+  },
+  get: (id: string) => req<{ file: FileInfo }>('GET', `/files/${encodeURIComponent(id)}`),
+  remove: (id: string) => req<{ ok: true }>('DELETE', `/files/${encodeURIComponent(id)}`),
+  collection: (q: string) => req<{ items: CollectionItem[] }>('GET', `/review/collection?q=${encodeURIComponent(q.slice(0, 200))}`),
 };
 
 /** Open a Composio redirect in a centered popup. */

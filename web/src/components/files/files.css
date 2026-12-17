@@ -1,0 +1,103 @@
+/* ---------- attachments: draft chips, attach button, earlier-results picker ---------- */
+
+.attachments { display: flex; flex-direction: column; gap: 6px; }
+.composer-area > .attachments { max-width: 960px; margin: 0 auto 6px; }
+.task-detail__composer > .attachments { margin-bottom: 6px; }
+
+.attachments__chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.attachment-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 3px 4px 3px 10px; border-radius: 999px;
+  background: var(--color-bg-tertiary); color: var(--color-text-primary);
+  font-size: 12px; line-height: 16px; letter-spacing: 0.12px;
+  box-shadow: var(--color-border-tertiary) 0 0 0 0.5px inset;
+}
+.attachment-chip.is-error { color: var(--color-danger-text); }
+.attachment-chip__name { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.attachment-chip__state { flex-shrink: 1; min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-tertiary); }
+.attachment-chip.is-error .attachment-chip__state { color: var(--color-danger-text); }
+.attachment-chip__remove {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 20px; height: 20px; border-radius: 50%; background: transparent; color: inherit;
+}
+.attachment-chip__remove:hover:not(:disabled) { background: var(--color-bg-secondary-hover); }
+.attachment-chip__remove:disabled { opacity: 0.4; cursor: default; }
+
+.attachments__actions { position: relative; display: flex; align-items: center; gap: 8px; }
+.attachments__attach {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 32px; height: 32px; border-radius: 50%;
+  background: var(--color-bg-tertiary); box-shadow: var(--color-border-tertiary) 0 0 0 0.5px inset;
+  color: var(--color-text-primary);
+}
+.attachments__attach:hover { background: var(--color-bg-secondary-hover); }
+.attachments__earlier {
+  border: 0; background: transparent; padding: 6px 8px; border-radius: var(--radius-sm);
+  color: var(--color-text-secondary); font-size: 12px; line-height: 16px; letter-spacing: 0.12px;
+}
+.attachments__earlier:hover { background: var(--color-bg-secondary-hover); color: var(--color-text-primary); }
+.attachments__input { display: none; }
+.attachments__error {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 12px; border-radius: 12px;
+  background: var(--color-danger-bg); color: var(--color-danger-text);
+  font-size: 13px; line-height: 18px;
+}
+
+/* ---------- earlier-results picker ---------- */
+
+.earlier-picker {
+  position: absolute; z-index: 30; bottom: calc(100% + 8px); left: 0;
+  width: min(420px, calc(100vw - 32px));
+  display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-secondary);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-card);
+}
+.earlier-picker__head { display: flex; align-items: center; gap: 8px; }
+.earlier-picker__search {
+  flex: 1 1 0; min-width: 0; border: 0; outline: none;
+  background: var(--color-bg-tertiary); border-radius: var(--radius-sm);
+  padding: 8px 10px; font-size: 14px; line-height: 18px; color: var(--color-ink);
+}
+.earlier-picker__search::placeholder { color: var(--color-text-quaternary); }
+.earlier-picker__list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 240px; overflow-y: auto;
+}
+.earlier-picker__item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
+  border: 0; background: transparent; border-radius: var(--radius-sm);
+  padding: 8px 10px; text-align: left; color: var(--color-text-primary);
+}
+.earlier-picker__item:hover:not(:disabled) { background: var(--color-bg-secondary-hover); }
+.earlier-picker__item:disabled { opacity: 0.5; cursor: default; }
+.earlier-picker__item-name {
+  min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; line-height: 18px;
+}
+.earlier-picker__item-meta { font-size: 11px; line-height: 14px; color: var(--color-text-tertiary); }
+.earlier-picker__empty { padding: 12px; font-size: 13px; line-height: 18px; color: var(--color-text-secondary); text-align: center; }
+.earlier-picker__err { font-size: 12px; line-height: 16px; color: var(--color-danger-text); }
+
+/* ---------- sent attachments inside bubbles ---------- */
+
+.bubble__attachments { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 8px; }
+.bubble__attachment {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 3px 8px; border-radius: var(--radius-full);
+  background: var(--color-bg-elevated); box-shadow: var(--color-border-tertiary) 0 0 0 0.5px inset;
+  color: var(--color-text-secondary); text-decoration: none;
+  font-size: 12px; line-height: 16px; letter-spacing: 0.12px;
+}
+.bubble__attachment:hover { color: var(--color-text-primary); background: var(--color-bg-elevated-hover); }
+.bubble__attachment-name,
+.bubble__attachment-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble__attachment-summary { color: var(--color-text-tertiary, inherit); }
+
+/* ---------- phone: 44px targets ---------- */
+
+@media (max-width: 700px) {
+  .attachments__attach { width: 44px; height: 44px; }
+  .attachment-chip__remove { width: 28px; height: 28px; }
+}
