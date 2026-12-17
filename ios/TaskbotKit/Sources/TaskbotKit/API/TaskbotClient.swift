@@ -67,8 +67,6 @@ public actor TaskbotClient {
                 try container.encode(text, forKey: .text)
                 if let fileIds {
                     try container.encode(fileIds, forKey: .fileIds)
-                } else {
-                    try container.encodeNil(forKey: .fileIds)
                 }
             }
         }
@@ -137,8 +135,6 @@ public actor TaskbotClient {
                 try container.encode(text, forKey: .text)
                 if let fileIds {
                     try container.encode(fileIds, forKey: .fileIds)
-                } else {
-                    try container.encodeNil(forKey: .fileIds)
                 }
             }
         }
