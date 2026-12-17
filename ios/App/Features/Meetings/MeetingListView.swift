@@ -11,7 +11,7 @@ struct MeetingListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let error = model.loadError {
+            if let error = model.loadError, !model.meetings.isEmpty {
                 Text(error)
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)
@@ -34,29 +34,62 @@ struct MeetingListView: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.isLoading && model.meetings.isEmpty {
-            ProgressView("Loading…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.meetings.isEmpty {
-            EmptyStateView(
-                symbol: "doc.text",
-                title: "No meetings yet.",
-                message: "Start one with \"python3 -m meetrec start\" from the meetrec checkout, or join a Zoom or Meet call and it starts by itself."
-            )
+        if model.meetings.isEmpty {
+            if let error = model.loadError {
+                scrollableState {
+                    errorState(error)
+                }
+            } else if model.hasLoaded {
+                scrollableState {
+                    EmptyStateView(
+                        symbol: "doc.text",
+                        title: "No meetings",
+                        message: "Start one with \"python3 -m meetrec start\" from the meetrec checkout, or join a Zoom or Meet call and it starts by itself."
+                    )
+                }
+            } else {
+                scrollableState {
+                    ProgressView("Loading…")
+                        .frame(maxWidth: .infinity)
+                }
+            }
         } else {
             list
         }
     }
 
+    /// Wraps a state in a scroll view so every state, not just the list, supports pull to refresh.
+    @ViewBuilder
+    private func scrollableState<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView {
+            content()
+                .frame(maxWidth: .infinity)
+        }
+        .refreshable {
+            await model.reload()
+        }
+    }
+
+    private func errorState(_ message: String) -> some View {
+        VStack(spacing: Spacing.m) {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+            SecondaryButton(title: "Retry") {
+                Task { await model.reload() }
+            }
+            .frame(maxWidth: 240)
+        }
+        .padding(Spacing.xl)
+    }
+
     private var list: some View {
         List {
             ForEach(model.meetings, id: \.id) { meeting in
-                Button {
+                MeetingsRow(meeting: meeting) {
                     opened = MeetingTarget(id: meeting.id)
-                } label: {
-                    MeetingsRow(meeting: meeting)
                 }
-                .buttonStyle(.plain)
             }
         }
         .listStyle(.plain)
@@ -68,11 +101,33 @@ struct MeetingListView: View {
     }
 }
 
-/// One row: title, date, time, duration, app, to-do count, status and the doc link.
+/// One row: title, date, time, duration, app, to-do count, status and the doc link. The doc
+/// link is a sibling of the open button, so tapping it never opens the detail.
 private struct MeetingsRow: View {
     let meeting: MeetingSummary
+    let open: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Button(action: open) {
+                rowText
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if let docURL {
+                Link(destination: docURL) {
+                    Text("Open doc")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.link)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, Spacing.s)
+    }
+
+    private var rowText: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
                 Text(title)
@@ -86,16 +141,8 @@ private struct MeetingsRow: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(2)
-            if let docURL {
-                Link(destination: docURL) {
-                    Text("Open doc")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Theme.link)
-                }
-            }
         }
-        .padding(.vertical, Spacing.s)
-        .contentShape(Rectangle())
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var title: String {

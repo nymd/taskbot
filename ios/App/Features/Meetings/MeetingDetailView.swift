@@ -13,6 +13,7 @@ struct MeetingDetailView: View {
     @Binding var opened: MeetingTarget?
 
     @State private var showDeleteConfirm = false
+    @State private var isRetrying = false
     @State private var actionError: String?
 
     private var meeting: MeetingDetail? { model.detail }
@@ -72,6 +73,23 @@ struct MeetingDetailView: View {
             }
             await model.open(id: meetingID)
         }
+        .task(id: session.isSignedIn) {
+            await listenToEvents()
+        }
+    }
+
+    /// A `meetings` event means the pipeline moved: reload this meeting and the list. The root
+    /// view's listener stops while the detail is pushed, so the detail listens itself.
+    private func listenToEvents() async {
+        guard case .signedIn = session.state else { return }
+        for await event in session.events() {
+            if case .meetings = event {
+                guard case .signedIn(let client) = session.state else { continue }
+                model.setClient(client)
+                await model.loadDetail(id: meetingID)
+                await model.reload()
+            }
+        }
     }
 
     // MARK: - content
@@ -123,7 +141,7 @@ struct MeetingDetailView: View {
                         .font(.footnote)
                         .foregroundStyle(Theme.danger)
                 }
-                SecondaryButton(title: "Retry") {
+                SecondaryButton(title: "Retry", enabled: !isRetrying) {
                     retryMeeting()
                 }
             }
@@ -185,9 +203,9 @@ struct MeetingDetailView: View {
         switch response {
         case .value(.accepted): return 0
         case .value(.tentative): return 1
-        case .value(.needsAction), .value(.unknown): return 2
+        case .value(.needsAction), .value(.unknown), .none: return 2
+        case .absent: return 3
         case .value(.declined): return 4
-        case .absent, .none: return 3
         }
     }
 
@@ -222,7 +240,12 @@ struct MeetingDetailView: View {
             }
             ForEach(meeting.speakers, id: \.label) { speaker in
                 MeetingsSpeakerRow(speaker: speaker) { name in
-                    try await model.renameSpeaker(label: speaker.label, name: name)
+                    do {
+                        try await model.renameSpeaker(label: speaker.label, name: name)
+                    } catch {
+                        await model.handleUnauthorizedIfNeeded(error)
+                        throw error
+                    }
                 }
             }
             Text("Renaming teaches taskbot this voice for future meetings, and the Doc is updated.")
@@ -368,7 +391,10 @@ struct MeetingDetailView: View {
     }
 
     private func retryMeeting() {
+        guard !isRetrying else { return }
+        isRetrying = true
         Task {
+            defer { isRetrying = false }
             do {
                 try await model.retry()
                 actionError = nil
@@ -485,7 +511,7 @@ private struct MeetingsSpeakerRow: View {
     }
 
     private var talkTime: String {
-        let minutes = Int(speaker.seconds.rounded()) / 60
+        let minutes = Int((speaker.seconds / 60).rounded())
         if minutes < 60 {
             return "\(max(minutes, 0)) min"
         }

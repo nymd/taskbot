@@ -10,6 +10,8 @@ import TaskbotKit
 final class MeetingsModel {
     private(set) var meetings: [MeetingSummary] = []
     private(set) var isLoading = false
+    /// true once a list load has succeeded; the empty state is only shown afterwards.
+    private(set) var hasLoaded = false
     var loadError: String?
 
     /// The meeting the detail shows, and how its load went.
@@ -30,6 +32,7 @@ final class MeetingsModel {
     /// Sets the list without a client; the previews use it.
     func loadForPreview(_ meetings: [MeetingSummary]) {
         self.meetings = Self.sorted(meetings)
+        hasLoaded = true
     }
 
     /// The newest meeting first, as the web sorts them.
@@ -67,9 +70,9 @@ final class MeetingsModel {
     static func errorMessage(from error: Error, fallback: String) -> String {
         guard let error = error as? TaskbotError else { return fallback }
         switch error {
-        case .conflict(let message), .server(_, let message), .decoding(let message), .transport(let message):
+        case .conflict(let message), .server(_, let message):
             return message.isEmpty ? fallback : message
-        case .unauthorized, .notFound:
+        case .unauthorized, .notFound, .decoding, .transport:
             return fallback
         }
     }
@@ -82,25 +85,32 @@ final class MeetingsModel {
 
     // MARK: - loading
 
+    /// Bumped on every load so a cancelled or superseded request never writes its result.
+    private var reloadGeneration = 0
+    private var detailGeneration = 0
+
     func reload() async {
         guard let client else { return }
+        reloadGeneration += 1
+        let generation = reloadGeneration
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            // Only the newest request clears the spinner; a superseded one leaves it to its
+            // replacement, and a cancelled one still clears it so it never sticks.
+            if generation == reloadGeneration { isLoading = false }
+        }
         do {
-            meetings = Self.sorted(try await client.meetings())
+            let meetings = try await client.meetings()
+            guard generation == reloadGeneration, !Task.isCancelled else { return }
+            self.meetings = Self.sorted(meetings)
             loadError = nil
+            hasLoaded = true
+        } catch is CancellationError {
+            // A cancelled request leaves the state alone.
         } catch {
+            guard generation == reloadGeneration, !Task.isCancelled else { return }
             loadError = Self.errorMessage(from: error, fallback: "Could not load meetings.")
             handleUnauthorizedIfNeeded(error)
-        }
-    }
-
-    /// Reloads the list and, when a meeting is open, its detail. This is what a `meetings`
-    /// server event does.
-    func reloadAll() async {
-        await reload()
-        if detail != nil || detailError != nil || detailNotFound {
-            await loadDetail()
         }
     }
 
@@ -121,17 +131,27 @@ final class MeetingsModel {
         guard let client else { return }
         let meetingID = id ?? detail?.id
         guard let meetingID else { return }
+        detailGeneration += 1
+        let generation = detailGeneration
         isDetailLoading = true
-        defer { isDetailLoading = false }
+        defer {
+            if generation == detailGeneration { isDetailLoading = false }
+        }
         do {
-            detail = try await client.meeting(id: meetingID)
+            let meeting = try await client.meeting(id: meetingID)
+            guard generation == detailGeneration, !Task.isCancelled else { return }
+            detail = meeting
             detailError = nil
             detailNotFound = false
         } catch TaskbotError.notFound {
+            guard generation == detailGeneration, !Task.isCancelled else { return }
             detail = nil
             detailError = nil
             detailNotFound = true
+        } catch is CancellationError {
+            // A cancelled request leaves the state alone.
         } catch {
+            guard generation == detailGeneration, !Task.isCancelled else { return }
             if detail == nil {
                 detailError = Self.errorMessage(from: error, fallback: "Could not load the meeting.")
             }
@@ -146,8 +166,12 @@ final class MeetingsModel {
     @discardableResult
     func renameSpeaker(label: String, name: String) async throws -> MeetingDetail {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
-        let updated = try await client.renameMeetingSpeaker(id: try meetingID(), label: label, name: name)
-        detail = updated
+        let id = try meetingID()
+        let updated = try await client.renameMeetingSpeaker(id: id, label: label, name: name)
+        // Only adopt the result when the renamed meeting is still the open one.
+        if detail?.id == id {
+            detail = updated
+        }
         return updated
     }
 

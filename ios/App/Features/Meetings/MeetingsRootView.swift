@@ -34,8 +34,8 @@ struct MeetingsRootView: View {
         await model.reload()
     }
 
-    /// A `meetings` event means the pipeline moved: reload the list and, when a meeting is open,
-    /// its detail.
+    /// A `meetings` event means the pipeline moved: reload the list. The detail view listens
+    /// for the same events itself, because this listener stops while the detail is pushed.
     private func listenToEvents() async {
         guard case .signedIn = session.state else { return }
         for await event in session.events() {
@@ -44,9 +44,6 @@ struct MeetingsRootView: View {
                 guard case .signedIn(let client) = session.state else { continue }
                 model.setClient(client)
                 await model.reload()
-                if opened != nil {
-                    await model.loadDetail()
-                }
             default:
                 break
             }
