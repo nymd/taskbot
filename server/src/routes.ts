@@ -29,6 +29,7 @@ import { kickConversationTitles } from './conversation-titles.js';
 import type { AppAccount, Attachment, AvatarColor, AvatarShape, MessageBody, Toolkit } from './types.js';
 import { parseArea } from './area.js';
 import { createTask, deleteTaskThread, deleteThreadsOfBot, replyTask, startTask, taskTurnResumed } from './task-threads.js';
+import { readyDraftTaskIds } from './task-drafts.js';
 
 export const api = new Hono<AuthVars>();
 
@@ -455,8 +456,11 @@ api.delete('/routines/:id', async (c) => {
 });
 
 api.get('/bots/:id/tasks', (c) => {
-  const b = ownBot(c.get('user').id, c.req.param('id'));
-  return b ? c.json({ tasks: listTasks(b.id) }) : c.json({ error: 'not found' }, 404);
+  const userId = c.get('user').id;
+  const b = ownBot(userId, c.req.param('id'));
+  if (!b) return c.json({ error: 'not found' }, 404);
+  const ready = readyDraftTaskIds(userId);
+  return c.json({ tasks: listTasks(b.id).map((t) => ({ ...t, draftReady: ready.has(t.id) })) });
 });
 
 /** The newest question card in the bot's current generation still waiting on the user, or null. */
@@ -546,8 +550,10 @@ api.post('/tasks/:id/done', (c) => {
 });
 
 api.get('/tasks', (c) => {
-  const rows = db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? ORDER BY t.updated_at DESC LIMIT 200').all(c.get('user').id) as any[];
-  return c.json({ tasks: rows.map(toTask) });
+  const userId = c.get('user').id;
+  const rows = db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? ORDER BY t.updated_at DESC LIMIT 200').all(userId) as any[];
+  const ready = readyDraftTaskIds(userId);
+  return c.json({ tasks: rows.map((r) => ({ ...toTask(r), draftReady: ready.has(r.id) })) });
 });
 
 api.post('/tasks', async (c) => {

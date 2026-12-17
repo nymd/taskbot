@@ -9,7 +9,6 @@ import { Glyph } from './glyphs';
 import { Menu } from '../Menu';
 import { Icon } from '../Icon';
 import { PENDING_TASK_KEY } from '../tasks/TasksScreen';
-import { draftReady, tasksApi } from '../tasks/tasksApi';
 import './ui';
 
 const STATE_LABEL: Record<Task['state'], string> = { todo: 'Not started', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting for you', done: 'Done' };
@@ -43,26 +42,6 @@ export function dueLabel(ts: number, now = Date.now()): string {
   if (d.getFullYear() !== new Date(now).getFullYear()) opts.year = 'numeric';
   const label = d.toLocaleDateString('en-US', opts);
   return ts < now ? `Was due ${label.replace(/^Due\s*/, '')}` : `Due ${label}`;
-}
-
-/** Which to-dos (by id) have an email draft waiting to be sent or reviewed, as on the Tasks screen. */
-function useReadyDrafts(tasks: Task[] | null): Set<string> {
-  const ids = tasks?.filter((t) => t.state === 'todo').map((t) => t.id);
-  const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    if (!ids || ids.length === 0) { setDraftIds(new Set()); return; }
-    let alive = true;
-    Promise.all(ids.map(async (id) => {
-      try {
-        const { drafts } = await tasksApi.drafts(id);
-        return draftReady(drafts) ? id : null;
-      } catch { return null; }
-    }))
-      .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });
-    return () => { alive = false; };
-    // The task array identity is stable per load; the ids string covers the draft-relevant membership.
-  }, [tasks === null ? null : ids?.join(',')]);
-  return draftIds;
 }
 
 function TaskRow({ t, bot, hasReadyDraft = false }: { t: Task; bot?: Bot; hasReadyDraft?: boolean }) {
@@ -195,7 +174,6 @@ export function TasksIsland() {
 export function BotTasks({ bot }: { bot: Bot }) {
   const tasks = useTasks(bot.id);
   const sorted = useMemo(() => sortTasks(tasks ?? []), [tasks]);
-  const draftIds = useReadyDrafts(tasks);
   return (
     <div className="details__sections">
       <section>
@@ -213,7 +191,7 @@ export function BotTasks({ bot }: { bot: Bot }) {
           <div className="panel-card task-list task-list--compact task-list--panel">
             {sorted.map((t) => (
               <div key={t.id} className="task-list__row-anchor">
-                <TaskRow t={t} bot={bot} hasReadyDraft={draftIds.has(t.id)} />
+                <TaskRow t={t} bot={bot} hasReadyDraft={!!t.draftReady} />
               </div>
             ))}
           </div>

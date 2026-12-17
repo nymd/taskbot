@@ -189,7 +189,7 @@ export interface Routine {
 /** Which side of the user's life an item belongs to; null = never set. */
 export type Area = 'work' | 'personal' | null;
 
-export interface Task { id: string; botId: string; title: string; state: 'working' | 'needs_input' | 'todo' | 'ready' | 'done'; note: string; area: Area; updatedAt: number; summary: string; description: string; dueAt: number | null; source: 'gmail' | 'gdrive' | 'meeting' | null; important: boolean; threadBotId: string | null; createdAt: number }
+export interface Task { id: string; botId: string; title: string; state: 'working' | 'needs_input' | 'todo' | 'ready' | 'done'; note: string; area: Area; updatedAt: number; summary: string; description: string; dueAt: number | null; source: 'gmail' | 'gdrive' | 'meeting' | null; important: boolean; threadBotId: string | null; createdAt: number; /** True when the task has an email draft waiting to be reviewed or sent (status draft, failed or unknown). Set by the task list routes. */ draftReady?: boolean }
 
 export interface Memory { id: string; botId: string; text: string; createdAt: number; source?: 'chat' | 'learned' | 'meeting' }
 
