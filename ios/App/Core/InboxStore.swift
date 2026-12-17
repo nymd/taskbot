@@ -17,6 +17,9 @@ final class InboxStore {
 
     private var client: GrokbotClient?
 
+    /// Called with a `GrokbotError.unauthorized` so the session can sign out.
+    var onUnauthorized: (@MainActor () -> Void)?
+
     /// Points the store at the signed-in client; call before `reload`.
     func setClient(_ client: GrokbotClient?) {
         self.client = client
@@ -32,6 +35,7 @@ final class InboxStore {
         } catch let error as GrokbotError {
             if case .unauthorized = error {
                 loadError = nil
+                onUnauthorized?()
             } else {
                 loadError = "Could not load your inbox."
             }

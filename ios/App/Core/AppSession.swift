@@ -84,6 +84,9 @@ final class AppSession {
         let client = GrokbotClient(baseURL: url, token: token)
         state = .signedIn(client)
         inbox.setClient(client)
+        inbox.onUnauthorized = { [weak self] in
+            self?.signOut()
+        }
         startStream(token: token, baseURL: url)
         startOfflineWatch()
         Task { await inbox.reload() }
