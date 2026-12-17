@@ -381,3 +381,37 @@ test('a supersede during an inline held resume stops the outer turn before its o
     sh.restore();
   }
 });
+
+test('releaseHeld queues every released row before any of them runs, so a supersede supersedes them all', async () => {
+  seed('hc_t8');
+  const userId = 'u_hc_t8';
+  setFullPause(userId, true);
+  await enqueue('hc_t8', { type: 'user', text: 'first released message' });
+  await enqueue('hc_t8', { type: 'user', text: 'second released message' });
+  const rows = listHeld(userId);
+  assert.equal(rows.length, 2, 'both messages are held');
+  setFullPause(userId, false);
+  // The first released message's model call is gated, so the supersede below lands while the first
+  // released turn runs and the second is either already queued (fixed) or not yet queued (unfixed).
+  let markStarted!: () => void;
+  const started = new Promise<void>((r) => { markStarted = r; });
+  let releaseCall!: () => void;
+  const release = new Promise<void>((r) => { releaseCall = r; });
+  modelCalls = 0;
+  setModelCallForTests(async () => {
+    modelCalls++;
+    markStarted();
+    await release;
+    return { output: [done] };
+  });
+  const releasePromise = releaseHeld(userId, rows.map((h) => h.id), []);
+  await started;
+  supersedeTurns(['hc_t8']);
+  releaseCall();
+  await releasePromise;
+  await botQueue('hc_t8');
+  assert.equal(modelCalls, 1, 'the second released message never called the model');
+  const hist = historyText('hc_t8');
+  assert.ok(hist.includes('first released message'), 'the first message ran');
+  assert.ok(hist.includes('second released message'), 'the superseded second message left its text in history');
+});

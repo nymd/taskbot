@@ -1103,7 +1103,8 @@ export async function releaseHeld(userId: string, runIds: string[], discardIds: 
         try { st = JSON.parse(pendingRow.state) as PendingState; } catch { st = null; }
         if (st) {
           const ctx: ToolCtx = { userId, botId: claimed.botId, enqueueBotMessage: () => false, depth: st.depth, origin: st.origin ?? 'user' };
-          await finishPending(ctx, st, 'discarded', ctx.origin, 'Not run: this request was never run. Ask again if it is still wanted.');
+          // finishPending has no internal await: the batch closes synchronously, inside this loop.
+          void finishPending(ctx, st, 'discarded', ctx.origin, 'Not run: this request was never run. Ask again if it is still wanted.');
           setLive(claimed.botId, { isRunning: false, activity: null, awaiting: captchaAwaiting(claimed.botId), startedAt: null });
           emitBot(claimed.botId);
         }
@@ -1113,11 +1114,16 @@ export async function releaseHeld(userId: string, runIds: string[], discardIds: 
     if (!run.has(id)) continue; // in both lists: discarded
     rows.push({ id, botId: claimed.botId, trigger: claimed.trigger });
   }
+  // Every row is claimed and enqueued before any of them runs: a supersede that lands while the
+  // first turn runs must supersede the rest too, and a queued turn is superseded by the epoch it
+  // joined under. The turns are awaited together afterwards.
+  const started: Promise<void>[] = [];
   for (const botId of new Set(rows.map((r) => r.botId))) {
     const ofBot = rows.filter((r) => r.botId === botId);
     const ordered = [...ofBot.filter((r) => r.trigger.type === 'resume'), ...ofBot.filter((r) => r.trigger.type !== 'resume')];
-    for (const r of ordered) await enqueue(botId, r.trigger);
+    for (const r of ordered) started.push(enqueue(botId, r.trigger));
   }
+  await Promise.all(started);
 }
 
 /** Supersede these bots' turns: abort the running one, drop its holds, supersede the queued ones. */
