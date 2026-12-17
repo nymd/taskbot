@@ -91,7 +91,8 @@ export function takePendingScreen(): string | null {
 
 export type FormFactor = 'phone' | 'tablet' | 'desktop';
 const MQ_PHONE = '(max-width: 700px)';
-const MQ_TABLET = '(min-width: 701px) and (max-width: 1100px)';
+// Matches the CSS: the details panel is an overlay from 701px up to 1279px.
+const MQ_TABLET = '(min-width: 701px) and (max-width: 1279px)';
 
 function currentFormFactor(): FormFactor {
   if (typeof window === 'undefined' || !window.matchMedia) return 'desktop';

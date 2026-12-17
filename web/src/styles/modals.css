@@ -8,11 +8,11 @@
 }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop { from { opacity: 0; transform: scale(0.98) translateY(4px); } to { opacity: 1; transform: none; } }
-.modal__header { position: relative; display: flex; align-items: center; padding: 16px; border-bottom: 0.5px solid var(--color-border-secondary); }
+.modal__header { position: relative; display: flex; align-items: center; padding: 16px; border-bottom: 0.5px solid var(--color-border-tertiary); }
 .modal__title { font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: -0.15px; color: var(--color-ink); }
 .modal__close { position: absolute; right: 10px; top: 10px; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-full); }
 .modal__close:hover { background: var(--color-bg-hover); }
-.modal__footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px; border-top: 0.5px solid var(--color-border-secondary); }
+.modal__footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px; border-top: 0.5px solid var(--color-border-tertiary); }
 
 /* Create New Bot: 440 wide, never wider than the viewport minus the page padding */
 .create-modal { width: 440px; max-width: 100%; }
@@ -145,7 +145,7 @@
 .signin__dev--first + .signin__google { margin-top: 12px; }
 .signin__note { margin: 16px 0 0; font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); text-align: center; }
 .signin__divider { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
-.signin__divider::before, .signin__divider::after { content: ''; flex: 1; height: 0.5px; background: var(--color-border-secondary); }
+.signin__divider::before, .signin__divider::after { content: ''; flex: 1; height: 0.5px; background: var(--color-border-tertiary); }
 .signin__error { padding: 12px 0 0; text-align: center; }
 .signin__foot { margin: 24px 0 0; font-size: 12px; line-height: 16px; color: var(--color-text-quaternary); }
 

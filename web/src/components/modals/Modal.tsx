@@ -8,8 +8,12 @@ export function Modal({ onClose, children, className, label, top }: { onClose: (
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  // Capture the opener during the first render: by the time the effect runs, autoFocus
+  // has already moved focus into the dialog, so document.activeElement is no longer it.
+  const openerRef = useRef<HTMLElement | null | undefined>(undefined);
+  if (openerRef.current === undefined) openerRef.current = document.activeElement as HTMLElement | null;
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
+    const opener = openerRef.current;
     const root = ref.current;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); closeRef.current(); return; }

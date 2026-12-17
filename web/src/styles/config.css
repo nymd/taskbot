@@ -23,7 +23,9 @@
   border-radius: var(--radius-sm); color: var(--color-icon-secondary); transition: background-color 120ms, color 120ms;
 }
 .cfg-icon-btn:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
-.cfg-icon-btn.cfg-btn--danger { width: auto; height: 32px; padding: 0 10px; font-size: 12px; color: var(--color-on-primary); }
+/* White text, not --color-on-primary: the danger background is red in both themes, and dark
+   on-primary would fail contrast on it in dark theme. */
+.cfg-icon-btn.cfg-btn--danger { width: auto; height: 32px; padding: 0 10px; font-size: 12px; color: #FFFFFF; }
 
 /* fields */
 .cfg-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -132,7 +134,9 @@
 
 /* ---------- details panel: header gear, library, tasks ---------- */
 .details__gear { margin-right: auto; }
-.lib-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; }
+/* The 7px padding matches the link-btn negative margin so overflow:hidden clips at the
+   padding edge: the 32px hit areas stay visible while long paths still truncate. */
+.lib-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; padding: 7px 0; margin: -7px 0; }
 .lib-crumbs .link-btn { padding: 2px 4px; margin: -7px 0; }
 .lib-crumbs__part { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
 .lib-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; border-radius: 8px; }

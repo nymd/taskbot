@@ -189,8 +189,13 @@ export function DetailsPanel() {
   useEffect(() => {
     if (prevBot.current !== bot?.id) { prevBot.current = bot?.id; setVoiceOpen(false); }
   }, [bot?.id]);
-  // A view (e.g. Documents' "Browse saved files") asked for a specific tab: switch to it.
-  useEffect(() => { if (tabRequest) setTab(tabRequest.tab); }, [tabRequest]);
+  // A view (e.g. Documents' "Browse saved files") asked for a specific tab: switch to it,
+  // then clear the request so a remount does not jump back to it.
+  useEffect(() => {
+    if (!tabRequest) return;
+    setTab(tabRequest.tab);
+    useStore.getState().set({ detailsTabRequest: null });
+  }, [tabRequest]);
   useEffect(() => {
     if (!voiceOpen) return;
     const onDown = (e: MouseEvent) => { if (voiceRef.current && !voiceRef.current.contains(e.target as Node)) setVoiceOpen(false); };
