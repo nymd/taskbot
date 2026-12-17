@@ -13,7 +13,7 @@ struct ChatView: View {
     @State private var chat: ChatModel?
     @State private var draft = ""
     @State private var isSending = false
-    @State private var answerText = ""
+    @State private var answerTexts: [Int: String] = [:]
     @State private var showsRename = false
     @State private var renameText = ""
     @State private var showsDeleteConfirmation = false
@@ -108,7 +108,7 @@ struct ChatView: View {
                                 row: row,
                                 chat: chat,
                                 session: session,
-                                answerText: $answerText,
+                                answerText: answerBinding(for: row),
                                 isAnswering: $isAnswering,
                                 channel: chat.channel
                             )
@@ -136,6 +136,14 @@ struct ChatView: View {
 
     private var visible: [Row] {
         chat?.visibleRows ?? []
+    }
+
+    /// One answer field per question card, keyed by the row's seq.
+    private func answerBinding(for row: Row) -> Binding<String> {
+        Binding(
+            get: { answerTexts[row.seq] ?? "" },
+            set: { answerTexts[row.seq] = $0 }
+        )
     }
 
     private var lastRowIdentity: ([Row]) -> String {
@@ -306,6 +314,7 @@ struct ChatView: View {
             TextField("Message", text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .textFieldStyle(.plain)
+                .disabled(isSending)
                 .padding(Spacing.s)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
                 .overlay(
@@ -319,10 +328,10 @@ struct ChatView: View {
             } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 28))
-                    .foregroundStyle(draft.trimmingCharacters(in: .whitespaces).isEmpty || isSending
+                    .foregroundStyle(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending
                         ? Theme.textTertiary : Theme.link)
             }
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || isSending)
+            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
         }
         .padding(Spacing.l)
         .background(Theme.background)
@@ -395,13 +404,14 @@ struct ChatView: View {
 
     private func send(chat: ChatModel) async {
         guard let client = currentClient() else { return }
-        let text = draft.trimmingCharacters(in: .whitespaces)
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         isSending = true
         defer { isSending = false }
         do {
             try await chat.send(client: client, text: text)
             draft = ""
+            chat.error = nil
         } catch let error as TaskbotError {
             if case .unauthorized = error {
                 session.handleUnauthorized()

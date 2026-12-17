@@ -136,25 +136,23 @@ struct ChatRowView: View {
 
     @ViewBuilder
     private func approvalCard(_ card: ApprovalCard) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.m) {
-            Text("Needs your approval")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.textPrimary)
-            if card.status == .pending {
+        if card.status == .pending {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("Needs your approval")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
                 Button("Review in Needs you") {
                     session.pendingLink = PushLink(kind: .inbox, id: "")
                 }
                 .font(.footnote)
                 .foregroundStyle(Theme.link)
-            } else {
-                Text(card.title)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.textTertiary)
             }
+            .padding(Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+        } else {
+            secondaryLabel(card.title)
         }
-        .padding(Spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
     }
 
     @ViewBuilder
@@ -195,7 +193,7 @@ struct ChatRowView: View {
                     }
                     .font(.footnote)
                     .foregroundStyle(Theme.link)
-                    .disabled(isAnswering || answerText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(isAnswering || answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Button("Dismiss") {
                     guard let client else { return }
@@ -224,6 +222,7 @@ struct ChatRowView: View {
         do {
             try await chat.answer(client: client, seq: row.seq, answer: answer)
             answerText = ""
+            chat.error = nil
         } catch let error as TaskbotError {
             if case .unauthorized = error {
                 session.handleUnauthorized()

@@ -73,14 +73,14 @@ struct ChannelCreateSheet: View {
                             await create()
                         }
                     }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isSaving)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
                 }
             }
         }
     }
 
     private func create() async {
-        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
         isSaving = true
         defer { isSaving = false }
@@ -89,7 +89,7 @@ struct ChannelCreateSheet: View {
                 name: trimmedName,
                 icon: "checkbox",
                 color: selectedColor,
-                purpose: purpose.trimmingCharacters(in: .whitespaces)
+                purpose: purpose.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             onCreated()
             dismiss()
