@@ -41,7 +41,7 @@ struct CheckinsView: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.link)
                         .buttonStyle(.borderless)
-                        .disabled(!isReady || model.isActing)
+                        .disabled(!isReady || model.isActing(.checkins))
                     }
                 }
                 Section("Times") {
@@ -89,6 +89,11 @@ struct CheckinsView: View {
                         Text(checkins.timezone)
                             .font(.subheadline)
                             .foregroundStyle(Theme.textPrimary)
+                        if checkins.timezone == AutomationShared.placeholderTimezone {
+                            Text("This is the server's placeholder zone, not a saved choice. Saving a time or the switch also switches it to \(AutomationShared.deviceTimezone).")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
                         AutomationTimezoneButton(enabled: isReady) {
                             Task { await model.useDeviceTimezoneForCheckins() }
                         }
@@ -96,7 +101,7 @@ struct CheckinsView: View {
                     .padding(.vertical, Spacing.xs)
                 }
             }
-            if let error = model.actionError {
+            if let error = model.actionError(for: .checkins) {
                 AutomationFooterText(text: error, tone: .danger)
             }
         }
@@ -109,7 +114,7 @@ struct CheckinsView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .checkins)
         }
     }
 

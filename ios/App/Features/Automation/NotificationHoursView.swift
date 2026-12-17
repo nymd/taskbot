@@ -28,7 +28,7 @@ struct NotificationHoursView: View {
                         time: hours.workStart,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "workStart", value: picked, ready: isReady) { value in
+                        model.commitTimeLater(key: "workStart", value: picked, ready: isReady, screen: .notificationHours) { value in
                             await model.setNotificationHours(workStart: value)
                         }
                     }
@@ -37,7 +37,7 @@ struct NotificationHoursView: View {
                         time: hours.workEnd,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "workEnd", value: picked, ready: isReady) { value in
+                        model.commitTimeLater(key: "workEnd", value: picked, ready: isReady, screen: .notificationHours) { value in
                             await model.setNotificationHours(workEnd: value)
                         }
                     }
@@ -47,6 +47,11 @@ struct NotificationHoursView: View {
                         Text(hours.timezone)
                             .font(.subheadline)
                             .foregroundStyle(Theme.textPrimary)
+                        if hours.timezone == AutomationShared.placeholderTimezone {
+                            Text("This is the server's placeholder zone, not a saved choice. Saving a time also switches it to \(AutomationShared.deviceTimezone).")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.textSecondary)
+                        }
                         AutomationTimezoneButton(enabled: isReady) {
                             Task { await model.useDeviceTimezoneForNotificationHours() }
                         }
@@ -54,7 +59,7 @@ struct NotificationHoursView: View {
                     .padding(.vertical, Spacing.xs)
                 }
             }
-            if let error = model.actionError {
+            if let error = model.actionError(for: .notificationHours) {
                 AutomationFooterText(text: error, tone: .danger)
             }
         }
@@ -67,7 +72,7 @@ struct NotificationHoursView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .notificationHours)
         }
     }
 

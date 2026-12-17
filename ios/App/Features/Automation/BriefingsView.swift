@@ -31,7 +31,7 @@ struct BriefingsView: View {
                         time: settings.morningTime,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "morningTime", value: picked, ready: isReady) { value in
+                        model.commitTimeLater(key: "morningTime", value: picked, ready: isReady, screen: .briefings) { value in
                             await model.updateBriefings(morningTime: value)
                         }
                     }
@@ -45,7 +45,7 @@ struct BriefingsView: View {
                         time: settings.eveningTime,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "eveningTime", value: picked, ready: isReady) { value in
+                        model.commitTimeLater(key: "eveningTime", value: picked, ready: isReady, screen: .briefings) { value in
                             await model.updateBriefings(eveningTime: value)
                         }
                     }
@@ -71,7 +71,7 @@ struct BriefingsView: View {
                         time: settings.weeklyTime,
                         enabled: isReady
                     ) { picked in
-                        model.commitTimeLater(key: "weeklyTime", value: picked, ready: isReady) { value in
+                        model.commitTimeLater(key: "weeklyTime", value: picked, ready: isReady, screen: .briefings) { value in
                             await model.updateBriefings(weeklyTime: value)
                         }
                     }
@@ -123,7 +123,7 @@ struct BriefingsView: View {
                     .padding(.vertical, Spacing.xs)
                 }
             }
-            if let error = model.actionError {
+            if let error = model.actionError(for: .briefings) {
                 AutomationFooterText(text: error, tone: .danger)
             }
         }
@@ -136,7 +136,7 @@ struct BriefingsView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .briefings)
             seed()
         }
         .onChange(of: model.briefings?.prepLeadMin) { _, _ in

@@ -20,7 +20,7 @@ struct PauseView: View {
                         .disabled(!isReady)
                 }
             }
-            if let error = model.actionError {
+            if let error = model.actionError(for: .pause) {
                 AutomationFooterText(text: error, tone: .danger)
             }
         }
@@ -33,7 +33,7 @@ struct PauseView: View {
         }
         .onAppear {
             model.onUnauthorized = { session.handleUnauthorized() }
-            model.actionError = nil
+            model.clearActionError(for: .pause)
         }
     }
 
