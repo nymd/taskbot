@@ -10,6 +10,8 @@ struct ChatRowView: View {
     @Binding var isAnswering: Bool
     let channel: Channel?
 
+    @State private var isResolvingLogin = false
+
     var body: some View {
         switch row.body {
         case .message(let body):
@@ -25,7 +27,7 @@ struct ChatRowView: View {
         case .draftCard(let card):
             secondaryLabel("Draft \(card.channel.rawValue) to \(card.to)")
         case .loginCard(let card):
-            secondaryLabel("Sign in to \(card.site)")
+            loginCard(card)
         case .unknownCard:
             secondaryLabel("Unsupported card")
         case .event(let body):
@@ -132,6 +134,74 @@ struct ChatRowView: View {
             .font(.footnote)
             .foregroundStyle(Theme.textTertiary)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A login wait card: open waits offer Done and Cancel, closed waits show their outcome.
+    @ViewBuilder
+    private func loginCard(_ card: LoginCard) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            Text("Sign in to \(card.site)")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.textPrimary)
+            if !card.reason.isEmpty {
+                Text(card.reason)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            if card.status == .open {
+                HStack(spacing: Spacing.s) {
+                    SecondaryButton(title: "Cancel", enabled: !isResolvingLogin) {
+                        Task {
+                            await resolveLogin(card, done: false)
+                        }
+                    }
+                    PrimaryButton(title: "Done", enabled: !isResolvingLogin) {
+                        Task {
+                            await resolveLogin(card, done: true)
+                        }
+                    }
+                }
+            } else {
+                Text(loginOutcome(card.status))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+        .padding(Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radii.medium))
+    }
+
+    private func loginOutcome(_ status: LoginCard.Status) -> String {
+        switch status {
+        case .done: return "Signed in"
+        case .cancelled: return "Sign-in cancelled"
+        case .unknown: return ""
+        case .open: return ""
+        }
+    }
+
+    private func resolveLogin(_ card: LoginCard, done: Bool) async {
+        guard !isResolvingLogin else { return }
+        guard case .signedIn(let client) = session.state else { return }
+        isResolvingLogin = true
+        defer { isResolvingLogin = false }
+        do {
+            if done {
+                try await client.loginWaitDone(waitId: card.waitId)
+            } else {
+                try await client.loginWaitCancel(waitId: card.waitId)
+            }
+            await chat.load(client: client)
+        } catch let error as TaskbotError {
+            if case .unauthorized = error {
+                session.handleUnauthorized()
+            } else {
+                chat.error = ChatErrorText.describe(error)
+            }
+        } catch {
+            chat.error = "Could not update the sign-in."
+        }
     }
 
     @ViewBuilder

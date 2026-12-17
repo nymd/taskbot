@@ -8,6 +8,7 @@ struct ChatListView: View {
     @Binding var opened: ChatTarget?
 
     @State private var showsCreateSheet = false
+    @State private var showsCreateGroupSheet = false
 
     var body: some View {
         List {
@@ -29,18 +30,35 @@ struct ChatListView: View {
         .navigationTitle("Chats")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showsCreateSheet = true
+                Menu {
+                    Button("New channel") {
+                        showsCreateSheet = true
+                    }
+                    Button("New group chat") {
+                        showsCreateGroupSheet = true
+                    }
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("New channel")
+                .accessibilityLabel("New")
             }
         }
         .sheet(isPresented: $showsCreateSheet) {
             if case .signedIn(let client) = session.state {
                 ChannelCreateSheet(client: client, onCreated: {
                     Task { await model.reload(client: client) }
+                }, onUnauthorized: {
+                    session.handleUnauthorized()
+                })
+            }
+        }
+        .sheet(isPresented: $showsCreateGroupSheet) {
+            if case .signedIn(let client) = session.state {
+                GroupCreateSheet(bots: model.bots, client: client, onCreated: { id in
+                    Task {
+                        await model.reload(client: client)
+                        opened = ChatTarget(botId: id, channelId: nil)
+                    }
                 }, onUnauthorized: {
                     session.handleUnauthorized()
                 })
