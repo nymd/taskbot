@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Bot, Routine } from '@shared/types';
 import { ApiError, api } from '../../lib/api';
@@ -141,7 +141,7 @@ function RoutineRow({ r, bot }: { r: Routine; bot: Bot }) {
   );
 }
 
-export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea, search, onSearch, selectedId, onSelect, onAdded, onPatched, addRef }: {
+export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea, search, onSearch, selectedId, onSelect,   onAdded, onPatched, addRef, onRetry }: {
   tasks: WorkspaceTask[] | null;
   loadError: string | null;
   sections: TaskSection[];
@@ -157,6 +157,7 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
   onPatched: (t: WorkspaceTask) => void;
   /** Ref to the add-a-task form; the empty detail pane focuses it via "Add a task". */
   addRef?: React.MutableRefObject<HTMLFormElement | null>;
+  onRetry?: () => void;
 }) {
   const formFactor = useFormFactor();
   const bots = useStore((s) => s.bots);
@@ -215,24 +216,23 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
     }
   };
 
-  // Which to-dos have an email draft waiting. Fetched once per list render cycle for the visible
-  // rows; the row that has one leads with "Review draft" instead of "Start". Keyed on the task
-  // state and updatedAt as well as the ids, so a draft changing on a to-do refetches its flag.
+  // Which to-dos have an email draft waiting. Fetched for the visible to-do rows; the row that has
+  // one leads with "Review draft" instead of "Start". Refetches when the tasks array itself is
+  // reloaded, because a draft change does not bump the task's updated_at.
   const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
-  const draftFetchKey = (tasks ?? []).filter((t) => t.state === 'todo').map((t) => `${t.id}:${t.updatedAt}`).join(',');
+  const todoTasks = useMemo(() => (tasks ?? []).filter((t) => t.state === 'todo'), [tasks]);
   useEffect(() => {
-    const ids = draftFetchKey ? draftFetchKey.split(',') : [];
-    if (ids.length === 0) { setDraftIds(new Set()); return; }
+    if (todoTasks.length === 0) { setDraftIds(new Set()); return; }
     let alive = true;
-    Promise.all(ids.map(async (id) => {
+    Promise.all(todoTasks.map(async (t) => {
       try {
-        const { drafts } = await tasksApi.drafts(id);
-        return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown') ? id : null;
+        const { drafts } = await tasksApi.drafts(t.id);
+        return drafts.some((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown') ? t.id : null;
       } catch { return null; }
     }))
       .then((res) => { if (alive) setDraftIds(new Set(res.filter((x): x is string => x !== null))); });
     return () => { alive = false; };
-  }, [draftFetchKey]);
+  }, [todoTasks]);
 
   // An active search overrides a user-collapsed section and expands everything.
   const isCollapsed = (s: TaskSection): boolean => searching ? false : collapsed[s.key] ?? (s.key === 'resolved' && s.items.length > 4);
@@ -302,10 +302,15 @@ export function TaskList({ tasks, loadError, sections, tab, onTab, area, onArea,
         </button>
       </form>
       {addErr && <div className="ws-error" role="alert">{addErr}</div>}
-      {loadError && <div className="ws-error" role="alert">{loadError}</div>}
+      {loadError && (
+        <div className="ws-error" role="alert">
+          <span>{loadError}</span>
+          {onRetry && <button type="button" className="link-btn link-btn--small" onClick={onRetry}>Retry</button>}
+        </div>
+      )}
       <div className="ws-scroll">
         {tasks === null ? (
-          <div className="cfg-empty cfg-empty--flat">Loading…</div>
+          loadError ? null : <div className="cfg-empty cfg-empty--flat">Loading…</div>
         ) : tab === 'scheduled' ? (
           routineErr ? (
             <div className="ws-error" role="alert">{routineErr}</div>

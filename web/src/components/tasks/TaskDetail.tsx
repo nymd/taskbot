@@ -147,7 +147,6 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
       setFailed({ label: 'Delete task', message: errorMessage(e, 'Could not delete the task.'), retry: remove });
     });
   };
-
   const start = async () => {
     try {
       await tasksApi.start(task.id);
@@ -203,7 +202,7 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
             <Icon name="more" size={18} opacity={0.66} />
           </button>
           {menu && <Menu align="right" onClose={() => setMenu(false)} items={[
-            { label: task.state === 'done' ? 'Mark not done' : 'Mark done', hint: task.state === 'done' ? 'Reversible — it comes back to the list' : 'Reversible — it stays in the list under Resolved', onSelect: complete },
+            { label: 'Mark done', hint: 'Not reversible — it stays in the list under Resolved', onSelect: complete },
             { label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove },
           ]} />}
         </span>
@@ -212,9 +211,11 @@ export function TaskDetail({ task, index, count, onPrev, onNext, onBack }: {
           <button type="button" className="task-detail__navbtn" onClick={onPrev} disabled={index <= 0} aria-label="Previous task">‹</button>
           <button type="button" className="task-detail__navbtn" onClick={onNext} disabled={index < 0 || index >= count - 1} aria-label="Next task">›</button>
         </div>
-        <button type="button" className="task-detail__check icon-btn icon-btn--plain" onClick={complete} aria-label="Mark resolved" title="Mark resolved">
-          <Icon name="check" size={18} opacity={0.66} />
-        </button>
+        {task.state !== 'done' && (
+          <button type="button" className="task-detail__check icon-btn icon-btn--plain" onClick={complete} aria-label="Mark done" title="Mark done — it stays in the list under Resolved">
+            <Icon name="check" size={18} opacity={0.66} />
+          </button>
+        )}
       </header>
 
       <div className="task-detail__body">

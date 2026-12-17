@@ -105,6 +105,7 @@ export function TasksScreen() {
       onAdded={addTask}
       onPatched={patchTask}
       addRef={addRef}
+      onRetry={() => setReload((n) => n + 1)}
     />
   );
 

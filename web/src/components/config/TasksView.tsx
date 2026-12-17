@@ -68,16 +68,16 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
     } finally { setBusy(false); }
   };
 
-  const dismiss = async () => {
-    if (!confirm('Dismiss this task? It is deleted for good and cannot come back.')) return;
+  const remove = async () => {
+    if (!confirm('Delete this task? It is deleted for good and cannot come back.')) return;
     setBusy(true);
     try {
       await api.deleteTask(t.id);
       useConfigUI.getState().bump(`tasks:${bot?.id ?? ''}`);
       setErr(null); setRetry(null);
     } catch (e) {
-      setErr(e instanceof Error && e.message ? e.message : 'Could not dismiss the task.');
-      setRetry(() => dismiss);
+      setErr(e instanceof Error && e.message ? e.message : 'Could not delete the task.');
+      setRetry(() => remove);
     } finally { setBusy(false); }
   };
 
@@ -99,8 +99,7 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
             onClick={complete}
             disabled={busy}
             aria-label={`Mark ${t.title} done`}
-            title="Mark done — it stays in the list under Done"
-          >
+            title="Mark done — it stays in the list under Done"          >
             <span className="task-row__complete-ring" aria-hidden />
           </button>
         )}
@@ -113,8 +112,8 @@ function TaskRow({ t, bot }: { t: Task; bot?: Bot }) {
           </button>
           {menu && (
             <Menu align="right" onClose={() => setMenu(false)} items={[
-              ...(done ? [] : [{ label: 'Mark done', hint: 'Reversible — it stays in the list under Done', onSelect: complete }]),
-              { label: 'Dismiss', hint: 'Permanent — it cannot come back', danger: true, onSelect: dismiss },
+              ...(done ? [] : [{ label: 'Mark done', hint: 'Not reversible — it stays in the list under Done', onSelect: complete }]),
+              { label: 'Delete', hint: 'Permanent — it cannot come back', danger: true, onSelect: remove },
             ]} />
           )}
         </span>
