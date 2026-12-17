@@ -134,9 +134,9 @@ test('a task without a thread has no row entries', () => {
 
 test('a plan is one entry per step, on the thread only', () => {
   const t = mkTask({ helper: true });
-  row(t.thread, 1, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'done', args: { steps: ['Research', 'Draft', 'Send'] } }, T0 + 1);
-  row(t.thread, 2, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'running', args: { steps: ['Elsewhere'] } }, T0 + 2);
-  row(t.helper!, 1, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'done', args: { steps: ['Helper plan'] } }, T0 + 3);
+  row(t.thread, 1, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'done', args: { steps: [{ title: 'Research' }, { title: 'Draft' }, { title: 'Send' }] } }, T0 + 1);
+  row(t.thread, 2, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'running', args: { steps: [{ title: 'Elsewhere' }] } }, T0 + 2);
+  row(t.helper!, 1, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'done', args: { steps: [{ title: 'Helper plan' }] } }, T0 + 3);
 
   const tl = buildTimeline(A, t.taskId);
   assert.deepEqual(
@@ -270,7 +270,7 @@ test('a corrupt row does not throw', () => {
   row(t.thread, 3, 'card', 'null', T0 + 3);
   row(t.thread, 4, 'tool-call', '[1,2,3]', T0 + 4);
   row(t.thread, 5, 'message', { role: 42, text: 7 }, T0 + 5);
-  row(t.thread, 6, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'done', args: { steps: [1, null, 'Good step'] } }, T0 + 6);
+  row(t.thread, 6, 'tool-call', { type: 'tool-call', name: 'set_task_plan', status: 'done', args: { steps: [{ title: 42 }, 1, null, { title: 'Good step' }] } }, T0 + 6);
   row(t.thread, 7, 'message', { type: 'message', role: 'user', text: 'Fine' }, T0 + 7);
 
   const tl = buildTimeline(A, t.taskId);

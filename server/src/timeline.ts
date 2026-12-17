@@ -56,8 +56,15 @@ function threadBotsOf(threadBotId: string, userId: string): { id: string; genera
  * already carries. Read across every generation, so a cleared conversation does not make the next
  * message look like a brief. Null when the thread holds no user message.
  */
-function firstUserMessage(threadBotId: string): string | null {
-  const rows = db.prepare("SELECT seq, created_at, body FROM rows WHERE bot_id=? AND kind='message' ORDER BY created_at, seq").all(threadBotId) as {
+function firstUserMessage(threadBotId: string, userId: string): string | null {
+  const rows = db
+    .prepare(
+      `SELECT r.seq, r.created_at, r.body
+         FROM rows r JOIN bots b ON b.id=r.bot_id AND b.user_id=?
+        WHERE r.bot_id=? AND r.kind='message'
+        ORDER BY r.created_at, r.seq`,
+    )
+    .all(userId, threadBotId) as {
     seq: number;
     created_at: number;
     body: string;
@@ -98,7 +105,7 @@ export function buildTimeline(userId: string, taskId: string): TimelineEntry[] {
 
   const threadId = str(task.thread_bot_id);
   if (threadId) {
-    const firstUser = firstUserMessage(threadId);
+    const firstUser = firstUserMessage(threadId, userId);
     const bots = threadBotsOf(threadId, userId);
     for (const bot of bots) {
       const isThread = bot.id === threadId;
@@ -151,7 +158,7 @@ export function buildTimeline(userId: string, taskId: string): TimelineEntry[] {
           // One entry per step of the plan, each step's own text as its title.
           const steps = Array.isArray(args.steps) ? args.steps : [];
           for (const step of steps) {
-            const title = str(step);
+            const title = step && typeof step === 'object' ? str((step as Record<string, unknown>).title) : str(step);
             if (!title) continue;
             out.push({ at, kind: 'plan', title: line(title, TITLE_MAX), detail: '', ref });
           }
