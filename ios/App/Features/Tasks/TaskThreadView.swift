@@ -9,7 +9,7 @@ struct TaskThreadView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            ForEach(threads, id: \.seq) { row in
+            ForEach(visibleThreads, id: \.seq) { row in
                 threadRow(row)
             }
             if !collapsedStepLabels.isEmpty {
@@ -47,6 +47,13 @@ struct TaskThreadView: View {
             }
         }
         return nil
+    }
+
+    /// The rows that render individually: everything up to and including the last assistant
+    /// message. Earlier rows are replaced by the "N earlier steps" disclosure.
+    private var visibleThreads: [Row] {
+        guard let boundary = lastAssistantIndex else { return threads }
+        return Array(threads[boundary...])
     }
 
     /// Non-message rows before the last assistant message, collapsed into one line.
