@@ -1,5 +1,6 @@
 import { db, now } from './db.js';
 import './db-config.js';
+import './agent/origin.js';
 import { env } from './env.js';
 import { llmClient } from './llm.js';
 import { getLive } from './store.js';
@@ -91,6 +92,7 @@ export async function sweepConversationTitles(at: number = now()): Promise<void>
       FROM rows r
       JOIN bots b ON b.id = r.bot_id AND COALESCE(b.hidden, 0) = 0 AND COALESCE(b.kind, 'agent') <> 'room'
       LEFT JOIN conversation_titles t ON t.bot_id = r.bot_id AND t.generation = r.generation
+      WHERE NOT EXISTS (SELECT 1 FROM autonomy_settings s WHERE s.user_id = b.user_id AND s.paused_all = 1)
       GROUP BY r.bot_id, r.generation
       HAVING SUM(r.kind = 'message') >= 3 AND t.bot_id IS NULL
       ORDER BY lastAt ASC

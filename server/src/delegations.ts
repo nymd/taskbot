@@ -4,6 +4,7 @@ import { db, now } from './db.js';
 import { ensureComputer, existingComputerId } from './computer.js';
 import { orgo, OrgoError } from './orgo.js';
 import { fileItem, resolveByKey } from './inbox.js';
+import { isFullyPaused } from './agent/origin.js';
 import './p2-schema.js';
 
 /**
@@ -168,69 +169,99 @@ function fileDelegationItem(row: DelegationRow): void {
 }
 
 let ticking = false;
+let tickAgain = false;
 
-/** Poll every running row once. `at` is injectable for tests. */
-export async function delegationsTick(at: number = now()): Promise<void> {
-  if (ticking) return;
-  ticking = true;
-  try {
-    const rows = db.prepare(`SELECT * FROM delegations WHERE status='running' ORDER BY created_at`).all() as DelegationRow[];
-    for (const row of rows) {
+/** One pass over the running rows; a fully paused user's unfinished run is killed. */
+async function tickOnce(at: number): Promise<void> {
+  const rows = db.prepare(`SELECT * FROM delegations WHERE status='running' ORDER BY created_at`).all() as DelegationRow[];
+  for (const row of rows) {
+    const paused = isFullyPaused(row.user_id);
+    try {
+      const dir = `${DELEGATIONS_DIR}/${row.id}`;
+      const command = `if [ -f ${dir}/exit ]; then cat ${dir}/exit; else echo none; fi; echo ---; tail -c 20000 ${dir}/out.txt 2>/dev/null`;
+      let poll: { output: string; exit_code: number } | null = null;
       try {
-        const dir = `${DELEGATIONS_DIR}/${row.id}`;
-        const command = `if [ -f ${dir}/exit ]; then cat ${dir}/exit; else echo none; fi; echo ---; tail -c 20000 ${dir}/out.txt 2>/dev/null`;
-        let poll: { output: string; exit_code: number } | null = null;
-        try {
-          poll = await run(row.user_id, command, 30);
-        } catch (e) {
-          if (isComputerGone(e)) {
-            finishComputerGone(row.id, row.user_id, at);
-            continue;
-          }
-          // A failed poll call leaves the row alone — unless it is older than 24 h.
+        poll = await run(row.user_id, command, 30);
+      } catch (e) {
+        if (isComputerGone(e)) {
+          finishComputerGone(row.id, row.user_id, at);
+          continue;
         }
-        if (poll) {
-          const text = poll.output ?? '';
-          const sep = text.indexOf('\n---\n');
-          const exitPart = (sep >= 0 ? text.slice(0, sep) : text).trim();
-          if (/^[0-9]+$/.test(exitPart)) {
-            const status = exitPart === '0' ? 'review' : 'failed';
-            const result = sep >= 0 ? text.slice(sep + 5) : '';
-            if (finish(row.id, status, result, at)) {
-              const fresh = getRow(row.user_id, row.id);
-              if (fresh) fileDelegationItem(fresh);
-            }
-            continue;
-          }
-        }
-        const age = at - (row.started_at ?? row.created_at);
-        if (age > TWENTY_FOUR_HOURS_MS) {
-          if (finish(row.id, 'failed', 'timed out after 24 hours', at)) {
+        // A failed poll call leaves the row alone — unless it is older than 24 h.
+      }
+      if (poll) {
+        const text = poll.output ?? '';
+        const sep = text.indexOf('\n---\n');
+        const exitPart = (sep >= 0 ? text.slice(0, sep) : text).trim();
+        if (/^[0-9]+$/.test(exitPart)) {
+          const status = exitPart === '0' ? 'review' : 'failed';
+          const result = sep >= 0 ? text.slice(sep + 5) : '';
+          if (finish(row.id, status, result, at)) {
             const fresh = getRow(row.user_id, row.id);
             if (fresh) fileDelegationItem(fresh);
           }
           continue;
         }
-        if (age > TWO_HOURS_MS) {
-          let killed: boolean;
-          try {
-            killed = await killRun(row.user_id, row.id);
-          } catch (e) {
-            if (!isComputerGone(e)) throw e;
-            finishComputerGone(row.id, row.user_id, at);
-            continue;
-          }
-          if (killed) {
-            if (finish(row.id, 'failed', 'timed out after 2 hours', at)) {
-              const fresh = getRow(row.user_id, row.id);
-              if (fresh) fileDelegationItem(fresh);
-            }
+      }
+      if (paused) {
+        // A run that already exited was recorded above; anything still going is killed, never left running.
+        let killed: boolean;
+        try {
+          killed = await killRun(row.user_id, row.id);
+        } catch (e) {
+          if (!isComputerGone(e)) throw e;
+          finishComputerGone(row.id, row.user_id, at);
+          continue;
+        }
+        // A failed kill leaves the row running for the next tick.
+        if (killed && finish(row.id, 'failed', 'cancelled by pause', at)) {
+          const fresh = getRow(row.user_id, row.id);
+          if (fresh) fileDelegationItem(fresh);
+        }
+        continue;
+      }
+      const age = at - (row.started_at ?? row.created_at);
+      if (age > TWENTY_FOUR_HOURS_MS) {
+        if (finish(row.id, 'failed', 'timed out after 24 hours', at)) {
+          const fresh = getRow(row.user_id, row.id);
+          if (fresh) fileDelegationItem(fresh);
+        }
+        continue;
+      }
+      if (age > TWO_HOURS_MS) {
+        let killed: boolean;
+        try {
+          killed = await killRun(row.user_id, row.id);
+        } catch (e) {
+          if (!isComputerGone(e)) throw e;
+          finishComputerGone(row.id, row.user_id, at);
+          continue;
+        }
+        if (killed) {
+          if (finish(row.id, 'failed', 'timed out after 2 hours', at)) {
+            const fresh = getRow(row.user_id, row.id);
+            if (fresh) fileDelegationItem(fresh);
           }
         }
-      } catch (e: any) {
-        console.warn('[delegations] tick failed for', row.id, e?.message ?? String(e));
       }
+    } catch (e: any) {
+      console.warn('[delegations] tick failed for', row.id, e?.message ?? String(e));
     }
+  }
+}
+
+/** Poll every running row once. A call that arrives while a pass is running makes one more pass. */
+export async function delegationsTick(at: number = now()): Promise<void> {
+  if (ticking) {
+    tickAgain = true;
+    return;
+  }
+  ticking = true;
+  try {
+    do {
+      tickAgain = false;
+      await tickOnce(at);
+    } while (tickAgain);
   } finally {
     ticking = false;
   }

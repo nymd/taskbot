@@ -8,6 +8,7 @@ import { getBotRow, getLive, scrubSelfItem } from '../store.js';
 import { compactionMethod, buildStructuredRequest, parseLlmJson } from './llm-compat.js';
 import { archiveItems } from './history-archive.js';
 import { isContextOverflow } from './context-window.js';
+import { isFullyPaused } from './origin.js';
 
 /**
  * Memory over time:
@@ -232,6 +233,8 @@ export function setCompactorForTests(fn: CompactorForTests | null): void {
  * Returns the history to send.
  */
 export async function maybeCompact(botId: string, items: any[], opts: { force?: boolean; limit?: number; transcriptChars?: number } = {}): Promise<any[]> {
+  const owner = getBotRow(botId);
+  if (owner && isFullyPaused(owner.user_id)) return items;
   const limit = opts.limit ?? memoryConfig.compactChars;
   const transcriptChars = opts.transcriptChars ?? 200_000;
   const before = historySize(botId, items);
@@ -382,6 +385,8 @@ export interface ConsolidateResult { added: string[]; skipped: number; considere
 export async function consolidateBot(botId: string, opts: { upTo?: number } = {}): Promise<ConsolidateResult> {
   const bot = getBotRow(botId);
   if (!bot) return { added: [], skipped: 0, considered: 0 };
+  // A full pause leaves memory_jobs untouched so the messages are consolidated after resume.
+  if (isFullyPaused(bot.user_id)) return { added: [], skipped: 0, considered: 0 };
   const job = db.prepare('SELECT last_consolidated_at FROM memory_jobs WHERE bot_id=?').get(botId) as any;
   const since = job?.last_consolidated_at ?? 0;
   const upTo = opts.upTo ?? now();
