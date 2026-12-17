@@ -116,9 +116,15 @@ function wakeText(kind: 'morning' | 'evening' | 'weekly', date: string): string 
     weekly:
       'Cover: progress on objectives, which commitments are still open and which are overdue, what slipped, and next week\'s main dates.',
   };
+  const extra =
+    kind === 'morning'
+      ? 'Also call save_day_plan with mode "replace" and today\'s date, covering today\'s calendar, commitments and open tasks. ' +
+        'save_day_plan is allowed because it only writes Taskbot\'s own plan for the user; every calendar stays read-only. '
+      : '';
   return (
     `[briefing: ${kind} ${date}] Write the ${kind} briefing. ` +
     sections[kind] + ' ' + SAFETY +
+    extra +
     'File exactly one file_finding with kind "finding", a short title, the briefing itself in body (under 4000 characters), ' +
     `dedupe_key "briefing:${kind}:${date}" and priority "normal". Then call stay_silent.`
   );
