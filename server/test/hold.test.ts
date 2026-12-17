@@ -184,6 +184,33 @@ test('a deferred trigger behind a parked approval is held, and the approval rele
   assert.equal(modelCalls, 3, 'the resume turn and the released trigger each made one model call');
 });
 
+test('a new message behind a held resume defers itself so the approved action runs first', async () => {
+  seed('bh_heldresume');
+  const userId = 'u_bh_heldresume';
+  // Park a real approval batch: one GMAIL_SEND_EMAIL ask.
+  const approvalId = await parkAsk('bh_heldresume');
+  assert.equal(db.prepare('SELECT status FROM approvals WHERE id=?').get(approvalId)!.status, 'pending');
+  // Pause, approve, unpause without releasing the holds.
+  setFullPause(userId, true);
+  resolveApproval(userId, approvalId, 'allow');
+  setFullPause(userId, false);
+  // The resume is held behind the pause; a new user message must not close the parked batch.
+  modelCalls = 2; // the parked turn made one call; the resume will make another
+  await enqueue('bh_heldresume', { type: 'user', text: 'a fresh message' });
+  await botQueue('bh_heldresume');
+  // The approved tool ran: no card was closed as "Skipped" and the batch is gone.
+  const statuses = (db.prepare('SELECT * FROM approvals WHERE bot_id=?').all('bh_heldresume') as any[]).map((r) => r.status);
+  assert.deepEqual(statuses, ['allowed'], 'the approval was allowed and ran');
+  const rows = listRows('bh_heldresume');
+  const skipped = rows.filter((r) => (r.body as any).summary === 'Skipped' || String((r.body as any).output ?? '').includes('Skipped'));
+  assert.equal(skipped.length, 0, 'nothing was closed as "Skipped"');
+  assert.ok(!db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get('bh_heldresume'), 'the parked batch is closed by the resume');
+  // The new message was processed after the approved action ran.
+  assert.ok(historyText('bh_heldresume').includes('a fresh message'), 'the new message ran');
+  assert.equal(readHeldForBot('bh_heldresume').length, 0, 'no hold is left behind');
+  assert.equal(modelCalls, 4, 'resume and the new message each made two model calls');
+});
+
 test('an expired self approval releases the turns held behind it', async () => {
   seed('bh_exp');
   seedParked('bh_exp', 'ap_bh_exp', 'pending', 'self', 8);

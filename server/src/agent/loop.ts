@@ -419,14 +419,28 @@ async function runTurn(botId: string, trigger: Trigger) {
     addHold(userId, botId, trigger, 'approval');
     return;
   }
-  // A held resume from an approval during a full pause: release it before this turn runs.
+  // A held resume from an approval during a full pause: release it first. The resume is queued behind
+  // this turn, so this turn defers itself: it enqueues the resume, then itself after it, and touches
+  // nothing else (no live state, no history, no pending batch). Carrying on would find the parked
+  // batch and close it as "Skipped" before the approved action ever ran.
   if (trigger.type !== 'resume') {
     const held = readHeldForBot(botId);
+    let releasedResume = false;
     for (const h of held) {
       if (h.trigger.type === 'resume') {
         const claimed = claimHeld(h.id);
-        if (claimed) enqueue(botId, claimed.trigger);
+        if (claimed) {
+          enqueue(botId, claimed.trigger);
+          releasedResume = true;
+        }
       }
+    }
+    if (releasedResume) {
+      // Defer: re-enqueue this trigger after the resume. The resume is already queued, so enqueueing
+      // this trigger now chains it behind the resume. The current turn returns, the resume runs,
+      // then this trigger runs.
+      enqueue(botId, trigger);
+      return;
     }
   }
   const ctrl = new AbortController();
