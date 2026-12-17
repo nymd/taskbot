@@ -12,7 +12,7 @@ struct ChatsRootView: View {
     var body: some View {
         ChatListView(model: model, path: $path)
             .navigationDestination(for: ChatDestination.self) { destination in
-                ChatScreenView(destination: destination, model: model)
+                ChatView(destination: destination, model: model)
             }
             .task {
                 await reload()
