@@ -71,7 +71,7 @@ final class InboxStore {
         }
         repeat {
             reloadAgain = false
-            guard let client else { return }
+            guard reloadGeneration == generation, self.client === client else { return }
             do {
                 let fetched = try await client.inbox(status: .open)
                 guard reloadGeneration == generation, self.client === client else { return }
