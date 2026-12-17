@@ -77,7 +77,7 @@ struct DocumentDetailView: View {
                 .foregroundStyle(Theme.textSecondary)
             Picker("Version", selection: Binding(
                 get: { model.selectedVersion ?? 0 },
-                set: { model.selectedVersion = $0 }
+                set: { model.selectVersion($0) }
             )) {
                 ForEach(detail.versions, id: \.version) { version in
                     Text(pickerLabel(version)).tag(version.version)

@@ -56,6 +56,11 @@ final class DocumentsModel {
         }
     }
 
+    /// Changes the selected version (from the version picker).
+    func selectVersion(_ version: Int) {
+        selectedVersion = version
+    }
+
     /// The version the detail shows, when one is selected and loaded.
     var currentVersion: DeliverableVersion? {
         guard let selectedVersion else { return nil }
