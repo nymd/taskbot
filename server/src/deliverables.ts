@@ -4,12 +4,23 @@ import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import './p2-schema.js';
 
+/**
+ * The channel scope a Bot's writes belong to: the Bot id of the channel thread above it, or null for
+ * the user's main chat. Loaded on first use — a static import here would close
+ * channels -> agent/loop -> tools -> these tools while they are still initialising.
+ */
+let scopeOf: ((botId: string | null | undefined) => string | null) | null = null;
+async function channelScopeOf(botId: string | null | undefined): Promise<string | null> {
+  if (!scopeOf) scopeOf = (await import('./channels.js')).channelScopeOf;
+  return scopeOf(botId);
+}
+
 export type DeliverableOrigin = 'user' | 'routine' | 'self';
 export type DeliverableStatus = 'proposed' | 'accepted';
 
 export interface DeliverableSummary { id: string; title: string; latestVersion: number; latestStatus: DeliverableStatus; updatedAt: number }
 export interface DeliverableVersion { version: number; title: string; text: string; origin: DeliverableOrigin; status: DeliverableStatus; createdAt: number }
-export interface SaveDeliverableInput { id?: string | null; baseVersion?: number | null; title: string; text: string; botId?: string | null }
+export interface SaveDeliverableInput { id?: string | null; baseVersion?: number | null; title: string; text: string; botId?: string | null; channelBotId?: string | null }
 export interface SavedDeliverable { id: string; version: number; status: DeliverableStatus }
 export interface ReadDeliverablePage { id: string; version: number; latest_version: number; title: string; text: string; status: DeliverableStatus; offset: number; total: number; next_offset: number | null }
 export interface ReadDeliverableWaiting { id: string; latest_version: number; note: string }
@@ -68,6 +79,27 @@ function versionRow(r: any): DeliverableVersion {
 
 const owned = (userId: string, id: string) => db.prepare('SELECT * FROM deliverables WHERE id=? AND user_id=?').get(id, userId) as any;
 
+/**
+ * The clause that keeps a turn inside its own channel: rows written in the scope the turn runs in.
+ * A NULL `channel_bot_id` is the user's main scope, so a NULL turn scope matches only those. `IS`
+ * rather than `=` because NULL = NULL is never true. `undefined` means no restriction at all, which
+ * is what the owner's HTTP routes pass.
+ */
+const inScope = (scope: string | null | undefined): { sql: string; args: any[] } =>
+  scope === undefined
+    ? { sql: '', args: [] }
+    : scope === null
+      ? { sql: ' AND channel_bot_id IS NULL', args: [] }
+      : { sql: ' AND channel_bot_id IS ?', args: [scope] };
+
+/** The document the user owns, when it also lives in this turn's scope; null otherwise. */
+const ownedInScope = (userId: string, id: string, scope: string | null | undefined) => {
+  const row = owned(userId, id);
+  if (!row) return null;
+  if (scope === undefined) return row;
+  return (row.channel_bot_id ?? null) === (scope ?? null) ? row : null;
+};
+
 const latestVersionOf = (deliverableId: string) =>
   (db.prepare('SELECT MAX(version) AS v FROM deliverable_versions WHERE deliverable_id=?').get(deliverableId) as any)?.v ?? null;
 
@@ -87,7 +119,7 @@ export function listDeliverables(userId: string): DeliverableSummary[] {
   return rows.map((r) => ({ id: r.id, title: r.title, latestVersion: r.latest_version, latestStatus: r.latest_status, updatedAt: r.updated_at }));
 }
 
-/** One deliverable with every version, newest first; null when the id is unknown or belongs to another user. */
+/** One deliverable with every version, newest first; null when the id is unknown, belongs to another user or to another channel. */
 export function getDeliverable(userId: string, id: string): { item: DeliverableSummary; versions: DeliverableVersion[] } | null {
   const row = owned(userId, id);
   if (!row) return null;
@@ -138,21 +170,22 @@ function keepVersions(deliverableId: string): void {
  * Write a new version. Without `id` this starts a document at version 1; with `id` the caller must name the
  * `base_version` they last read, and a stale one is refused rather than overwritten.
  */
-export function saveDeliverable(userId: string, input: SaveDeliverableInput, origin?: DeliverableOrigin | null): SavedDeliverable {
+export async function saveDeliverable(userId: string, input: SaveDeliverableInput, origin?: DeliverableOrigin | null): Promise<SavedDeliverable> {
   const title = checkTitle(input?.title);
   const text = checkText(input?.text);
   const status = statusForOrigin(origin);
   const filed = originOf(origin);
   const t = clock();
   const requested = typeof input?.id === 'string' ? input.id.trim() : '';
-  const existing = requested ? owned(userId, requested) : null;
+  const scope = await channelScopeOf(input?.botId);
+  const existing = requested ? ownedInScope(userId, requested, scope) : null;
   if (requested && !existing) throw new DeliverableError('not found');
   if (existing) {
     const latest = latestVersionOf(existing.id) ?? 0;
     const base = input?.baseVersion;
     if (typeof base !== 'number' || !Number.isInteger(base) || base !== latest) throw new DeliverableError('stale base_version; read it again');
     db.transaction(() => {
-      db.prepare('UPDATE deliverables SET bot_id=?, updated_at=? WHERE id=?').run(input?.botId ?? existing.bot_id ?? null, t, existing.id);
+      db.prepare('UPDATE deliverables SET bot_id=?, channel_bot_id=?, updated_at=? WHERE id=?').run(input?.botId ?? existing.bot_id ?? null, scope, t, existing.id);
       insertVersion(existing.id, latest + 1, title, text, filed, status, t);
       keepVersions(existing.id);
     })();
@@ -162,7 +195,7 @@ export function saveDeliverable(userId: string, input: SaveDeliverableInput, ori
   if (count >= PER_USER_MAX) throw new DeliverableError(`the user already has ${PER_USER_MAX} documents`);
   const id = newId('dlv');
   db.transaction(() => {
-    db.prepare('INSERT INTO deliverables(id,user_id,bot_id,created_at,updated_at) VALUES (?,?,?,?,?)').run(id, userId, input?.botId ?? null, t, t);
+    db.prepare('INSERT INTO deliverables(id,user_id,bot_id,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(id, userId, input?.botId ?? null, scope, t, t);
     insertVersion(id, 1, title, text, filed, status, t);
   })();
   return { id, version: 1, status };
@@ -175,8 +208,8 @@ export function saveDeliverable(userId: string, input: SaveDeliverableInput, ori
  * arrives whole and `next_offset` is the offset of the first character the page did not return. An id the user
  * does not own looks exactly like an unknown id.
  */
-export function readDeliverable(userId: string, id: string, origin: DeliverableOrigin | undefined | null, offset?: number): ReadDeliverablePage | ReadDeliverableWaiting {
-  if (!owned(userId, id)) return { id, latest_version: 0, note: 'waiting for the user to review it' };
+export function readDeliverable(userId: string, id: string, origin: DeliverableOrigin | undefined | null, offset?: number, scope: string | null | undefined = null): ReadDeliverablePage | ReadDeliverableWaiting {
+  if (!ownedInScope(userId, id, scope)) return { id, latest_version: 0, note: 'waiting for the user to review it' };
   const latest = latestVersionOf(id) ?? 0;
   const row = newestVisible(id, origin);
   if (!row) return { id, latest_version: latest, note: 'waiting for the user to review it' };
@@ -213,9 +246,10 @@ export function readDeliverable(userId: string, id: string, origin: DeliverableO
   return page(end);
 }
 
-/** Up to 50 documents, newest first, under the title of the newest version this origin may see. */
-export function listDeliverableTitles(userId: string, origin: DeliverableOrigin | undefined | null): { id: string; latest_version: number; title?: string }[] {
-  const rows = db.prepare('SELECT id FROM deliverables WHERE user_id=? ORDER BY updated_at DESC, id DESC LIMIT ?').all(userId, LIST_MAX) as any[];
+/** Up to 50 documents of this scope, newest first, under the title of the newest version this origin may see. */
+export function listDeliverableTitles(userId: string, origin: DeliverableOrigin | undefined | null, scope: string | null | undefined = null): { id: string; latest_version: number; title?: string }[] {
+  const s = inScope(scope);
+  const rows = db.prepare(`SELECT id FROM deliverables WHERE user_id=?${s.sql} ORDER BY updated_at DESC, id DESC LIMIT ?`).all(userId, ...s.args, LIST_MAX) as any[];
   return rows.map((r) => {
     const row = newestVisible(r.id, origin);
     return row ? { id: r.id, latest_version: latestVersionOf(r.id) ?? 0, title: row.title } : { id: r.id, latest_version: latestVersionOf(r.id) ?? 0 };

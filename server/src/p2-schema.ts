@@ -56,3 +56,11 @@ CREATE TABLE IF NOT EXISTS self_turn_log (
 );
 CREATE INDEX IF NOT EXISTS self_turn_log_user_at ON self_turn_log(user_id, at);
 `);
+
+// Idempotent column migration for deliverables, which this module creates after db.ts has loaded.
+// channel_bot_id is the Bot of the channel thread a document was written in, or NULL for the user's
+// main scope: documents and commitments stay in the channel they were made in.
+{
+  const cols = db.prepare('PRAGMA table_info(deliverables)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'channel_bot_id')) db.exec('ALTER TABLE deliverables ADD COLUMN channel_bot_id TEXT');
+}

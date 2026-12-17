@@ -1,6 +1,16 @@
 import type { ToolDef } from './tools.js';
 import { PAGE_CHARS, TEXT_MAX, TITLE_MAX, readDeliverable as readDocument, saveDeliverable as saveDocument, listDeliverableTitles } from '../deliverables.js';
 
+/**
+ * The Bot id of the channel thread a turn runs in, or null for the user's main chat. Imported on
+ * first use: a static import here would close channels -> agent/loop -> tools -> these tools.
+ */
+let scopeOf: ((botId: string | null | undefined) => string | null) | null = null;
+async function channelScopeOf(botId: string | null | undefined): Promise<string | null> {
+  if (!scopeOf) scopeOf = (await import('../channels.js')).channelScopeOf;
+  return scopeOf(botId);
+}
+
 const SUMMARY = 'Worked on a document';
 
 const saveDeliverable: ToolDef = {
@@ -23,7 +33,7 @@ const saveDeliverable: ToolDef = {
     const id = typeof a.id === 'string' && a.id.trim() !== '' ? a.id.trim() : undefined;
     const base = a.base_version === undefined || a.base_version === null ? undefined : Number(a.base_version);
     try {
-      const saved = saveDocument(ctx.userId, { id: id ?? null, baseVersion: base, title: a.title, text: a.text, botId: ctx.botId }, ctx.origin);
+      const saved = await saveDocument(ctx.userId, { id: id ?? null, baseVersion: base, title: a.title, text: a.text, botId: ctx.botId }, ctx.origin);
       return { output: JSON.stringify({ id: saved.id, version: saved.version, status: saved.status }), summary: SUMMARY };
     } catch (e: any) {
       return { output: String(e?.message ?? e), summary: SUMMARY };
@@ -49,7 +59,7 @@ const readDeliverableTool: ToolDef = {
     const id = typeof a.id === 'string' ? a.id.trim() : '';
     const offset = a.offset === undefined || a.offset === null ? 0 : Number(a.offset);
     try {
-      return { output: JSON.stringify(readDocument(ctx.userId, id, ctx.origin, offset)), summary: SUMMARY };
+      return { output: JSON.stringify(readDocument(ctx.userId, id, ctx.origin, offset, await channelScopeOf(ctx.botId))), summary: SUMMARY };
     } catch (e: any) {
       return { output: String(e?.message ?? e), summary: SUMMARY };
     }
@@ -64,7 +74,7 @@ const listDeliverables: ToolDef = {
   label: 'Listing documents',
   impl: async (_a, ctx) => {
     try {
-      return { output: JSON.stringify(listDeliverableTitles(ctx.userId, ctx.origin)), summary: SUMMARY };
+      return { output: JSON.stringify(listDeliverableTitles(ctx.userId, ctx.origin, await channelScopeOf(ctx.botId))), summary: SUMMARY };
     } catch (e: any) {
       return { output: String(e?.message ?? e), summary: SUMMARY };
     }

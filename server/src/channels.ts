@@ -154,6 +154,11 @@ export function deleteChannel(userId: string, ch: any): void {
     db.prepare('DELETE FROM screens WHERE bot_id=?').run(id);
     db.prepare('DELETE FROM bots WHERE id=?').run(id);
   }
+  // The channel is going away; its documents and commitments stay with the user, in the main scope.
+  const bots = subtreeOf(ch.thread_bot_id);
+  const marks = bots.map(() => '?').join(',');
+  db.prepare(`UPDATE deliverables SET channel_bot_id=NULL WHERE channel_bot_id IN (${marks})`).run(...bots);
+  db.prepare(`UPDATE commitments SET channel_bot_id=NULL WHERE channel_bot_id IN (${marks})`).run(...bots);
   db.prepare('DELETE FROM channels WHERE id=?').run(ch.id);
   hub.emit(userId, { type: 'channels' });
   if (primary) hub.emit(userId, { type: 'tasks', botId: primary.id });
