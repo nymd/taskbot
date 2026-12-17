@@ -248,9 +248,15 @@ export const useStore = create<State>((set, get) => ({
       case 'hello':
       case 'ping':
         return;
-      case 'rows':
+      case 'rows': {
         s.upsertRows(ev.botId, ev.generation, ev.rows);
+        // Rows for a known channel's thread arriving while that channel is not the open one
+        // can change its unread dot: reload the channels store so the sidebar reflects it.
+        const cs = useChannels.getState();
+        const ch = cs.channels.find((c) => c.thread.id === ev.botId);
+        if (ch && cs.openThreadId !== ev.botId) cs.load();
         return;
+      }
       case 'cleared':
         set((st) => ({ transcripts: { ...st.transcripts, [ev.botId]: { generation: ev.generation, bySeq: {}, loaded: true } }, conversationsRev: st.conversationsRev + 1 }));
         return;
@@ -294,6 +300,10 @@ export const useStore = create<State>((set, get) => ({
         return;
       case 'connections':
         set((st) => ({ connectionsVersion: st.connectionsVersion + 1 }));
+        return;
+      case 'channels':
+        // A channel changed on the server: reload the channels store so the sidebar (unread dots) updates.
+        useChannels.getState().load();
         return;
     }
   },

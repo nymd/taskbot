@@ -28,15 +28,27 @@ export function ChannelView() {
   const rows = useMemo(() => sortedRows(transcript), [transcript]);
   const threadId = channel?.thread.id;
 
-  // Opening a channel: load the thread's rows and mark the channel read in the local store.
+  // Opening a channel: load the thread's rows and mark the channel read on the server and locally.
   useEffect(() => {
     if (!threadId) return;
     ensureChannelsLoaded();
     loadRows(threadId).catch(() => {});
+    api.markRead(threadId).catch(() => {});
+    useChannels.getState().setOpenThreadId(threadId);
     const st = useChannels.getState();
     const c = st.channels.find((x) => x.id === st.selectedId);
     if (c) st.markRead(c.id);
+    return () => useChannels.getState().setOpenThreadId(null);
   }, [threadId, loadRows]);
+
+  // New rows arriving while the channel is open mark it read too, so its dot never reappears.
+  useEffect(() => {
+    if (!threadId) return;
+    return useStore.subscribe((s, prev) => {
+      const t = s.transcripts[threadId];
+      if (t && prev.transcripts[threadId] !== t) api.markRead(threadId).catch(() => {});
+    });
+  }, [threadId]);
 
   // After an SSE reconnect the thread's rows may have moved on: refetch them.
   useEffect(() => {
@@ -118,7 +130,7 @@ export function ChannelView() {
           </button>
           {menu && (
             <Menu
-              align="left"
+              align="right"
               onClose={() => setMenu(false)}
               items={[
                 { label: 'Rename', onSelect: openEdit },

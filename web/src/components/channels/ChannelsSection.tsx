@@ -74,7 +74,7 @@ function ChannelRow({ channel, selected, onSelect }: { channel: Channel; selecte
     <button type="button" className={`channel-row${selected ? ' is-selected' : ''}`} onClick={() => onSelect(channel.id)} aria-current={selected || undefined} title={channel.name}>
       <ChannelIcon icon={channel.icon} color={channel.color} size={20} />
       <span className="channel-row__name">{channel.slug}</span>
-      {channel.unread && <span className="channel-row__dot" aria-label="Unread" />}
+      {channel.unread === true && <span className="channel-row__dot" aria-label="Unread" />}
     </button>
   );
 }

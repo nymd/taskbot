@@ -8,6 +8,8 @@ interface ChannelsState {
   loaded: boolean;
   loadError: boolean;
   selectedId: string | null;
+  /** Thread id of the channel currently displayed, or null when no channel view is open. */
+  openThreadId: string | null;
   dialogOpen: boolean;
   /** Channel the dialog edits, when it is open in edit mode. */
   editingId: string | null;
@@ -19,6 +21,7 @@ interface ChannelsState {
   remove(id: string): void;
   markRead(id: string): void;
   select(id: string | null): void;
+  setOpenThreadId(id: string | null): void;
   setDialogOpen(open: boolean): void;
   startNew(): void;
   startEdit(id: string): void;
@@ -29,6 +32,7 @@ export const useChannels = create<ChannelsState>((set) => ({
   loaded: false,
   loadError: false,
   selectedId: null,
+  openThreadId: null,
   dialogOpen: false,
   editingId: null,
   load: async () => {
@@ -56,6 +60,7 @@ export const useChannels = create<ChannelsState>((set) => ({
     return { channels: s.channels.map((x) => (x.id === id ? { ...x, unread: false } : x)) };
   }),
   select: (id) => set({ selectedId: id }),
+  setOpenThreadId: (id) => set({ openThreadId: id }),
   setDialogOpen: (open) => set({ dialogOpen: open, ...(open ? {} : { editingId: null }) }),
   startNew: () => set({ editingId: null, dialogOpen: true }),
   startEdit: (id) => set({ editingId: id, dialogOpen: true }),

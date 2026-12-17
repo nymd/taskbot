@@ -236,6 +236,7 @@ export type ServerEvent =
   | { type: 'meetings' }
   | { type: 'inbox' }
   | { type: 'objectives' }
+  | { type: 'channels' }
   | { type: 'ping' };
 
 export type InboxKind = 'decision' | 'finding' | 'problem' | 'commitment' | 'opportunity' | 'followup';
