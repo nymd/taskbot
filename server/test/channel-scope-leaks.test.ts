@@ -9,6 +9,7 @@ import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } fr
 import { listRows } from '../src/store.js';
 import { toolMap } from '../src/agent/tools.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
+import { fireCheckin, setSelfEnqueueForTests } from '../src/proactive.js';
 
 initSubagents();
 initRooms();
@@ -61,6 +62,7 @@ const messagesFrom = (botId: string, fromId: string) =>
 afterEach(async () => {
   for (const b of db.prepare('SELECT id FROM bots').all() as any[]) await settled(b.id).catch(() => undefined);
   setModelCallForTests(null);
+  setSelfEnqueueForTests(null);
   setComposioToolsForTests(async () => []);
   db.prepare('DELETE FROM task_sources').run();
   db.prepare('DELETE FROM channels').run();
@@ -112,4 +114,24 @@ test('the main chat cannot message a helper that lives in a channel', async () =
     captured.some((c) => c.botId === mainId && JSON.stringify(c.input).includes('not an active Bot you can message')),
     'the main chat model saw the refusal',
   );
+});
+test('a routine that ran in a channel is not the main chat news', () => {
+  const t = now();
+  const userId = 'u_leak2';
+  db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, 'leak2@example.test', 'L', t);
+  db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_leak2', userId, 'B', 1, t, t);
+  db.prepare("INSERT OR REPLACE INTO bots(id,user_id,name,label,hidden,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").run('b_leak2_ch', userId, 'Channel', 'Channel', 1, t, t);
+  db.prepare('INSERT OR IGNORE INTO channels(id,user_id,name,slug,icon,color,purpose,thread_bot_id,greeting_pending,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run('chn_leak2', userId, 'Channel', 'ch-leak2', 'topic', 'blue', '', 'b_leak2_ch', 0, t, t);
+  const addRoutine = (id: string, botId: string, name: string) =>
+    db.prepare('INSERT OR REPLACE INTO routines(id,bot_id,name,prompt,schedule,timezone,last_run_at,created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(id, botId, name, 'p', 'daily', 'UTC', t, t);
+  addRoutine('rt_leak2_main', 'b_leak2', 'Main digest');
+  addRoutine('rt_leak2_ch', 'b_leak2_ch', 'Channel digest');
+
+  let text = '';
+  setSelfEnqueueForTests((_botId, tx) => { text = tx; return true; });
+  assert.equal(fireCheckin(userId, 0, true), 'sent');
+  assert.ok(text.includes('Main digest'), text);
+  assert.ok(!text.includes('Channel digest'), 'a channel routine run is left out of the main check-in');
 });
