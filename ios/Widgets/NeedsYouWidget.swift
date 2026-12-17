@@ -2,10 +2,15 @@ import WidgetKit
 import SwiftUI
 import TaskbotKit
 
-private enum NeedsYouEntry {
+enum NeedsYouState {
     case notPaired
     case failed
     case data(NeedsSummary)
+}
+
+struct NeedsYouEntry {
+    let date: Date
+    let state: NeedsYouState
 }
 
 struct NeedsYouProvider: TimelineProvider {
@@ -14,28 +19,28 @@ struct NeedsYouProvider: TimelineProvider {
     }
 
     func placeholder(in context: Context) -> NeedsYouEntry {
-        .data(sample)
+        NeedsYouEntry(date: Date(), state: .data(sample))
     }
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (NeedsYouEntry) -> Void) {
-        completion(.data(sample))
+        completion(NeedsYouEntry(date: Date(), state: .data(sample)))
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<NeedsYouEntry>) -> Void) {
         let refreshDate = Date().addingTimeInterval(15 * 60)
         Task {
             guard let client = SessionKeychain.client() else {
-                completion(Timeline(entries: [.notPaired], policy: .after(refreshDate)))
+                completion(Timeline(entries: [NeedsYouEntry(date: Date(), state: .notPaired)], policy: .after(refreshDate)))
                 return
             }
-            let entry: NeedsYouEntry
+            let state: NeedsYouState
             do {
                 let items = try await client.inbox()
-                entry = .data(NeedsSummary(items: items))
+                state = .data(NeedsSummary(items: items))
             } catch {
-                entry = .failed
+                state = .failed
             }
-            completion(Timeline(entries: [entry], policy: .after(refreshDate)))
+            completion(Timeline(entries: [NeedsYouEntry(date: Date(), state: state)], policy: .after(refreshDate)))
         }
     }
 }
@@ -131,7 +136,7 @@ private struct WidgetContent: View {
 
     var body: some View {
         Group {
-            switch entry {
+            switch entry.state {
             case .notPaired:
                 if family == .accessoryCircular {
                     Image(systemName: "app.badge")
