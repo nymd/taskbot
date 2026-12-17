@@ -51,9 +51,11 @@ public struct EventStream: Sendable {
     private func run(continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation) async {
         var delay = Self.initialDelay
         while !Task.isCancelled {
-            var sawHello = false
+            // Set by `connect` the moment the connection delivers a `hello`, so a connection
+            // that fails after a healthy start still resets the backoff.
+            var helloSeen = false
             do {
-                sawHello = try await connect(continuation: continuation)
+                try await connect(continuation: continuation, helloSeen: &helloSeen)
             } catch is CancellationError {
                 break
             } catch {
@@ -74,7 +76,7 @@ public struct EventStream: Sendable {
             }
             // A connection that delivered a `hello` was healthy: reset the backoff and reconnect
             // at once. Anything else backs off first, even when the connection ended cleanly.
-            if sawHello {
+            if helloSeen {
                 delay = Self.initialDelay
             } else {
                 try? await Task.sleep(for: delay)
@@ -85,9 +87,12 @@ public struct EventStream: Sendable {
         continuation.finish()
     }
 
-    /// Connects once and relays events until the server closes the stream. Returns whether the
-    /// connection delivered a `hello`.
-    private func connect(continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation) async throws -> Bool {
+    /// Connects once and relays events until the server closes the stream. Sets `helloSeen` as
+    /// soon as the connection delivers a `hello`, even if the connection then fails.
+    private func connect(
+        continuation: AsyncThrowingStream<ServerEvent, Error>.Continuation,
+        helloSeen: inout Bool
+    ) async throws {
         let request = makeRequest()
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -104,7 +109,6 @@ public struct EventStream: Sendable {
             throw TaskbotError.server(http.statusCode, "Event stream failed with status \(http.statusCode)")
         }
         var parser = SSEParser()
-        var sawHello = false
         for try await byte in bytes {
             if Task.isCancelled { throw CancellationError() }
             for message in parser.feed(Data([byte])) {
@@ -112,12 +116,11 @@ public struct EventStream: Sendable {
                 guard case .object = json else { continue }
                 guard let event = try? JSONDecoder().decode(ServerEvent.self, from: Data(message.data.utf8)) else { continue }
                 if case .hello = event {
-                    sawHello = true
+                    helloSeen = true
                 }
                 continuation.yield(event)
             }
         }
         // The server closed the stream: the caller reconnects.
-        return sawHello
     }
 }
