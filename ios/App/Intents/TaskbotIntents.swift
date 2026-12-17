@@ -12,7 +12,7 @@ struct WhatNeedsMeIntent: AppIntent, ProvidesDialog {
     var dialog: Dialog { IntentDialog(stringLiteral: spoken) }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let text: String
+        var text: String
         guard let client = SessionKeychain.client() else {
             text = Self.notPairedMessage
             return .result(dialog: IntentDialog(stringLiteral: text))
