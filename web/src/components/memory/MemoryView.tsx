@@ -38,9 +38,10 @@ function dateLabel(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-/** Groups entries saved around the same moment (e.g. one meeting) into one expandable card. */
-function MemoryCluster({ items, byId, onChanged }: { items: SharedMemory[]; byId: Map<string, SharedMemory>; onChanged: () => void }) {
-  const [open, setOpen] = useState(false);
+/** Clusters entries saved around the same moment (e.g. one meeting) into one expandable card. */
+function MemoryCluster({ items, byId, openIds, onToggle, onChanged }: { items: SharedMemory[]; byId: Map<string, SharedMemory>; openIds: Set<string>; onToggle: (id: string) => void; onChanged: () => void }) {
+  const id = items[0].id;
+  const open = openIds.has(id);
   if (items.length === 1) {
     const m = items[0];
     return <MemoryRow m={m} replacedBy={m.replacesId ? byId.get(m.replacesId) ?? null : null} onChanged={onChanged} />;
@@ -51,7 +52,7 @@ function MemoryCluster({ items, byId, onChanged }: { items: SharedMemory[]; byId
   const label = newest === oldest ? dateLabel(newest) : `${dateLabel(oldest)} – ${dateLabel(newest)}`;
   return (
     <div className="mem-cluster">
-      <button type="button" className="mem-cluster__toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button type="button" className="mem-cluster__toggle" onClick={() => onToggle(id)} aria-expanded={open}>
         <span className="mem-cluster__count">{items.length} memories from {label}</span>
         <span className="mem-cluster__hint">{open ? 'Hide' : 'Show'}</span>
       </button>
@@ -74,7 +75,7 @@ function clusterItems(items: SharedMemory[]): SharedMemory[][] {
     if (last && m.createdAt - last[last.length - 1].createdAt <= CLUSTER_WINDOW_MS) last.push(m);
     else groups.push([m]);
   }
-  return groups;
+  return groups.reverse();
 }
 
 function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: SharedMemory | null; onChanged: () => void }) {
@@ -149,14 +150,14 @@ function MemoryRow({ m, replacedBy, onChanged }: { m: SharedMemory; replacedBy: 
   );
 }
 
-function MemoryGroup({ title, items, byId, onChanged }: { title: string; items: SharedMemory[]; byId: Map<string, SharedMemory>; onChanged: () => void }) {
+function MemoryGroup({ title, items, byId, openIds, onToggle, onChanged }: { title: string; items: SharedMemory[]; byId: Map<string, SharedMemory>; openIds: Set<string>; onToggle: (id: string) => void; onChanged: () => void }) {
   if (items.length === 0) return null;
   return (
     <section className="mem-section">
       <div className="section-label">{title}</div>
       <div className="mem-list">
-        {clusterItems(items).map((cluster, i) => (
-          <MemoryCluster key={cluster[0].id ?? i} items={cluster} byId={byId} onChanged={onChanged} />
+        {clusterItems(items).map((cluster) => (
+          <MemoryCluster key={cluster[0].id} items={cluster} byId={byId} openIds={openIds} onToggle={onToggle} onChanged={onChanged} />
         ))}
       </div>
     </section>
@@ -217,6 +218,8 @@ export function MemoryView() {
   const stale = list.filter((m) => m.status === 'active' && m.stale);
   const active = list.filter((m) => m.status === 'active' && !m.stale);
   const outdated = list.filter((m) => m.status === 'outdated');
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setOpenIds((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">
@@ -235,7 +238,7 @@ export function MemoryView() {
       </header>
       <div className="tasks-view__scroll">
         <div className="tasks-view__inner mem-view">
-          <p className="mem-view__intro">Entries here can be used by every Bot, so each one of them can rely on what is kept. Memories saved under a Bot’s “Only this bot” tab stay with that one Bot.</p>
+          <p className="mem-view__intro">Entries here can be used by every Bot, so each one of them can rely on what is kept. Memories saved in a Bot’s “Only this bot” tab stay with that one Bot. Newer entries come first.</p>
           {memories === null && !error ? (
             <div className="cfg-empty cfg-empty--flat">Loading…</div>
           ) : error ? (
@@ -247,10 +250,10 @@ export function MemoryView() {
             <div className="cfg-empty cfg-empty--flat">Nothing remembered yet.</div>
           ) : (
             <>
-              <MemoryGroup title="Waiting for you" items={proposed} byId={byId} onChanged={reload} />
-              <MemoryGroup title="Check this" items={stale} byId={byId} onChanged={reload} />
-              <MemoryGroup title="Remembered" items={active} byId={byId} onChanged={reload} />
-              <MemoryGroup title="Outdated" items={outdated} byId={byId} onChanged={reload} />
+              <MemoryGroup title="Waiting for you" items={proposed} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
+              <MemoryGroup title="Check this" items={stale} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
+              <MemoryGroup title="Remembered" items={active} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
+              <MemoryGroup title="Outdated" items={outdated} byId={byId} openIds={openIds} onToggle={toggle} onChanged={reload} />
             </>
           )}
           <AddForm onAdded={reload} />

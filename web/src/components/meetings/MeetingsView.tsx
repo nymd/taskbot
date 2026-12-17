@@ -225,6 +225,12 @@ function Notes({ notes }: { notes: MeetingNotes }) {
             <ul className="meeting-list">{notes.facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
           </div>
         )}
+        {notes.decisions.length > 0 && (
+          <div>
+            <div className="meeting-notes__subhead">Decisions</div>
+            <ul className="meeting-list">{notes.decisions.map((d, i) => <li key={i}>{d}</li>)}</ul>
+          </div>
+        )}
         {(notes.mentions?.length ?? 0) > 0 && (
           <div>
             <div className="meeting-notes__subhead">Tools and sites mentioned</div>
@@ -246,21 +252,35 @@ function Notes({ notes }: { notes: MeetingNotes }) {
 }
 
 function ActionItems({ notes }: { notes: MeetingNotes }) {
-  if (notes.actionItems.length === 0) return null;
+  if (notes.decisions.length === 0 && notes.actionItems.length === 0) return null;
   return (
     <section className="meeting-section">
-      <div className="section-label">Actions</div>
-      <div className="meeting-notes">
-        <ul className="meeting-list">
-          {notes.actionItems.map((a, i) => (
-            <li key={i}>
-              <span className="meeting-item__owner">{a.mine ? 'You' : a.owner}</span>
-              <span>{a.task}</span>
-              {a.due && <span className="meeting-item__due">due {a.due}</span>}
-            </li>
-          ))}
-        </ul>
-      </div>
+      {notes.decisions.length > 0 && (
+        <>
+          <div className="section-label">Decisions</div>
+          <div className="meeting-notes">
+            <ul className="meeting-list">
+              {notes.decisions.map((d, i) => <li key={i}>{d}</li>)}
+            </ul>
+          </div>
+        </>
+      )}
+      {notes.actionItems.length > 0 && (
+        <>
+          <div className="section-label">Actions</div>
+          <div className="meeting-notes">
+            <ul className="meeting-list">
+              {notes.actionItems.map((a, i) => (
+                <li key={i}>
+                  <span className="meeting-item__owner">{a.mine ? 'You' : a.owner}</span>
+                  <span>{a.task}</span>
+                  {a.due && <span className="meeting-item__due">due {a.due}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -354,7 +374,7 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
     return <div className="meeting-detail__empty">Loading…</div>;
   }
   const tabs: { id: MeetingTab; label: string }[] = [
-    { id: 'notes', label: 'Notes' },
+    { id: 'notes', label: meeting.notes ? 'Notes' : 'Decisions and actions' },
     { id: 'actions', label: `Actions${meeting.notes?.actionItems.length ? ` (${meeting.notes.actionItems.length})` : ''}` },
     { id: 'transcript', label: 'Transcript' },
   ];
@@ -378,27 +398,34 @@ function MeetingDetailPane({ id, onBack, onNotFound, onDeleted }: { id: string; 
           <DeleteControl meetingId={meeting.id} onDeleted={onDeleted} />
         </div>
       </div>
-      {meeting.notes && (
-        <div className="meeting-tabs" role="tablist" aria-label="Meeting detail sections">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              id={`meeting-tab-${t.id}`}
-              aria-selected={tab === t.id}
-              aria-controls={`meeting-panel-${t.id}`}
-              className={`meeting-tabs__item${tab === t.id ? ' is-active' : ''}`}
-              onClick={() => setTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="meeting-tabs" role="tablist" aria-label="Meeting detail sections">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`meeting-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`meeting-panel-${t.id}`}
+            className={`meeting-tabs__item${tab === t.id ? ' is-active' : ''}`}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
       <div className="meeting-detail__scroll">
         <div className="meeting-detail__inner">
-          {meeting.notes && (tab === 'notes' ? <Notes notes={meeting.notes} /> : tab === 'actions' ? <ActionItems notes={meeting.notes} /> : <Transcript meeting={meeting} />)}
+          <div
+            role="tabpanel"
+            id={`meeting-panel-${tab}`}
+            aria-labelledby={`meeting-tab-${tab}`}
+            className="meeting-tabpanel"
+          >
+            {meeting.notes ? (tab === 'notes' ? <Notes notes={meeting.notes} /> : tab === 'actions' ? <ActionItems notes={meeting.notes} /> : <Transcript meeting={meeting} />) : tab === 'transcript' ? <Transcript meeting={meeting} /> : (
+              <div className="cfg-empty cfg-empty--flat">No notes for this meeting yet.</div>
+            )}
+          </div>
           {meeting.attendees.length > 0 && <Attendees attendees={meeting.attendees} />}
           <Speakers meeting={meeting} />
         </div>

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useConfigUI, useVersion } from '../../configStore';
-import { useFormFactor, useStore } from '../../store';
+import { setDetailsOpen, useFormFactor, useStore } from '../../store';
 import { relativeShort } from '../../lib/time';
 import { Glyph } from '../config/glyphs';
 import { Icon } from '../Icon';
@@ -191,10 +191,10 @@ export function DocumentsView() {
           ) : list.length === 0 ? (
             <div className="docs-empty">
               <div className="tasks-empty__title">No documents yet</div>
-              <p className="docs-empty__text">Documents are finished work — reports, plans, notes — that a Bot writes for you to read. Ask for one in chat (“write me a plan for X”) and the Bot drafts it here; you review and accept before it counts as final. Files the Bot keeps on its own computer, like data exports or code, live under its Files tab instead, and are not shown here.</p>
-              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => useConfigUI.getState().setView('chat')}>Ask for a document in chat</button>
-              <div className="docs-empty__note">Browse saved files: files the Bot saved on its computer are not shown here. Open the Bot’s settings and use its Files tab instead.</div>
-              <div className="docs-empty__note">A document can only be written while the Bot’s computer is awake: a sleeping computer cannot work or save anything. If a document never appears, wake the computer first, then ask again.</div>
+              <p className="docs-empty__text">Documents are finished work — reports, plans, notes — that a Bot writes for you to read. Ask for one in chat (“write me a plan for X”): the Bot drafts it here right away, and you review and accept before it counts as final. Files the Bot keeps on its own computer, like data exports or code, live in the Library tab of the Bot’s details panel instead, and are not shown here.</p>
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => useConfigUI.getState().setView('chat')}>Ask for a document</button>
+              <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => { const s = useStore.getState(); if (s.selectedBotId) { s.selectBot(s.selectedBotId); setDetailsOpen(true); useConfigUI.getState().setView('chat'); } }}>Browse saved files</button>
+              <div className="docs-empty__note">Documents are answers you read; saved files are things the Bot keeps on its computer, like data exports and code, opened from the Library tab of the Bot’s details panel. A Bot answers and saves documents even while its computer sleeps — only listing and downloading its saved files needs the computer awake. If a document never appears, wake the computer from the Bot’s details panel, then ask again.</div>
             </div>
           ) : (
             <div className="docs-list">

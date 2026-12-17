@@ -50,7 +50,7 @@ export function BotSettingsModal() {
   const tabs: { id: BotSettingsTab; label: string; count?: number }[] = [
     { id: 'general', label: 'General' },
     { id: 'skills', label: 'Skills', count: data?.skills.length },
-    { id: 'memories', label: 'Memories', count: data?.memories.length },
+    { id: 'memories', label: 'Only this bot', count: data?.memories.length },
     { id: 'routines', label: 'Routines', count: (routines ?? data?.routines)?.length },
   ];
 
@@ -156,13 +156,12 @@ function GeneralTab({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         <Field label="Used as">
           <Segmented label="Bot type" value={draft.mode} options={[{ value: 'personal', label: 'Private' }, { value: 'teammate', label: 'Shared' }]} onChange={(v) => put('mode', v)} />
           <div className="cfg-field__hint cfg-mode-hint">{draft.mode === 'personal'
-            ? 'Private: this Bot’s memories stay with your account; other Bots cannot see what it learns. Its computer, browser and file access are the same either way — sharing here is about memory, not access.'
-            : 'Shared: the whole team uses this Bot and what it learns is shared with them. It still works on its own computer with the same browser and file access; nothing about that changes here.'}</div>
+            ? 'Private: only the way this Bot is prompted. Every Bot works on the same computer, with the same files and browser, and approved shared memories reach every Bot. There is no team access to switch here.'
+            : 'Shared: only the way this Bot is prompted — it is told it is a shared Bot. Every Bot works on the same computer, with the same files and browser, and approved shared memories reach every Bot. There is no team access to switch here.'}</div>
         </Field>
       </section>
 
-      <div className={`cfg-savebar${dirty ? ' is-dirty' : ''}`}>
-        <span className={`cfg-savebar__note${note?.tone === 'error' ? ' is-error' : ''}`} role="status">{note?.text ?? (dirty ? 'Unsaved changes' : '')}</span>
+      <div className={`cfg-savebar${dirty ? ' is-dirty' : ''}`}>        <span className={`cfg-savebar__note${note?.tone === 'error' ? ' is-error' : ''}`} role="status">{note?.text ?? (dirty ? 'Unsaved changes' : '')}</span>
         <button type="button" className="cfg-btn cfg-btn--secondary" disabled={!dirty || saving} onClick={() => setDraft(draftOf(bot))}>Discard</button>
         <button type="button" className="cfg-btn cfg-btn--primary" disabled={!dirty || saving || !nameOk} onClick={save}>{saving ? 'Saving…' : 'Save changes'}</button>
       </div>
@@ -314,7 +313,7 @@ function SkillEditor({ botId, skill, onDone }: { botId: string; skill?: Skill; o
       <input className="text-input" placeholder="When to use it (optional)" value={description} maxLength={300} onChange={(e) => setDescription(e.target.value)} aria-label="Skill description" />
       <textarea className="text-input cfg-textarea cfg-textarea--tall" rows={8} placeholder={'Write the steps to follow:\n1. …\n2. …'} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Skill steps" />
       {error && <div className="cfg-error">{error}</div>}
-      <div className="cfg-savebar" style={{ position: 'static' }}>
+      <div className="cfg-savebar cfg-savebar--in-editor">
         <span className="cfg-savebar__note" role="status">{dirty ? 'Unsaved changes' : ''}</span>
         <button type="button" className="cfg-btn cfg-btn--secondary" onClick={onDone}>Cancel</button>
         <button type="submit" className="cfg-btn cfg-btn--primary" disabled={!can}>{busy ? 'Saving…' : skill ? 'Save skill' : 'Add skill'}</button>

@@ -64,9 +64,9 @@ export function LibraryTab({ bot }: { bot: Bot }) {
         <div className="panel-card">
           {list?.status === 'asleep' ? (
             <div className="lib-empty">
-              <div>{bot.name}’s computer is asleep, so it cannot answer or serve files right now. Wake it to see and download what {bot.name} saved.</div>
+              <div>{bot.name}’s computer is asleep, so it cannot list or download files right now. Wake it to see and download what {bot.name} saved.</div>
               <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => load(true)} disabled={loading}>{loading ? 'Waking…' : 'Wake and show files'}</button>
-              <div className="lib-empty__why">Finished documents are listed separately, under Documents. This tab is for files the Bot left on its own computer, like data exports and code.</div>
+              <div className="lib-empty__why">Finished documents are listed separately, under Documents. The Library tab is for files the Bot left on its own computer, like data exports and code. A Bot still answers and saves documents while the computer sleeps — only listing and downloading files here needs it awake.</div>
             </div>
           ) : !list && loading ? (
             <div className="panel-empty">Looking for files…</div>
