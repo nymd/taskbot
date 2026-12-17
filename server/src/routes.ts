@@ -6,7 +6,7 @@ import { PRIMARY_BOT } from './bot-defaults.js';
 import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { createSession, destroySession, isAllowedEmail, PRIVATE_MSG, requireCookieUser, requireUser, userFromBearer, userFromCookieHeader, type AuthVars } from './lib/auth.js';
-import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, updateRow } from './store.js';
+import { allLive, appendRow, clearConversation, emitBot, getBot, getBotRow, getRow, listBots, listRoutines, listRows, listTasks, toRoutine, toTask, updateRow } from './store.js';
 import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveApproval } from './agent/loop.js';
 import type { Origin } from './agent/origin.js';
 import { isPaused } from './agent/origin.js';
@@ -24,6 +24,7 @@ import { deleteConversation, listConversations, openConversation } from './conve
 import { kickConversationTitles } from './conversation-titles.js';
 import type { AppAccount, AvatarColor, AvatarShape, Toolkit } from './types.js';
 import { parseArea } from './area.js';
+import { createTask, deleteTaskThread, deleteThreadsOfBot, replyTask, startTask, taskTurnResumed } from './task-threads.js';
 
 export const api = new Hono<AuthVars>();
 
@@ -199,6 +200,7 @@ api.delete('/bots/:id', (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
   for (const r of listRoutines(b.id)) unscheduleRoutine(r.id);
+  deleteThreadsOfBot(b.id);
   db.prepare('DELETE FROM screens WHERE bot_id=?').run(b.id);
   const closed = db.prepare("UPDATE inbox_items SET status='done', updated_at=? WHERE user_id=? AND bot_id=? AND status IN ('open','snoozed')").run(now(), c.get('user').id, b.id);
   if (closed.changes > 0) hub.emit(c.get('user').id, { type: 'inbox' });
@@ -256,6 +258,7 @@ api.post('/bots/:id/messages', async (c) => {
     enqueue(b.id, { type: 'system', text: text.trim(), answer: text.trim(), origin: (card as any).origin as Origin, continuation: true });
   } else enqueue(b.id, { type: 'user', text: text.trim() });
   if (pendingQuestionCard) resumeWaitingTasks(userId, b.id);
+  taskTurnResumed(b.id);
   return c.json({ row });
 });
 
@@ -358,6 +361,7 @@ api.post('/bots/:id/cards/:seq/answer', async (c) => {
   if (cardOrigin === 'user') enqueue(b.id, { type: 'user', text: `[Answer to "${row.body.question}"] ${answer}` });
   else enqueue(b.id, { type: 'system', text: `[Answer to "${row.body.question}"] ${answer}`, answer, origin: cardOrigin, continuation: true });
   resumeWaitingTasks(c.get('user').id, b.id);
+  taskTurnResumed(b.id);
   return c.json({ ok: true });
 });
 
@@ -484,15 +488,18 @@ function dismissStaleQuestionCards(botId: string, generation: number): void {
   }
 }
 
-/** The user answered something: move this bot's stalled "waiting on you" tasks back to working. */
+/** The user answered something: move this bot's stalled "waiting on you" tasks back to working.
+ *  Thread tasks live on their owner's bot but run on a separate thread, so only the thread's own
+ *  messages resume them (taskTurnResumed). */
 function resumeWaitingTasks(userId: string, botId: string) {
-  const changed = db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE bot_id=? AND state='needs_input'").run(now(), botId).changes;
+  const changed = db.prepare("UPDATE tasks SET state='working', updated_at=? WHERE bot_id=? AND state='needs_input' AND thread_bot_id IS NULL").run(now(), botId).changes;
   if (changed) hub.emit(userId, { type: 'tasks', botId });
 }
 
 api.delete('/tasks/:id', (c) => {
-  const t = db.prepare('SELECT t.id, t.bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
+  const t = db.prepare('SELECT t.id, t.bot_id, t.thread_bot_id FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(c.req.param('id'), c.get('user').id) as any;
   if (!t) return c.json({ error: 'not found' }, 404);
+  if (t.thread_bot_id) deleteTaskThread(t.thread_bot_id);
   db.prepare('DELETE FROM tasks WHERE id=?').run(t.id);
   hub.emit(c.get('user').id, { type: 'tasks', botId: t.bot_id });
   return c.json({ ok: true });
@@ -508,7 +515,24 @@ api.post('/tasks/:id/done', (c) => {
 
 api.get('/tasks', (c) => {
   const rows = db.prepare('SELECT t.* FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE b.user_id=? ORDER BY t.updated_at DESC LIMIT 200').all(c.get('user').id) as any[];
-  return c.json({ tasks: rows.map((r) => ({ id: r.id, botId: r.bot_id, title: r.title, state: r.state, note: r.note, area: r.area === 'work' || r.area === 'personal' ? r.area : null, updatedAt: r.updated_at })) });
+  return c.json({ tasks: rows.map(toTask) });
+});
+
+api.post('/tasks', async (c) => {
+  const body = await c.req.json<{ title?: unknown }>().catch(() => null) as { title?: unknown } | null;
+  const res = createTask(c.get('user').id, String(body?.title ?? ''));
+  return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
+});
+
+api.post('/tasks/:id/start', (c) => {
+  const res = startTask(c.get('user').id, c.req.param('id'));
+  return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
+});
+
+api.post('/tasks/:id/reply', async (c) => {
+  const body = await c.req.json<{ text?: unknown }>().catch(() => null) as { text?: unknown } | null;
+  const res = replyTask(c.get('user').id, c.req.param('id'), String(body?.text ?? ''));
+  return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
 });
 
 api.patch('/tasks/:id/area', async (c) => {

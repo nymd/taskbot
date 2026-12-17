@@ -44,6 +44,12 @@ async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: Cdp
   if (ctx.origin === 'self') {
     return { ok: false, reason: 'unavailable' };
   }
+  // A task thread (or its helper) has no desktop to fall back to: reading stays headless.
+  // Imported lazily: a static import would close websearch -> browserfetch -> task-threads -> loop -> tools -> websearch.
+  const { isRestrictedBot } = await import('../task-threads.js');
+  if (isRestrictedBot(ctx.botId)) {
+    return { ok: false, reason: 'unavailable' };
+  }
   if (typeof orgo.cdpFetch !== 'function') {
     return { ok: false, reason: 'unavailable' };
   }

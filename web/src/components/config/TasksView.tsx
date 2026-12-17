@@ -13,7 +13,7 @@ import './ui';
 
 type Filter = 'all' | 'open' | 'done';
 
-const STATE_LABEL: Record<Task['state'], string> = { todo: 'Your to-do', working: 'Working on it', needs_input: 'Waiting on you', done: 'Done' };
+const STATE_LABEL: Record<Task['state'], string> = { todo: 'Your to-do', ready: 'Ready for review', working: 'Working on it', needs_input: 'Waiting on you', done: 'Done' };
 
 function when(t: Task): string {
   const r = relativeShort(t.updatedAt);
@@ -61,7 +61,7 @@ function useTasks(botId?: string): Task[] | null {
 }
 
 function sortTasks(list: Task[]) {
-  const rank = { todo: 0, needs_input: 1, working: 2, done: 3 } as const;
+  const rank = { todo: 0, ready: 1, needs_input: 2, working: 3, done: 4 } as const;
   return [...list].sort((a, b) => rank[a.state] - rank[b.state] || b.updatedAt - a.updatedAt);
 }
 
