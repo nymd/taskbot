@@ -246,6 +246,9 @@ export function setSendDeadlineForTests(ms: number | null): void {
   sendDeadlineMs = ms ?? 60_000;
 }
 
+/** Draft ids whose GMAIL_SEND_EMAIL call has not returned yet: a second send for one of them is refused. */
+const sendInFlight = new Set<string>();
+
 function setStatus(id: string, attempt: number, status: string, error: string | null, taskId: string, userId: string): void {
   const res = db.prepare('UPDATE task_drafts SET status=?, error=?, updated_at=? WHERE id=? AND attempt=?').run(status, error, now(), id, attempt);
   if (res.changes) emitTasks(userId, taskId);
@@ -273,6 +276,7 @@ async function sendDraft(r: any, userId: string, accountId: string | null, attem
     },
   };
   if (accountId) tool.account = accountId;
+  sendInFlight.add(r.id);
   const timer = setTimeout(() => {
     setStatus(r.id, attempt, 'unknown', 'the send did not answer within 60s', r.task_id, userId);
   }, sendDeadlineMs);
@@ -284,6 +288,7 @@ async function sendDraft(r: any, userId: string, accountId: string | null, attem
     setStatus(r.id, attempt, 'unknown', String(e?.message ?? e).slice(0, 500), r.task_id, userId);
   } finally {
     clearTimeout(timer);
+    sendInFlight.delete(r.id);
   }
 }
 
@@ -386,6 +391,7 @@ taskDraftsApi.post('/task-drafts/:id/send', requireUser, async (c) => {
   if (crossSite(c)) return c.json({ error: 'cross-site request' }, 403);
   const r = db.prepare('SELECT * FROM task_drafts WHERE id=? AND user_id=?').get(c.req.param('id'), userId) as any;
   if (!r) return c.json({ error: 'not found' }, 404);
+  if (sendInFlight.has(r.id)) return c.json({ error: 'the first send is still in progress' }, 409);
   let b: any;
   try { b = await c.req.json(); } catch { return c.json({ error: 'invalid body' }, 400); }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
