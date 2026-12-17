@@ -127,23 +127,30 @@ extension TaskbotClient {
         return port == basePort
     }
 
-    /// The attachment file name from an RFC 6266 `Content-Disposition` header.
+    /// The attachment file name from an RFC 6266 `Content-Disposition` header. Only the last
+    /// path component is kept; `.` and `..` are rejected.
     static func fileName(from contentDisposition: String?) -> String? {
         guard let contentDisposition else { return nil }
+        var candidate: String?
         if let range = contentDisposition.range(of: "filename*=UTF-8''", options: .caseInsensitive) {
             let encoded = contentDisposition[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " \t;"))
             if let decoded = encoded.removingPercentEncoding, !decoded.isEmpty {
-                return decoded
+                candidate = decoded
             }
         }
-        if let range = contentDisposition.range(of: "filename=\"", options: .caseInsensitive) {
+        if candidate == nil, let range = contentDisposition.range(of: "filename=\"", options: .caseInsensitive) {
             let rest = contentDisposition[range.upperBound...]
             if let end = rest.firstIndex(of: "\""), end > rest.startIndex {
-                let name = String(rest[rest.startIndex..<end])
-                return name.isEmpty ? nil : name
+                candidate = String(rest[rest.startIndex..<end])
             }
         }
-        return nil
+        guard var name = candidate, !name.isEmpty else { return nil }
+        name = name.replacingOccurrences(of: "\\", with: "/")
+        if let slash = name.lastIndex(of: "/") {
+            name = String(name[name.index(after: slash)...])
+        }
+        if name == "." || name == ".." { return nil }
+        return name
     }
 
     /// Percent-encodes a query value (paths, file names).

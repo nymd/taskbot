@@ -459,12 +459,18 @@ public actor TaskbotClient {
     ///   (a relative URL qualifies); an absolute URL on another host gets a plain request.
     /// - `wake=1`-backed links can still take a while, so the timeout is 200 s.
     public func fetchBotFileBytes(from urlString: String) async throws -> (data: Data, fileName: String) {
-        // A URL without a scheme is relative to `baseURL`; `/api` is prepended, like every route.
+        // The server's relative links already carry `/api` (`/api/desktop-files/<token>`), so a
+        // relative URL is used as-is; only an absolute URL is fetched untouched.
         let downloadURL: URL
         if let absolute = URL(string: urlString), absolute.scheme != nil, absolute.host != nil {
             downloadURL = absolute
         } else {
-            downloadURL = url(for: urlString.hasPrefix("/") ? String(urlString.dropFirst()) : urlString)
+            let path = urlString.hasPrefix("/") ? String(urlString.dropFirst()) : urlString
+            let cleaned = path.hasPrefix("api/") ? String(path.dropFirst("api/".count)) : path
+            let base = baseURL.absoluteString.hasSuffix("/") ? String(baseURL.absoluteString.dropLast()) : baseURL.absoluteString
+            // A bare `api` (no trailing slash) still hits the desktop-files route.
+            let suffix = cleaned.isEmpty || cleaned == "api" ? "" : "/" + cleaned
+            downloadURL = URL(string: base + "/api" + suffix) ?? baseURL
         }
         var request = URLRequest(url: downloadURL)
         request.httpMethod = "GET"
@@ -483,6 +489,9 @@ public actor TaskbotClient {
             throw TaskbotError.transport("Not an HTTP response")
         }
         guard (200...299).contains(http.statusCode) else {
+            if http.statusCode == 401, Self.isSameServer(downloadURL, baseURL: baseURL) {
+                throw TaskbotError.unauthorized
+            }
             throw TaskbotError.server(http.statusCode, Self.errorMessage(from: data) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
         }
         let fileName = Self.fileName(from: http.value(forHTTPHeaderField: "Content-Disposition")) ?? downloadURL.lastPathComponent

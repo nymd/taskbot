@@ -210,6 +210,29 @@ extension StubbedTests {
         }
     }
 
+    @Test func botsFileBytesStripsApiFromRelativeUrl() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(json: "x", headers: ["Content-Disposition": "attachment; filename=\"q1.txt\""])
+            let client = makeStubClient()
+            let result = try await client.fetchBotFileBytes(from: "/api/desktop-files/tok")
+            #expect(result.fileName == "q1.txt")
+            let request = try #require(StubURLProtocol.requests.first)
+            #expect(request.url?.path == "/api/desktop-files/tok")
+            #expect(request.url?.host == "office.example.ts.net")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token-123")
+        }
+    }
+
+    @Test func botsFileBytesUnauthorizedOnSameServer() async throws {
+        try await withStub {
+            StubURLProtocol.enqueue(status: 401, json: #"{"error":"expired"}"#)
+            let client = makeStubClient()
+            await #expect(throws: TaskbotError.unauthorized) {
+                _ = try await client.fetchBotFileBytes(from: "/api/desktop-files/tok")
+            }
+        }
+    }
+
     @Test func botsFileBytesOmitTokenOnAnotherHost() async throws {
         try await withStub {
             StubURLProtocol.enqueue(json: "x")
@@ -313,6 +336,16 @@ extension StubbedTests {
         #expect(TaskbotClient.fileName(from: "attachment; filename=\"notes.txt\"") == "notes.txt")
         #expect(TaskbotClient.fileName(from: nil) == nil)
         #expect(TaskbotClient.fileName(from: "inline") == nil)
+    }
+
+    @Test func botsFileNameKeepsLastPathComponentOnly() throws {
+        #expect(TaskbotClient.fileName(from: "attachment; filename=\"../../etc/passwd\"") == "passwd")
+        #expect(TaskbotClient.fileName(from: "attachment; filename=\"..\\windows\\system32\"") == "system32")
+        #expect(TaskbotClient.fileName(from: "attachment; filename=\"/api/desktop-files/report.txt\"") == "report.txt")
+        #expect(TaskbotClient.fileName(from: "attachment; filename=\"..\"") == nil)
+        #expect(TaskbotClient.fileName(from: "attachment; filename=\".\"") == nil)
+        #expect(TaskbotClient.fileName(from: "attachment; filename*=UTF-8''%2E%2E") == nil)
+        #expect(TaskbotClient.fileName(from: "attachment; filename=\"reports/..\"") == nil)
     }
 
     @Test func botsFileBytesFallBackToUrlPathName() async throws {

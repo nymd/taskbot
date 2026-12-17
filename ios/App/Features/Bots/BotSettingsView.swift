@@ -188,7 +188,7 @@ struct GeneralSection: View {
         self.model = model
         self.onDeleted = onDeleted
         self.onError = onError
-        _draft = State(initialValue: BotsGeneralDraft(bot: bot))
+        _draft = State(initialValue: model.draft(for: bot))
     }
 
     var body: some View {
@@ -209,41 +209,56 @@ struct GeneralSection: View {
                     Spacer()
                 }
                 if showLookPicker {
-                    LookPicker(shape: $draft.avatarShape, color: $draft.avatarColor)
+                    LookPicker(
+                        shape: Binding(
+                            get: { draft.avatarShape },
+                            set: { draft.avatarShape = $0; model.saveDraft(draft, for: bot.id); saved = false }
+                        ),
+                        color: Binding(
+                            get: { draft.avatarColor },
+                            set: { draft.avatarColor = $0; model.saveDraft(draft, for: bot.id); saved = false }
+                        )
+                    )
                 }
             }
 
             Card {
                 LabeledContent("Name") {
-                    TextField("Name", text: $draft.name)
+                    TextField("Name", text: editBinding(\.name))
                         .multilineTextAlignment(.trailing)
                 }
                 LabeledContent("Label") {
-                    TextField("Add a label", text: $draft.label)
+                    TextField("Add a label", text: editBinding(\.label))
                         .multilineTextAlignment(.trailing)
                 }
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("About")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.textSecondary)
-                    TextField("What is this Bot for?", text: $draft.description, axis: .vertical)
+                    TextField("What is this Bot for?", text: editBinding(\.description), axis: .vertical)
                         .lineLimit(2...4)
                 }
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Instructions")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.textSecondary)
-                    TextField("Standing guidance this Bot always follows", text: $draft.instructions, axis: .vertical)
+                    TextField("Standing guidance this Bot always follows", text: editBinding(\.instructions), axis: .vertical)
                         .lineLimit(4...8)
                 }
-                Picker("Thinking effort", selection: $draft.effortOption) {
+                Picker("Thinking effort", selection: Binding(
+                    get: { draft.effortOption },
+                    set: { draft.effortOption = $0; model.saveDraft(draft, for: bot.id); saved = false }
+                )) {
                     ForEach(BotsEffort.allCases, id: \.self) { option in
                         Text(option.label).tag(option)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                Picker("Used as", selection: $draft.mode) {
+                Picker("Used as", selection: Binding(
+                    get: { draft.mode },
+                    set: { draft.mode = $0; model.saveDraft(draft, for: bot.id); saved = false }
+                )) {
                     Text("Private").tag(BotMode.personal)
                     Text("Shared").tag(BotMode.teammate)
                 }
@@ -292,6 +307,10 @@ struct GeneralSection: View {
             }
         }
         .padding(.horizontal, Spacing.l)
+        .onChange(of: bot) { _, updated in
+            // Re-seed the fields the user never touched; keep their edits on the rest.
+            draft = model.reseedDraft(draft, for: updated)
+        }
         .confirmationDialog(
             "Delete \(bot.name)?",
             isPresented: $showDeleteConfirm,
@@ -322,6 +341,7 @@ struct GeneralSection: View {
                 if hasChanges {
                     Button("Discard") {
                         draft = BotsGeneralDraft(bot: bot)
+                        model.saveDraft(draft, for: bot.id)
                         saved = false
                     }
                     .font(.subheadline)
@@ -335,6 +355,14 @@ struct GeneralSection: View {
                 .disabled(!canSave)
             }
         }
+    }
+
+    /// A binding into the draft that resets "Saved" as soon as the user edits.
+    private func editBinding(_ keyPath: ReferenceWritableKeyPath<BotsGeneralDraft, String>) -> Binding<String> {
+        Binding(
+            get: { draft[keyPath: keyPath] },
+            set: { draft[keyPath: keyPath] = $0; model.saveDraft(draft, for: bot.id); saved = false }
+        )
     }
 
     private var hasChanges: Bool {
@@ -352,6 +380,10 @@ struct GeneralSection: View {
         Task {
             do {
                 _ = try await model.update(id: bot.id, patch: patch)
+                // The server's reply is now the seed; keep the draft's user edits on top.
+                if let updated = model.bot(id: bot.id) {
+                    draft = model.reseedDraft(draft, for: updated)
+                }
                 saved = true
             } catch {
                 onError(BotsModel.errorMessage(from: error, fallback: "Could not save the changes."))
@@ -376,6 +408,7 @@ struct GeneralSection: View {
         Task {
             do {
                 try await model.delete(id: bot.id)
+                model.clearDraft(for: bot.id)
                 onDeleted()
             } catch {
                 onError(BotsModel.errorMessage(from: error, fallback: "Could not delete the Bot."))
@@ -631,6 +664,8 @@ struct MemoriesSection: View {
     let onDeleted: () -> Void
     let onError: (String) -> Void
 
+    @State private var deleteTarget: BotMemory?
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {
             Card {
@@ -666,7 +701,7 @@ struct MemoriesSection: View {
                             }
                             Spacer()
                             Button(role: .destructive) {
-                                remove(memory)
+                                deleteTarget = memory
                             } label: {
                                 Image(systemName: "trash")
                             }
@@ -677,6 +712,25 @@ struct MemoriesSection: View {
             }
         }
         .padding(.horizontal, Spacing.l)
+        .confirmationDialog(
+            "Forget this memory?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Forget", role: .destructive) {
+                if let memory = deleteTarget {
+                    deleteTarget = nil
+                    remove(memory)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                deleteTarget = nil
+            }
+        } message: {
+            if let memory = deleteTarget {
+                Text(memory.text)
+            }
+        }
     }
 
     private func sourceLabel(_ source: BotMemorySource) -> String {

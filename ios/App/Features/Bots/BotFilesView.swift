@@ -9,30 +9,40 @@ struct BotFilesView: View {
     let model: BotsModel
 
     @State private var path = ""
+    @State private var loadedPath: String?
     @State private var listing: BotFileListing?
     @State private var isLoading = false
-    @State private var error: String?
+    @State private var loadError: String?
+    @State private var downloadError: String?
     @State private var busyFileName: String?
 
     var body: some View {
         Group {
-            if let listing, listing.status == .asleep {
-                asleepView
-            } else if listing == nil {
+            if isLoading && listing == nil {
                 ProgressView("Looking for files…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if listing == nil {
+                errorState("Couldn't load the files.")
+            } else if let loadError {
+                errorState(loadError)
+            } else if let listing, listing.status == .asleep {
+                asleepView
             } else if let listing, listing.status == .error {
-                EmptyStateView(
-                    symbol: "exclamationmark.triangle",
-                    title: "Couldn't reach the computer.",
-                    message: listing.error
-                )
+                errorState(listing.error ?? "Couldn't reach the computer.")
             } else if let listing, listing.files.isEmpty {
-                EmptyStateView(
-                    symbol: "folder",
-                    title: path.isEmpty ? "No files yet." : "This folder is empty.",
-                    message: path.isEmpty ? "Files that \(bot.name) creates, like reports and notes, are kept here." : nil
-                )
+                VStack(spacing: Spacing.l) {
+                    EmptyStateView(
+                        symbol: "folder",
+                        title: path.isEmpty ? "No files yet." : "This folder is empty.",
+                        message: path.isEmpty ? "Files that \(bot.name) creates, like reports and notes, are kept here." : nil
+                    )
+                    Button("Refresh") {
+                        Task { await load(wake: false) }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.link)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 fileList
             }
@@ -51,8 +61,8 @@ struct BotFilesView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if let error {
-                Text(error)
+            if let downloadError {
+                Text(downloadError)
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)
                     .padding(.horizontal, Spacing.l)
@@ -67,6 +77,12 @@ struct BotFilesView: View {
         .refreshable {
             await load(wake: false)
         }
+    }
+
+    /// Rows only while they belong to the current path: a reply for an older folder is dropped.
+    private var currentFiles: [BotFile] {
+        guard let listing, loadedPath == path, listing.status == .ok else { return [] }
+        return listing.files
     }
 
     private var crumbs: [String] {
@@ -84,7 +100,7 @@ struct BotFilesView: View {
                 }
             }
             Section {
-                ForEach(listing?.files ?? [], id: \.name) { file in
+                ForEach(currentFiles, id: \.name) { file in
                     BotFileRow(file: file, isDownloading: busyFileName == file.name) {
                         if file.isDir {
                             path = path.isEmpty ? file.name : "\(path)/\(file.name)"
@@ -97,6 +113,22 @@ struct BotFilesView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+    }
+
+    private func errorState(_ message: String) -> some View {
+        VStack(spacing: Spacing.l) {
+            EmptyStateView(
+                symbol: "exclamationmark.triangle",
+                title: "Couldn't reach the computer.",
+                message: message
+            )
+            Button("Try again") {
+                Task { await load(wake: false) }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.link)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var asleepView: some View {
@@ -113,6 +145,11 @@ struct BotFilesView: View {
                     Task { await load(wake: true) }
                 }
                 .buttonStyle(.borderedProminent)
+                Button("Refresh") {
+                    Task { await load(wake: false) }
+                }
+                .font(.subheadline)
+                .foregroundStyle(Theme.link)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,13 +158,18 @@ struct BotFilesView: View {
     private func load(wake: Bool) async {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
+        let requestPath = path
         isLoading = true
         defer { isLoading = false }
         do {
-            listing = try await client.botFiles(id: bot.id, path: path, wake: wake)
-            error = nil
+            let result = try await client.botFiles(id: bot.id, path: requestPath, wake: wake)
+            guard requestPath == path else { return }
+            listing = result
+            loadedPath = requestPath
+            loadError = nil
         } catch {
-            self.error = BotsModel.errorMessage(from: error, fallback: "Could not load the files.")
+            guard requestPath == path else { return }
+            loadError = BotsModel.errorMessage(from: error, fallback: "Could not load the files.")
             model.handleUnauthorizedIfNeeded(error)
         }
     }
@@ -140,9 +182,9 @@ struct BotFilesView: View {
             let relative = path.isEmpty ? file.name : "\(path)/\(file.name)"
             do {
                 try await model.downloadAndShare(botId: bot.id, path: relative)
-                error = nil
+                downloadError = nil
             } catch {
-                self.error = BotsModel.errorMessage(from: error, fallback: "Couldn't download \(file.name).")
+                downloadError = BotsModel.errorMessage(from: error, fallback: "Couldn't download \(file.name).")
                 model.handleUnauthorizedIfNeeded(error)
             }
         }

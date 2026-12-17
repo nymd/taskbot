@@ -36,6 +36,41 @@ final class BotsModel {
         bots.first { $0.id == id }
     }
 
+    /// The General draft lives here, not in the view, so switching settings tabs does not drop it.
+    var generalDrafts: [String: BotsGeneralDraft] = [:]
+
+    func draft(for bot: Bot) -> BotsGeneralDraft {
+        if let existing = generalDrafts[bot.id] {
+            return existing
+        }
+        let fresh = BotsGeneralDraft(bot: bot)
+        generalDrafts[bot.id] = fresh
+        return fresh
+    }
+
+    func saveDraft(_ draft: BotsGeneralDraft, for botID: String) {
+        generalDrafts[botID] = draft
+    }
+
+    /// Re-seeds a field the user never touched; keeps the user's edits on everything else.
+    func reseedDraft(_ draft: BotsGeneralDraft, for bot: Bot) -> BotsGeneralDraft {
+        var reseeded = draft
+        if draft.name == bot.name { reseeded.name = bot.name }
+        if draft.label == bot.label { reseeded.label = bot.label }
+        if draft.description == bot.description { reseeded.description = bot.description }
+        if draft.instructions == bot.instructions { reseeded.instructions = bot.instructions }
+        if draft.avatarShape == bot.avatarShape { reseeded.avatarShape = bot.avatarShape }
+        if draft.avatarColor == bot.avatarColor { reseeded.avatarColor = bot.avatarColor }
+        if draft.effort == bot.effort { reseeded.effort = bot.effort }
+        if draft.mode == bot.mode { reseeded.mode = bot.mode }
+        generalDrafts[bot.id] = reseeded
+        return reseeded
+    }
+
+    func clearDraft(for botID: String) {
+        generalDrafts[botID] = nil
+    }
+
     func replace(_ bot: Bot) {
         if let index = bots.firstIndex(where: { $0.id == bot.id }) {
             bots[index] = bot
@@ -94,6 +129,16 @@ final class BotsModel {
     func makePrimary(id: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         try await client.makeBotPrimary(id: id)
+        if let index = bots.firstIndex(where: { $0.id == id }) {
+            var promoted = bots[index]
+            promoted.isPrimary = true
+            bots[index] = promoted
+            for other in bots.indices where bots[other].isPrimary && other != index {
+                var demoted = bots[other]
+                demoted.isPrimary = false
+                bots[other] = demoted
+            }
+        }
         await reload()
     }
 
@@ -133,15 +178,17 @@ final class BotsModel {
             .appendingPathComponent(name)
         try FileManager.default.createDirectory(at: tmp.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: tmp)
-        defer { try? FileManager.default.removeItem(at: tmp) }
         let activity = UIActivityViewController(activityItems: [tmp], applicationActivities: nil)
+        // The share sheet's completion runs exactly once; the temp file is removed only after.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var resumed = false
             MainActor.assumeIsolated {
                 guard let scene = UIApplication.shared.connectedScenes
                     .compactMap({ $0 as? UIWindowScene })
                     .first(where: { $0.activationState == .foregroundActive }),
                       let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
                     continuation.resume()
+                    try? FileManager.default.removeItem(at: tmp)
                     return
                 }
                 var presented = root
@@ -149,7 +196,10 @@ final class BotsModel {
                     presented = child
                 }
                 activity.completionWithItemsHandler = { _, _, _, _ in
+                    guard !resumed else { return }
+                    resumed = true
                     continuation.resume()
+                    try? FileManager.default.removeItem(at: tmp)
                 }
                 presented.present(activity, animated: true)
             }

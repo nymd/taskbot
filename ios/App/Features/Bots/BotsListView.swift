@@ -76,11 +76,7 @@ struct BotsListView: View {
             ProgressView("Loading…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.visibleBots.isEmpty {
-            EmptyStateView(
-                symbol: "cpu",
-                title: "No bots yet.",
-                message: "Create a Bot to start working with it."
-            )
+            errorOrEmptyState
         } else {
             List {
                 ForEach(model.visibleBots, id: \.id) { bot in
@@ -104,6 +100,32 @@ struct BotsListView: View {
                 await model.reload()
             }
         }
+    }
+
+    /// A failed first load shows an error, not the empty state; retryable from here.
+    @ViewBuilder
+    private var errorOrEmptyState: some View {
+        VStack(spacing: Spacing.l) {
+            if let loadError = model.loadError {
+                EmptyStateView(
+                    symbol: "exclamationmark.triangle",
+                    title: "Couldn't load bots.",
+                    message: loadError
+                )
+            } else {
+                EmptyStateView(
+                    symbol: "cpu",
+                    title: "No bots yet.",
+                    message: "Create a Bot to start working with it."
+                )
+            }
+            Button("Refresh") {
+                Task { await model.reload() }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.link)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var hiddenPushDestination: some View {
