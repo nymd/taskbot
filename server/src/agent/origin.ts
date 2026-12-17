@@ -23,8 +23,23 @@ db.exec(`CREATE TABLE IF NOT EXISTS autonomy_settings (
   paused INTEGER NOT NULL DEFAULT 0
 )`);
 
+// Migration: a full pause stops all execution, not only the user's own work.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('autonomy_settings') WHERE name='paused_all'").get()) {
+  db.exec('ALTER TABLE autonomy_settings ADD COLUMN paused_all INTEGER NOT NULL DEFAULT 0');
+}
+
+export function isFullyPaused(userId: string): boolean {
+  return !!(db.prepare('SELECT paused_all FROM autonomy_settings WHERE user_id=?').get(userId) as any)?.paused_all;
+}
+
+export function setFullPause(userId: string, paused: boolean): void {
+  db.prepare('INSERT INTO autonomy_settings(user_id,paused,paused_all) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET paused_all=excluded.paused_all')
+    .run(userId, paused ? 1 : 0, paused ? 1 : 0);
+}
+
 export function isPaused(userId: string): boolean {
-  return !!(db.prepare('SELECT paused FROM autonomy_settings WHERE user_id=?').get(userId) as any)?.paused;
+  const r = db.prepare('SELECT paused, paused_all FROM autonomy_settings WHERE user_id=?').get(userId) as any;
+  return !!(r?.paused || r?.paused_all);
 }
 
 export function setPaused(userId: string, paused: boolean): void {

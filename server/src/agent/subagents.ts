@@ -2,6 +2,7 @@ import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { getLive } from '../store.js';
 import { resolveByKey } from '../inbox.js';
+import { hasHeld } from './held.js';
 
 /**
  * Subagents: hidden child bots (`sand-subagent-*`).
@@ -26,12 +27,14 @@ function hasOpenLoginWait(id: string): boolean {
 /**
  * A subagent can be dropped to make room only when it is neither running nor waiting on
  * something the user still owes it: a paused turn (approval/CAPTCHA, live `awaiting`), an open login
- * wait, or an unfinished turn (`pending_turns`) would otherwise lose its card and never report back.
+ * wait, a held turn or an unfinished turn (`pending_turns`) would otherwise lose its card and never
+ * report back.
  */
 function isEvictable(id: string) {
   const live = getLive(id);
   if (live.isRunning || live.awaiting != null) return false;
   if (hasOpenLoginWait(id)) return false;
+  if (hasHeld(id)) return false;
   return !db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(id);
 }
 
