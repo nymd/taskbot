@@ -1,4 +1,5 @@
 import Foundation
+import GrokbotKit
 
 /// The server's exact body for an approval too large to display here.
 let tooLargeApprovalBody = "Waiting for your answer. This request is too large to show here: open the chat to answer it."
