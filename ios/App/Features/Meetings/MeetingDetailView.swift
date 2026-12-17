@@ -441,6 +441,7 @@ struct MeetingDetailView: View {
                 // disappears, instead of flashing "Meeting not found." while popping.
                 opened = nil
             } catch {
+                deleteStarted = false
                 actionError = MeetingsModel.errorMessage(from: error, fallback: "Could not delete the meeting.")
                 model.handleUnauthorizedIfNeeded(error)
             }

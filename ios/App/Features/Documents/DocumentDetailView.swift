@@ -26,7 +26,7 @@ struct DocumentDetailView: View {
         if let actionError, actionError.id == documentID {
             return actionError.message
         }
-        return deleteError
+        return model.detailError ?? deleteError
     }
 
     var body: some View {
@@ -68,6 +68,7 @@ struct DocumentDetailView: View {
             await model.loadDetail(id: documentID)
         }
         .refreshable {
+            model.beginAction()
             await model.loadDetail(id: documentID)
         }
     }
@@ -96,6 +97,7 @@ struct DocumentDetailView: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.danger)
             Button("Retry") {
+                model.beginAction()
                 Task { await model.loadDetail(id: documentID) }
             }
             .font(.footnote.weight(.medium))
@@ -159,6 +161,7 @@ struct DocumentDetailView: View {
             if version.status == .proposed {
                 PrimaryButton(title: "Accept") {
                     actionError = nil
+                    model.beginAction()
                     Task {
                         do {
                             try await model.acceptVersion(id: documentID, version: version.version)
@@ -179,6 +182,7 @@ struct DocumentDetailView: View {
 
     private func remove() {
         deleteError = nil
+        model.beginAction()
         Task {
             if let message = await model.delete(id: documentID) {
                 deleteError = message

@@ -8,6 +8,7 @@ struct MemoryRootView: View {
     @State private var model = MemoryModel()
     @State private var discardTarget: SharedMemory?
     @State private var deleteTarget: SharedMemory?
+    @State private var isAdding = false
 
     var body: some View {
         List {
@@ -65,9 +66,15 @@ struct MemoryRootView: View {
         .navigationTitle("Memory")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                AddMemorySheetButton { kind, subject, text in
-                    await model.add(kind: kind, subject: subject, text: text)
-                }            }
+                AddMemorySheetButton(
+                    isAdding: $isAdding,
+                    onAdd: { kind, subject, text in
+                        isAdding = true
+                        defer { isAdding = false }
+                        return await model.add(kind: kind, subject: subject, text: text)
+                    }
+                )
+            }
         }
         .overlay(alignment: .bottom) {
             if let error = model.actionError {
@@ -302,9 +309,9 @@ private struct MemoryRowView: View {
 
 /// The "Add a memory" toolbar button and its sheet.
 private struct AddMemorySheetButton: View {
+    @Binding var isAdding: Bool
     let onAdd: (MemoryKind, String, String) async -> String?
     @State private var showing = false
-    @State private var isAdding = false
 
     var body: some View {
         Button {
@@ -314,12 +321,7 @@ private struct AddMemorySheetButton: View {
         }
         .accessibilityLabel("Add a memory")
         .sheet(isPresented: $showing) {
-            AddMemorySheet { kind, subject, text in
-                guard !isAdding else { return "Adding a memory is already in progress." }
-                isAdding = true
-                defer { isAdding = false }
-                return await onAdd(kind, subject, text)
-            }
+            AddMemorySheet(isAdding: $isAdding, onAdd: onAdd)
         }
     }
 }
@@ -327,12 +329,14 @@ private struct AddMemorySheetButton: View {
 /// The add form: kind, optional subject and the text. The sheet stays open with the typed text
 /// until the memory was actually added, and shows its own failure inside the sheet.
 private struct AddMemorySheet: View {
+    @Binding var isAdding: Bool
     let onAdd: (MemoryKind, String, String) async -> String?
     @Environment(\.dismiss) private var dismiss
 
     @State private var kind: MemoryKind = .fact
     @State private var subject = ""
     @State private var text = ""
+    @State private var isAdding = false
     @State private var isSubmitting = false
     @State private var submitError: String?
 
@@ -371,7 +375,11 @@ private struct AddMemorySheet: View {
                 PrimaryButton(title: isSubmitting ? "Adding…" : "Add", enabled: isValid && !isSubmitting) {
                     let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
                     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !isSubmitting else { return }
+                    guard !isAdding else {
+                        submitError = "Adding a memory is already in progress."
+                        return
+                    }
+                    isAdding = true
                     isSubmitting = true
                     submitError = nil
                     Task {

@@ -32,7 +32,7 @@ struct DocumentsRootView: View {
                     DocumentsRow(document: document)
                 }
                 .swipeActions {
-                    Button(role: .destructive) {
+                    Button {
                         // Only ask for confirmation; the row stays until the model actually
                         // deletes it, so a cancelled dialog does not lose the row.
                         deleteTarget = document
@@ -61,9 +61,7 @@ struct DocumentsRootView: View {
                 if let target = deleteTarget {
                     deleteTarget = nil
                     Task {
-                        if let message = await model.delete(id: target.id) {
-                            model.actionError = message
-                        }
+                        await model.delete(id: target.id)
                     }
                 }
             }

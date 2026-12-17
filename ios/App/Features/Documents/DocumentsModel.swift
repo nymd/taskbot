@@ -24,6 +24,10 @@ final class DocumentsModel {
     /// Bumped on every detail load so a late reply for a superseded document is dropped.
     private var detailGeneration = 0
 
+    /// The document id the detail screen most recently asked for, so a refresh of the open
+    /// detail is not skipped when a later request for another document is still in flight.
+    private var requestedDetailID: String?
+
     func setClient(_ client: TaskbotClient?) {
         self.client = client
     }
@@ -31,6 +35,7 @@ final class DocumentsModel {
     // MARK: - loading
 
     func reload() async {
+        actionError = nil
         guard let client else { return }
         isLoading = true
         defer { isLoading = false }
@@ -53,6 +58,7 @@ final class DocumentsModel {
         guard let client else { return }
         detailGeneration += 1
         let generation = detailGeneration
+        requestedDetailID = id
         if detail?.item.id != id {
             selectedVersion = nil
             detailError = nil
@@ -107,12 +113,13 @@ final class DocumentsModel {
     /// Accepts a version and refreshes the detail and the list. Throws so the caller can show
     /// the failure on its own screen; the list is reloaded even on failure so it stays fresh.
     func acceptVersion(id: String, version: Int) async throws {
+        actionError = nil
         guard let client else { throw TaskbotError.notFound }
         do {
             try await client.acceptDocumentVersion(id: id, version: version)
-            // Only refresh the detail when this document is still the open one; a later
-            // load for another screen must not be superseded.
-            if detail?.item.id == id {
+            // Only refresh the detail when this document is the one the detail screen most
+            // recently asked for; a later load for another screen must not be superseded.
+            if requestedDetailID == id {
                 await loadDetail(id: id)
             }
             await reload()
@@ -124,6 +131,7 @@ final class DocumentsModel {
 
     /// Deletes the whole document; returns the error to show, or nil when it succeeded.
     func delete(id: String) async -> String? {
+        actionError = nil
         guard let client else { return "Not signed in." }
         do {
             try await client.deleteDocument(id: id)
