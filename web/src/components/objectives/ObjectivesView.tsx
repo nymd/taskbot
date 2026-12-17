@@ -8,13 +8,16 @@ import './objectives.css';
 import { AutonomySection, RecentActivityView } from './AutonomySection';
 import { CommitmentsSection } from '../briefings/CommitmentsSection';
 import { DelegationsSection } from '../delegations/DelegationsSection';
-import { ObjectivesSection, useObjectives, restoreObjectivesScroll } from './ObjectivesSection';
+import { ObjectivesSection, useObjectives, restoreObjectivesScroll, stopWaitingForScroll } from './ObjectivesSection';
 
 /** Full objectives view in the main column (sidebar → Objectives). */
 export function ObjectivesView() {
   const formFactor = useFormFactor();
-  useEffect(restoreObjectivesScroll, []);
   const [activityOpen, setActivityOpen] = useState(false);
+  useEffect(() => {
+    restoreObjectivesScroll();
+    return stopWaitingForScroll;
+  }, []);
   return (
     <main className="chat tasks-view">
       <header className="tasks-view__header">

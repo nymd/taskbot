@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { InboxItem, Objective, ObjectiveStep } from '@shared/types';
 import { useConfigUI, useVersion } from '../../configStore';
@@ -83,17 +83,35 @@ export function useObjectives() {
 
 /** Scroll position of the objectives list, kept while the user reviews a blocker elsewhere. */
 let savedScrollTop: number | null = null;
+let scrollObserver: MutationObserver | null = null;
 
 export function saveObjectivesScroll() {
   const el = document.querySelector<HTMLElement>('.tasks-view__scroll');
   if (el) savedScrollTop = el.scrollTop;
 }
 
-export function restoreObjectivesScroll() {
+export function stopWaitingForScroll() {
+  scrollObserver?.disconnect();
+  scrollObserver = null;
+  savedScrollTop = null;
+}
+
+/** Restores the saved position; the list may still be loading, so keep trying while it grows. */
+export function restoreObjectivesScroll(): void {
   if (savedScrollTop === null) return;
   const el = document.querySelector<HTMLElement>('.tasks-view__scroll');
-  if (el) el.scrollTop = savedScrollTop;
-  savedScrollTop = null;
+  if (!el) return;
+  const apply = () => {
+    const target = document.querySelector<HTMLElement>('.tasks-view__scroll');
+    if (!target || savedScrollTop === null) return false;
+    target.scrollTop = savedScrollTop;
+    return true;
+  };
+  apply();
+  if (scrollObserver) scrollObserver.disconnect();
+  const obs = new MutationObserver(() => { if (apply()) stopWaitingForScroll(); });
+  scrollObserver = obs;
+  obs.observe(el, { childList: true, subtree: true });
 }
 
 function openInbox() {
@@ -102,20 +120,17 @@ function openInbox() {
   useConfigUI.getState().setView('inbox');
 }
 
-/** The next meaningful action beside progress: what happens once the user answers the blocker, or the next planned check for an active objective. */
+/** The next meaningful action beside progress. The next-check date is already in the row's meta, so it is not repeated here. */
 function nextActionLabel(o: Objective, blockerItem: InboxItem | null): string | null {
   if (o.status === 'blocked') {
     return blockerItem
-      ? 'Review the linked request — taskbot resumes once you decide'
-      : `Waiting on you: ${o.blocker || 'a decision'} — resume from the menu when ready`;
+      ? 'Review the linked request to unblock this'
+      : `Waiting on you: ${o.blocker || 'a decision'}`;
   }
-  if (o.status === 'waiting' || o.status === 'verifying') return o.nextCheckAt != null ? `Next check ${nextRunLabel(o.nextCheckAt).toLowerCase().replace(/^next /, '')}` : 'Waiting — the bot checks back once you reply';
+  if (o.status === 'waiting' || o.status === 'verifying') return 'Waiting for your reply';
   if (o.status === 'active') {
     const nextStep = o.steps.find((s: ObjectiveStep) => !s.done);
-    const step = nextStep ? `Next step: ${nextStep.text}` : null;
-    const check = o.nextCheckAt != null ? `Next check ${nextRunLabel(o.nextCheckAt).toLowerCase().replace(/^next /, '')}` : null;
-    const parts = [step, check].filter((p): p is string => p !== null);
-    return parts.length > 0 ? parts.join(' · ') : null;
+    return nextStep ? `Next step: ${nextStep.text}` : null;
   }
   return null;
 }
@@ -158,27 +173,32 @@ function ObjectiveRow({ o, blockerItem, onChanged }: { o: Objective; blockerItem
           <button type="button" className="cfg-btn cfg-btn--primary obj-row__act" onClick={openInbox}>Review request</button>
         )}
         {blocked && !blockerItem && (
-          <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => { if (hasDetail) setOpen(true); }}>View blocker</button>
+          <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => setOpen(true)}>View blocker</button>
         )}
         {PAUSABLE.includes(o.status) && <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => act(() => objectivesApi.setStatus(o.id, 'paused'))}>Pause</button>}
         {RESUMABLE.includes(o.status) && !blocked && <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" onClick={() => act(() => objectivesApi.setStatus(o.id, 'active'))}>Resume</button>}
-        {!FINISHED.includes(o.status) && (
-          <span className="obj-row__menu" ref={menuRef}>
-            <button type="button" className="icon-btn icon-btn--bordered obj-row__kebab" aria-label={`More actions for ${o.title}`} aria-expanded={menuOpen} aria-haspopup="menu" onClick={() => setMenuOpen((v) => !v)}>
-              <Icon name="more" size={18} />
-            </button>
-            {menuOpen && (
-              <span className="obj-row__menu-list" role="menu">
+        <span className="obj-row__menu" ref={menuRef}>
+          <button type="button" className="icon-btn icon-btn--bordered obj-row__kebab" aria-label={`More actions for ${o.title}`} aria-expanded={menuOpen} aria-haspopup="menu" onClick={() => setMenuOpen((v) => !v)}>
+            <Icon name="more" size={18} />
+          </button>
+          {menuOpen && (
+            <span className="obj-row__menu-list" role="menu">
+              {RESUMABLE.includes(o.status) && (
+                <span role="menuitem" className="obj-row__menu-item">
+                  <button type="button" className="cfg-btn cfg-btn--secondary obj-row__act" title="Resume this objective" onClick={() => act(() => objectivesApi.setStatus(o.id, 'active'))}>Resume</button>
+                </span>
+              )}
+              {!FINISHED.includes(o.status) && (
                 <span role="menuitem" className="obj-row__menu-item">
                   <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Cancel objective" title="Cancel this objective" onConfirm={() => act(() => objectivesApi.setStatus(o.id, 'canceled'))}>Cancel</ConfirmButton>
                 </span>
-                <span role="menuitem" className="obj-row__menu-item">
-                  <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Delete objective" title="Delete this objective" onConfirm={() => act(() => objectivesApi.remove(o.id))}>Delete</ConfirmButton>
-                </span>
+              )}
+              <span role="menuitem" className="obj-row__menu-item">
+                <ConfirmButton className="cfg-btn cfg-btn--secondary obj-row__act" confirmLabel="Delete objective" title="Delete this objective" onConfirm={() => act(() => objectivesApi.remove(o.id))}>Delete</ConfirmButton>
               </span>
-            )}
-          </span>
-        )}
+            </span>
+          )}
+        </span>
       </span>
       {err && <div className="cfg-error cfg-error--small obj-row__err">{err}</div>}
       {open && hasDetail && (
@@ -201,13 +221,13 @@ export function ObjectivesSection() {
   const { objectives, error, reload } = useObjectives();
   const items = useObjectiveInboxItems();
   const [showFinished, setShowFinished] = useState(false);
+  const blockerFor = useCallback((o: Objective) => blockerItemFor(items, o), [items]);
   if (error && objectives === null) {
     return <Section title="Objectives" error={error} onRetry={reload}><div className="cfg-empty cfg-empty--flat">Could not load objectives.</div></Section>;
   }
   const list = objectives ?? [];
   const open = list.filter((o) => !FINISHED.includes(o.status));
   const finished = list.filter((o) => FINISHED.includes(o.status));
-  const blockerFor = useMemo(() => (o: Objective) => blockerItemFor(items, o), [items]);
   return (
     <Section title="Objectives" error={error} onRetry={reload}>
       {objectives === null ? <div className="cfg-empty cfg-empty--flat">Loading…</div> : (
