@@ -12,6 +12,7 @@ import { initTriggers } from './triggers.js';
 import { initProactive } from './proactive.js';
 import { initSubagents } from './agent/subagents.js';
 import { initRooms } from './agent/rooms.js';
+import { channelsApi, initChannels } from './channels.js';
 import { checkinsApi } from './routes-proactive.js';
 import { devicesApi } from './devices-routes.js';
 import { roomsApi } from './routes-rooms.js';
@@ -46,6 +47,7 @@ import { taskDraftsApi, recoverTaskDrafts } from './task-drafts.js';
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
 initRooms();
+initChannels();
 
 const app = new Hono();
 app.get('/api/health', (c) => c.json({ ok: true, model: env.llmModel }));
@@ -68,6 +70,7 @@ app.route('/api/permissions', permissionsApi);
 app.route('/api', taskDraftsApi);
 // Before the /api catch-all: routes.ts would otherwise 401 pairing requests behind its session guard.
 app.route('/api/devices', devicesApi);
+app.route('/api/channels', channelsApi);
 app.route('/api', api);
 app.route('/api', configApi);
 app.route('/api', meetingsApi);
