@@ -217,6 +217,30 @@ test('save_file with a failing command stores nothing', async () => {
   }
 });
 
+test('save_file stops at a failing middle chunk and stores no server copy', async () => {
+  seedUser('u_mc');
+  seedBot('bot_mc', 'u_mc');
+  const content = 'y'.repeat(60_000 + 100); // two printf chunks
+  let printfCount = 0;
+  const restore = stubComputer('u_mc', 'bot_mc', 'screen-mc', (command) => {
+    if (command.includes('printf')) {
+      printfCount += 1;
+      return printfCount === 2 ? { exit_code: 1, output: 'disk full' } : { exit_code: 0, output: '' };
+    }
+    return { exit_code: 0, output: '0' };
+  });
+  try {
+    const res = await toolMap.get('save_file')!.impl({ filename: 'mid.txt', content }, ctx('u_mc', 'bot_mc'));
+    const out = JSON.parse(String(res.output));
+    assert.equal(out.ok, false);
+    assert.ok(!out.file_id);
+    assert.equal(printfCount, 2, 'it stops after the failing chunk');
+    assert.equal((db.prepare('SELECT COUNT(*) n FROM files WHERE user_id=?').get('u_mc') as any).n, 0, 'no files row');
+  } finally {
+    restore();
+  }
+});
+
 test('save_file over the server file limit keeps no server copy', async () => {
   seedUser('u_lim');
   seedBot('bot_lim', 'u_lim');
