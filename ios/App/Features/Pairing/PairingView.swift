@@ -23,14 +23,10 @@ func pairingErrorMessage(_ error: Error) -> String {
         case .transport:
             return "Could not reach the server."
         default:
-            break
+            return "Pairing failed."
         }
     }
-    if let urlError = error as? URLError {
-        _ = urlError
-        return "Could not reach the server."
-    }
-    return "Pairing failed."
+    return "Could not reach the server."
 }
 
 /// The pairing screen: scan a QR code or enter the URL and code by hand.
