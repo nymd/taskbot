@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import type { Bot, ComputerState, LiveState, Routine, Row, ServerEvent, User } from '@shared/types';
 import { api } from './lib/api';
+import { useChannels } from './components/channels/channelsStore';
 
 export type ModalKind = 'create' | 'search' | 'apps' | 'group' | 'conversations' | null;
 
@@ -168,7 +169,8 @@ export const useStore = create<State>((set, get) => ({
 
   async loadBots() {
     const { bots, live } = await api.bots();
-    const liveMap: Record<string, LiveState> = {};
+    // Keep live entries for ids the list does not include (e.g. channel threads).
+    const liveMap: Record<string, LiveState> = { ...get().live };
     for (const l of live) liveMap[l.botId] = l;
     // Hidden bots (e.g. a task's thread bot) are not in the list; keep their live state.
     for (const [id, state] of Object.entries(get().live)) if (!liveMap[id]) liveMap[id] = state;
@@ -246,9 +248,15 @@ export const useStore = create<State>((set, get) => ({
       case 'hello':
       case 'ping':
         return;
-      case 'rows':
+      case 'rows': {
         s.upsertRows(ev.botId, ev.generation, ev.rows);
+        // Rows for a known channel's thread arriving while that channel is not the open one
+        // can change its unread dot: reload the channels store so the sidebar reflects it.
+        const cs = useChannels.getState();
+        const ch = cs.channels.find((c) => c.thread.id === ev.botId);
+        if (ch && cs.openThreadId !== ev.botId) cs.load();
         return;
+      }
       case 'cleared':
         set((st) => ({ transcripts: { ...st.transcripts, [ev.botId]: { generation: ev.generation, bySeq: {}, loaded: true } }, conversationsRev: st.conversationsRev + 1 }));
         return;
@@ -264,6 +272,12 @@ export const useStore = create<State>((set, get) => ({
         s.loadBots().catch(console.error);
         return;
       case 'bot': {
+        // Channel threads are hidden bots: the server emits `bot` events for them too.
+        // Route those to the channel instead of the sidebar bot list.
+        if (useChannels.getState().channels.some((c) => c.thread.id === ev.bot.id)) {
+          useChannels.getState().applyThread(ev.bot);
+          return;
+        }
         const exists = s.bots.some((b) => b.id === ev.bot.id);
         // Opening a bot marks it read; keep the open bot at 0 unread.
         if (ev.bot.id === s.selectedBotId && ev.bot.unread > 0 && document.visibilityState === 'visible') api.markRead(ev.bot.id).catch(() => {});
@@ -286,6 +300,10 @@ export const useStore = create<State>((set, get) => ({
         return;
       case 'connections':
         set((st) => ({ connectionsVersion: st.connectionsVersion + 1 }));
+        return;
+      case 'channels':
+        // A channel changed on the server: reload the channels store so the sidebar (unread dots) updates.
+        useChannels.getState().load();
         return;
     }
   },

@@ -1,4 +1,4 @@
-import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Bot, LiveState, MessageBody, Row, ToolCallBody } from '@shared/types';
 import { BotAvatar, BotAvatarFor } from '../avatar/BotAvatar';
 import { clock, dividerLabel } from '../lib/time';
@@ -116,7 +116,7 @@ function SystemRow({ row }: { row: Row }) {
   return null;
 }
 
-interface Props { bot: Bot; rows: Row[]; live: LiveState | undefined; loaded: boolean }
+interface Props { bot: Bot; rows: Row[]; live: LiveState | undefined; loaded: boolean; footer?: ReactNode }
 
 /** Renders the grouped items of a rows list. No scroller of its own.
  *  With `collapseBeforeLastAssistant`, tool-call and activity rows before the last assistant
@@ -185,7 +185,7 @@ export function TranscriptBody({ bot, items, running, live, rows, collapseBefore
   );
 }
 
-export function Transcript({ bot, rows, live, loaded }: Props) {
+export function Transcript({ bot, rows, live, loaded, footer }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [showJump, setShowJump] = useState(false);
@@ -218,13 +218,14 @@ export function Transcript({ bot, rows, live, loaded }: Props) {
   };
 
   return (
-    <div className="transcript-wrap">
+    <div className={`transcript-wrap${footer ? ' has-footer' : ''}`}>
     <div className="transcript" ref={scrollRef} onScroll={onScroll}>
       <div className="transcript__col">
         {loaded && rows.length === 0 && <EmptyChat bot={bot} />}
         <TranscriptBody bot={bot} items={items} running={running} live={live} rows={rows} />
       </div>
     </div>
+      {footer && <div className="transcript__footer">{footer}</div>}
       {showJump && (
         <button type="button" className="jump-btn" onClick={jump} aria-label="Scroll to bottom">
           <Icon name="arrow_down" size={16} />

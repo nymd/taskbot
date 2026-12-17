@@ -1,0 +1,73 @@
+/* ---------- channels: sidebar section + New channel dialog ---------- */
+
+.channels-section { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 14px; }
+.channels-section__head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 6px 0 10px; }
+.channels-section__title { font-size: 12px; font-weight: 600; line-height: 16px; letter-spacing: 0.4px; color: var(--color-text-tertiary); }
+.channels-section__actions { display: flex; align-items: center; gap: 2px; }
+.channels-section__actions .icon-btn--plain.channels-section__btn { width: 32px; height: 32px; }
+.channels-section__btn.is-active { background: var(--color-bg-active); }
+.channels-section__filter { width: 100%; margin: 2px 0 4px; }
+
+.channel-row {
+  display: flex; align-items: center; gap: 10px; min-width: 0; height: 36px; padding: 0 10px; border-radius: 10px; width: 100%;
+  transition: background-color 120ms var(--ease-out);
+}
+.channel-row:hover { background: var(--color-bg-hover); }
+.channel-row.is-selected { background: var(--color-bg-active); }
+.channel-row__name { flex: 1 1 0; min-width: 0; font-size: 14px; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.channel-row__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-primary); flex-shrink: 0; }
+
+/* New channel dialog: 420 wide, never wider than the viewport minus 24px */
+.new-channel-modal { width: 420px; max-width: calc(100vw - 24px); }
+.new-channel-modal form { display: flex; flex-direction: column; min-height: 0; }
+.new-channel-modal__body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; overflow-y: auto; }
+.new-channel-modal__sub { margin: 0; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); text-align: center; }
+.new-channel-modal__hint { font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); }
+.new-channel-modal__name { width: 100%; text-align: left; }
+.new-channel-modal__label { align-self: flex-start; font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-secondary); }
+.new-channel-modal__purpose { width: 100%; min-height: 64px; resize: vertical; text-align: left; }
+.new-channel-modal__error { font-size: 13px; line-height: 18px; color: var(--color-danger-text); }
+
+.channel-icon-grid { display: flex; flex-direction: column; gap: 6px; padding: 4px 0; width: 100%; }
+.channel-icon-grid__row { display: flex; justify-content: center; gap: 6px; }
+.channel-icon-cell { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 12px; transition: box-shadow 120ms; }
+.channel-icon-cell:hover { background: var(--color-bg-hover); }
+.channel-icon-cell.is-selected { box-shadow: var(--color-primary) 0 0 0 1.5px inset; }
+
+.channel-swatches { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 6px 0; }
+.channel-swatches__row { display: flex; gap: 8px; }
+.channel-swatch-cell { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; }
+.channel-swatch { width: 24px; height: 24px; border-radius: 50%; transition: box-shadow 120ms; }
+.channel-swatch-cell:hover .channel-swatch:not(.is-selected) { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-secondary) 0 0 0 4px; }
+.channel-swatch-cell.is-selected .channel-swatch { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-primary) 0 0 0 4px; }
+
+/* Channel conversation view: header is left-aligned — icon, slug, menu button */
+.channel-view .chat__header { justify-content: flex-start; gap: 8px; }
+.channel-view__title { min-width: 0; font-size: 14px; font-weight: 600; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.channel-view__menu-anchor { position: relative; display: inline-flex; }
+
+/* Channel conversation view: agent messages render as rounded bubbles */
+.channel-view .bubble.is-agent {
+  width: fit-content; max-width: 85%; padding: 12px 16px; border-radius: 18px;
+  background: var(--color-bg-elevated);
+}
+
+/* Channel conversation view: greeting pills under the transcript, aligned to the message column */
+.transcript-wrap.has-footer { display: flex; flex-direction: column; }
+.transcript-wrap.has-footer .transcript { position: static; flex: 1 1 0; min-height: 0; }
+.transcript__footer { flex-shrink: 0; padding: 0 16px; }
+.channel-greeting { display: flex; flex-wrap: wrap; gap: 8px; max-width: 768px; margin: 0 auto; padding: 4px 0 12px; }
+.channel-greeting__pill {
+  min-height: 32px; padding: 0 18px; border-radius: 999px;
+  font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-ink);
+  background: var(--color-bg-pane); border: 1px solid var(--color-border-tertiary);
+  transition: background-color 120ms var(--ease-out);
+}
+.channel-greeting__pill:hover:not(:disabled) { background: var(--color-bg-elevated-hover); }
+.channel-greeting__pill:disabled { opacity: 0.5; }
+
+@media (max-width: 700px) {
+  .channels-section__btn, .channel-row { min-height: 40px; }
+  .channel-icon-cell { width: 40px; height: 40px; }
+  .channel-view .chat__header { padding-left: 60px; }
+}
