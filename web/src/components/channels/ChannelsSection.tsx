@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useConfigUI } from '../../configStore';
-import { useFormFactor, useSidebarCollapsed, useStore } from '../../store';
-import { Glyph } from '../config/glyphs';
+import { useSidebarCollapsed, useStore } from '../../store';
 import { Icon } from '../Icon';
 import { ChannelIcon } from './icons';
-import { NewChannelModal } from './NewChannelModal';
-import { ensureChannelsLoaded, useChannels, useSelectedChannel } from './channelsStore';
+import { ensureChannelsLoaded, useChannels } from './channelsStore';
 import type { Channel } from './channelsApi';
 import './channels.css';
 
@@ -23,8 +21,6 @@ export function ChannelsSection() {
   const collapsed = useSidebarCollapsed();
   const view = useConfigUI((s) => s.view);
   const selectedId = useChannels((s) => s.selectedId);
-  const dialogOpen = useChannels((s) => s.dialogOpen);
-  const setDialogOpen = useChannels((s) => s.setDialogOpen);
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -48,7 +44,7 @@ export function ChannelsSection() {
           <button type="button" className={`icon-btn icon-btn--plain channels-section__btn${filterOpen ? ' is-active' : ''}`} onClick={() => { setFilterOpen((o) => !o); setQuery(''); }} aria-label={filterOpen ? 'Hide channel filter' : 'Search channels'} title="Search channels">
             <Icon name="search" opacity={0.66} />
           </button>
-          <button type="button" className="icon-btn icon-btn--plain channels-section__btn" onClick={() => setDialogOpen(true)} aria-label="New channel" title="New channel">
+          <button type="button" className="icon-btn icon-btn--plain channels-section__btn" onClick={() => useChannels.getState().startNew()} aria-label="New channel" title="New channel">
             <Icon name="plus" opacity={0.66} />
           </button>
           <button type="button" className="icon-btn icon-btn--plain channels-section__btn" onClick={() => setSort((s) => (s === 'recent' ? 'alpha' : 'recent'))} aria-label={sort === 'recent' ? 'Sort alphabetically' : 'Sort by recent'} title={sort === 'recent' ? 'Sorted: recent — click for A/Z' : 'Sorted: A/Z — click for recent'}>
@@ -69,7 +65,6 @@ export function ChannelsSection() {
       {shown.map((c) => (
         <ChannelRow key={c.id} channel={c} selected={view === 'channel' && selectedId === c.id} onSelect={openChannel} />
       ))}
-      {dialogOpen && <NewChannelModal />}
     </section>
   );
 }
@@ -81,35 +76,5 @@ function ChannelRow({ channel, selected, onSelect }: { channel: Channel; selecte
       <span className="channel-row__name">{channel.slug}</span>
       {channel.unread && <span className="channel-row__dot" aria-label="Unread" />}
     </button>
-  );
-}
-
-/** Stand-in for a channel conversation until the chat view lands: icon, name, purpose, phone back button. */
-export function ChannelPlaceholder() {
-  const formFactor = useFormFactor();
-  const channel = useSelectedChannel();
-  if (!channel) return null;
-  return (
-    <main className="chat channel-placeholder">
-      <header className="tasks-view__header">
-        {formFactor === 'phone' && (
-          <button
-            type="button"
-            className="back-btn"
-            onClick={() => { useStore.getState().set({ mobilePane: 'list' }); useConfigUI.getState().setView('chat'); }}
-            aria-label="Back to bots"
-            title="Back to bots"
-          >
-            <Glyph name="arrow_left" size={18} opacity={0.8} />
-          </button>
-        )}
-        <div className="tasks-view__title">{channel.name}</div>
-      </header>
-      <div className="channel-placeholder__body">
-        <ChannelIcon icon={channel.icon} color={channel.color} size={56} />
-        <div className="channel-placeholder__name">{channel.name}</div>
-        {channel.purpose && <div className="channel-placeholder__purpose">{channel.purpose}</div>}
-      </div>
-    </main>
   );
 }

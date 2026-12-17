@@ -41,10 +41,19 @@
 .channel-swatch-cell:hover .channel-swatch:not(.is-selected) { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-secondary) 0 0 0 4px; }
 .channel-swatch-cell.is-selected .channel-swatch { box-shadow: var(--color-bg-elevated) 0 0 0 3px, var(--color-border-primary) 0 0 0 4px; }
 
-/* Channel placeholder view */
-.channel-placeholder__body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 72px 24px; text-align: center; }
-.channel-placeholder__name { font-size: 17px; font-weight: 600; line-height: 24px; color: var(--color-text-primary); }
-.channel-placeholder__purpose { max-width: 380px; font-size: 13px; line-height: 19px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+/* Channel conversation view: greeting pills under the transcript */
+.transcript-wrap.has-footer { display: flex; flex-direction: column; }
+.transcript-wrap.has-footer .transcript { position: static; flex: 1 1 0; min-height: 0; }
+.transcript__footer { flex-shrink: 0; }
+.channel-greeting { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 16px 12px; }
+.channel-greeting__pill {
+  min-height: 32px; padding: 0 18px; border-radius: 999px;
+  font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-ink);
+  background: var(--color-bg-pane); border: 1px solid var(--color-border-tertiary);
+  transition: background-color 120ms var(--ease-out);
+}
+.channel-greeting__pill:hover:not(:disabled) { background: var(--color-bg-elevated-hover); }
+.channel-greeting__pill:disabled { opacity: 0.5; }
 
 @media (max-width: 700px) {
   .channels-section__btn, .channel-row { min-height: 40px; }

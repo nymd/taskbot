@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { CHANNEL_COLORS, CHANNEL_COLOR_ORDER, CHANNEL_ICONS, ChannelIcon } from './icons';
 import type { ChannelColor, ChannelIconName } from './icons';
+import { channelsApi } from './channelsApi';
 import { useChannels } from './channelsStore';
 import { Modal } from '../modals/Modal';
 import { Icon } from '../Icon';
@@ -14,10 +15,12 @@ export function NewChannelModal() {
   const setDialogOpen = useChannels((s) => s.setDialogOpen);
   const create = useChannels((s) => s.create);
   const select = useChannels((s) => s.select);
-  const [name, setName] = useState('');
-  const [icon, setIcon] = useState<ChannelIconName>('checkbox');
-  const [color, setColor] = useState<ChannelColor>('blue');
-  const [purpose, setPurpose] = useState('');
+  const update = useChannels((s) => s.update);
+  const editing = useChannels((s) => s.channels.find((c) => c.id === s.editingId));
+  const [name, setName] = useState(editing?.name ?? '');
+  const [icon, setIcon] = useState<ChannelIconName>((editing?.icon as ChannelIconName) ?? 'checkbox');
+  const [color, setColor] = useState<ChannelColor>((editing?.color as ChannelColor) ?? 'blue');
+  const [purpose, setPurpose] = useState(editing?.purpose ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const close = useCallback(() => setDialogOpen(false), [setDialogOpen]);
@@ -27,26 +30,32 @@ export function NewChannelModal() {
     if (!canCreate) return;
     setBusy(true); setError(null);
     try {
+      if (editing) {
+        const { channel } = await channelsApi.patch(editing.id, { name: name.trim(), icon, color, purpose: purpose.trim() });
+        update(channel);
+        close();
+        return;
+      }
       const channel = await create({ name: name.trim(), icon, color, purpose: purpose.trim() });
       select(channel.id);
       useStore.getState().set({ mobilePane: 'chat' });
       useConfigUI.getState().setView('channel');
       close();
     } catch {
-      setError("Couldn't create the channel.");
+      setError(editing ? "Couldn't save the channel." : "Couldn't create the channel.");
       setBusy(false);
     }
   };
 
   return (
-    <Modal onClose={close} className="new-channel-modal" label="New channel">
+    <Modal onClose={close} className="new-channel-modal" label={editing ? 'Edit channel' : 'New channel'}>
       <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <div className="modal__header">
-          <div className="modal__title">New channel</div>
+          <div className="modal__title">{editing ? 'Edit channel' : 'New channel'}</div>
           <button type="button" className="modal__close" onClick={close} aria-label="Close"><Icon name="close" size={14} opacity={0.68} /></button>
         </div>
         <div className="new-channel-modal__body">
-          <p className="new-channel-modal__sub">A place to talk about one topic. Your main channel stays as it is.</p>
+          {!editing && <p className="new-channel-modal__sub">A place to talk about one topic. Your main channel stays as it is.</p>}
           <ChannelIcon icon={icon} color={color} size={56} />
           <div className="new-channel-modal__hint">Choose an icon</div>
           <label className="new-channel-modal__label" htmlFor="new-channel-name">Name</label>
@@ -94,7 +103,7 @@ export function NewChannelModal() {
         </div>
         <div className="modal__footer">
           <button type="button" className="btn btn--secondary btn--sm" onClick={close}>Cancel</button>
-          <button type="submit" className="btn btn--primary btn--sm" disabled={!canCreate}>{busy ? 'Creating…' : 'Create'}</button>
+          <button type="submit" className="btn btn--primary btn--sm" disabled={!canCreate}>{busy ? (editing ? 'Saving…' : 'Creating…') : editing ? 'Save' : 'Create'}</button>
         </div>
       </form>
     </Modal>

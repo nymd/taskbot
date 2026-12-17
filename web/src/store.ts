@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import type { Bot, ComputerState, LiveState, Routine, Row, ServerEvent, User } from '@shared/types';
 import { api } from './lib/api';
+import { useChannels } from './components/channels/channelsStore';
 
 export type ModalKind = 'create' | 'search' | 'apps' | 'group' | 'conversations' | null;
 
@@ -168,7 +169,8 @@ export const useStore = create<State>((set, get) => ({
 
   async loadBots() {
     const { bots, live } = await api.bots();
-    const liveMap: Record<string, LiveState> = {};
+    // Keep live entries for ids the list does not include (e.g. channel threads).
+    const liveMap: Record<string, LiveState> = { ...get().live };
     for (const l of live) liveMap[l.botId] = l;
     const sel = get().selectedBotId;
     const selectedBotId = sel && bots.some((b) => b.id === sel) ? sel : (bots.find((b) => b.isPrimary) ?? bots[0])?.id ?? null;
@@ -262,6 +264,12 @@ export const useStore = create<State>((set, get) => ({
         s.loadBots().catch(console.error);
         return;
       case 'bot': {
+        // Channel threads are hidden bots: the server emits `bot` events for them too.
+        // Route those to the channel instead of the sidebar bot list.
+        if (useChannels.getState().channels.some((c) => c.thread.id === ev.bot.id)) {
+          useChannels.getState().applyThread(ev.bot);
+          return;
+        }
         const exists = s.bots.some((b) => b.id === ev.bot.id);
         // Opening a bot marks it read; keep the open bot at 0 unread.
         if (ev.bot.id === s.selectedBotId && ev.bot.unread > 0 && document.visibilityState === 'visible') api.markRead(ev.bot.id).catch(() => {});

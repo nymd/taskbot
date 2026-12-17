@@ -10,7 +10,7 @@ import { useDictation } from '../voice/dictation';
 const MAX_H = 200;
 const drafts = new Map<string, string>();
 
-export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
+export function Composer({ bot, running, placeholder }: { bot: Bot; running: boolean; placeholder?: string }) {
   const [text, setText] = useState(() => drafts.get(bot.id) ?? '');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +103,7 @@ export function Composer({ bot, running }: { bot: Bot; running: boolean }) {
             className="composer__input"
             rows={1}
             value={text}
-            placeholder={`Message ${displayName(bot)}`}
+            placeholder={placeholder ?? `Message ${displayName(bot)}`}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }

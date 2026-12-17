@@ -1,29 +1,43 @@
 import { create } from 'zustand';
+import type { Bot } from '@shared/types';
 import type { Channel, NewChannel } from './channelsApi';
 import { channelsApi } from './channelsApi';
 
 interface ChannelsState {
   channels: Channel[];
   loaded: boolean;
+  loadError: boolean;
   selectedId: string | null;
   dialogOpen: boolean;
+  /** Channel the dialog edits, when it is open in edit mode. */
+  editingId: string | null;
   load(): Promise<void>;
   create(c: NewChannel): Promise<Channel>;
+  update(channel: Channel): void;
+  /** Apply a `bot` event for a channel thread: hidden threads never join the bot list. */
+  applyThread(thread: Bot): void;
+  remove(id: string): void;
+  markRead(id: string): void;
   select(id: string | null): void;
   setDialogOpen(open: boolean): void;
+  startNew(): void;
+  startEdit(id: string): void;
 }
 
 export const useChannels = create<ChannelsState>((set) => ({
   channels: [],
   loaded: false,
+  loadError: false,
   selectedId: null,
   dialogOpen: false,
+  editingId: null,
   load: async () => {
     try {
       const { channels } = await channelsApi.list();
-      set({ channels, loaded: true });
+      set({ channels, loaded: true, loadError: false });
     } catch {
       // The API may not exist yet; stay unloaded so the next mount retries, and render the section empty.
+      set({ loadError: true });
     }
   },
   create: async (c) => {
@@ -31,8 +45,20 @@ export const useChannels = create<ChannelsState>((set) => ({
     set((s) => ({ channels: s.channels.some((x) => x.id === channel.id) ? s.channels : [...s.channels, channel] }));
     return channel;
   },
+  update: (channel) => set((s) => ({ channels: s.channels.map((c) => (c.id === channel.id ? channel : c)) })),
+  applyThread: (thread) => set((s) => ({
+    channels: s.channels.map((c) => (c.thread.id === thread.id ? { ...c, thread: { ...thread, live: c.thread.live } } : c)),
+  })),
+  remove: (id) => set((s) => ({ channels: s.channels.filter((c) => c.id !== id) })),
+  markRead: (id) => set((s) => {
+    const c = s.channels.find((x) => x.id === id);
+    if (!c || !c.unread) return {};
+    return { channels: s.channels.map((x) => (x.id === id ? { ...x, unread: false } : x)) };
+  }),
   select: (id) => set({ selectedId: id }),
-  setDialogOpen: (open) => set({ dialogOpen: open }),
+  setDialogOpen: (open) => set({ dialogOpen: open, ...(open ? {} : { editingId: null }) }),
+  startNew: () => set({ editingId: null, dialogOpen: true }),
+  startEdit: (id) => set({ editingId: id, dialogOpen: true }),
 }));
 
 export const useSelectedChannel = (): Channel | null => {

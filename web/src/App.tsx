@@ -18,7 +18,9 @@ import { InboxView } from './components/inbox/InboxView';
 import { ObjectivesView } from './components/objectives/ObjectivesView';
 import { MemoryView } from './components/memory/MemoryView';
 import { DocumentsView } from './components/documents/DocumentsView';
-import { ChannelPlaceholder } from './components/channels/ChannelsSection';
+import { ChannelView } from './components/channels/ChannelView';
+import { NewChannelModal } from './components/channels/NewChannelModal';
+import { useChannels } from './components/channels/channelsStore';
 import { useConfigUI } from './configStore';
 
 function Shell() {
@@ -30,6 +32,8 @@ function Shell() {
   const mobilePane = useStore((s) => s.mobilePane);
   const formFactor = useFormFactor();
   const view = useConfigUI((s) => s.view);
+  const channelId = useChannels((s) => s.selectedId);
+  const channelDialogOpen = useChannels((s) => s.dialogOpen);
 
   useEffect(() => {
     const st = useStore.getState();
@@ -111,13 +115,14 @@ function Shell() {
   return (
     <div className={classes}>
       <Sidebar />
-      {view === 'tasks' ? <TasksView /> : view === 'meetings' ? <MeetingsView /> : view === 'inbox' ? <InboxView /> : view === 'objectives' ? <ObjectivesView /> : view === 'memory' ? <MemoryView /> : view === 'documents' ? <DocumentsView /> : view === 'channel' ? <ChannelPlaceholder /> : <ChatView />}
+      {view === 'tasks' ? <TasksView /> : view === 'meetings' ? <MeetingsView /> : view === 'inbox' ? <InboxView /> : view === 'objectives' ? <ObjectivesView /> : view === 'memory' ? <MemoryView /> : view === 'documents' ? <DocumentsView /> : view === 'channel' ? <ChannelView key={channelId ?? ''} /> : <ChatView />}
       {detailsOpen && hasBot && view === 'chat' && <DetailsPanel />}
       {modal === 'create' && <CreateBotModal />}
       {modal === 'group' && <CreateGroupModal />}
       {modal === 'search' && <SearchModal />}
       {modal === 'apps' && <ConnectAppsModal />}
       {modal === 'conversations' && <ConversationsModal />}
+      {channelDialogOpen && <NewChannelModal />}
       {viewerOpen && <ComputerViewer />}
       <ConfigLayer />
     </div>
