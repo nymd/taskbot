@@ -51,6 +51,9 @@ export function sendSlug(slug: string): boolean {
   const sendVerbKit = SEND_VERB_TOOLKITS.includes(t[0]);
   if (t.includes('SEND') && (starts || t.includes('EMAIL') || t.includes('EMAILS') || t.includes('MAIL'))) return true;
   if (sendVerbKit && t.length > 1 && ['SEND', 'REPLY', 'FORWARD'].includes(t[1])) return true;
+  if (sendVerbKit && t[0] === 'FRONT' && (t.includes('SEND') || t.includes('REPLY') || t.includes('FORWARD')) && !t.includes('DRAFT')) return true;
+  if (t[0] === 'FRONT' && t.length > 1 && t[1] === 'CREATE' && t[2] === 'MESSAGE' && t[3] === 'REPLY') return true;
+  if (t[0] === 'FRONT' && s === 'FRONT_CREATE_MESSAGE') return true;
   if (mailKit && !t.includes('DRAFT') && (t.includes('REPLY') || t.includes('FORWARD'))) return true;
   return false;
 }
