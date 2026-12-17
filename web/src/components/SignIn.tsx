@@ -40,10 +40,8 @@ export function SignIn() {
           <GoogleG /> Sign in with Google
         </a>
         <p className="signin__note">
-          {devLogin
-            ? 'Email sign-in stays on this server. '
-            : 'This installation signs in through Google. '}
-          Google sign-in and connected apps are optional and run through outside services (Google, Composio); everything else stays here.
+          {devLogin ? 'Email sign-in stays on this server. ' : ''}
+          Google sign-in and connected apps are optional and run through outside services (Google, Composio).
         </p>
         {error && <div className="card__error signin__error">{error}</div>}
         <p className="signin__foot">Open source. Not affiliated with xAI.</p>
