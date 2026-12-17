@@ -66,6 +66,14 @@ function bumpRev(botId: string): number {
   return (db.prepare('SELECT rev FROM bots WHERE id=?').get(botId) as any).rev;
 }
 
+/** A row was asked for a bot that has been deleted (its channel or task thread went away mid-turn). */
+export class BotGoneError extends Error {
+  constructor(readonly botId: string) {
+    super(`bot ${botId} is gone`);
+    this.name = 'BotGoneError';
+  }
+}
+
 /**
  * Insert a new row in the caller's context: no transaction of its own and no
  * hub emit, so it is safe to call inside an outer db.transaction (better-sqlite3
@@ -73,6 +81,7 @@ function bumpRev(botId: string): number {
  */
 export function insertRow(botId: string, kind: RowKind, body: RowBody): { userId: string; row: Row } {
   const b = db.prepare('SELECT user_id, generation, next_seq FROM bots WHERE id=?').get(botId) as any;
+  if (!b) throw new BotGoneError(botId);
   const seq = b.next_seq;
   db.prepare('UPDATE bots SET next_seq = next_seq + 1 WHERE id=?').run(botId);
   const rev = bumpRev(botId);
@@ -153,12 +162,14 @@ export function clearConversation(botId: string) {
 
 export function loadHistory(botId: string): any[] {
   const b = getBotRow(botId);
+  if (!b) return [];
   return (db.prepare('SELECT item FROM llm_items WHERE bot_id=? AND generation=? ORDER BY idx ASC').all(botId, b.generation) as any[]).map((r) => JSON.parse(r.item));
 }
 
 export function appendHistory(botId: string, items: any[]) {
   if (!items.length) return;
   const b = getBotRow(botId);
+  if (!b) return;
   const start = ((db.prepare('SELECT MAX(idx) m FROM llm_items WHERE bot_id=? AND generation=?').get(botId, b.generation) as any).m ?? -1) + 1;
   const ins = db.prepare('INSERT INTO llm_items(bot_id,generation,idx,item,created_at) VALUES (?,?,?,?,?)');
   db.transaction(() => items.forEach((it, i) => ins.run(botId, b.generation, start + i, JSON.stringify(it), now())))();
@@ -237,6 +248,11 @@ export function setLive(botId: string, patch: Partial<LiveState>) {
   live.set(botId, next);
   const b = getBotRow(botId);
   if (b) hub.emit(b.user_id, { type: 'live', state: next });
+}
+
+/** Drop every in-memory trace of a bot that has been deleted: its live state goes with it. */
+export function clearLive(botId: string) {
+  live.delete(botId);
 }
 
 export const allLive = (userId: string) => listBots(userId).map((b) => getLive(b.id));

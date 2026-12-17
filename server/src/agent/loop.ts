@@ -3,7 +3,7 @@ import { env } from '../env.js';
 import { llmClient } from '../llm.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
-import { appendHistory, appendRow, emitBot, getBotRow, getRow, loadHistory, scrubSelfHistory, scrubSelfItem, SELF_OMITTED_OUTPUT, setLive, updateRow } from '../store.js';
+import { appendHistory, appendRow, BotGoneError, clearLive, emitBot, getBotRow, getRow, loadHistory, scrubSelfHistory, scrubSelfItem, SELF_OMITTED_OUTPUT, setLive, updateRow } from '../store.js';
 import type { MessageBody, ToolCallBody } from '../types.js';
 import { composioTools, toolkitInfo } from '../composio.js';
 import { fileItem, resolveByKey } from '../inbox.js';
@@ -501,11 +501,22 @@ async function runTurn(botId: string, trigger: Trigger) {
       }
     }
   } catch (e: any) {
+    // The bot was deleted mid-turn (its channel or task thread went away): the turn ends quietly,
+    // with no error row, no failure log and no task settle.
+    if (e instanceof BotGoneError || !getBotRow(botId)) return;
     errored = true;
     const msg = ctrl.signal.aborted ? 'Stopped.' : `Something went wrong: ${e?.message ?? e}`;
     appendRow(botId, 'notice', { type: 'notice', text: msg, tone: ctrl.signal.aborted ? 'info' : 'error' });
     if (!ctrl.signal.aborted) console.error('[agent]', e);
   } finally {
+    if (!getBotRow(botId)) {
+      // Nothing to settle or emit: clear the queue, live state and abort controller for this id.
+      aborts.delete(botId);
+      queues.delete(botId);
+      turnDepth.delete(botId);
+      clearLive(botId);
+      return;
+    }
     aborts.delete(botId);
     const stillPending = db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId);
     if (!stillPending) {
