@@ -9,6 +9,13 @@ import { useDictation } from '../voice/dictation';
 
 const MAX_H = 200;
 const drafts = new Map<string, string>();
+const PREFILL_EVENT = 'taskbot:prefill-composer';
+
+/** Fill a bot's composer with `text` and focus it. Fills only: the user still presses send. */
+export function prefillComposer(botId: string, text: string) {
+  drafts.set(botId, text);
+  window.dispatchEvent(new CustomEvent(PREFILL_EVENT, { detail: { botId } }));
+}
 
 export function Composer({ bot, running, placeholder }: { bot: Bot; running: boolean; placeholder?: string }) {
   const [text, setText] = useState(() => drafts.get(bot.id) ?? '');
@@ -21,6 +28,23 @@ export function Composer({ bot, running, placeholder }: { bot: Bot; running: boo
   // Per-bot drafts.
   useEffect(() => { setText(drafts.get(bot.id) ?? ''); setError(null); ref.current?.focus(); }, [bot.id]);
   useEffect(() => { drafts.set(bot.id, text); }, [bot.id, text]);
+
+  // A card can ask for a fresh action: its button fills the composer here, without sending.
+  useEffect(() => {
+    const onPrefill = (e: Event) => {
+      const detail = (e as CustomEvent<{ botId: string }>).detail;
+      if (!detail || detail.botId !== bot.id) return;
+      setText(drafts.get(bot.id) ?? '');
+      requestAnimationFrame(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener(PREFILL_EVENT, onPrefill);
+    return () => window.removeEventListener(PREFILL_EVENT, onPrefill);
+  }, [bot.id]);
 
   // Auto-grow.
   useLayoutEffect(() => {

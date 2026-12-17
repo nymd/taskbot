@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Bot, CardBody, Row } from '@shared/types';
 import { api, openPopup } from '../../lib/api';
 import { useStore } from '../../store';
+import { prefillComposer } from '../Composer';
 import { Icon } from '../Icon';
 import { ToolkitLogo } from '../ToolkitLogo';
 
@@ -18,6 +19,16 @@ function useBusy() {
 }
 
 const prettyTool = (s: string) => s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+
+/** A resolved or expired card's way back: fills the composer with a request for a fresh action.
+ *  It never sends by itself; the user reviews and presses send. */
+function RefillButton({ botId, text, label }: { botId: string; text: string; label: string }) {
+  return (
+    <div className="card__actions">
+      <button type="button" className="btn btn--secondary btn--grow" onClick={() => prefillComposer(botId, text)}>{label}</button>
+    </div>
+  );
+}
 const KNOWN: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', hubspot: 'HubSpot', linkedin: 'LinkedIn', youtube: 'YouTube', clickup: 'ClickUp', googledocs: 'Google Docs', googledrive: 'Google Drive', googlesheets: 'Google Sheets', googlecalendar: 'Google Calendar', googletasks: 'Google Tasks', googlemeet: 'Google Meet' };
 /** "googlecalendar" → "Google Calendar", "slack" → "Slack". */
 export const humanizeToolkit = (slug: string) => KNOWN[slug.toLowerCase()] ?? slug.replace(/^(google|microsoft)(?=\w)/i, '$1 ').replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -26,7 +37,7 @@ export const humanizeToolkit = (slug: string) => KNOWN[slug.toLowerCase()] ?? sl
 
 const APPROVAL_OUTCOME: Record<string, string> = { allowed: 'Allowed once', always: 'Always allowed', denied: 'Not allowed', expired: 'Expired' };
 
-export function ApprovalCard({ body }: { body: Card<'approval'> }) {
+export function ApprovalCard({ row, body }: { row: Row; body: Card<'approval'> }) {
   const { busy, error, run } = useBusy();
   const [confirmingAlways, setConfirmingAlways] = useState(false);
   const pending = body.status === 'pending';
@@ -72,10 +83,13 @@ export function ApprovalCard({ body }: { body: Card<'approval'> }) {
           </>
         )
       ) : (
-        <div className={`card__outcome is-${body.status}`}>
-          <Icon name={body.status === 'denied' || body.status === 'expired' ? 'close' : 'check'} size={12} opacity={0.7} />
-          {APPROVAL_OUTCOME[body.status] ?? body.status}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`}>
+            <Icon name={body.status === 'denied' || body.status === 'expired' ? 'close' : 'check'} size={12} opacity={0.7} />
+            {APPROVAL_OUTCOME[body.status] ?? body.status}
+          </div>
+          <RefillButton botId={row.botId} text={`Ask again: ${body.title}`} label="Ask again" />
+        </>
       )}
     </div>
   );
@@ -116,6 +130,7 @@ export function QuestionCard({ row, body }: { row: Row; body: Card<'question'> }
           <button type="button" className="link-btn" disabled={!!busy} onClick={() => run('dismiss', () => api.dismiss(row.botId, row.seq))}>Skip</button>
         </div>
       )}
+      {!pending && <RefillButton botId={row.botId} text={`Ask again: ${body.question}`} label="Ask again" />}
       {error && <div className="card__error">{error}</div>}
     </div>
   );
@@ -159,10 +174,13 @@ export function ConnectCard({ row, body }: { row: Row; body: Card<'connect'> }) 
           {error && <div className="card__error">{error}</div>}
         </>
       ) : (
-        <div className={`card__outcome is-${body.status}`}>
-          <Icon name={body.status === 'connected' ? 'check' : 'close'} size={12} opacity={0.7} />
-          {body.status === 'connected' ? `${body.toolkitName} connected` : 'Skipped'}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`}>
+            <Icon name={body.status === 'connected' ? 'check' : 'close'} size={12} opacity={0.7} />
+            {body.status === 'connected' ? `${body.toolkitName} connected` : 'Skipped'}
+          </div>
+          {body.status !== 'connected' && <RefillButton botId={row.botId} text={`Let's try connecting ${body.toolkitName} again.`} label="Reconnect" />}
+        </>
       )}
     </div>
   );
@@ -172,7 +190,7 @@ export function ConnectCard({ row, body }: { row: Row; body: Card<'connect'> }) 
 
 const CHANNEL_LABEL: Record<string, string> = { email: 'Email', slack: 'Slack', message: 'Chat' };
 
-export function DraftCard({ body }: { body: Card<'draft'> }) {
+export function DraftCard({ row, body }: { row: Row; body: Card<'draft'> }) {
   const { busy, error, run } = useBusy();
   const user = useStore((s) => s.user);
   const pending = body.status === 'pending';
@@ -206,10 +224,13 @@ export function DraftCard({ body }: { body: Card<'draft'> }) {
           <button type="button" className="btn btn--primary btn--grow" disabled={!!busy} onClick={() => run('send', () => api.approve(body.approvalId, 'allow'))}>Send</button>
         </div>
       ) : (
-        <div className={`card__outcome is-${body.status}`} style={{ padding: '0 16px 16px' }}>
-          <Icon name={body.status === 'sent' ? 'check' : 'close'} size={12} opacity={0.7} />
-          {body.status === 'sent' ? 'Sent' : 'Discarded'}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`} style={{ padding: '0 16px 16px' }}>
+            <Icon name={body.status === 'sent' ? 'check' : 'close'} size={12} opacity={0.7} />
+            {body.status === 'sent' ? 'Sent' : 'Discarded'}
+          </div>
+          {body.status === 'discarded' && <RefillButton botId={row.botId} text={`Let's draft another message to ${body.to}.`} label="Draft again" />}
+        </>
       )}
       {error && <div className="card__error" style={{ padding: '0 16px 12px' }}>{error}</div>}
     </div>
@@ -242,10 +263,13 @@ export function LoginCard({ row, body }: { row: Row; body: Card<'login'> }) {
           {error && <div className="card__error">{error}</div>}
         </>
       ) : (
-        <div className={`card__outcome is-${body.status}`}>
-          <Icon name={body.status === 'done' ? 'check' : 'close'} size={12} opacity={0.7} />
-          {body.status === 'done' ? 'Signed in' : 'Cancelled'}
-        </div>
+        <>
+          <div className={`card__outcome is-${body.status}`}>
+            <Icon name={body.status === 'done' ? 'check' : 'close'} size={12} opacity={0.7} />
+            {body.status === 'done' ? 'Signed in' : 'Cancelled'}
+          </div>
+          {body.status === 'cancelled' && <RefillButton botId={row.botId} text={`Let's try signing in to ${body.site} again.`} label="Sign in again" />}
+        </>
       )}
     </div>
   );
@@ -267,10 +291,10 @@ export function CardRow({ row }: { row: Row }) {
   const b = row.body;
   if (b.type !== 'card') return null;
   switch (b.card) {
-    case 'approval': return <ApprovalCard body={b} />;
+    case 'approval': return <ApprovalCard row={row} body={b} />;
     case 'question': return <QuestionCard row={row} body={b} />;
     case 'connect': return <ConnectCard row={row} body={b} />;
-    case 'draft': return <DraftCard body={b} />;
+    case 'draft': return <DraftCard row={row} body={b} />;
     case 'login': return <LoginCard row={row} body={b} />;
     default: return null;
   }
