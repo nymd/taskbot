@@ -161,7 +161,7 @@ export type OverflowHooks = {
   budget: () => Promise<ContextBudget>;                              // refreshed budget
   compact: (limit: number, transcriptChars: number) => Promise<boolean>; // true when history got shorter
   notice: (text: string) => void;                                     // info notice
-  isPaused: () => boolean;                                            // full pause check before retry
+  isPaused?: () => boolean;                                           // full pause check before retry (optional)
 };
 
 /** Retry a model call after forcing a smaller compaction when the prompt overflows the context. */
@@ -175,7 +175,7 @@ export async function withOverflowRecovery(call: () => Promise<any>, hooks: Over
       if (signal.aborted || !isContextOverflow(e)) throw e;
       if (attempt === 2) throw new Error(`the conversation no longer fits the model's context (${b?.contextTokens ?? 'unknown'} tokens) even after compacting. Older detail is kept: ask me to continue and I will search it.`);
       // A full pause may have started while the model call ran: stop before retrying.
-      if (hooks.isPaused()) throw new Error('stopped');
+      if (hooks.isPaused?.()) throw new Error('stopped');
       attempt++;
       hooks.notice(CONTEXT_FULL_NOTICE);
       b = await hooks.budget();

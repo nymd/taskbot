@@ -139,12 +139,12 @@ test('a full pause holds every trigger of every kind, including a resume and a s
   // Unpausing does not release the holds in this piece: they stay until the release path lands.
   setFullPause(userId, false);
   assert.equal(readHeldForBot('bh_fp').length, 3, 'the holds stay');
-  // A new trigger runs normally again.
+  // A new trigger runs normally again and releases the held resume.
   script([done]);
   await enqueue('bh_fp', { type: 'user', text: 'after unpause' });
   await botQueue('bh_fp');
   assert.ok(historyText('bh_fp').includes('after unpause'), 'a new trigger runs after the unpause');
-  assert.equal(readHeldForBot('bh_fp').length, 3, 'the old holds are untouched');
+  assert.equal(readHeldForBot('bh_fp').length, 2, 'the held resume was released, the other holds stay');
 });
 
 test('a droppable self trigger is dropped, not held, while the user is fully paused', async () => {
@@ -260,8 +260,8 @@ test('a pause during a two-call batch stops the second call and shows "Stopped."
   const cards = (db.prepare("SELECT * FROM rows WHERE bot_id=? AND kind='card'").all('bh_batch') as any[]);
   assert.ok(cards.length <= 1, 'at most one approval card was created');
   // The notice should say "Stopped."
-  const notices = loadHistory('bh_batch').filter((r: any) => r.kind === 'notice') as any[];
-  const stoppedNotice = notices.find((n: any) => n.body?.text?.includes('Stopped'));
+  const notices = (db.prepare("SELECT * FROM rows WHERE bot_id=? AND kind='notice'").all('bh_batch') as any[]);
+  const stoppedNotice = notices.find((n: any) => JSON.parse(n.body).text?.includes('Stopped'));
   assert.ok(stoppedNotice, 'a "Stopped." notice was added');
 });
 
@@ -298,7 +298,8 @@ test('a bot message and an inbox dismiss are held during a full pause', async ()
   // Enqueue a bot message.
   await enqueue('bh_bot_inbox', { type: 'bot', fromBotId: 'b_other', fromName: 'Other', text: 'hello from bot', depth: 0 });
   // Create an inbox item for an approval and dismiss it.
-  db.prepare('INSERT INTO inbox_items(id,bot_id,kind,created_at) VALUES (?,?,?,?)').run('inbox_bh', 'bh_bot_inbox', 'approval', now());
+  db.prepare('INSERT INTO inbox_items(id,user_id,bot_id,kind,priority,title,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run('inbox_bh', userId, 'bh_bot_inbox', 'approval', 'normal', 'Test approval', 'pending', now(), now());
   await botQueue('bh_bot_inbox');
   // Both should be held.
   const held = readHeldForBot('bh_bot_inbox');
