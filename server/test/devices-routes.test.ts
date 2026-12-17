@@ -103,6 +103,11 @@ test('a bearer gets 403 on DELETE /api/policies/:tool', async () => {
   assert.equal(res.status, 403);
 });
 
+test('only the exact /api/apps/callback path is exempt from the session guard', async () => {
+  const res = await makeApp().request('/api/apps/callback/extra');
+  assert.equal(res.status, 401);
+});
+
 test('device tokens are refused while ALLOWED_EMAILS is empty', async () => {
   process.env.ALLOWED_EMAILS = '';
   try {
