@@ -341,3 +341,43 @@ test('supersedeTurns on a resume queued with no turn running closes the decided 
     sh.restore();
   }
 });
+
+test('a supersede during an inline held resume stops the outer turn before its own model call', async () => {
+  seed('hc_t7');
+  const userId = 'u_hc_t7';
+  const sh = countingShell();
+  try {
+    const approvalId = await parkShellAsk('hc_t7');
+    // The approval is allowed while paused: its resume is held behind the pause.
+    setFullPause(userId, true);
+    resolveApproval(userId, approvalId, 'allow');
+    await botQueue('hc_t7');
+    assert.equal(readHeldForBot('hc_t7').length, 1, 'the resume is held behind the pause');
+    setFullPause(userId, false);
+    // A message arrives: it runs the held resume inline, and the resume's model call is gated, so the
+    // supersede below lands while the inline resume is mid-flight.
+    let markStarted!: () => void;
+    const started = new Promise<void>((r) => { markStarted = r; });
+    let releaseCall!: () => void;
+    const release = new Promise<void>((r) => { releaseCall = r; });
+    modelCalls = 0;
+    setModelCallForTests(async () => {
+      modelCalls++;
+      markStarted();
+      await release;
+      return { output: [done] };
+    });
+    const messageTurn = enqueue('hc_t7', { type: 'user', text: 'message that runs the resume inline' });
+    await started;
+    const callsAtSupersede = modelCalls;
+    supersedeTurns(['hc_t7']);
+    releaseCall();
+    await messageTurn.catch(() => undefined);
+    await botQueue('hc_t7');
+    assert.equal(modelCalls, callsAtSupersede, 'the outer turn made no model call of its own');
+    assert.ok(historyText('hc_t7').includes('message that runs the resume inline'), 'the superseded message left its text in history');
+    assert.equal(sh.count(), 1, 'the approved tool ran as part of the inline resume');
+  } finally {
+    sh.restore();
+  }
+});

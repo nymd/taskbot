@@ -453,6 +453,15 @@ async function runTurn(botId: string, trigger: Trigger, epoch?: number) {
           addHold(userId, botId, trigger, 'paused');
           return;
         }
+        // A supersede may have landed while the resume ran: this trigger then meets the supersede
+        // check like any queued turn, and leaves its information in the history.
+        if (epoch !== undefined && epoch !== (turnEpochs.get(botId) ?? 0)) {
+          if (!db.prepare('SELECT 1 FROM pending_turns WHERE bot_id=?').get(botId)) {
+            const item = triggerItem(trigger);
+            if (item) appendTurnHistory(botId, [item], resolveOrigin(trigger, (bot.turn_origin as Origin) ?? 'user') === 'self');
+          }
+          return;
+        }
       }
     }
   }
