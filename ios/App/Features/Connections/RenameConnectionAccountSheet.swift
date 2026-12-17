@@ -1,9 +1,10 @@
 import SwiftUI
 import TaskbotKit
 
-/// Renames one account. The label is lowercased and trimmed as it is typed; the server rejects a
-/// label that does not match `^[a-z0-9][a-z0-9_-]{0,31}$` with 400 and one another live account of
-/// the same app already uses with 409, and both messages are shown here. A label cannot be cleared.
+/// Renames one account. The label is lowercased while it is typed and trimmed only when it is
+/// saved; the server rejects a label that does not match `^[a-z0-9][a-z0-9_-]{0,31}$` with 400 and
+/// one another live account of the same app already uses with 409, and both messages are shown
+/// here. A label cannot be cleared.
 struct RenameConnectionAccountSheet: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -33,9 +34,9 @@ struct RenameConnectionAccountSheet: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onChange(of: alias) { _, value in
-                            let normalized = ConnectionsModel.normalizedAlias(value)
-                            if normalized != value {
-                                alias = normalized
+                            let lowercased = value.lowercased()
+                            if lowercased != value {
+                                alias = lowercased
                             }
                             if alias.count > 32 {
                                 alias = String(alias.prefix(32))
@@ -76,14 +77,16 @@ struct RenameConnectionAccountSheet: View {
     }
 
     private var canSave: Bool {
-        !isSaving && ConnectionsModel.isValidAlias(alias) && alias != (account.alias ?? "")
+        let value = ConnectionsModel.normalizedAlias(alias)
+        return !isSaving && ConnectionsModel.isValidAlias(value) && value != (account.alias ?? "")
     }
 
     private func save() {
+        let value = ConnectionsModel.normalizedAlias(alias)
         isSaving = true
         Task {
             do {
-                _ = try await model.renameAccount(slug: slug, accountID: account.id, alias: alias)
+                _ = try await model.renameAccount(slug: slug, accountID: account.id, alias: value)
                 error = nil
                 onRenamed()
                 dismiss()

@@ -82,6 +82,7 @@ struct ConnectionsAccountRow: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
             .accessibilityLabel("Actions for \(account.label)")
         }
         .padding(.vertical, Spacing.xs)
@@ -121,6 +122,7 @@ struct ConnectionsAppRow: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
                 .accessibilityLabel("Actions for \(app.name)")
             }
             if app.accounts.isEmpty {

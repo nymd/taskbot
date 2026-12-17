@@ -92,21 +92,65 @@ struct ConnectionsRootView: View {
                     .padding(.horizontal, Spacing.l)
                     .padding(.vertical, Spacing.s)
             }
-            if model.isLoading && model.apps.isEmpty && model.policies.isEmpty {
+            if !model.hasLoaded && model.loadError == nil {
                 ProgressView("Loading…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.isLoading && model.apps.isEmpty && model.policies.isEmpty {
+                ProgressView("Loading…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.loadError != nil && model.apps.isEmpty && model.policies.isEmpty {
+                failedState
             } else if model.apps.isEmpty && model.policies.isEmpty {
-                EmptyStateView(
-                    symbol: "person.2",
-                    title: "No apps connected yet.",
-                    message: "Connect apps on the web."
-                )
+                emptyState
             } else {
                 list
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
+    }
+
+    /// The first load failed and there is nothing to show: the error is in the banner above, so
+    /// this only offers a Retry and pull to refresh.
+    private var failedState: some View {
+        ScrollView {
+            VStack(spacing: Spacing.m) {
+                EmptyStateView(
+                    symbol: "exclamationmark.triangle",
+                    title: "Could not load connections.",
+                    message: nil
+                )
+                retryButton
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .refreshable {
+            await connect()
+        }
+    }
+
+    private var emptyState: some View {
+        ScrollView {
+            VStack(spacing: Spacing.m) {
+                EmptyStateView(
+                    symbol: "person.2",
+                    title: "No apps connected yet.",
+                    message: "Connect apps on the web."
+                )
+                retryButton
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .refreshable {
+            await connect()
+        }
+    }
+
+    private var retryButton: some View {
+        SecondaryButton(title: "Retry") {
+            Task { await connect() }
+        }
+        .padding(.horizontal, Spacing.xl)
     }
 
     private var list: some View {
@@ -197,6 +241,7 @@ struct ConnectionsRootView: View {
     // MARK: - actions
 
     private func connect() async {
+        actionError = nil
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
         await model.reload()

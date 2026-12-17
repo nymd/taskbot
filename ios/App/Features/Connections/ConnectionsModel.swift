@@ -11,6 +11,9 @@ final class ConnectionsModel {
     private(set) var apps: [ConnectionsApp] = []
     private(set) var policies: [ConnectionsPolicy] = []
     private(set) var isLoading = false
+    /// True once a `reload()` has finished without an error, so "empty" text is only shown after
+    /// a successful load.
+    private(set) var hasLoaded = false
     var loadError: String?
 
     /// Called with a `TaskbotError.unauthorized` so the session can sign out.
@@ -66,20 +69,29 @@ final class ConnectionsModel {
 
     // MARK: - loading
 
-    /// Loads the connected apps and the policies together; either failure is shown as `loadError`.
+    /// Loads the connected apps and the policies independently: each is applied as soon as it
+    /// arrives, and either failure is shown as `loadError`.
     func reload() async {
         guard let client else { return }
         isLoading = true
         defer { isLoading = false }
+        var failure: Error?
         do {
-            let connectedApps = try await client.connectionApps()
-            let toolPolicies = try await client.connectionPolicies()
-            apps = connectedApps
-            policies = toolPolicies
-            loadError = nil
+            apps = try await client.connectionApps()
         } catch {
-            loadError = Self.errorMessage(from: error, fallback: "Could not load connections.")
-            handleUnauthorizedIfNeeded(error)
+            failure = failure ?? error
+        }
+        do {
+            policies = try await client.connectionPolicies()
+        } catch {
+            failure = failure ?? error
+        }
+        if let failure {
+            loadError = Self.errorMessage(from: failure, fallback: "Could not load connections.")
+            handleUnauthorizedIfNeeded(failure)
+        } else {
+            loadError = nil
+            hasLoaded = true
         }
     }
 
@@ -92,25 +104,43 @@ final class ConnectionsModel {
 
     // MARK: - actions
 
-    /// Renames one account; the server's answer replaces the stored account.
+    /// Renames one account; the server's answer replaces the stored account. A failed rename
+    /// still reloads, so the list agrees with the server.
     func renameAccount(slug: String, accountID: String, alias: String) async throws -> ConnectionsAccount {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
-        let account = try await client.renameConnectionAccount(slug: slug, accountID: accountID, alias: alias)
-        replace(account)
-        return account
+        do {
+            let account = try await client.renameConnectionAccount(slug: slug, accountID: accountID, alias: alias)
+            replace(account)
+            return account
+        } catch {
+            await reload()
+            throw error
+        }
     }
 
-    /// Disconnects one account of an app.
+    /// Disconnects one account of an app. A failed disconnect still reloads, so the list agrees
+    /// with the server.
     func disconnectAccount(slug: String, accountID: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
-        try await client.disconnectConnectionAccount(slug: slug, accountID: accountID)
+        do {
+            try await client.disconnectConnectionAccount(slug: slug, accountID: accountID)
+        } catch {
+            await reload()
+            throw error
+        }
         await reload()
     }
 
-    /// Disconnects every account of an app.
+    /// Disconnects every account of an app. A failed disconnect still reloads, so the list agrees
+    /// with the server.
     func disconnectApp(slug: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
-        try await client.disconnectConnection(slug: slug)
+        do {
+            try await client.disconnectConnection(slug: slug)
+        } catch {
+            await reload()
+            throw error
+        }
         await reload()
     }
 
