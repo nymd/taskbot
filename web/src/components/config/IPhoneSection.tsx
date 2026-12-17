@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import { ApiError, req } from '../../lib/api';
 import { ConfirmButton, shortDate } from './ui';
@@ -52,6 +52,9 @@ export function IPhoneSection() {
   const [now, setNow] = useState(() => Date.now());
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
+  /** Device ids that existed when the current pairing code was issued: a device beyond these is the new one. */
+  const knownIds = useRef<Set<string>>(new Set());
 
   const loadDevices = useCallback(() => {
     setLoadFailed(false);
@@ -60,6 +63,20 @@ export function IPhoneSection() {
       .catch(() => setLoadFailed(true));
   }, []);
   useEffect(() => { loadDevices(); }, [loadDevices]);
+
+  useEffect(() => {
+    if (!pair) return;
+    // The phone pairs on its own: watch for a device that was not here when the code appeared.
+    const t = setInterval(() => {
+      req<{ devices: PairedDevice[] }>('GET', '/devices')
+        .then((r) => {
+          setDevices(r.devices);
+          if (r.devices.some((d) => !knownIds.current.has(d.id))) setPair(null);
+        })
+        .catch(() => { /* the countdown below still expires the code */ });
+    }, 3000);
+    return () => clearInterval(t);
+  }, [pair]);
 
   useEffect(() => {
     if (!pair) return;
@@ -73,18 +90,24 @@ export function IPhoneSection() {
 
   const connect = async () => {
     setPairing(true); setPairError(null);
-    try { setPair(await req<PairCode>('POST', '/devices/codes')); }
+    try {
+      knownIds.current = new Set((devices ?? []).map((d) => d.id));
+      setPair(await req<PairCode>('POST', '/devices/codes'));
+    }
     catch (e) { setPairError(e instanceof ApiError ? e.message : 'Could not start pairing. Try again.'); }
     finally { setPairing(false); }
   };
 
   const revoke = async (id: string) => {
-    try { await req<unknown>('DELETE', `/devices/${encodeURIComponent(id)}`); } finally { loadDevices(); }
+    setRevokeError(null);
+    try { await req<unknown>('DELETE', `/devices/${encodeURIComponent(id)}`); }
+    catch (e) { setRevokeError(e instanceof ApiError ? e.message : 'Could not revoke the device. Try again.'); }
+    finally { loadDevices(); }
   };
 
   return (
     <>
-      <PageHead title="iPhone" sub="Pair your iPhone so your Bots can work on it." />
+      <PageHead title="iPhone" sub="Pair your iPhone to use taskbot on it." />
       <section className="cfg-section">
         <div className="cfg-card">
           {!pair ? (
@@ -125,6 +148,7 @@ export function IPhoneSection() {
 
       <section className="cfg-section">
         <div className="cfg-section__label">Paired devices</div>
+        {revokeError && <div className="cfg-error cfg-error--inset">{revokeError}</div>}
         <div className="cfg-card">
           {loadFailed ? (
             <div className="cfg-row">
