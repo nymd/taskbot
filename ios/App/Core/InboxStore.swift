@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WidgetKit
 import TaskbotKit
 
 /// The open inbox: one fetch shared by the Needs you view and the tab badge.
@@ -79,6 +80,7 @@ final class InboxStore {
                 guard reloadGeneration == generation, self.client === client else { return }
                 items = fetched
                 loadError = nil
+                WidgetCenter.shared.reloadAllTimelines()
             } catch let error as TaskbotError {
                 guard reloadGeneration == generation, self.client === client else { return }
                 if case .unauthorized = error {
