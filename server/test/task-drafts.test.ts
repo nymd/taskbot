@@ -395,6 +395,17 @@ test('discard needs the current rev, refuses a sending draft and emits nothing t
   assert.equal(executes.length, 0);
 });
 
+test('two concurrent discards of the same rev: one wins, the loser gets 409', async () => {
+  const taskId = mkTask('discard race');
+  const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));
+  const [a, b] = await Promise.all([
+    req('POST', `/task-drafts/${first.id}/discard`, USER, {}, { rev: 1 }),
+    req('POST', `/task-drafts/${first.id}/discard`, USER, {}, { rev: 1 }),
+  ]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  assert.equal(draftRow(first.id).status, 'discarded');
+});
+
 test('startup recovery flips a sending draft to unknown', async () => {
   const taskId = mkTask('recovery');
   const first = JSON.parse(String((await propose(taskId, { to: ['a@b.test'], subject: 's', body: 'b' })).output));

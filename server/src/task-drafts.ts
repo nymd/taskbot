@@ -169,9 +169,10 @@ const proposeEmailDraftImpl = async (a: any, ctx: { userId: string; botId: strin
   if (existing) {
       id = existing.id;
       rev = existing.rev + 1;
-      db.prepare(
-        'UPDATE task_drafts SET account=?, to_json=?, cc_json=?, bcc_json=?, subject=?, body=?, thread_id=?, rev=?, status=?, error=?, updated_at=? WHERE id=?',
-      ).run(account, JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), a.subject, a.body, existing.thread_id ?? null, rev, 'draft', null, ts, id);
+      const upserted = db.prepare(
+        "UPDATE task_drafts SET account=?, to_json=?, cc_json=?, bcc_json=?, subject=?, body=?, thread_id=?, rev=?, status=?, error=?, updated_at=? WHERE id=? AND rev=? AND status IN ('draft','failed')",
+      ).run(account, JSON.stringify(to), JSON.stringify(cc), JSON.stringify(bcc), a.subject, a.body, existing.thread_id ?? null, rev, 'draft', null, ts, id, existing.rev);
+      if (!upserted.changes) return { output: 'The task draft changed while you were writing it; propose again.', summary: 'Nothing proposed' };
   } else {
       id = newId('tdraft');
       rev = 1;
@@ -333,7 +334,9 @@ taskDraftsApi.post('/task-drafts/:id/discard', requireUser, async (c) => {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return c.json({ error: 'invalid body' }, 400);
   if (typeof b.rev !== 'number' || b.rev !== r.rev) return c.json({ error: 'stale rev' }, 409);
   if (!['draft', 'failed', 'unknown'].includes(r.status)) return c.json({ error: `cannot discard a ${r.status} draft` }, 409);
-  db.prepare("UPDATE task_drafts SET status='discarded', updated_at=? WHERE id=?").run(now(), r.id);
+  const discarded = db.prepare("UPDATE task_drafts SET status='discarded', updated_at=? WHERE id=? AND rev=? AND attempt=? AND status IN ('draft','failed','unknown')")
+    .run(now(), r.id, r.rev, r.attempt);
+  if (!discarded.changes) return c.json({ error: 'the draft changed' }, 409);
   emitTasks(userId, r.task_id);
   const accounts = await gmailAccounts(userId);
   return c.json({ draft: draftJson(rowById(r.id), accounts) });
