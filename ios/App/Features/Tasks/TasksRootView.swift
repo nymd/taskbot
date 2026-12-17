@@ -14,6 +14,9 @@ struct TasksRootView: View {
     @State private var model = TasksModel()
     @State private var linkedTask: LinkedTask?
     @State private var path = NavigationPath()
+    /// Reload-pass watermark taken when a link arrives; only a reload pass started after it
+    /// and succeeding may resolve the link.
+    @State private var linkPassWatermark = 0
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -73,9 +76,13 @@ struct TasksRootView: View {
         guard case .signedIn(let client) = session.state else { return }
         model.setClient(client)
         model.linkMessage = nil
+        // Only a reload pass started after the link arrived may resolve it; a pass already
+        // running (or a cancelled one) must not count.
+        linkPassWatermark = model.currentReloadPass()
         let loaded = await model.reload()
         path = NavigationPath()
         guard session.pendingLink == PushLink(kind: .task, id: id), loaded else { return }
+        guard model.lastSuccessfulReloadPass > linkPassWatermark else { return }
         finishLinkedTask(id)
     }
 
@@ -90,9 +97,12 @@ struct TasksRootView: View {
     }
 
     /// Re-runs a kept task link after a later successful load (foreground or pull-to-refresh).
+    /// Only a reload pass that started after the link arrived and succeeded counts; a reload
+    /// already in flight when the link arrived, or a cancelled one, leaves the link pending.
     private func retryPendingLink() {
         guard let link = session.pendingLink, link.kind == .task else { return }
         guard model.loadError == nil else { return }
+        guard model.lastSuccessfulReloadPass > linkPassWatermark else { return }
         path = NavigationPath()
         finishLinkedTask(link.id)
     }
