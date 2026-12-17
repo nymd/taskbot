@@ -12,23 +12,49 @@ type Item =
   | { kind: 'divider'; key: string; ts: number }
   | { kind: 'group'; key: string; side: 'left' | 'right'; from?: MessageBody['from']; rows: Row[] }
   | { kind: 'steps'; key: string; rows: Row[] }
+  | { kind: 'checks'; key: string; rows: Row[] }
   | { kind: 'row'; key: string; row: Row };
 
-const DIVIDER_GAP = 60 * 60 * 1000;
+/** Same calendar day in the viewer's time zone. */
+const sameDay = (a: number, b: number) => {
+  const da = new Date(a); const db = new Date(b);
+  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
+};
+/** A long stretch of unattended checks is one line, not a wall of steps and notices. */
+const CHECK_GROUP_GAP = 60 * 60 * 1000;
 const GROUP_GAP = 5 * 60 * 1000;
 
-/** Turns rows into render items: date dividers, grouped bubbles, collapsed tool-call steps, cards, events. */
+/** A run of unattended-check activity: self-origin tool steps plus quiet info notices, with no
+ *  message, card, decision or failure between them. Returns null when the row does not belong. */
+function checkRunKind(row: Row): 'step' | 'notice' | null {
+  const b = row.body;
+  if (b.type === 'tool-call') return b.origin === 'self' ? 'step' : null;
+  if (b.type === 'event') return null;
+  if (b.type === 'notice') return (b.tone ?? 'info') === 'info' ? 'notice' : null;
+  return null;
+}
+
+/** Turns rows into render items: one date divider per day, grouped bubbles, collapsed tool-call
+ *  steps, quiet-check runs, cards, events. */
 function buildItems(rows: Row[]): Item[] {
   const items: Item[] = [];
   let prevTs = 0;
   for (const row of rows) {
-    if (!prevTs || row.createdAt - prevTs > DIVIDER_GAP) items.push({ kind: 'divider', key: `d${row.seq}`, ts: row.createdAt });
+    if (!prevTs || !sameDay(prevTs, row.createdAt)) {
+      items.push({ kind: 'divider', key: `d${row.seq}`, ts: row.createdAt });
+    }
     prevTs = row.createdAt;
     const last = items[items.length - 1];
     const b = row.body;
     if (b.type === 'tool-call') {
-      if (last?.kind === 'steps') last.rows.push(row);
-      else items.push({ kind: 'steps', key: `s${row.seq}`, rows: [row] });
+      const isQuiet = checkRunKind(row) === 'step';
+      if (isQuiet && last?.kind === 'checks' && row.createdAt - last.rows[last.rows.length - 1].createdAt < CHECK_GROUP_GAP) {
+        last.rows.push(row);
+      } else if (last?.kind === 'steps') {
+        last.rows.push(row);
+      } else {
+        items.push(isQuiet ? { kind: 'checks', key: `c${row.seq}`, rows: [row] } : { kind: 'steps', key: `s${row.seq}`, rows: [row] });
+      }
       continue;
     }
     if (b.type === 'message') {
@@ -40,6 +66,10 @@ function buildItems(rows: Row[]): Item[] {
       const lastSender = lastBody ? (lastBody.from ? `${lastBody.from.kind}:${lastBody.from.id}` : lastBody.role) : null;
       if (last?.kind === 'group' && lastSender === sender && row.createdAt - lastRow!.createdAt < GROUP_GAP) last.rows.push(row);
       else items.push({ kind: 'group', key: `g${row.seq}`, side, from: b.from, rows: [row] });
+      continue;
+    }
+    if (b.type === 'notice' && checkRunKind(row) === 'notice' && last?.kind === 'checks' && row.createdAt - last.rows[last.rows.length - 1].createdAt < CHECK_GROUP_GAP) {
+      last.rows.push(row);
       continue;
     }
     items.push({ kind: 'row', key: `r${row.seq}`, row });
@@ -108,6 +138,44 @@ function Steps({ rows, hideRunning }: { rows: Row[]; hideRunning: boolean }) {
   );
 }
 
+/** Consecutive unattended checks folded into one expandable line: "6 checks since 9 am ·
+ *  Nothing needs attention". Decisions, failures and completed work are never folded. */
+function CheckRun({ rows }: { rows: Row[] }) {
+  const [open, setOpen] = useState(false);
+  const calls = rows.map((r) => (r.body.type === 'tool-call' ? (r.body as ToolCallBody) : null)).filter((c): c is ToolCallBody => !!c);
+  const notices = rows.filter((r) => r.body.type === 'notice');
+  const failed = calls.some((c) => c.status === 'error');
+  const n = rows.length;
+  const since = clock(rows[0].createdAt);
+  const label = failed ? `${n} ${n === 1 ? 'check' : 'checks'} since ${since} · Something went wrong` : `${n} ${n === 1 ? 'check' : 'checks'} since ${since} · Nothing needs attention`;
+  return (
+    <div className={`check-run${open ? ' is-open' : ''}`}>
+      <button type="button" className="check-run__toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className={`check-run__dot${failed ? ' is-failed' : ''}`} />
+        {label}
+        <Icon name="chev_down" size={10} opacity={0.66} className="check-run__chev" />
+      </button>
+      {open && (
+        <ul className="check-run__list">
+          {calls.map((c) => (
+            <li key={c.callId} className={`step is-${c.status}`}>
+              <span className="step__dot" />
+              <span className="step__label">{c.label}</span>
+              {c.summary && <span className="step__summary">{c.summary}</span>}
+              {c.status === 'error' && <span className="step__summary">Failed</span>}
+              {c.status === 'denied' && <span className="step__summary">Not allowed</span>}
+              {c.screenshot && <img className="step__shot" src={c.screenshot} alt="" />}
+            </li>
+          ))}
+          {notices.map((r) => (
+            <li key={r.seq} className="check-run__notice">{(r.body as { text: string }).text}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function SystemRow({ row }: { row: Row }) {
   const b = row.body;
   if (b.type === 'event') return <div className="system-event">{b.text}</div>;
@@ -141,9 +209,9 @@ export function TranscriptBody({ bot, items, running, live, rows, collapseBefore
   // Only tool-call steps and activity (event/notice) rows may fold; message groups and cards
   // (including pending question/approval cards) always render.
   const foldable = (it: Item): boolean =>
-    it.kind === 'steps' || (it.kind === 'row' && (it.row.body.type === 'event' || it.row.body.type === 'notice'));
+    it.kind === 'steps' || it.kind === 'checks' || (it.kind === 'row' && (it.row.body.type === 'event' || it.row.body.type === 'notice'));
   const pre = collapse >= 0 ? items.slice(0, collapse) : [];
-  const foldCount = pre.filter(foldable).reduce((n, it) => n + (it.kind === 'steps' ? it.rows.length : 1), 0);
+  const foldCount = pre.filter(foldable).reduce((n, it) => n + ((it.kind === 'steps' || it.kind === 'checks') ? it.rows.length : 1), 0);
   const [foldOpen, setFoldOpen] = useState(false);
 
   const renderItem = (it: Item) => {
@@ -152,6 +220,8 @@ export function TranscriptBody({ bot, items, running, live, rows, collapseBefore
         return <div key={it.key} className="divider">{dividerLabel(it.ts)}</div>;
       case 'steps':
         return <Steps key={it.key} rows={it.rows} hideRunning={running} />;
+      case 'checks':
+        return <CheckRun key={it.key} rows={it.rows} />;
       case 'row':
         return <SystemRow key={it.key} row={it.row} />;
       case 'group':
