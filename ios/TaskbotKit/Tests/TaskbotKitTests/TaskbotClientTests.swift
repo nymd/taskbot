@@ -68,7 +68,20 @@ extension StubbedTests {
             do {
                 _ = try await client.bots()
                 Issue.record("Expected a decoding error")
-            } catch TaskbotError.decoding {
+            } catch TaskbotError.decoding("The server sent an unexpected reply.") {
+                // expected
+            }
+        }
+    }
+
+    @Test func clientCancelledRequestThrowsCancellationError() async throws {
+        try await withStub {
+            StubURLProtocol.transportError = URLError(.cancelled)
+            let client = makeStubClient()
+            do {
+                _ = try await client.bots()
+                Issue.record("Expected a cancellation error")
+            } catch is CancellationError {
                 // expected
             }
         }
@@ -145,7 +158,7 @@ extension StubbedTests {
             do {
                 _ = try await client.bots()
                 Issue.record("Expected a transport error")
-            } catch TaskbotError.transport {
+            } catch TaskbotError.transport("Could not reach the server.") {
                 // expected
             }
         }

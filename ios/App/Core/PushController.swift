@@ -103,9 +103,14 @@ final class PushController: NSObject, UIApplicationDelegate, @preconcurrency UNU
 
         let link = PushLink(kind: kind, id: idStr)
         Task { @MainActor in
-            guard let session else { return }
+            guard let session else {
+                heldLink = link
+                return
+            }
             if session.isSignedIn {
                 session.pendingLink = link
+            } else {
+                heldLink = link
             }
         }
     }

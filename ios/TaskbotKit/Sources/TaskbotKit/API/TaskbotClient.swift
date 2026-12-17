@@ -427,7 +427,10 @@ public actor TaskbotClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw TaskbotError.transport(String(describing: error))
+            if Self.wasCancelled(error) || Task.isCancelled {
+                throw CancellationError()
+            }
+            throw TaskbotError.transport("Could not reach the server.")
         }
         guard let http = response as? HTTPURLResponse else {
             throw TaskbotError.transport("Not an HTTP response")
@@ -448,7 +451,7 @@ public actor TaskbotClient {
         do {
             return try JSONDecoder().decode(TokenResponse.self, from: data).token
         } catch {
-            throw TaskbotError.decoding(String(describing: error))
+            throw TaskbotError.decoding("The server sent an unexpected reply.")
         }
     }
 
@@ -483,7 +486,10 @@ public actor TaskbotClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw TaskbotError.transport(String(describing: error))
+            if Self.wasCancelled(error) || Task.isCancelled {
+                throw CancellationError()
+            }
+            throw TaskbotError.transport("Could not reach the server.")
         }
         guard let http = response as? HTTPURLResponse else {
             throw TaskbotError.transport("Not an HTTP response")
@@ -541,7 +547,10 @@ public actor TaskbotClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw TaskbotError.transport(String(describing: error))
+            if Self.wasCancelled(error) || Task.isCancelled {
+                throw CancellationError()
+            }
+            throw TaskbotError.transport("Could not reach the server.")
         }
         guard let http = response as? HTTPURLResponse else {
             throw TaskbotError.transport("Not an HTTP response")
@@ -561,8 +570,16 @@ public actor TaskbotClient {
         do {
             return try JSONDecoder().decode(Response.self, from: data)
         } catch {
-            throw TaskbotError.decoding(String(describing: error))
+            throw TaskbotError.decoding("The server sent an unexpected reply.")
         }
+    }
+
+    /// True when a `URLSession` failure means the request was cancelled: the caller asked for it,
+    /// so it surfaces as `CancellationError`, not as a transport failure.
+    private static func wasCancelled(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
     }
 
     /// The server's `{ "error": "..." }` message, when the body carries one.
