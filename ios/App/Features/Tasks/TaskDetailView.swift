@@ -13,6 +13,8 @@ struct TaskDetailView: View {
     @State private var detail = TaskDetailModel()
     @State private var replyText = ""
     @State private var attachments = AttachmentsModel()
+    @State private var showsPhotosPicker = false
+    @State private var showsFileImporter = false
     @State private var sendTapCount = 0
     @State private var startTapCount = 0
     @State private var isStarting = false
@@ -304,10 +306,11 @@ struct TaskDetailView: View {
                 model: attachments,
                 clientProvider: { currentClient() },
                 isSending: detail.isSendingReply,
-                canAttach: canAttachAttachments
+                showsPhotosPicker: $showsPhotosPicker,
+                showsFileImporter: $showsFileImporter
             )
             HStack(alignment: .bottom, spacing: Spacing.s) {
-                attachments.attachmentMenu
+                attachmentMenu
                 TextField("Reply", text: $replyText, axis: .vertical)
                     .lineLimit(1...5)
                     .disabled(detail.isSendingReply)
@@ -326,6 +329,28 @@ struct TaskDetailView: View {
             }
         }
         .sensoryFeedback(.impact, trigger: sendTapCount)
+    }
+
+    /// The paperclip menu: a sibling of the text field and the send button, styled borderless so
+    /// one tap fires one action. Its buttons only set `@State` flags; the pickers hang on the
+    /// `AttachmentsComposer`, outside any menu.
+    @ViewBuilder
+    private var attachmentMenu: some View {
+        Menu {
+            Button("Photos") {
+                showsPhotosPicker = true
+            }
+            Button("Files") {
+                showsFileImporter = true
+            }
+        } label: {
+            Image(systemName: "paperclip")
+                .font(.system(size: 24))
+                .foregroundStyle(canAttachAttachments ? Theme.link : Theme.textTertiary)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!canAttachAttachments)
+        .accessibilityLabel("Attach a file")
     }
 
     private var canSendReply: Bool {

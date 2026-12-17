@@ -43,7 +43,9 @@ final class AttachmentsModel {
     /// A refusal sentence for the picker ("too large", "at most 10 files"), shown by the composer.
     var message: String?
 
-    private weak var client: TaskbotClient?
+    /// The model keeps its client strongly: a chip's upload Task captures it, and an actor-typed
+    /// value is `Sendable`, so crossing into the Task is legal.
+    private var client: TaskbotClient?
     private var polls: [UUID: Task<Void, Never>] = [:]
     private var pendingDeletions: Set<UUID> = []
 
@@ -174,7 +176,7 @@ final class AttachmentsModel {
                 chips.removeAll { $0.id == chipID }
                 return
             }
-            guard let current = chip(id: chipID) else {
+            guard let current = chipWithID(chipID) else {
                 // The chip was removed while its upload was in flight: the server file has no
                 // message to carry it, so delete it now.
                 try? await client.deleteFile(id: attachment.id)
@@ -189,14 +191,14 @@ final class AttachmentsModel {
             remove(chipID)
         } catch {
             if Task.isCancelled { return }
-            guard let current = chip(id: chipID) else { return }
+            guard let current = chipWithID(chipID) else { return }
             current.uploading = false
             current.failed = true
         }
     }
 
-    private func chip(id: UUID) -> AttachmentChip? {
-        chips.first { $0.id == id }
+    private func chipWithID(_ chipID: UUID) -> AttachmentChip? {
+        chips.first { $0.id == chipID }
     }
 
     // MARK: - polling
@@ -210,13 +212,13 @@ final class AttachmentsModel {
                 try? await Task.sleep(for: .seconds(1.5))
                 if Task.isCancelled { return }
                 guard let self else { return }
-                guard let client = self.client, let chip = self.chip(id: chipID), let fileID = chip.attachment?.id else {
+                guard let client = self.client, let chip = self.chipWithID(chipID), let fileID = chip.attachment?.id else {
                     self.polls[chipID] = nil
                     return
                 }
                 do {
                     let attachment = try await client.file(id: fileID)
-                    guard let current = self.chip(id: chipID) else {
+                    guard let current = self.chipWithID(chipID) else {
                         self.polls[chipID] = nil
                         return
                     }
@@ -254,7 +256,7 @@ final class AttachmentsModel {
     /// Removes one chip. An unsent chip whose upload finished after removal deletes its server
     /// file; a sent chip is only cleared, never deleted; a failed chip needs no server call.
     func remove(_ chipID: UUID) {
-        guard let chip = chip(id: chipID) else { return }
+        guard let chip = chipWithID(chipID) else { return }
         polls[chipID]?.cancel()
         polls[chipID] = nil
         if chip.uploading {

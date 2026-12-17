@@ -3,23 +3,24 @@ import SwiftUI
 import TaskbotKit
 import UniformTypeIdentifiers
 
-/// The composer's attachment row: the chips and the pickers. The pickers hang on this view,
-/// OUTSIDE the paperclip menu, so a menu button only sets a `@State` flag and one tap fires one
-/// action. Both the chat and the task detail composer use this view, so they follow the same
-/// attachment rules.
+/// The composer's attachment row: the chips and the pickers. The `.photosPicker` and
+/// `.fileImporter` hang on this view, OUTSIDE any menu, so the screen's paperclip menu only sets
+/// a `@State` flag and one tap fires one action. Both the chat and the task detail composer use
+/// this view, so they follow the same attachment rules.
 struct AttachmentsComposer: View {
-    @Bindable var model: AttachmentsModel
+    /// Plain `let`, not `@Bindable`: the model is only read and mutated through method calls,
+    /// never through a binding.
+    let model: AttachmentsModel
     /// Supplies the client for imports; nil while signed out.
     let clientProvider: () -> TaskbotClient?
-    /// True while a message with these chips is being sent: the paperclip and every chip's
-    /// remove button stay disabled, because removing a chip would delete a file being sent.
+    /// True while a message with these chips is being sent: every chip's remove button stays
+    /// disabled, because removing a chip would delete a file being sent.
     var isSending = false
-    /// The paperclip's enabled state; owned by the screen so it can disable it while sending.
-    var canAttach = true
+    /// The screen's picker flags: the paperclip menu sets them, this view hosts the pickers.
+    @Binding var showsPhotosPicker: Bool
+    @Binding var showsFileImporter: Bool
 
     @State private var photoItems: [PhotosPickerItem] = []
-    @State private var showsPhotosPicker = false
-    @State private var showsFileImporter = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
@@ -66,27 +67,6 @@ struct AttachmentsComposer: View {
         return types
     }()
 
-    /// The paperclip menu's label: a sibling of the text field and the send button, styled
-    /// borderless so one tap fires one action.
-    @ViewBuilder
-    var attachmentMenu: some View {
-        Menu {
-            Button("Photos") {
-                showsPhotosPicker = true
-            }
-            Button("Files") {
-                showsFileImporter = true
-            }
-        } label: {
-            Image(systemName: "paperclip")
-                .font(.system(size: 24))
-                .foregroundStyle(canAttach ? Theme.link : Theme.textTertiary)
-        }
-        .buttonStyle(.borderless)
-        .disabled(!canAttach)
-        .accessibilityLabel("Attach a file")
-    }
-
     @ViewBuilder
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -103,6 +83,7 @@ struct AttachmentsComposer: View {
 
     private func handlePhotoItems(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        defer { photoItems = [] }
         guard let client = clientProvider() else { return }
         Task {
             await model.addPhotos(items, client: client)
@@ -112,9 +93,9 @@ struct AttachmentsComposer: View {
     private func handleFileImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            guard !urls.isEmpty, let client = clientProvider() else { return }
+            guard let client = clientProvider() else { return }
             Task {
-                await model.addFiles(urls, client: client)
+                await model.addDroppedFiles(urls, client: client)
             }
         case .failure:
             model.message = "Could not open that file."

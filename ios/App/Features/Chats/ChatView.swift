@@ -14,6 +14,8 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var isSending = false
     @State private var attachments = AttachmentsModel()
+    @State private var showsPhotosPicker = false
+    @State private var showsFileImporter = false
     /// Counts send taps so the composer can give a light haptic on send.
     @State private var sendTapCount = 0
     @State private var showsChannelEdit = false
@@ -431,10 +433,11 @@ struct ChatView: View {
                 model: attachments,
                 clientProvider: { currentClient() },
                 isSending: isSending,
-                canAttach: canAttach
+                showsPhotosPicker: $showsPhotosPicker,
+                showsFileImporter: $showsFileImporter
             )
             HStack(alignment: .bottom, spacing: Spacing.s) {
-                attachments.attachmentMenu
+                attachmentMenu
                 TextField("Message", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)
@@ -462,6 +465,28 @@ struct ChatView: View {
         }
         .background(Theme.background)
         .sensoryFeedback(.impact, trigger: sendTapCount)
+    }
+
+    /// The paperclip menu: a sibling of the text field and the send button, styled borderless so
+    /// one tap fires one action. Its buttons only set `@State` flags; the pickers hang on the
+    /// `AttachmentsComposer`, outside any menu.
+    @ViewBuilder
+    private var attachmentMenu: some View {
+        Menu {
+            Button("Photos") {
+                showsPhotosPicker = true
+            }
+            Button("Files") {
+                showsFileImporter = true
+            }
+        } label: {
+            Image(systemName: "paperclip")
+                .font(.system(size: 24))
+                .foregroundStyle(canAttach ? Theme.link : Theme.textTertiary)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!canAttach)
+        .accessibilityLabel("Attach a file")
     }
 
     /// Sending needs text or a ready chip, and no chip may be uploading, processing or failed.
