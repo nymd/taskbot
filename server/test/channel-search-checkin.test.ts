@@ -88,6 +88,24 @@ test('voice conversation search from a channel finds only its channel, for any s
   assert.ok(!out2.includes('MAIN_ONLY'), out2);
 });
 
+test('a channel call with scope everything still finds its own row past 40 newer main-chat rows', async () => {
+  seed('b_cs3', true);
+  makeChannel('u_b_cs3', 'b_cs3_thread');
+  appendRow('b_cs3_thread', 'message', { type: 'message', role: 'assistant', text: 'OLDEST_CHANNEL hit needle' });
+  for (let i = 0; i < 45; i++) {
+    appendRow('b_cs3', 'message', { type: 'message', role: 'assistant', text: `main noise ${i} hit needle` });
+  }
+
+  const res = await app.request('/api/voice/tool', {
+    method: 'POST',
+    headers: { cookie: cookie('b_cs3'), 'content-type': 'application/json' },
+    body: JSON.stringify({ botId: 'b_cs3_thread', name: 'search_conversations', args: { query: 'needle', scope: 'everything' } }),
+  });
+  assert.equal(res.status, 200);
+  const out = String((await res.json() as any).output);
+  assert.ok(out.includes('OLDEST_CHANNEL'), `the channel row was found: ${out}`);
+});
+
 test('check-in excludes pending approvals and needs_input tasks from channel bots', () => {
   seed('b_ci', true);
   makeChannel('u_b_ci', 'b_ci_thread');
