@@ -73,8 +73,8 @@ struct RootView: View {
                 OfflineBanner()
             }
         }
-        .onChange(of: session.state, initial: true) { _, state in
-            if case .signedIn = state {
+        .onChange(of: session.isSignedIn, initial: true) { _, signedIn in
+            if signedIn {
                 UIApplication.shared.registerForRemoteNotifications()
             }
         }

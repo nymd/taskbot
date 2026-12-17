@@ -50,8 +50,7 @@ struct TasksRootView: View {
     }
 
     private var isSignedIn: Bool {
-        if case .signedIn = session.state { return true }
-        return false
+        session.isSignedIn
     }
 
     private func connect() async {

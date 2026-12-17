@@ -25,6 +25,11 @@ final class AppSession {
     /// Set when APNs registration fails; surfaced in More.
     var pushRegistrationError: String?
 
+    var isSignedIn: Bool {
+        if case .signedIn = state { return true }
+        return false
+    }
+
     /// Kept because `TaskbotClient.token` is private and `EventStream` needs both values.
     private var token: String?
     private var baseURL: URL?
