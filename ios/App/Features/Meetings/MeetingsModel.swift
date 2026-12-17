@@ -27,6 +27,11 @@ final class MeetingsModel {
         self.client = client
     }
 
+    /// Sets the list without a client; the previews use it.
+    func loadForPreview(_ meetings: [MeetingSummary]) {
+        self.meetings = Self.sorted(meetings)
+    }
+
     /// The newest meeting first, as the web sorts them.
     static func sorted(_ meetings: [MeetingSummary]) -> [MeetingSummary] {
         meetings.sorted { $0.startedAt > $1.startedAt }

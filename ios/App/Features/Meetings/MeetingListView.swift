@@ -172,15 +172,7 @@ private enum MeetingsListPreviewStub {
             startedAt: now - 3_600_000, endedAt: now - 1_800_000, status: .done,
             error: nil, docUrl: nil, todoCount: 2, waiting: nil
         )
-        // `meetings` is private to the model, so the preview goes through the same setter.
         model.loadForPreview([summary])
         return model
-    }
-}
-
-extension MeetingsModel {
-    /// Sets the list without a client; the preview uses it.
-    func loadForPreview(_ meetings: [MeetingSummary]) {
-        meetings = Self.sorted(meetings)
     }
 }
