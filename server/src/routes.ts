@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { db, now } from './db.js';
 import { env } from './env.js';
@@ -19,10 +20,13 @@ import { runRoutine, scheduleRoutine, unscheduleRoutine } from './routines.js';
 import { routineLimitError } from './routine-limits.js';
 import { deleteEventTrigger } from './triggers.js';
 import { dispatchRoomMessage } from './agent/rooms.js';
+import { sameOriginOnly } from './lib/same-origin.js';
+import { channelRootOf } from './channels.js';
+import { prepareAttachments } from './files/attach.js';
 import { voiceApi } from './voice.js';
 import { deleteConversation, listConversations, openConversation } from './conversations.js';
 import { kickConversationTitles } from './conversation-titles.js';
-import type { AppAccount, AvatarColor, AvatarShape, Toolkit } from './types.js';
+import type { AppAccount, Attachment, AvatarColor, AvatarShape, MessageBody, Toolkit } from './types.js';
 import { parseArea } from './area.js';
 import { createTask, deleteTaskThread, deleteThreadsOfBot, replyTask, startTask, taskTurnResumed } from './task-threads.js';
 
@@ -235,12 +239,29 @@ api.get('/bots/:id/rows', (c) => {
   return c.json({ generation: b.generation, rows: listRows(b.id, { beforeSeq, limit: Number(c.req.query('limit') ?? 200) }) });
 });
 
-api.post('/bots/:id/messages', async (c) => {
+const MESSAGE_TEXT_MAX = 20_000;
+const messageBodyLimit = bodyLimit({ maxSize: 128 * 1024, onError: (c) => c.json({ error: 'body too large' }, 413) });
+
+/** Parse the message body: `text` plus optional `fileIds`/`documentIds`. Returns null when the body
+ *  is unreadable; `text` must be a string when present. */
+async function messageBody(c: { req: { json: () => Promise<any> } }): Promise<{ text?: unknown; fileIds?: unknown; documentIds?: unknown } | null> {
+  const body = await c.req.json().catch(() => null);
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  return body as { text?: unknown; fileIds?: unknown; documentIds?: unknown };
+}
+
+api.post('/bots/:id/messages', sameOriginOnly, messageBodyLimit, async (c) => {
   const b = ownBot(c.get('user').id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
-  const { text } = await c.req.json<{ text: string }>();
-  if (!text?.trim()) return c.json({ error: 'empty' }, 400);
   const userId = c.get('user').id;
+  const body = await messageBody(c);
+  if (body?.text !== undefined && typeof body.text !== 'string') return c.json({ error: 'text must be a string' }, 400);
+  const msg = String(body?.text ?? '').trim();
+  if (msg.length > MESSAGE_TEXT_MAX) return c.json({ error: 'too long' }, 400);
+  // Attachments are validated before anything is written: a refused message writes nothing.
+  const prepared = prepareAttachments(userId, { fileIds: body?.fileIds, documentIds: body?.documentIds });
+  if (!prepared.ok) return c.json({ error: prepared.error }, prepared.status);
+  if (!msg && prepared.count === 0) return c.json({ error: 'empty' }, 400);
   // A pending question card from self-initiated work continues that turn, not the conversation:
   // a typed reply to it escalates like the card-answer route does — but only while the card is the
   // newest thing the bot said, is recent, and (for a self card) the user has not paused taskbot.
@@ -250,13 +271,24 @@ api.post('/bots/:id/messages', async (c) => {
   const isRoom = b.kind === 'room';
   const pendingQuestionCard = isRoom ? null : newestPendingQuestionCard(b.id, b.generation);
   const card = isRoom ? null : continuationCard(userId, b.id, b.generation);
-  const row = appendRow(b.id, 'message', { type: 'message', role: 'user', text: text.trim() });
+  let attachments: Attachment[] | undefined;
+  let block = '';
+  let modelText = msg;
+  if (prepared.count > 0) {
+    const committed = prepared.commit({ botId: b.id, channelBotId: channelRootOf(b.id), taskId: null });
+    attachments = committed.attachments;
+    block = committed.block;
+    modelText = msg ? `${msg}\n\n${block}` : block;
+  }
+  const rowBody: MessageBody = { type: 'message', role: 'user', text: msg };
+  if (attachments?.length) rowBody.attachments = attachments;
+  const row = appendRow(b.id, 'message', rowBody);
   // Group chats dispatch to their member Bots instead of running their own loop.
-  if (isRoom) dispatchRoomMessage(b.id, text.trim(), enqueue);
+  if (isRoom) dispatchRoomMessage(b.id, msg, enqueue, block || undefined);
   else if (card) {
-    updateRow(b.id, card.seq, { ...card, status: 'answered', answer: text.trim() });
-    enqueue(b.id, { type: 'system', text: text.trim(), answer: text.trim(), origin: (card as any).origin as Origin, continuation: true });
-  } else enqueue(b.id, { type: 'user', text: text.trim() });
+    updateRow(b.id, card.seq, { ...card, status: 'answered', answer: msg });
+    enqueue(b.id, { type: 'system', text: modelText, answer: modelText, origin: (card as any).origin as Origin, continuation: true });
+  } else enqueue(b.id, { type: 'user', text: modelText });
   if (pendingQuestionCard) resumeWaitingTasks(userId, b.id);
   taskTurnResumed(b.id);
   return c.json({ row });
@@ -529,9 +561,17 @@ api.post('/tasks/:id/start', (c) => {
   return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
 });
 
-api.post('/tasks/:id/reply', async (c) => {
-  const body = await c.req.json<{ text?: unknown }>().catch(() => null) as { text?: unknown } | null;
-  const res = replyTask(c.get('user').id, c.req.param('id'), String(body?.text ?? ''));
+api.post('/tasks/:id/reply', sameOriginOnly, messageBodyLimit, async (c) => {
+  const userId = c.get('user').id;
+  const taskId = c.req.param('id');
+  // Ownership first, then attachment validation, then writes: a refused reply writes nothing.
+  const owns = db.prepare('SELECT 1 AS x FROM tasks t JOIN bots b ON b.id=t.bot_id WHERE t.id=? AND b.user_id=?').get(taskId, userId);
+  if (!owns) return c.json({ error: 'not found' }, 404);
+  const body = await messageBody(c);
+  if (body?.text !== undefined && typeof body.text !== 'string') return c.json({ error: 'text must be a string' }, 400);
+  const prepared = prepareAttachments(userId, { fileIds: body?.fileIds, documentIds: body?.documentIds });
+  if (!prepared.ok) return c.json({ error: prepared.error }, prepared.status);
+  const res = replyTask(userId, taskId, String(body?.text ?? ''), prepared);
   return res.ok ? c.json({ task: res.task }) : c.json({ error: res.error }, res.status);
 });
 
