@@ -99,9 +99,11 @@ export const requireUser: MiddlewareHandler<AuthVars> = async (c, next) => {
   const header = c.req.header('authorization');
   const d = userFromBearer(header);
   if (!d) {
-    // The token names a live device but the feature is off (TASKBOT_DEVICE_URL unset, empty
-    // ALLOWED_EMAILS or DEV_LOGIN=1): 503 so the phone keeps its pairing instead of erasing it on
-    // a 401. An unknown or revoked token stays 401.
+    // DEV_LOGIN=1: bearers are refused outright with 401, even for a live device (the same switch
+    // as minting and pairing). Otherwise, a token that names a live device while the feature is off
+    // (TASKBOT_DEVICE_URL unset, empty ALLOWED_EMAILS) gets 503 so the phone keeps its pairing
+    // instead of erasing it on a 401. An unknown or revoked token stays 401.
+    if (header?.startsWith('Bearer ') && env.devLogin) return c.json({ error: 'unauthenticated' }, 401);
     if (header?.startsWith('Bearer ') && deviceTokenExists(header) && deviceFeatureOff()) {
       return c.json({ error: 'device access is off on this server' }, 503);
     }
@@ -112,8 +114,10 @@ export const requireUser: MiddlewareHandler<AuthVars> = async (c, next) => {
   await next();
 };
 
-/** requireUser for routes a paired device may not use: any bearer token is refused with 403. A
- *  bearer that names a live device while the device feature is off gets 503 instead (see requireUser). */
+/** requireUser for routes a paired device may not use: with a valid cookie the route runs normally;
+ *  any `Authorization: Bearer ...` header is refused with 403, whatever the token says — even a
+ *  live device token, even while the device feature is off (no 503 here, unlike requireUser);
+ *  anything else gets 401. */
 export const requireCookieUser: MiddlewareHandler<AuthVars> = async (c, next) => {
   const u = userFromToken(getCookie(c, COOKIE));
   if (u) {

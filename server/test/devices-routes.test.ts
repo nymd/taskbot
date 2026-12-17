@@ -1,10 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { createApp } from '../src/app.js';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { mintCode, pairDevice } from '../src/devices.js';
+import { resetPairFailures } from '../src/devices-routes.js';
 import { setComposioToolsForTests, setModelCallForTests, enqueue, isBotBusy } from '../src/agent/loop.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { toolMap } from '../src/agent/tools.js';
@@ -166,13 +168,16 @@ test('only the exact /api/apps/callback path is exempt from the session guard', 
   assert.equal(res.status, 401);
 });
 
-test('device tokens answer 503 while ALLOWED_EMAILS is empty', async () => {
+test('device tokens answer 503 while ALLOWED_EMAILS is empty, a revoked token stays 401', async () => {
   process.env.ALLOWED_EMAILS = '';
   try {
     const { code } = mintCode('dr_u1');
     const token = pairDevice(code, 'Phone')!.token;
     const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
     assert.equal(res.status, 503);
+    db.prepare('DELETE FROM devices').run();
+    const revoked = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(revoked.status, 401);
   } finally {
     process.env.ALLOWED_EMAILS = 'owner@ok.test,other@ok.test';
   }
@@ -193,17 +198,54 @@ test('POST /api/devices/pair answers 429 after 20 failures and a valid code stil
   assert.equal((await attempt(code)).status, 200);
 });
 
-test('with TASKBOT_DEVICE_URL unset a live device answers 503, an unknown token 401', async () => {
+test('with TASKBOT_DEVICE_URL unset a live device answers 503, a revoked token 401', async () => {
   const token = await pair('dr_u1');
   delete process.env.TASKBOT_DEVICE_URL;
   try {
     const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
     assert.equal(res.status, 503);
+    db.prepare('DELETE FROM devices WHERE token_hash=?').run(crypto.createHash('sha256').update(token).digest('hex'));
+    const revoked = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(revoked.status, 401);
     const bogus = await makeApp().request('/api/bots', { headers: { authorization: 'Bearer nope' } });
     assert.equal(bogus.status, 401);
   } finally {
     process.env.TASKBOT_DEVICE_URL = DEVICE_URL;
   }
+});
+
+test('a bearer is refused with 401 while DEV_LOGIN is on', async () => {
+  const token = await pair('dr_u1');
+  env.devLogin = true;
+  try {
+    const res = await makeApp().request('/api/bots', { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(res.status, 401);
+  } finally {
+    env.devLogin = false;
+  }
+});
+
+test('a /pair body over 4 KB is refused with 413, and a large body without Content-Length too', async () => {
+  const big = JSON.stringify({ code: 'x'.repeat(5 * 1024), name: 'P' });
+  const declared = await makeApp().request('/api/devices/pair', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: big,
+  });
+  assert.equal(declared.status, 413);
+  resetPairFailures();
+  const hidden = await makeApp().request('/api/devices/pair', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'content-length': '10' },
+    body: big,
+  });
+  assert.equal(hidden.status, 413);
+  const ok = await makeApp().request('/api/devices/pair', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 'x', name: 'P' }),
+  });
+  assert.equal(ok.status, 401);
 });
 test('a bearer answering "always" on an approval is stored as a one-off allow', async () => {
   clearTurns();
@@ -276,20 +318,30 @@ test('POST /api/devices/pair answers 404 while TASKBOT_DEVICE_URL is unset', asy
       body: JSON.stringify({ code: 'x', name: 'P' }),
     });
     assert.equal(res.status, 404);
+    resetPairFailures();
   } finally {
     process.env.TASKBOT_DEVICE_URL = DEVICE_URL;
   }
 });
 
 test('minting answers 409 and pairing refuses a live code while DEV_LOGIN is on', async () => {
+  const { code } = mintCode('dr_u1');
   env.devLogin = true;
   try {
     const codes = await makeApp().request('/api/devices/codes', { method: 'POST', headers: { cookie: sessionCookie('dr_u1') } });
     assert.equal(codes.status, 409);
-    const { code } = mintCode('dr_u1');
-    assert.equal(pairDevice(code, 'Phone'), null, 'pairDevice refuses under DEV_LOGIN');
+    const res = await makeApp().request('/api/devices/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code, name: 'Phone' }),
+    });
+    assert.equal(res.status, 401);
+    resetPairFailures();
+    const hash = crypto.createHash('sha256').update(code).digest('hex');
+    assert.ok(db.prepare('SELECT 1 FROM device_codes WHERE code_hash=?').get(hash), 'the live code was not consumed');
   } finally {
     env.devLogin = false;
+    db.prepare('DELETE FROM device_codes WHERE user_id=?').run('dr_u1');
   }
 });
 

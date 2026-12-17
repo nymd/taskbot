@@ -18,20 +18,28 @@ devicesApi.post('/codes', requireCookieUser, (c) => {
   return c.json({ url, code, expiresAt });
 });
 
-/** In-memory limiter for POST /pair: the 21st failure inside 10 minutes answers 429, refusing
- *  guesses for the rest of the window (a code is 43 characters, so guessing is slow anyway; this
- *  only stops a flood). Not keyed on any header; a valid code still succeeds while it is tripped. */
+/** In-memory limiter for POST /pair: the 21st failure inside a sliding 10-minute window answers
+ *  429. Nothing is refused or throttled — every guess is still evaluated by pairDevice and a
+ *  correct one still succeeds — only the status of a wrong guess changes from 401 to 429. */
 const PAIR_FAIL_LIMIT = 20;
 const PAIR_FAIL_WINDOW_MS = 10 * 60 * 1000;
 let pairFailures: number[] = [];
 
-/** The unauthenticated /pair body is capped at 4 KB: anything larger is refused before parsing. */
+/** Clears the /pair failure window. For tests only: the counter is module state. */
+export function resetPairFailures(): void {
+  pairFailures = [];
+}
+
+/** The unauthenticated /pair body is capped at 4 KB: a Content-Length above the cap is refused
+ *  before reading the body at all; the byte count (not character count) is re-checked after. */
 const PAIR_MAX_BODY_BYTES = 4 * 1024;
 
 devicesApi.post('/pair', async (c) => {
   if (!deviceUrl()) return c.json({ error: 'pairing is not configured: set TASKBOT_DEVICE_URL' }, 404);
+  const declared = Number(c.req.header('content-length'));
+  if (Number.isFinite(declared) && declared > PAIR_MAX_BODY_BYTES) return c.json({ error: 'body too large' }, 413);
   const raw = await c.req.text().catch(() => null);
-  if (raw === null || raw.length > PAIR_MAX_BODY_BYTES) return c.json({ error: 'body too large' }, 413);
+  if (raw === null || Buffer.byteLength(raw) > PAIR_MAX_BODY_BYTES) return c.json({ error: 'body too large' }, 413);
   const body = (() => { try { return JSON.parse(raw); } catch { return null; } })();
   if (!body || typeof body !== 'object') return c.json({ error: 'invalid body' }, 400);
   const { code, name } = body;
