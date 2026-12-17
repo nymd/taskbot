@@ -83,7 +83,8 @@ function ItemRow({ item, bots }: { item: InboxItem; bots: Set<string> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bot = item.botId ? bots.has(item.botId) ? item.botId : null : null;
-  const channel = item.botId ? useChannels((s) => s.channels.find((c) => c.thread.id === item.botId)) ?? null : null;
+  const botId = item.botId;
+  const channel = useChannels((s) => (botId ? s.channels.find((c) => c.thread.id === botId) ?? null : null));
   // For an approval item the server treats Done and Dismiss alike (both deny the approval), so only a
   // single explicit Decline is offered.
   const isApproval = item.source === 'approval';

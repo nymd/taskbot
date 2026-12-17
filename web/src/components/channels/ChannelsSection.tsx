@@ -32,8 +32,8 @@ export function ChannelsSection() {
     const q = query.trim().toLowerCase();
     const list = q ? channels.filter((c) => c.name.toLowerCase().includes(q)) : channels.slice();
     return sort === 'alpha' ? list.sort((a, b) => a.name.localeCompare(b.name)) : list.sort((a, b) => {
-      const at = (a.thread as any).lastActivity ?? a.createdAt;
-      const bt = (b.thread as any).lastActivity ?? b.createdAt;
+      const at = a.thread.lastActivityAt ?? a.createdAt;
+      const bt = b.thread.lastActivityAt ?? b.createdAt;
       return bt - at;
     });
   }, [channels, query, sort]);
