@@ -7,6 +7,7 @@ import { env } from '../env.js';
 import { db } from '../db.js';
 import { createFile, deleteFile, filePath, getFile } from './store.js';
 import { importLibrary } from './import.js';
+import { cancelExtraction, enqueueExtraction, isExtracting } from './jobs.js';
 import { isFullyPaused } from '../agent/origin.js';
 import { openLoginWait } from '../login-waits.js';
 
@@ -49,6 +50,7 @@ filesApi.post('/', (c, next) => {
   if (f.size > limit) return c.json({ error: 'file too large' }, 413);
   const bytes = Buffer.from(await f.arrayBuffer());
   const file = createFile({ userId: c.get('user').id, name: f.name || 'file', mime: f.type || 'application/octet-stream', bytes, kind: 'upload' });
+  enqueueExtraction(file.id);
   return c.json({ file });
 });
 
@@ -78,8 +80,28 @@ filesApi.get('/:id/content', (c) => {
 });
 
 filesApi.delete('/:id', (c) => {
-  if (!deleteFile(c.get('user').id, c.req.param('id'))) return c.json({ error: 'not found' }, 404);
+  const id = c.req.param('id');
+  // Only after the ownership check passed can another user's job be cancelled.
+  if (!deleteFile(c.get('user').id, id)) return c.json({ error: 'not found' }, 404);
+  cancelExtraction(id);
   return c.json({ ok: true });
+});
+
+/** Claims the file for one more read. The old parts stay readable until the new result replaces
+ *  them; a paused user, a running job and a file already processing all answer 409. */
+filesApi.post('/:id/reread', (c) => {
+  const user = c.get('user');
+  const id = c.req.param('id');
+  const file = getFile(user.id, id);
+  if (!file) return c.json({ error: 'not found' }, 404);
+  if (isFullyPaused(user.id)) return c.json({ error: 'The bot is paused.' }, 409);
+  if (isExtracting(id) || file.status === 'processing') return c.json({ error: 'This file is already being read.' }, 409);
+  const claimed = db
+    .prepare("UPDATE files SET status='processing', attempts=0 WHERE id=? AND user_id=? AND status<>'processing'")
+    .run(id, user.id);
+  if (!claimed.changes) return c.json({ error: 'This file is already being read.' }, 409);
+  enqueueExtraction(id);
+  return c.json({ file: getFile(user.id, id) });
 });
 
 /** Copy the files of one Bot's library directory on its computer into the Library. The computer is
