@@ -363,6 +363,58 @@ test('a paused user\'s running step keeps the model until it returns', async () 
   }
 });
 
+test('a paused user\'s queued meeting that is not in flight does not keep the model lease', async () => {
+  finishAll();
+  leaseOn();
+  const user = 'u_pq';
+  login(user);
+  makeBot(user, 'b_pq', 1);
+  const id = seedMeeting('mtg_20260305-400010', user);
+  let modelsServed = false;
+  const f = makeLeaseFetch();
+  f.on('GET', isModelsUrl, () => f.json(200, modelsServed ? { data: [{ id: LEASE_MODEL }] } : { data: [{ id: 'other-model' }] }));
+  f.on('GET', isLeaseUrl, () => f.json(200, HELD_VIEW));
+  f.on('POST', isLeaseUrl, () => f.json(200, HELD_VIEW));
+  f.on('DELETE', isLeaseDelete, () => f.json(200, {}));
+  setModelLeaseForTests({ fetch: f.fetch, pollMs: 5, heartbeatMs: 5000, modelsTtlMs: 0 });
+  try {
+    setFullPause(user, true);
+    // Adopt the held lease first: with the model unserved requireLlmModel takes the lease and
+    // leaves the phase 'held', so a later release is observable.
+    await requireLlmModel().catch(() => {});
+    assert.equal(modelLeasePhaseForTests(), 'held');
+    modelsServed = true;
+    resumeMeetingsForTests();
+    startMeetings();
+    assert.ok(await until(() => f.count('DELETE', isLeaseDelete) === 1), 'the model goes back even though the queued meeting is still there');
+    assert.equal(modelLeasePhaseForTests(), 'idle');
+    assert.equal(meetingRow(id).status, 'queued', 'the meeting keeps the step still to do');
+  } finally {
+    await stopMeetingsForTests();
+    setMeetingsLlmForTests(null);
+    setFullPause(user, false);
+    leaseOff();
+  }
+});
+
+test('pausing drops the wait reason of a meeting that waits on the model', async () => {
+  finishAll();
+  const user = 'u_pwr';
+  login(user);
+  makeBot(user, 'b_pwr', 1);
+  const id = seedMeeting('mtg_20260305-400011', user, { wait_reason: 'switching the model' });
+  try {
+    setFullPause(user, true);
+    await runMeetingOnce(id);
+    const m = meetingRow(id);
+    assert.equal(m.wait_reason, null, 'the wait reason is dropped');
+    assert.equal(m.status, 'queued', 'the meeting keeps the step still to do');
+    assert.equal(m.error, null);
+  } finally {
+    setFullPause(user, false);
+  }
+});
+
 // ---------- the Doc refresh ----------
 
 test('a paused user\'s Doc stays dirty and is not rescheduled', async () => {

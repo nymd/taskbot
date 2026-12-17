@@ -151,6 +151,8 @@ function onLeaseReason(reason: string): void {
       dropParked(id);
       continue;
     }
+    // A fully paused user's meetings do not wait on the model: the wait reason is not re-shown.
+    if (isFullyPaused(row.user_id as string)) continue;
     if (row.wait_reason !== reason) {
       db.prepare('UPDATE meetings SET wait_reason=? WHERE id=?').run(reason, id);
       hub.emit(row.user_id, { type: 'meetings' });
