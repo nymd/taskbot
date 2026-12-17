@@ -377,6 +377,7 @@ struct ChatView: View {
             await model.reload(client: client)
         }
         let newChat = ChatModel(botId: botId, channel: resolvedChannel)
+        newChat.onUnauthorized = { session.handleUnauthorized() }
         if let channelId = target.channelId {
             newChat.seed(live: resolvedChannel?.thread.live)
         } else {
@@ -428,6 +429,12 @@ struct ChatView: View {
                 channels[index] = updated
             }
             model.apply(channels)
+        } catch let error as TaskbotError {
+            if case .unauthorized = error {
+                session.handleUnauthorized()
+            } else {
+                channelError = ChatErrorText.describe(error)
+            }
         } catch {
             channelError = ChatErrorText.describe(error)
         }
@@ -438,6 +445,12 @@ struct ChatView: View {
         do {
             _ = try await client.renameChannel(id: channel.id, name: renameText)
             await model.reload(client: client)
+        } catch let error as TaskbotError {
+            if case .unauthorized = error {
+                session.handleUnauthorized()
+            } else {
+                channelError = ChatErrorText.describe(error)
+            }
         } catch {
             channelError = ChatErrorText.describe(error)
         }
@@ -450,7 +463,9 @@ struct ChatView: View {
             await model.reload(client: client)
             dismiss()
         } catch let error as TaskbotError {
-            if case .conflict(let message) = error {
+            if case .unauthorized = error {
+                session.handleUnauthorized()
+            } else if case .conflict(let message) = error {
                 channelError = message
             } else {
                 channelError = ChatErrorText.describe(error)

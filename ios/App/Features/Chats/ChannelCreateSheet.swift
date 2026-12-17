@@ -6,6 +6,7 @@ struct ChannelCreateSheet: View {
     @Environment(\.dismiss) private var dismiss
     let client: TaskbotClient
     let onCreated: () -> Void
+    var onUnauthorized: (@MainActor () -> Void)? = nil
 
     @State private var name = ""
     @State private var purpose = ""
@@ -94,6 +95,9 @@ struct ChannelCreateSheet: View {
             dismiss()
         } catch let error as TaskbotError {
             self.error = ChatErrorText.describe(error)
+            if case .unauthorized = error {
+                onUnauthorized?()
+            }
         } catch {
             self.error = "Could not create the channel."
         }

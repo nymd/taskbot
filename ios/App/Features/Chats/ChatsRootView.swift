@@ -16,6 +16,7 @@ struct ChatsRootView: View {
                     .id(target.id)
             }
             .task {
+                model.onUnauthorized = { session.handleUnauthorized() }
                 await reload()
             }
             .onChange(of: scenePhase) { _, phase in

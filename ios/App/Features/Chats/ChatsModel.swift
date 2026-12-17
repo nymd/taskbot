@@ -10,6 +10,7 @@ final class ChatsModel {
     private(set) var channels: [Channel] = []
     private(set) var live: [LiveState] = []
     var error: String?
+    var onUnauthorized: (@MainActor () -> Void)?
 
     private var isLoading = false
     private var reloadPending = false
@@ -57,8 +58,16 @@ final class ChatsModel {
                 return
             } catch {
                 self.error = ChatErrorText.describe(error)
+                handleUnauthorizedIfNeeded(error)
             }
         } while reloadPending
+    }
+
+    /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
+    func handleUnauthorizedIfNeeded(_ error: Error) {
+        if case TaskbotError.unauthorized = error {
+            onUnauthorized?()
+        }
     }
 
     /// Merges one bot into the list, keeping the sort inputs intact.

@@ -14,6 +14,7 @@ final class ChatModel {
     private(set) var rows: [Row] = []
     private(set) var live: LiveState?
     var error: String?
+    var onUnauthorized: (@MainActor () -> Void)?
     private(set) var isLoading = false
 
     private var generation: Int?
@@ -74,11 +75,19 @@ final class ChatModel {
         } catch let error as TaskbotError {
             if case .unauthorized = error {
                 self.error = "Session expired."
+                onUnauthorized?()
             } else {
                 self.error = ChatErrorText.describe(error)
             }
         } catch {
             self.error = "Could not load the conversation."
+        }
+    }
+
+    /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
+    func handleUnauthorizedIfNeeded(_ error: Error) {
+        if case TaskbotError.unauthorized = error {
+            onUnauthorized?()
         }
     }
 
@@ -160,6 +169,7 @@ final class ChatModel {
             live = nil
         } catch {
             self.error = ChatErrorText.describe(error)
+            handleUnauthorizedIfNeeded(error)
         }
     }
 
@@ -173,6 +183,7 @@ final class ChatModel {
             await load(client: client)
         } catch {
             self.error = ChatErrorText.describe(error)
+            handleUnauthorizedIfNeeded(error)
         }
     }
 }

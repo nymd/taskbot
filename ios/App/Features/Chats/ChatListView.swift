@@ -41,6 +41,8 @@ struct ChatListView: View {
             if case .signedIn(let client) = session.state {
                 ChannelCreateSheet(client: client, onCreated: {
                     Task { await model.reload(client: client) }
+                }, onUnauthorized: {
+                    session.handleUnauthorized()
                 })
             }
         }
