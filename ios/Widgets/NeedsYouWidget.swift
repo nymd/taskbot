@@ -2,13 +2,13 @@ import WidgetKit
 import SwiftUI
 import TaskbotKit
 
-enum NeedsYouState {
+enum NeedsYouState: Sendable {
     case notPaired
     case failed
     case data(NeedsSummary)
 }
 
-struct NeedsYouEntry {
+struct NeedsYouEntry: TimelineEntry {
     let date: Date
     let state: NeedsYouState
 }
