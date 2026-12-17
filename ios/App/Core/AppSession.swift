@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import UIKit
 import UserNotifications
+import WidgetKit
 import TaskbotKit
 
 /// Where the session stands: signed out shows pairing, signed in owns a live client.
@@ -91,6 +92,8 @@ final class AppSession {
     /// Restores a saved session from the Keychain and starts the event stream.
     func restore() {
         guard let saved = KeychainStore.load() else { return }
+        // Save the same values again so an item stored before the shared access group moves into it.
+        _ = KeychainStore.save(token: saved.token, baseURL: saved.baseURL)
         signIn(token: saved.token, baseURLString: saved.baseURL)
     }
 
@@ -123,6 +126,7 @@ final class AppSession {
         lastEventAt = nil
         isOffline = false
         KeychainStore.clear()
+        WidgetCenter.shared.reloadAllTimelines()
         inbox.clear()
         pendingLink = nil
         selectedTab = .needsYou
@@ -189,6 +193,7 @@ final class AppSession {
         self.baseURL = url
         let client = TaskbotClient(baseURL: url, token: token)
         state = .signedIn(client)
+        WidgetCenter.shared.reloadAllTimelines()
         inbox.setClient(client)
         inbox.onUnauthorized = { [weak self] in
             self?.signOut()
