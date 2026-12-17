@@ -120,7 +120,7 @@ struct ApprovalDetailView: View {
                     SecondaryButton(title: "Retry") {
                         Task { await model.load() }
                     }
-                    SecondaryButton(title: "Decline", role: .destructive, enabled: !declining) {
+                    SecondaryButton(title: "Decline", enabled: !declining, role: .destructive) {
                         decline()
                     }
                 }
