@@ -48,9 +48,10 @@ async function bash(computerId: string, screenId: string | undefined, command: s
   return { exit_code: r.exit_code, output: r.output ?? '' };
 }
 
-/** The hex sha256 of a file on the computer, or null when it could not be read. */
+/** The hex sha256 of a file on the computer, or null when it could not be read. The file is fed on
+ *  stdin so a name with backslashes is never re-interpreted as escapes by the tool. */
 async function remoteHash(computerId: string, screenId: string | undefined, path: string): Promise<string | null> {
-  const r = await bash(computerId, screenId, `sha256sum ${shq(path)}`, 15);
+  const r = await bash(computerId, screenId, `sha256sum < ${shq(path)}`, 15);
   if (r.exit_code !== 0) return null;
   const m = r.output.trim().match(/^([0-9a-fA-F]{64})/);
   return m ? m[1].toLowerCase() : null;
@@ -139,25 +140,35 @@ function knownInScope(userId: string, scope: string | null, hash: string): boole
 /** Copy the regular files of the bot's Library directory (three levels deep) into the Library.
  *  Skips files whose hash the user already has in this channel scope, files over the size limit
  *  and files that fail to read; stores at most 50 per call and starts no new one after 60 s. A full
- *  pause or an open sign-in wait that starts mid-run stops the import too.
- *  `remaining` counts the files neither attempted nor skipped. */
+ *  pause or an open sign-in wait that starts mid-run stops the import too, and a failing find is an
+ *  error, not zero results.
+ *  `remaining` counts the files neither attempted nor skipped, past the 1000 the find lists. */
 export async function importLibrary(userId: string, botId: string, box: ImportBox): Promise<{ imported: number; skipped: number; remaining: number }> {
   if (!/^[A-Za-z0-9_-]+$/.test(botId)) throw new Error('bad bot id');
   const dir = `${libraryDir}/${botId}`;
-  const listed = await bash(box.computerId, box.screenId, `find ${shq(dir)} -maxdepth 3 -type f -printf '%s\\t%P\\0' | head -z -n ${MAX_LISTED} 2>/dev/null`, 30);
+  // The number of files in the Library directory and find's own exit status: a failing find is an
+  // error, not zero results. The count feeds `remaining` for the files past the listed ones.
+  const counted = await bash(
+    box.computerId,
+    box.screenId,
+    `find ${shq(dir)} -maxdepth 3 -type f -printf x 2>/dev/null | wc -c; printf 'RC=%d\\n' "\${PIPESTATUS[0]}"`,
+    30,
+  );
+  const cm = counted.output.match(/^(\d+)\nRC=(\d+)/);
+  if (!cm || cm[2] !== '0') throw new Error('the library directory could not be listed');
+  const totalFiles = Number(cm[1]);
+  const listed = await bash(box.computerId, box.screenId, `find ${shq(dir)} -maxdepth 3 -type f -printf '%s\\t%P\\0' 2>/dev/null | head -z -n ${MAX_LISTED}`, 30);
   const entries: { size: number; name: string }[] = [];
-  if (listed.exit_code === 0) {
-    for (const rec of listed.output.split('\0')) {
-      if (!rec) continue;
-      const tab = rec.indexOf('\t');
-      if (tab < 0) continue;
-      const size = Number(rec.slice(0, tab));
-      const name = rec.slice(tab + 1);
-      if (!Number.isInteger(size) || size < 0 || !name) continue;
-      // A find name is relative; drop anything with a .. segment.
-      if (name.split('/').includes('..')) continue;
-      entries.push({ size, name });
-    }
+  for (const rec of listed.output.split('\0')) {
+    if (!rec) continue;
+    const tab = rec.indexOf('\t');
+    if (tab < 0) continue;
+    const size = Number(rec.slice(0, tab));
+    const name = rec.slice(tab + 1);
+    if (!Number.isInteger(size) || size < 0 || !name) continue;
+    // A find name is relative; drop anything with a .. segment.
+    if (name.split('/').includes('..')) continue;
+    entries.push({ size, name });
   }
   // The channel scope the stored rows belong to: the bot's channel thread, or null for the main
   // scope. A broken parent chain (undefined) is an error: the rows would land in no scope at all.
@@ -202,5 +213,5 @@ export async function importLibrary(userId: string, botId: string, box: ImportBo
     imported++;
     seen.add(hash);
   }
-  return { imported, skipped, remaining: entries.length - imported - skipped };
+  return { imported, skipped, remaining: Math.max(0, totalFiles - imported - skipped) };
 }

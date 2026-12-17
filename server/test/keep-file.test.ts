@@ -442,6 +442,77 @@ test('an orphaned bot: keep_file refuses and the import route answers an error',
   }
 });
 
+test('importLibrary hashes through stdin so a backslash in a file name works', async () => {
+  seedUser('u_ib');
+  seedBot('bot_ib', 'u_ib');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keep-file-bs-'));
+  fs.mkdirSync(path.join(dir, 'bot_ib'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'bot_ib', 'back\\slash.txt'), 'back slash content');
+  setLibraryDirForTests(dir);
+  const savedBash = orgo.bash;
+  const seen: string[] = [];
+  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+    seen.push(command);
+    try {
+      const out = execFileSync('/bin/bash', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      return { success: true, output: out, exit_code: 0 };
+    } catch (e: any) {
+      return { success: false, output: e?.stdout ?? '', exit_code: typeof e?.status === 'number' ? e.status : 1 };
+    }
+  };
+  try {
+    const res = await importLibrary('u_ib', 'bot_ib', { computerId: 'c', screenId: undefined });
+    assert.equal(res.imported, 1, JSON.stringify(res));
+    const sha = seen.find((c) => c.startsWith('sha256sum'))!;
+    assert.match(sha, /^sha256sum </, 'the file is fed to sha256sum on stdin');
+    const rows = db.prepare('SELECT name FROM files WHERE user_id=?').all('u_ib') as any[];
+    // createFile's cleanName treats a backslash as a separator, so the stored name is the tail.
+    assert.deepEqual(rows.map((r) => r.name), ['slash.txt']);
+  } finally {
+    orgo.bash = savedBash;
+    setLibraryDirForTests(null);
+    db.prepare('DELETE FROM files WHERE user_id=?').run('u_ib');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('importLibrary treats a failing find as an error, not zero results', async () => {
+  seedUser('u_if');
+  seedBot('bot_if', 'u_if');
+  setLibraryDirForTests('/tmp/keep-file-nowhere');
+  const savedBash = orgo.bash;
+  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+    if (command.includes('-printf x')) return { success: false, output: '0\nRC=1\n', exit_code: 0 };
+    return { success: true, output: '', exit_code: 0 };
+  };
+  try {
+    await assert.rejects(importLibrary('u_if', 'bot_if', { computerId: 'c', screenId: undefined }), /could not be listed/);
+  } finally {
+    orgo.bash = savedBash;
+    setLibraryDirForTests(null);
+  }
+});
+
+test('importLibrary counts the files past the 1000 listed in remaining', async () => {
+  seedUser('u_i1');
+  seedBot('bot_i1', 'u_i1');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keep-file-many-'));
+  fs.mkdirSync(path.join(dir, 'bot_i1'), { recursive: true });
+  for (let i = 0; i < 1200; i++) fs.writeFileSync(path.join(dir, 'bot_i1', `f${String(i).padStart(4, '0')}.txt`), `content ${i}`);
+  setLibraryDirForTests(dir);
+  const restore = stubRealBash(dir);
+  try {
+    const res = await importLibrary('u_i1', 'bot_i1', { computerId: 'c', screenId: undefined });
+    assert.equal(res.imported, 50);
+    assert.equal(res.remaining, 1150, 'the 200 files past the listing plus the unattempted ones count as remaining');
+  } finally {
+    restore();
+    setLibraryDirForTests(null);
+    db.prepare('DELETE FROM files WHERE user_id=?').run('u_i1');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('importLibrary never follows a symlink', async () => {
   seedUser('u_is');
   seedBot('bot_is', 'u_is');
@@ -477,6 +548,9 @@ test('importLibrary drops a listed name with a .. segment', async () => {
     // A hostile stub: find reports a name with a .. segment.
     const savedBash = orgo.bash;
     orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+      if (command.includes('-printf x')) {
+        return { success: true, exit_code: 0, output: '1\nRC=0\n' };
+      }
       if (command.includes('find ')) {
         return { success: true, exit_code: 0, output: `2\t../outside.txt\u00002\tok.txt\u0000` };
       }
