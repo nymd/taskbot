@@ -13,9 +13,10 @@ struct ConversationsSheet: View {
     @State private var conversations: [ConversationSummary] = []
     @State private var loaded = false
     @State private var error: String?
+    @State private var reloadError: String?
     @State private var actionError: String?
     @State private var isBusy = false
-    @State private var confirmingGeneration: Int?
+    @State private var pendingDelete: ConversationSummary?
 
     var body: some View {
         NavigationStack {
@@ -48,6 +49,11 @@ struct ConversationsSheet: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.danger)
             }
+            if let reloadError {
+                Text(reloadError)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+            }
             if !loaded {
                 ProgressView()
                     .frame(maxWidth: .infinity)
@@ -77,15 +83,15 @@ struct ConversationsSheet: View {
         .confirmationDialog(
             "Delete this conversation?",
             isPresented: Binding(
-                get: { confirmingGeneration != nil },
-                set: { if !$0 { confirmingGeneration = nil } }
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
             ),
             titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if let generation = confirmingGeneration {
+                if let conversation = pendingDelete {
                     Task {
-                        await delete(generation: generation)
+                        await delete(generation: conversation.generation)
                     }
                 }
             }
@@ -113,12 +119,14 @@ struct ConversationsSheet: View {
                         await open(generation: conversation.generation)
                     }
                 }
+                .buttonStyle(.borderless)
                 .font(.footnote)
                 .foregroundStyle(Theme.link)
                 .disabled(isBusy)
                 Button("Delete", role: .destructive) {
-                    confirmingGeneration = conversation.generation
+                    pendingDelete = conversation
                 }
+                .buttonStyle(.borderless)
                 .font(.footnote)
                 .disabled(isBusy)
             }
@@ -149,10 +157,16 @@ struct ConversationsSheet: View {
             conversations = try await client.conversations(botId: botId)
             loaded = true
             error = nil
+            reloadError = nil
         } catch is CancellationError {
             return
         } catch {
-            self.error = ChatErrorText.describe(error)
+            let message = ChatErrorText.describe(error)
+            if loaded {
+                reloadError = message
+            } else {
+                self.error = message
+            }
             handleUnauthorizedIfNeeded(error)
         }
     }
@@ -176,7 +190,7 @@ struct ConversationsSheet: View {
         isBusy = true
         defer { isBusy = false }
         actionError = nil
-        confirmingGeneration = nil
+        pendingDelete = nil
         do {
             try await client.deleteConversation(botId: botId, generation: generation)
             await load()

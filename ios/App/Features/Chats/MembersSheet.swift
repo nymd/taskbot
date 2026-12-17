@@ -13,6 +13,7 @@ struct MembersSheet: View {
     @State private var members: [RoomMember]?
     @State private var error: String?
     @State private var isBusy = false
+    @State private var pendingRemoval: RoomMember?
 
     private var memberIds: Set<String> {
         Set((members ?? []).map(\.id))
@@ -29,7 +30,13 @@ struct MembersSheet: View {
 
     var body: some View {
         NavigationStack {
-            list
+            Group {
+                if members == nil, let error {
+                    errorState(error)
+                } else {
+                    list
+                }
+            }
                 .navigationTitle("Members")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -73,10 +80,9 @@ struct MembersSheet: View {
                             }
                             Spacer()
                             Button("Remove", role: .destructive) {
-                                Task {
-                                    await remove(member.id)
-                                }
+                                pendingRemoval = member
                             }
+                            .buttonStyle(.borderless)
                             .font(.footnote)
                             .disabled(isBusy || (members?.count ?? 0) <= 2)
                         }
@@ -117,6 +123,41 @@ struct MembersSheet: View {
         .refreshable {
             await load()
         }
+        .confirmationDialog(
+            "Remove \(pendingRemoval?.name ?? "this member") from the group?",
+            isPresented: Binding(
+                get: { pendingRemoval != nil },
+                set: { if !$0 { pendingRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                if let member = pendingRemoval {
+                    Task {
+                        await remove(member.id)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func errorState(_ error: String) -> some View {
+        VStack(spacing: Spacing.m) {
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(Theme.danger)
+                .multilineTextAlignment(.center)
+            Button("Retry") {
+                Task {
+                    await load()
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.link)
+        }
+        .padding(Spacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func load() async {
@@ -138,6 +179,10 @@ struct MembersSheet: View {
     }
 
     private func remove(_ botId: String) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        pendingRemoval = nil
         await save((members ?? []).map(\.id).filter { $0 != botId })
     }
 

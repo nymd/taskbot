@@ -60,6 +60,65 @@ struct ChatView: View {
         ) {
             Button("OK", role: .cancel) {}
         }
+        .sheet(isPresented: $showsChannelEdit) {
+            channelEditSheet
+        }
+        .sheet(isPresented: $showsConversations) {
+            conversationsSheet
+        }
+        .sheet(isPresented: $showsMembers) {
+            membersSheet
+        }
+        .confirmationDialog(
+            "Delete \(resolvedChannel?.name ?? "")?",
+            isPresented: $showsDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                Task {
+                    await delete()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Delete \(title)?",
+            isPresented: $showsDeleteGroupConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                Task {
+                    await deleteGroup()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder
+    private var channelEditSheet: some View {
+        if let channel = resolvedChannel, let client = currentClient() {
+            ChannelEditSheet(
+                channel: channel,
+                client: client,
+                onSaved: { Task { await model.reload(client: client) } },
+                onUnauthorized: { session.handleUnauthorized() }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var conversationsSheet: some View {
+        if let client = currentClient() {
+            ConversationsSheet(botId: botId, client: client, onUnauthorized: { session.handleUnauthorized() })
+        }
+    }
+
+    @ViewBuilder
+    private var membersSheet: some View {
+        if let client = currentClient() {
+            MembersSheet(roomId: botId, bots: model.bots, client: client, onUnauthorized: { session.handleUnauthorized() })
+        }
     }
 
     private var title: String {
@@ -368,28 +427,6 @@ struct ChatView: View {
         } label: {
             Image(systemName: "ellipsis.circle")
         }
-        .sheet(isPresented: $showsChannelEdit) {
-            if let client = currentClient() {
-                ChannelEditSheet(
-                    channel: channel,
-                    client: client,
-                    onSaved: { Task { await model.reload(client: client) } },
-                    onUnauthorized: { session.handleUnauthorized() }
-                )
-            }
-        }
-        .confirmationDialog(
-            "Delete \(channel.name)?",
-            isPresented: $showsDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                Task {
-                    await delete()
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     @ViewBuilder
@@ -405,11 +442,6 @@ struct ChatView: View {
             }
         } label: {
             Image(systemName: "ellipsis.circle")
-        }
-        .sheet(isPresented: $showsConversations) {
-            if let client = currentClient() {
-                ConversationsSheet(botId: botId, client: client, onUnauthorized: { session.handleUnauthorized() })
-            }
         }
     }
 
@@ -432,28 +464,6 @@ struct ChatView: View {
             }
         } label: {
             Image(systemName: "ellipsis.circle")
-        }
-        .sheet(isPresented: $showsConversations) {
-            if let client = currentClient() {
-                ConversationsSheet(botId: botId, client: client, onUnauthorized: { session.handleUnauthorized() })
-            }
-        }
-        .sheet(isPresented: $showsMembers) {
-            if let client = currentClient() {
-                MembersSheet(roomId: botId, bots: model.bots, client: client, onUnauthorized: { session.handleUnauthorized() })
-            }
-        }
-        .confirmationDialog(
-            "Delete \(title)?",
-            isPresented: $showsDeleteGroupConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                Task {
-                    await deleteGroup()
-                }
-            }
-            Button("Cancel", role: .cancel) {}
         }
     }
 

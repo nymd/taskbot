@@ -9,36 +9,79 @@ struct SearchRootView: View {
     @State private var model = ChatsModel()
     @State private var query = ""
     @State private var opened: ChatTarget?
-    @State private var isLoading = false
+    @State private var hasLoaded = false
 
     var body: some View {
+        stableContent
+            .background(Theme.background)
+            .navigationTitle("Search")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Bots, chats and settings")
+            .navigationDestination(item: $opened) { target in
+                ChatView(target: target, model: model)
+                    .id(target.id)
+            }
+            .task {
+                model.onUnauthorized = { session.handleUnauthorized() }
+                await reload()
+            }
+    }
+
+    private var stableContent: some View {
         Group {
-            if isLoading {
+            if model.bots.isEmpty, let error = model.error {
+                errorState(error)
+            } else if model.bots.isEmpty, !hasLoaded {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if results.isEmpty, !isSearching {
-                EmptyStateView(symbol: "magnifyingglass", title: "No Bots yet", message: "Pair a Bot to search it here.")
             } else if results.isEmpty {
-                EmptyStateView(symbol: "magnifyingglass", title: "No results", message: "No Bots match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”")
+                emptyList
             } else {
                 resultList
             }
         }
-        .background(Theme.background)
-        .navigationTitle("Search")
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Bots, chats and settings")
-        .navigationDestination(item: $opened) { target in
-            ChatView(target: target, model: model)
-                .id(target.id)
+    }
+
+    /// The list stays mounted while refreshing so pull to refresh keeps working.
+    private var emptyList: some View {
+        List {
+            if model.bots.isEmpty, let error = model.error {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.danger)
+            }
+            EmptyStateView(
+                symbol: "magnifyingglass",
+                title: model.bots.isEmpty ? "No Bots yet" : "No results",
+                message: model.bots.isEmpty
+                    ? "Pair a Bot to search it here."
+                    : "No Bots match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”"
+            )
+            .listRowBackground(Color.clear)
         }
-        .task {
-            model.onUnauthorized = { session.handleUnauthorized() }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+        .refreshable {
             await reload()
         }
     }
 
-    private var isSearching: Bool {
-        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private func errorState(_ error: String) -> some View {
+        VStack(spacing: Spacing.m) {
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(Theme.danger)
+                .multilineTextAlignment(.center)
+            Button("Retry") {
+                Task {
+                    await reload()
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.link)
+        }
+        .padding(Spacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Bots matching the query, primary first, then by most recent activity, like the web.
@@ -80,9 +123,8 @@ struct SearchRootView: View {
 
     private func reload() async {
         guard case .signedIn(let client) = session.state else { return }
-        isLoading = true
-        defer { isLoading = false }
         await model.reload(client: client)
+        hasLoaded = true
     }
 }
 
