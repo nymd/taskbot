@@ -1,0 +1,236 @@
+import Foundation
+import Observation
+import UIKit
+import TaskbotKit
+
+/// The Bots screen's state: the bot list plus every action the screens offer.
+/// Room bots are hidden (group chats belong to the Chats screen).
+@MainActor
+@Observable
+final class BotsModel {
+    private(set) var bots: [Bot] = []
+    private(set) var isLoading = false
+    var loadError: String?
+
+    /// Called with a `TaskbotError.unauthorized` so the session can sign out.
+    var onUnauthorized: (@MainActor () -> Void)?
+
+    private var client: TaskbotClient?
+
+    func setClient(_ client: TaskbotClient?) {
+        self.client = client
+    }
+
+    /// Bots shown in the list: rooms hidden, pinned first, primary before the rest.
+    var visibleBots: [Bot] {
+        bots
+            .filter { $0.kind != .room }
+            .sorted { lhs, rhs in
+                if lhs.pinned != rhs.pinned { return lhs.pinned }
+                if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+    }
+
+    func bot(id: String) -> Bot? {
+        bots.first { $0.id == id }
+    }
+
+    func replace(_ bot: Bot) {
+        if let index = bots.firstIndex(where: { $0.id == bot.id }) {
+            bots[index] = bot
+        } else {
+            bots.append(bot)
+        }
+    }
+
+    func reload() async {
+        guard let client else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let response = try await client.bots()
+            bots = response.bots
+            loadError = nil
+        } catch {
+            loadError = Self.errorMessage(from: error, fallback: "Could not load bots.")
+            handleUnauthorizedIfNeeded(error)
+        }
+    }
+
+    /// Hands a `TaskbotError.unauthorized` to the session; every other error is shown as-is.
+    func handleUnauthorizedIfNeeded(_ error: Error) {
+        if case TaskbotError.unauthorized = error {
+            onUnauthorized?()
+        }
+    }
+
+    // MARK: - actions
+
+    func create(name: String, avatarShape: AvatarShape, avatarColor: AvatarColor, mode: BotMode) async throws -> Bot {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        let bot = try await client.createBot(name: name, avatarShape: avatarShape, avatarColor: avatarColor, mode: mode)
+        replace(bot)
+        return bot
+    }
+
+    /// Patches only `patch` fields; the server's reply replaces the stored bot.
+    func update(id: String, patch: BotPatch) async throws -> Bot {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        let bot = try await client.updateBot(id: id, patch: patch)
+        replace(bot)
+        return bot
+    }
+
+    /// Deletes a bot. The server deletes the primary bot too, so the model refuses, like the web.
+    func delete(id: String) async throws {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        guard let bot = bot(id: id) else { return }
+        guard !bot.isPrimary else { throw BotDeleteError.primary }
+        try await client.deleteBot(id: id)
+        bots.removeAll { $0.id == id }
+    }
+
+    func makePrimary(id: String) async throws {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        try await client.makeBotPrimary(id: id)
+        await reload()
+    }
+
+    func deleteMemory(id: String) async throws {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        try await client.deleteBotMemory(id: id)
+    }
+
+    func createSkill(botId: String, name: String, description: String, body: String) async throws -> BotSkill {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        return try await client.createBotSkill(id: botId, name: name, description: description, body: body)
+    }
+
+    func updateSkill(id: String, name: String, description: String, body: String) async throws -> BotSkill {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        return try await client.updateBotSkill(id: id, name: name, description: description, body: body)
+    }
+
+    func deleteSkill(id: String) async throws {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        try await client.deleteBotSkill(id: id)
+    }
+
+    /// Downloads a file and shares it. The token only rides along when the link points at the
+    /// session's own server (the client decides); a foreign link is fetched plainly.
+    func downloadAndShare(botId: String, path: String) async throws {
+        guard let client else { throw TaskbotError.transport("Not signed in.") }
+        let url = try await client.downloadBotFile(id: botId, path: path)
+        let file = try await client.fetchBotFileBytes(from: url)
+        try await Self.share(data: file.data, fileName: file.fileName)
+    }
+
+    private static func share(data: Data, fileName: String) async throws {
+        let name = fileName.isEmpty ? "download" : fileName
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: tmp.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let activity = UIActivityViewController(activityItems: [tmp], applicationActivities: nil)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            MainActor.assumeIsolated {
+                guard let scene = UIApplication.shared.connectedScenes
+                    .compactMap({ $0 as? UIWindowScene })
+                    .first(where: { $0.activationState == .foregroundActive }),
+                      let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+                    continuation.resume()
+                    return
+                }
+                var presented = root
+                while let child = presented.presentedViewController {
+                    presented = child
+                }
+                activity.completionWithItemsHandler = { _, _, _, _ in
+                    continuation.resume()
+                }
+                presented.present(activity, animated: true)
+            }
+        }
+    }
+
+    static func errorMessage(from error: Error, fallback: String) -> String {
+        if let error = error as? BotDeleteError {
+            switch error {
+            case .primary: return "Make another Bot primary first."
+            }
+        }
+        guard let error = error as? TaskbotError else { return fallback }
+        switch error {
+        case .conflict(let message), .server(_, let message), .decoding(let message), .transport(let message):
+            return message.isEmpty ? fallback : message
+        case .unauthorized, .notFound:
+            return fallback
+        }
+    }
+}
+
+/// Why a delete was refused before the request went out.
+enum BotDeleteError: Error {
+    case primary
+}
+
+/// The editable copy of a bot's General fields, as the web's draft.
+struct BotsGeneralDraft: Equatable {
+    var name: String
+    var label: String
+    var description: String
+    var instructions: String
+    var avatarShape: AvatarShape
+    var avatarColor: AvatarColor
+    var effort: BotEffort
+    var mode: BotMode
+
+    /// The effort as the picker's enum, so an unknown server value still shows somewhere.
+    var effortOption: BotsEffort {
+        BotsEffort(kit: effort)
+    }
+
+    init(bot: Bot) {
+        name = bot.name
+        label = bot.label
+        description = bot.description
+        instructions = bot.instructions
+        avatarShape = bot.avatarShape
+        avatarColor = bot.avatarColor
+        effort = bot.effort
+        mode = bot.mode
+    }
+
+    /// The PATCH body: only fields that differ from the bot, never an empty name.
+    func patch(for bot: Bot) -> BotPatch {
+        var patch = BotPatch()
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty, trimmedName != bot.name { patch.name = trimmedName }
+        if label != bot.label { patch.label = label }
+        if description != bot.description { patch.description = description }
+        if instructions != bot.instructions { patch.instructions = instructions }
+        if avatarShape != bot.avatarShape { patch.avatarShape = avatarShape }
+        if avatarColor != bot.avatarColor { patch.avatarColor = avatarColor }
+        if effort != bot.effort { patch.effort = effort }
+        if mode != bot.mode { patch.mode = mode }
+        return patch
+    }
+
+    /// The fields that differ from the bot; drives the "Save" enablement.
+    func changedKeys(for bot: Bot) -> Set<String> {
+        var keys = Set<String>()
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty, trimmedName != bot.name { keys.insert("name") }
+        if label != bot.label { keys.insert("label") }
+        if description != bot.description { keys.insert("description") }
+        if instructions != bot.instructions { keys.insert("instructions") }
+        if avatarShape != bot.avatarShape { keys.insert("avatarShape") }
+        if avatarColor != bot.avatarColor { keys.insert("avatarColor") }
+        if effort != bot.effort { keys.insert("effort") }
+        if mode != bot.mode { keys.insert("mode") }
+        return keys
+    }
+}

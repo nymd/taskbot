@@ -455,10 +455,14 @@ public actor TaskbotClient {
     // MARK: - request building
 
     /// Builds the URLRequest for a route without sending it. The bearer token is attached.
-    public nonisolated func makeRequest(path: String, method: String, body: (any Encodable & Sendable)? = nil) throws -> URLRequest {
+    /// - Parameter timeout: sets `request.timeoutInterval`; nil keeps the session default.
+    public nonisolated func makeRequest(path: String, method: String, body: (any Encodable & Sendable)? = nil, timeout: TimeInterval? = nil) throws -> URLRequest {
         let url = url(for: path)
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let timeout {
+            request.timeoutInterval = timeout
+        }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
@@ -484,8 +488,8 @@ public actor TaskbotClient {
 
     // MARK: - sending
 
-    func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil) async throws -> Response {
-        let request = try makeRequest(path: path, method: method, body: body)
+    func send<Response: Decodable & Sendable>(path: String, method: String, body: (any Encodable & Sendable)? = nil, timeout: TimeInterval? = nil) async throws -> Response {
+        let request = try makeRequest(path: path, method: method, body: body, timeout: timeout)
         let data: Data
         let response: URLResponse
         do {
