@@ -95,14 +95,14 @@ export function ActivityFeed({ activity, limit, showBot = true }: { activity: Au
   );
 }
 
-export function AutonomySection({ withActivity = true }: { withActivity?: boolean }) {
+export function AutonomySection({ withActivity = true, reloadKey = 0 }: { withActivity?: boolean; reloadKey?: number }) {
   const [paused, setPaused] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const activity = useAutonomyActivity();
   const load = useCallback(() => {
     autonomyApi.get().then((r) => { setPaused(r.paused); setError(null); }).catch((e: Error) => setError(e.message));
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, reloadKey]);
   const toggle = (v: boolean) => {
     setPaused(v);
     autonomyApi.set(v).catch((e: Error) => { setPaused(!v); setError(e.message); });
@@ -132,7 +132,7 @@ export function AutonomySection({ withActivity = true }: { withActivity?: boolea
   );
 }
 
-export function BackgroundLimits({ embedded = false }: { embedded?: boolean }) {
+export function BackgroundLimits({ embedded = false, reloadKey = 0 }: { embedded?: boolean; reloadKey?: number }) {
   const [budget, setBudget] = useState<{ perDay: number; usedToday: number } | null>(null);
   const [perDay, setPerDay] = useState('');
   const [budgetError, setBudgetError] = useState<string | null>(null);
@@ -140,7 +140,7 @@ export function BackgroundLimits({ embedded = false }: { embedded?: boolean }) {
   const load = useCallback(() => {
     budgetApi.get().then((r) => { setBudget(r); setPerDay(String(r.perDay)); setBudgetError(null); }).catch((e: Error) => setBudgetError(e.message));
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, reloadKey]);
   const num = Number(perDay);
   const valid = perDay.trim() !== '' && Number.isInteger(num) && num >= 0 && num <= 10000;
   const saveBudget = () => {

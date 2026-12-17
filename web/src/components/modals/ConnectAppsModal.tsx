@@ -65,7 +65,10 @@ export function AccountLine({ account, slug, onChanged, variant = 'modal', appNa
       {expired && <span className={`${p}__badge`}>Expired</span>}
       {error && <span className={`${p}__error`}>{error}</span>}
       <span className={`${p}__actions`}>
-        <button type="button" className={`${p}__act`} aria-expanded={controlsOpen} onClick={() => setControlsOpen((o) => !o)}>
+        {expired && (
+          <button type="button" className={`${p}__act`} title={`Reconnect ${label} on ${appName}`} disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>
+        )}
+        <button type="button" className={`${p}__act`} aria-expanded={controlsOpen} aria-label={`Account options for ${label} on ${appName}`} onClick={() => setControlsOpen((o) => !o)}>
           {controlsOpen ? 'Hide account options' : 'Account options'}
         </button>
         {controlsOpen && (
@@ -85,7 +88,6 @@ export function AccountLine({ account, slug, onChanged, variant = 'modal', appNa
             ) : (
               <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={startRename}>Rename</button>
             )}
-            {expired && <button type="button" className={`${p}__act`} disabled={busy !== null} onClick={reconnect}>{busy === 'reconnect' ? 'Opening…' : 'Reconnect'}</button>}
             <button type="button" className={`${p}__act ${p}__act--danger${confirming ? ' is-confirm' : ''}`} disabled={busy !== null} onClick={disconnect} onMouseLeave={() => setConfirming(false)} aria-label={confirming ? `Confirm disconnecting ${label} from ${appName}` : `Disconnect ${label} from ${appName}`}>
               {busy === 'disconnect' ? 'Working…' : confirming ? `Disconnect ${label}?` : 'Disconnect'}
             </button>

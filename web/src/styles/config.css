@@ -100,7 +100,8 @@
 .cfg-accounts__badge { flex-shrink: 0; height: 16px; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-warn-bg); color: var(--color-warn-text); font-size: 10px; font-weight: 500; line-height: 16px; white-space: nowrap; }
 .cfg-accounts__error { flex: 1 1 100%; color: var(--color-danger-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cfg-accounts__actions { flex: 0 1 auto; margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; }
-.cfg-accounts__act { flex-shrink: 0; height: 20px; padding: 0 6px; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; }
+.cfg-accounts__act { flex-shrink: 0; min-height: 32px; min-width: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 0 8px; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; color: var(--color-text-tertiary); white-space: nowrap; }
+.cfg-accounts__act:focus-visible { outline: 2px solid var(--color-border-focus); outline-offset: 1px; }
 .cfg-accounts__act:hover:not(:disabled) { background: var(--color-bg-hover); color: var(--color-text-primary); }
 .cfg-accounts__act--danger:hover:not(:disabled) { background: var(--color-danger-bg); color: var(--color-danger-text); }
 .cfg-accounts__act.is-confirm { background: var(--color-danger-bg); color: var(--color-danger-text); }

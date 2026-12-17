@@ -139,7 +139,7 @@ function ComputerSection() {
     <>
       <PageHead
         title="Computer"
-        sub={computer?.orgoId ? 'Your Bots share one cloud computer. Each Bot works on its own screen.' : 'Your Bots have not been given a computer yet — the first Bot that needs one gets a cloud screen.'}
+        sub={computer ? 'Your Bots share the computer they were given, and each Bot works on its own screen.' : 'Your Bots have not been given a computer yet — one is set up for the first Bot that needs one.'}
       />
       <section className="cfg-section">
         <div className="cfg-card">
@@ -199,13 +199,20 @@ function ComputerSection() {
 
 function PermissionsSection() {
   const [policies, setPolicies] = useState<{ tool: string; mode: string }[] | null>(null);
-  const load = useCallback(() => { configApi.policies().then((r) => setPolicies(r.policies)).catch(() => setPolicies([])); }, []);
-  useEffect(() => { load(); }, [load]);
+  const [policiesError, setPoliciesError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const load = useCallback(() => {
+    configApi.policies()
+      .then((r) => { setPolicies(r.policies); setPoliciesError(null); })
+      .catch((e: Error) => { setPolicies([]); setPoliciesError(e.message); });
+  }, []);
+  useEffect(() => { load(); }, [load, retry]);
   return (
     <>
       <PageHead title="Permissions" sub="What your Bots may do without asking, in this conversation and when they work on their own." />
       <section className="cfg-section">
         <div className="cfg-section__label">Approved actions</div>
+        {policiesError && <div className="cfg-error cfg-error--small">{policiesError}<button type="button" className="link-btn link-btn--small" onClick={() => setRetry((n) => n + 1)}>Retry</button></div>}
         <div className="cfg-card">
           {policies === null ? <div className="cfg-empty cfg-empty--flat">Loading…</div> : policies.length === 0 ? (
             <div className="cfg-empty cfg-empty--flat">Nothing here yet. When you choose “Always allow” on an approval, it shows up here.</div>
@@ -216,20 +223,20 @@ function PermissionsSection() {
                 <div className="cfg-row__text">
                   <div className="cfg-row__title">{h.app}{h.action ? ` · ${h.action}` : ''}{h.account ? ` · ${h.account} account` : ''}</div>
                   <div className="cfg-row__sub">
-                    {p.mode === 'always_allow' ? 'Always allowed in this conversation' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'}
-                    {p.mode === 'always_allow' && ' · asks first when taskbot works on its own'} · <code className="cfg-code">{p.tool}</code>
+                    {p.mode === 'always_allow' ? 'Always allowed for this Bot' : p.mode === 'blocked' ? 'Never allowed' : 'Asks first'}
+                    {p.mode === 'always_allow' && ' · applies to every conversation and to routine runs'} · <code className="cfg-code">{p.tool}</code>
                   </div>
                 </div>
-                <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => configApi.deletePolicy(p.tool).then(load).catch(() => {})}>Ask again</button>
+                <button type="button" className="cfg-btn cfg-btn--secondary" onClick={() => configApi.deletePolicy(p.tool).then(load).catch((e: Error) => setPoliciesError(e.message))}>Ask again</button>
               </div>
             );
           })}
         </div>
-        <div className="cfg-field__hint">These rules apply to your conversations. Standing permissions below can also apply when taskbot works unattended.</div>
+        <div className="cfg-field__hint">These rules cover every conversation and the routine runs a Bot does on its own. Standing permissions below can narrow what counts as allowed when a Bot works unattended.</div>
       </section>
       <section className="cfg-section">
         <div className="cfg-section__label">Standing permissions</div>
-        <StandingPermissions embedded onRetry={() => {}} />
+        <StandingPermissions embedded onRetry={() => setRetry((n) => n + 1)} />
       </section>
     </>
   );
@@ -240,7 +247,6 @@ function PermissionsSection() {
 function AppsSection() {
   const version = useStore((s) => s.connectionsVersion);
   const [apps, setApps] = useState<Toolkit[] | null>(null);
-  const [browse, setBrowse] = useState(false);
   const load = useCallback(() => { configApi.connectedApps().then((r) => setApps(r.connectedApps ?? [])).catch(() => setApps([])); }, []);
   useEffect(() => { load(); }, [version, load]);
   const openApps = () => { useConfigUI.getState().closeAppSettings(); useStore.getState().setModal('apps'); };
@@ -286,18 +292,7 @@ function AppsSection() {
         </div>
       </section>
       <section className="cfg-section">
-        <button type="button" className="link-btn" aria-expanded={browse} onClick={() => setBrowse((b) => !b)}>{browse ? 'Hide apps to connect' : 'Browse apps'}</button>
-        {browse && (
-          <div className="cfg-card">
-            <div className="cfg-row">
-              <div className="cfg-row__text">
-                <div className="cfg-row__title">Connect another app</div>
-                <div className="cfg-row__sub">Search the full catalog, grouped by category.</div>
-              </div>
-              <button type="button" className="cfg-btn cfg-btn--primary" onClick={openApps}>Browse apps</button>
-            </div>
-          </div>
-        )}
+        <button type="button" className="cfg-btn cfg-btn--secondary" onClick={openApps}>Browse apps</button>
       </section>
     </>
   );
@@ -306,13 +301,18 @@ function AppsSection() {
 // ---------------------------------------------------------------------------
 
 function ProactiveSection() {
+  const [reload, setReload] = useState(0);
+  const retry = useCallback(() => setReload((n) => n + 1), []);
   return (
     <>
       <PageHead title="Proactive work" sub="Scans, briefings and background limits for the work your Bots do on their own." />
-      <ScannerSection embedded />
-      <BriefingsSection embedded />
-      <BackgroundLimits embedded />
-      <AutonomySection withActivity={false} />
+      <ScannerSection embedded reloadKey={reload} />
+      <BriefingsSection embedded reloadKey={reload} />
+      <BackgroundLimits embedded reloadKey={reload} />
+      <AutonomySection withActivity={false} reloadKey={reload} />
+      <div className="cfg-editor__actions">
+        <button type="button" className="cfg-btn cfg-btn--secondary" onClick={retry}>Retry</button>
+      </div>
     </>
   );
 }

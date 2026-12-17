@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { scannerApi } from './api';
 import { Section } from './ObjectivesSection';
 
-export function ScannerSection({ embedded = false }: { embedded?: boolean }) {
+export function ScannerSection({ embedded = false, reloadKey = 0 }: { embedded?: boolean; reloadKey?: number }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [intervalMin, setIntervalMin] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -13,7 +13,7 @@ export function ScannerSection({ embedded = false }: { embedded?: boolean }) {
       .then((r) => { setEnabled(r.enabled); setIntervalMin(String(r.intervalMin)); setError(null); })
       .catch((e: Error) => setError(e.message));
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, reloadKey]);
   const num = parseInt(intervalMin, 10);
   const valid = Number.isInteger(num) && num >= 15 && num <= 1440;
   const save = () => {

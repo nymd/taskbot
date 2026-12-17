@@ -55,7 +55,7 @@ function toSettings(f: BriefingForm): BriefingSettings {
   };
 }
 
-export function BriefingsSection({ embedded = false }: { embedded?: boolean }) {
+export function BriefingsSection({ embedded = false, reloadKey = 0 }: { embedded?: boolean; reloadKey?: number }) {
   const [form, setForm] = useState<BriefingForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -64,7 +64,7 @@ export function BriefingsSection({ embedded = false }: { embedded?: boolean }) {
       .then((r) => { setForm(fromSettings(r.settings)); setError(null); })
       .catch((e: Error) => setError(e.message));
   }, []);
-  useEffect(load, [load]);
+  useEffect(load, [load, reloadKey]);
   useEffect(() => {
     if (!saved) return;
     const t = setTimeout(() => setSaved(false), 2000);
