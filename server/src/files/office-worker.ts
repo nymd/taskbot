@@ -14,6 +14,11 @@ function flatten(text: string): string {
   return text.replace(/[\t\r\n]+/g, ' ');
 }
 
+/** Sheet names are limited to 31 characters; keep the label short and predictable. */
+function sheetLabel(name: string): string {
+  return name.length > 31 ? `${name.slice(0, 31)}…` : name;
+}
+
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Date);
 }
@@ -99,26 +104,45 @@ async function readXlsx(path: string): Promise<RawPart[]> {
   await wb.xlsx.readFile(path);
   const raw: RawPart[] = [];
   const sheets = wb.worksheets.slice(0, MAX_SHEETS);
+  // Characters counted so far across all sheets: the total cap must also hold the
+  // line-number prefixes, so stop building lines once it is reached.
+  let totalChars = 0;
   for (const ws of sheets) {
     const lines: string[] = [];
+    let capHit = false;
     ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       const cells: string[] = [];
       row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-        const source = cell.isMerged && cell.master ? cell.master.value : cell.value;
-        cells[colNumber - 1] = cellText(source);
+        if (cell.isMerged && cell.master && cell.master.address !== cell.address) return;
+        cells[colNumber - 1] = cellText(cell.value);
       });
       let lastNonEmpty = -1;
       for (let i = cells.length - 1; i >= 0; i--) {
         if (cells[i] !== undefined && cells[i] !== '') { lastNonEmpty = i; break; }
       }
       if (lastNonEmpty < 0) return;
+      if (totalChars >= MAX_TOTAL_CHARS) { capHit = true; return; }
       const joined: string[] = [];
       for (let i = 0; i <= lastNonEmpty; i++) joined.push(cells[i] ?? '');
-      lines.push(`${rowNumber}: ${joined.join('\t')}`);
+      const line = `${rowNumber}: ${joined.join('\t')}`;
+      // Truncate the line that crosses the cap instead of building on past it.
+      const room = MAX_TOTAL_CHARS - totalChars;
+      if (line.length > room) {
+        const cut = line.slice(0, cutAt(line, Math.max(0, room)));
+        if (cut) { lines.push(cut); totalChars += cut.length; }
+        capHit = true;
+        return;
+      }
+      lines.push(line);
+      totalChars += line.length;
     });
+    if (capHit) {
+      raw.push({ label: 'document', kind: 'text', text: '', status: 'skipped', note: 'Over the 200000-character limit: the rest of the document was left out.' });
+      break;
+    }
     if (!lines.length) continue;
     const text = lines.join('\n');
-    const base = `Sheet "${ws.name}"`;
+    const base = `Sheet "${sheetLabel(ws.name)}"`;
     for (const c of chunked(text, 'first', base)) {
       raw.push({ label: c.label, kind: 'sheet', text: c.text, status: 'ok', note: '' });
     }
@@ -129,9 +153,22 @@ async function readXlsx(path: string): Promise<RawPart[]> {
   return raw;
 }
 
+/**
+ * Mammoth's raw text separates paragraphs with line breaks, and those breaks must be
+ * kept. Collapse runs of spaces and tabs, and runs of blank lines down to one blank
+ * line, so the text stays readable without losing the paragraph structure.
+ */
+function normalizeDocx(text: string): string {
+  return text
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[^\S\n]+\n/g, '\n')
+    .trim();
+}
+
 async function readDocx(path: string): Promise<RawPart[]> {
   const result = await mammoth.extractRawText({ path });
-  const value = flatten(result.value.trim());
+  const value = normalizeDocx(result.value);
   if (!value) {
     return [{ label: 'document', kind: 'text', text: '', status: 'skipped', note: 'The document contains no text.' }];
   }

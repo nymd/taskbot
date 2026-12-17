@@ -36,6 +36,34 @@ function skipped(note: string): FilePart[] {
   return [{ ord: 0, label: 'document', kind: 'text', text: '', status: 'skipped', note }];
 }
 
+const KINDS = new Set(['page', 'sheet', 'text', 'image']);
+const STATUSES = new Set(['ok', 'unclear', 'skipped']);
+
+/** Trusts the child no more than any other process: validates every part before using it. */
+function validParts(parts: unknown): FilePart[] | null {
+  if (!Array.isArray(parts) || parts.length === 0) return null;
+  const out: FilePart[] = [];
+  for (const p of parts) {
+    if (!p || typeof p !== 'object') return null;
+    const part = p as Record<string, unknown>;
+    if (typeof part.ord !== 'number' || part.ord !== out.length) return null;
+    if (typeof part.label !== 'string' || !part.label) return null;
+    if (typeof part.kind !== 'string' || !KINDS.has(part.kind)) return null;
+    if (typeof part.text !== 'string') return null;
+    if (typeof part.status !== 'string' || !STATUSES.has(part.status)) return null;
+    if (typeof part.note !== 'string') return null;
+    out.push({
+      ord: part.ord,
+      label: part.label,
+      kind: part.kind as FilePart['kind'],
+      text: part.text,
+      status: part.status as FilePart['status'],
+      note: part.note,
+    });
+  }
+  return out;
+}
+
 function readVmrssKb(pid: number): number | null {
   try {
     const status = readFileSync(`/proc/${pid}/status`, 'utf8');
@@ -63,7 +91,8 @@ function workerPath(): string {
 /**
  * The child must run as plain node, not under the test runner or a loader: tsx cannot
  * compile some CommonJS dependencies of exceljs, and a hostile file must not reach a
- * process that carries test hooks. Keeps only flags that are safe and required.
+ * process that carries test hooks. --env-file flags must go too: they reload the secrets
+ * of the parent process into the child that parses untrusted files.
  */
 function workerExecArgv(): string[] {
   const argv = process.execArgv;
@@ -71,6 +100,8 @@ function workerExecArgv(): string[] {
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag.startsWith('--test')) continue;
+    if (flag === '--env-file') { i++; continue; }
+    if (flag.startsWith('--env-file=')) continue;
     if (flag === '--import' || flag === '--loader' || flag === '--require') { i++; continue; }
     if (flag.startsWith('--import=') || flag.startsWith('--loader=') || flag.startsWith('--require=')) continue;
     if (flag.startsWith('--max-old-space-size=')) continue;
@@ -99,7 +130,7 @@ function runWorker(path: string, type: 'docx' | 'xlsx' | 'csv', signal?: AbortSi
       resolve(skipped('The file could not be parsed.'));
       return;
     }
-    let parts: FilePart[] | null = null;
+    let parts: unknown = null;
     let settled = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let rssCheck: ReturnType<typeof setInterval> | undefined;
@@ -119,22 +150,29 @@ function runWorker(path: string, type: 'docx' | 'xlsx' | 'csv', signal?: AbortSi
       if (settled) return;
       settled = true;
       cleanup();
+      // The parent must not report before the child is really gone: settle on 'close',
+      // which fires after the process exited and its streams drained. A child killed by
+      // a signal before it ever ran may never emit 'close', so 'exit' is the fallback.
       const done = (): void => {
         if (signal?.aborted) reject(abortError(signal));
         else resolve(result);
       };
-      // The parent must not report before the child is really gone.
-      if (child.exitCode !== null || child.signalCode !== null) done();
-      else child.once('exit', done);
+      let closed = false;
+      child.once('close', () => { closed = true; done(); });
+      child.once('exit', () => {
+        setTimeout(() => { if (!closed) done(); }, 50);
+      });
     };
 
     child.once('message', (msg: unknown) => {
-      if (msg && typeof msg === 'object' && Array.isArray((msg as { parts?: unknown }).parts)) {
-        parts = (msg as { parts: FilePart[] }).parts;
-      }
+      if (msg && typeof msg === 'object') parts = (msg as { parts?: unknown }).parts;
     });
+    // A child that cannot be spawned emits 'error' and never 'exit'; finish settles it.
     child.once('error', () => finish(skipped('The file could not be parsed.')));
-    child.once('exit', () => finish(parts ?? skipped('The file could not be parsed.')));
+    child.once('exit', () => {
+      const checked = Array.isArray(parts) ? validParts(parts) : null;
+      finish(checked ?? skipped('The file could not be parsed.'));
+    });
 
     if (signal) {
       onAbort = () => {
