@@ -10,6 +10,48 @@ struct MoreRootView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    SearchRootView()
+                } label: {
+                    Label("Search", systemImage: "magnifyingglass")
+                }
+                NavigationLink {
+                    BotsRootView()
+                } label: {
+                    Label("Bots", systemImage: "cpu")
+                }
+                NavigationLink {
+                    DocumentsRootView()
+                } label: {
+                    Label("Documents", systemImage: "doc.text")
+                }
+                NavigationLink {
+                    MeetingsRootView()
+                } label: {
+                    Label("Meetings", systemImage: "calendar")
+                }
+                NavigationLink {
+                    MemoryRootView()
+                } label: {
+                    Label("Memory", systemImage: "brain.head.profile")
+                }
+                NavigationLink {
+                    ObjectivesRootView()
+                } label: {
+                    Label("Objectives", systemImage: "target")
+                }
+                NavigationLink {
+                    AutomationRootView()
+                } label: {
+                    Label("Automation", systemImage: "gearshape.2")
+                }
+                NavigationLink {
+                    ConnectionsRootView()
+                } label: {
+                    Label("Connections", systemImage: "person.2")
+                }
+            }
             Section("Devices") {
                 Text("This iPhone is paired. Manage devices on the web.")
                     .font(.subheadline)
