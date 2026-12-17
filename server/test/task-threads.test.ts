@@ -401,12 +401,14 @@ test('a helper settling does not set the task ready while the thread or another 
   db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_tt22_grand', 'u_b_tt22', 'G', 'b_tt22_child', t, t);
   db.prepare("UPDATE tasks SET state='working' WHERE id=?").run(task.id);
 
-  // A helper finishing sets the task on its own when nothing else is in flight.
+  // A helper finishing while the thread runs leaves the task working, summary untouched.
+  setLive(thread, { isRunning: true });
   taskTurnSettled('b_tt22_child', { lastText: 'helper done', errored: false, queued: false });
-  assert.equal(taskRow(task.id).state, 'ready');
+  assert.equal(taskRow(task.id).state, 'working');
+  assert.equal(taskRow(task.id).summary, '');
+  setLive(thread, { isRunning: false });
 
   // The thread's own settle waits while a helper holds a running or queued turn.
-  db.prepare("UPDATE tasks SET state='working' WHERE id=?").run(task.id);
   setLive('b_tt22_child', { isRunning: true });
   taskTurnSettled(thread, { lastText: 'thread done', errored: false, queued: false });
   assert.equal(taskRow(task.id).state, 'working', 'a running helper keeps the task working');
@@ -415,11 +417,18 @@ test('a helper settling does not set the task ready while the thread or another 
   taskTurnSettled(thread, { lastText: 'thread done', errored: false, queued: false });
   assert.equal(taskRow(task.id).state, 'working', 'a running grand-helper keeps the task working');
 
-  // Once every helper is idle the thread's own settle sets ready.
+  // Once every helper is idle the thread's own settle sets ready with its own text.
   setLive('b_tt22_grand', { isRunning: false });
   taskTurnSettled(thread, { lastText: 'thread done', errored: false, queued: false });
   assert.equal(taskRow(task.id).state, 'ready');
   assert.equal(taskRow(task.id).summary, 'thread done');
+
+  // The last helper settling with the root idle and nothing queued settles the task once from the
+  // root: a helper whose report could not be delivered must not leave the task working forever.
+  db.prepare("UPDATE tasks SET state='working', summary='' WHERE id=?").run(task.id);
+  taskTurnSettled('b_tt22_child', { lastText: 'helper report', errored: false, queued: false });
+  assert.equal(taskRow(task.id).state, 'ready');
+  assert.equal(taskRow(task.id).summary, 'helper report');
 });
 
 test('task routes validate input, ownership and state', async () => {

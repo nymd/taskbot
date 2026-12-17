@@ -3,7 +3,7 @@ import { newId } from './lib/ids.js';
 import { hub } from './lib/hub.js';
 import { appendRow, toTask, getLive } from './store.js';
 import { resolveByKey } from './inbox.js';
-import { approvalKey, enqueue, interrupt } from './agent/loop.js';
+import { approvalKey, enqueue, interrupt, isBotBusy } from './agent/loop.js';
 
 /**
  * Task threads: every task the user starts or replies to runs on its own hidden Bot ("thread"), a
@@ -235,7 +235,10 @@ export function threadBusyBelow(root: string): boolean {
  * After a thread's turn ends (runTurn's finally): the task is ready for review with the turn's last
  * text as its one-line summary, or waiting on the user when the turn errored or was stopped, or when
  * the thread ended on something the user owes (a pending approval, question card or login wait).
- * Another turn already queued keeps the task working.
+ * Another turn already queued keeps the task working. A helper's own settle never sets the task
+ * ready: only the thread's own settle writes the summary. When a helper is the last busy Bot of the
+ * thread and the root holds no running or queued turn, it settles the task once from the root so it
+ * does not stay working forever (e.g. a helper ended and its report could not be delivered).
  */
 export function taskTurnSettled(botId: string, info: { lastText: string; errored: boolean; queued: boolean }): void {
   const root = threadRootOf(botId);
@@ -245,11 +248,14 @@ export function taskTurnSettled(botId: string, info: { lastText: string; errored
   // Only the thread's own settle may set the task ready, and only when nothing in the thread's
   // subtree holds a running or queued turn: a helper finishing early leaves the task working.
   if (botId === root && threadBusyBelow(root)) return;
+  // A helper's settle never writes the summary while the thread still runs: a queued report to the
+  // root keeps the task working until the root's own settle, and a helper still running does too.
+  if (botId !== root && !info.errored && !taskWaitingOnUser(root) && (threadBusyBelow(root) || isBotBusy(root))) return;
   if (info.errored || taskWaitingOnUser(root)) {
     db.prepare("UPDATE tasks SET state='needs_input', updated_at=? WHERE id=?").run(now(), t.id);
-  } else if (botId !== root && taskWaitingOnUser(botId)) {
-    db.prepare("UPDATE tasks SET state='needs_input', updated_at=? WHERE id=?").run(now(), t.id);
   } else {
+    // The last busy Bot of the thread has finished and the root holds no running or queued turn:
+    // settle once from the root with the turn's text instead of leaving the task working forever.
     db.prepare('UPDATE tasks SET state=?, summary=?, updated_at=? WHERE id=?').run('ready', oneLine(info.lastText, 300), now(), t.id);
   }
   const owner = db.prepare('SELECT user_id FROM bots WHERE id=?').get(t.bot_id) as any;
