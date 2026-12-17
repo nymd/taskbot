@@ -181,6 +181,28 @@ test('a channel task thread and its helpers carry the channel purpose line', asy
   }
 });
 
+test('a channel task thread reads the primary current instructions, not the copy made at creation', async () => {
+  const userId = seed('b_tcs5');
+  const ch = await createChannel(userId, 'Research Ops', 'Vendor research');
+  const chThread = ch.thread.id as string;
+  const { threadId } = await startChannelTask(userId, chThread, 'Summarise the vendor reports');
+  addHelper(userId, 'b_tcs5_child', 'H', threadId);
+  const instructionsOf = (botId: string) => (db.prepare('SELECT instructions FROM bots WHERE id=?').get(botId) as any).instructions;
+  // The channel thread and the task thread copied the primary's instructions when they were made.
+  assert.equal(instructionsOf(chThread), 'KEEP THESE INSTRUCTIONS');
+  assert.equal(instructionsOf(threadId), 'KEEP THESE INSTRUCTIONS');
+  db.prepare('UPDATE bots SET instructions=? WHERE id=?').run('NEW STANDING INSTRUCTIONS', 'b_tcs5');
+
+  for (const botId of [chThread, threadId, 'b_tcs5_child']) {
+    const p = await systemPrompt(userId, botId);
+    assert.ok(p.includes('NEW STANDING INSTRUCTIONS'), `${botId} reads the primary's current instructions`);
+    assert.ok(!p.includes('KEEP THESE INSTRUCTIONS'), `${botId} still shows the stale copy`);
+  }
+  // The copies in the rows stay as they are: there is no migration.
+  assert.equal(instructionsOf(chThread), 'KEEP THESE INSTRUCTIONS');
+  assert.equal(instructionsOf(threadId), 'KEEP THESE INSTRUCTIONS');
+});
+
 test('a channel thread, its task thread and its helpers are not told to delegate to the team', async () => {
   const userId = seed('b_tcs3');
   // A second visible Bot makes the main chat's team list non-empty, so its presence is asserted too.

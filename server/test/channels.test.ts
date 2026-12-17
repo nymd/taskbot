@@ -69,6 +69,7 @@ afterEach(async () => {
   setModelCallForTests(null);
   setComposioToolsForTests(async () => []);
   db.prepare('DELETE FROM channels').run();
+  db.prepare('DELETE FROM task_drafts').run();
   db.prepare('DELETE FROM tasks').run();
   db.prepare('DELETE FROM approvals').run();
   db.prepare('DELETE FROM inbox_items').run();
@@ -265,6 +266,43 @@ test('delete removes the channel and its thread subtree, re-homes tasks, closes 
   assert.ok(botRow('b_ch7'));
 });
 
+test('delete is refused with 409 while an email from the channel is still being sent', async () => {
+  const session = seed('b_ch10', true);
+  const ch = await createChannel(session, 'Sending hold');
+  const threadId = ch.thread.id;
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,parent_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_ch10_h', 'u_b_ch10', 'Helper', threadId, t, t);
+  // A task of the channel thread and a task of a helper below it both carry the channel link.
+  db.prepare('INSERT INTO tasks(id,bot_id,title,state,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run('t_ch10_a', threadId, 'Vendor email', 'todo', threadId, t, t);
+  db.prepare('INSERT INTO tasks(id,bot_id,title,state,channel_bot_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run('t_ch10_b', 'b_ch10_h', 'Follow-up email', 'todo', threadId, t, t);
+  // A task in the main scope with a draft of its own: it must not hold the channel.
+  db.prepare('INSERT INTO tasks(id,bot_id,title,state,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('t_ch10_m', 'b_ch10', 'Main task', 'todo', t, t);
+  const addDraft = (id: string, taskId: string, status: string) =>
+    db.prepare('INSERT INTO task_drafts(id,task_id,user_id,to_json,cc_json,bcc_json,subject,body,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, taskId, 'u_b_ch10', '["vendor@example.test"]', '[]', '[]', 'Hi', 'Body', status, t, t);
+  addDraft('d_ch10_a', 't_ch10_a', 'sending');
+  addDraft('d_ch10_b', 't_ch10_b', 'sending');
+  addDraft('d_ch10_m', 't_ch10_m', 'sending');
+
+  const refused = await app.request(`/api/channels/${ch.id}`, { method: 'DELETE', headers: { cookie: session } });
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: 'an email from this channel is still being sent; check it first' });
+  assert.ok(channelRow(ch.id), 'the channel survives the refused delete');
+
+  // An unresolved send outcome ('unknown') holds the delete just the same; a failed one does not.
+  db.prepare("UPDATE task_drafts SET status='failed' WHERE id='d_ch10_b'").run();
+  db.prepare("UPDATE task_drafts SET status='unknown' WHERE id='d_ch10_a'").run();
+  const refused2 = await app.request(`/api/channels/${ch.id}`, { method: 'DELETE', headers: { cookie: session } });
+  assert.equal(refused2.status, 409);
+
+  // Once the send settles, the delete goes through even while the main-scope draft is still sending.
+  db.prepare("UPDATE task_drafts SET status='sent' WHERE id='d_ch10_a'").run();
+  const res = await app.request(`/api/channels/${ch.id}`, { method: 'DELETE', headers: { cookie: session } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+  assert.equal(channelRow(ch.id), undefined);
+});
+
 test('channelScopeOf walks parent_bot_id to the channel thread and is null outside any channel', async () => {
   const session = seed('b_chScope', true);
   const ch = await createChannel(session, 'Scope');
@@ -304,6 +342,31 @@ test('the channel prompt carries the name and purpose, not the primary memories'
   const primaryPrompt = await systemPrompt('u_b_ch9', 'b_ch9');
   assert.ok(primaryPrompt.includes('PRIMARY_MEM_SECRET'));
   assert.ok(!primaryPrompt.includes('You are a channel thread'));
+});
+
+test('a channel thread reads the primary current instructions, not the copy made at creation', async () => {
+  const session = seed('b_ch11', true);
+  const ch = await createChannel(cookie('b_ch11'), 'Fresh instructions');
+  const threadId = ch.thread.id;
+  // The thread copied the primary's instructions when it was made.
+  assert.equal(botRow(threadId).instructions, 'KEEP THESE INSTRUCTIONS');
+  db.prepare('UPDATE bots SET instructions=? WHERE id=?').run('NEW STANDING INSTRUCTIONS', 'b_ch11');
+
+  const p = await systemPrompt('u_b_ch11', threadId);
+  assert.ok(p.includes('NEW STANDING INSTRUCTIONS'), p);
+  assert.ok(!p.includes('KEEP THESE INSTRUCTIONS'), 'the stale copy leaked into the channel prompt');
+  // The copy in the row stays as it is: there is no migration.
+  assert.equal(botRow(threadId).instructions, 'KEEP THESE INSTRUCTIONS');
+  // The primary's own prompt carries its current instructions, as before.
+  const pm = await systemPrompt('u_b_ch11', 'b_ch11');
+  assert.ok(pm.includes('NEW STANDING INSTRUCTIONS'));
+
+  // A Bot outside the channel keeps its own instructions.
+  const t = now();
+  db.prepare('INSERT INTO bots(id,user_id,name,instructions,created_at,updated_at) VALUES (?,?,?,?,?,?)').run('b_ch11_other', 'u_b_ch11', 'Other', 'OTHER BOT INSTRUCTIONS', t, t);
+  const po = await systemPrompt('u_b_ch11', 'b_ch11_other');
+  assert.ok(po.includes('OTHER BOT INSTRUCTIONS'), po);
+  assert.ok(!po.includes('NEW STANDING INSTRUCTIONS'), 'a Bot outside the channel reads the primary instructions');
 });
 
 test('a channel named like the primary: its helper reports to the thread; another bot messaging the name reaches the primary', async () => {

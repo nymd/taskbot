@@ -34,6 +34,13 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
   // so it is not told to delegate, and the team list is left out of its context.
   const delegateLine = inChannel ? '' : '- Use send_to_bot to delegate to another Bot on the team when their job fits better.\n';
   const teamBlock = inChannel ? '' : team ? `- Other Bots on the team:\n${team}\n` : '- You are the only Bot on the team so far.\n';
+  // A channel thread and a channel task thread copy the primary Bot's instructions once, at creation,
+  // so a later edit to the primary's standing instructions never reaches them. Inside a channel the
+  // prompt reads the primary Bot's current instructions instead; the copy in the row stays as it is.
+  const primaryRow = inChannel
+    ? (db.prepare('SELECT instructions FROM bots WHERE user_id=? AND is_primary=1').get(userId) as any)
+    : null;
+  const instructions = primaryRow ? String(primaryRow.instructions ?? '') : bot.instructions;
   // Bounded: most relevant to the last few user messages, then most recent, within a character budget.
   const mem = memoriesForPrompt(memBotId);
   const memories = mem.lines.length ? mem.lines.join('\n') + (mem.omitted ? `\n(${mem.omitted} older memories not shown; use recall to search them.)` : '') : '';
@@ -95,7 +102,7 @@ ${teamBlock}${routines ? `\n## Your routines\n${routines}` : ''}
 ${sharedMem ? `\n## Shared memory (approved by the user)\n${sharedMem}` : ''}
 ${memories ? `\n## What you remember\n${memories}` : ''}
 ${skills ? `\n## Your skills\n${skills}` : ''}
-${bot.instructions ? `\n## Instructions from the user\n${bot.instructions}` : ''}
+${instructions ? `\n## Instructions from the user\n${instructions}` : ''}
 
 Current date: ${hour} UTC (hour precision; run \`date\` in the shell for the exact time).`;
 }
