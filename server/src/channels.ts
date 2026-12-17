@@ -67,6 +67,15 @@ export function channelRootOf(botId: string | null | undefined): string | null {
   return null;
 }
 
+/**
+ * The scope key a Bot's writes belong to: the channel thread's Bot id when the Bot is a channel
+ * thread or sits below one, null for the user's main scope. Anything stored per channel keeps to its
+ * own channel with this, so a channel's work never shows in another channel or in the main chat.
+ */
+export function channelScopeOf(botId: string | null | undefined): string | null {
+  return channelRootOf(botId);
+}
+
 /** Whether a Bot is a channel thread or descended from one (like isRestrictedBot, for channels). */
 export function isChannelBot(botId: string | null | undefined): boolean {
   return !!channelRootOf(botId);
