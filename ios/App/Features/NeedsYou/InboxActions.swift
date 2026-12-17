@@ -48,3 +48,5 @@ enum InboxActions {
         }
     }
 }
+
+extension InboxItem: Identifiable {}
