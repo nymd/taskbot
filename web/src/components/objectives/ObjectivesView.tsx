@@ -10,7 +10,7 @@ import { BriefingsSection } from '../briefings/BriefingsSection';
 import { CommitmentsSection } from '../briefings/CommitmentsSection';
 import { DelegationsSection } from '../delegations/DelegationsSection';
 import { ObjectivesSection, useObjectives, restoreObjectivesScroll } from './ObjectivesSection';
-import { PermissionsSection } from './PermissionsSection';
+import { StandingPermissions } from './PermissionsSection';
 import { ScannerSection } from './ScannerSection';
 
 /** Full objectives view in the main column (sidebar → Objectives). */
@@ -41,7 +41,7 @@ export function ObjectivesView() {
           <BriefingsSection />
           <AutonomySection />
           <ScannerSection />
-          <PermissionsSection />
+          <StandingPermissions onRetry={() => {}} />
         </div>
       </div>
     </main>
