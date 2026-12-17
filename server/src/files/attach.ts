@@ -67,8 +67,9 @@ const scrub = (s: string, nonce: string): string => (nonce ? s.split(nonce).join
 
 /** The stored file name of a document copy: the title with path separators removed, plus the extension. */
 function docName(title: unknown, nonce: string, ext: string): string {
-  const base = scrub(String(title ?? '').replace(/[/\\]/g, '-').replace(/[\u0000-\u001f\u007f]/g, '').trim(), nonce).slice(0, NAME_CAP);
-  return `${base || 'document'}${ext}`;
+  const cleaned = scrub(String(title ?? '').replace(/[/\\]/g, '-').replace(/[\u0000-\u001f\u007f]/g, '').trim(), nonce);
+  const base = clip(cleaned, Math.max(0, NAME_CAP - ext.length)) || 'document';
+  return `${base}${ext}`;
 }
 
 /** The parts of a document copy: its text in chunks of at most FILE_TEXT_CAP characters. */

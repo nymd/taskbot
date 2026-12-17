@@ -494,4 +494,15 @@ test('document copies take the latest accepted version and sanitise the name', a
   const copy2 = fileRow(att2.id);
   assert.equal(copy2.name, 'data.csv');
   assert.equal(copy2.mime, 'text/csv');
+
+  const longDoc = mkDoc(userId);
+  const title = 'T'.repeat(200);
+  mkVersion(longDoc, 1, title, 'long title', 'accepted');
+  const res3 = await post(`/api/bots/${botId}/messages`, cookie, { text: '', documentIds: [longDoc] });
+  assert.equal(res3.status, 200);
+  const att3 = ((await res3.json()) as any).row.body.attachments[0];
+  const copy3 = fileRow(att3.id);
+  assert.equal(copy3.name.length, 200, 'the stored name keeps its extension inside the limit');
+  assert.ok(copy3.name.endsWith('.md'));
+  assert.equal(att3.name, copy3.name, 'the reply reports the stored name');
 });
