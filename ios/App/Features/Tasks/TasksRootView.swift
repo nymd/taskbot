@@ -45,6 +45,11 @@ struct TasksRootView: View {
                     guard let link, link.kind == .task else { return }
                     Task { await openLinkedTask(link.id) }
                 }
+                .onChange(of: model.isLoading) { _, loading in
+                    if !loading {
+                        retryPendingLink()
+                    }
+                }
         }
         .onAppear {
             model.setTabVisible(true)
@@ -71,12 +76,25 @@ struct TasksRootView: View {
         let loaded = await model.reload()
         path = NavigationPath()
         guard session.pendingLink == PushLink(kind: .task, id: id), loaded else { return }
+        finishLinkedTask(id)
+    }
+
+    private func finishLinkedTask(_ id: String) {
+        guard session.pendingLink == PushLink(kind: .task, id: id) else { return }
         if model.task(id: id) != nil {
             linkedTask = LinkedTask(id: id)
         } else {
             model.linkMessage = "Could not find that item."
         }
         session.pendingLink = nil
+    }
+
+    /// Re-runs a kept task link after a later successful load (foreground or pull-to-refresh).
+    private func retryPendingLink() {
+        guard let link = session.pendingLink, link.kind == .task else { return }
+        guard model.loadError == nil else { return }
+        path = NavigationPath()
+        finishLinkedTask(link.id)
     }
 }
 
