@@ -23,6 +23,14 @@ struct TaskDetailView: View {
 
     private var task: TaskItem? { model.task(id: taskID) }
 
+    /// The text of the last thread row, so streaming growth also triggers auto-scroll.
+    private var lastRowText: String {
+        detail.rows.last.flatMap { row -> String? in
+            if case .message(let body) = row.body { return body.text }
+            return nil
+        } ?? ""
+    }
+
     var body: some View {
         Group {
             if let task {
@@ -146,6 +154,9 @@ struct TaskDetailView: View {
                 proxy.scrollTo(Self.threadBottomAnchor, anchor: .bottom)
             }
             .onChange(of: detail.rows.count) { _, _ in
+                proxy.scrollTo(Self.threadBottomAnchor, anchor: .bottom)
+            }
+            .onChange(of: lastRowText) { _, _ in
                 proxy.scrollTo(Self.threadBottomAnchor, anchor: .bottom)
             }
             .refreshable {

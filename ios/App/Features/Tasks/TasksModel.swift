@@ -95,6 +95,7 @@ final class TasksModel {
         } else {
             tasks.append(task)
         }
+        startPollingIfNeeded()
     }
 
     // MARK: - loading and polling

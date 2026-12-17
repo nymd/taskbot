@@ -124,7 +124,7 @@ struct TaskListView: View {
                         if isOpen(section.key, count: section.items.count) {
                             ForEach(visibleItems(section), id: \.id) { task in
                                 NavigationLink(value: task.id) {
-                                    TaskRow(task: task) { started in
+                                    TaskRow(task: task, isStarting: startingTaskIDs.contains(task.id)) { started in
                                         startTask(started)
                                     }
                                 }
