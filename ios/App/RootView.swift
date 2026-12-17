@@ -31,7 +31,7 @@ struct RootView: View {
             .tabItem {
                 Label("Needs you", systemImage: "tray")
             }
-            .badge(session.inboxBadge > 0 ? session.inboxBadge : nil)
+            .badge(session.inbox.badge)
             NavigationStack {
                 TasksRootView()
             }

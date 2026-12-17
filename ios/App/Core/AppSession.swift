@@ -31,11 +31,6 @@ final class AppSession {
         restore()
     }
 
-    /// Badge count for the tab: open items with urgent or normal priority.
-    var inboxBadge: Int {
-        inbox.badge
-    }
-
     /// Restores a saved session from the Keychain and starts the event stream.
     func restore() {
         guard let saved = KeychainStore.load() else { return }
@@ -100,9 +95,25 @@ final class AppSession {
                 for try await event in stream.events() {
                     self?.handle(event)
                 }
+            } catch {
+                if Task.isCancelled { return }
+                if let e = error as? GrokbotError, case .unauthorized = e {
+                    self?.signOut()
+                    return
+                }
+                self?.isOffline = true
+                try? await Task.sleep(for: .seconds(30))
+                if !Task.isCancelled, let self, case .signedIn = self.state {
+                    self.startStream(token: token, baseURL: baseURL)
+                }
+                return
             }
             if Task.isCancelled { return }
-            self?.signOut()
+            self?.isOffline = true
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled, let self, case .signedIn = self.state {
+                self.startStream(token: token, baseURL: baseURL)
+            }
         }
     }
 
