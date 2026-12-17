@@ -97,6 +97,12 @@ final class DocumentsModel {
 
     // MARK: - actions
 
+    /// Clears the previous action error when a new action starts, so a stale failure is not
+    /// shown while the new one is running.
+    func beginAction() {
+        actionError = nil
+    }
+
     /// A failed document action, scoped to the document id it was raised for so a screen only
     /// shows its own errors.
     struct DocumentActionError: Identifiable {
