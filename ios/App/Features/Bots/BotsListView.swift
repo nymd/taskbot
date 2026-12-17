@@ -84,7 +84,7 @@ struct BotsListView: View {
                         BotsBotRow(bot: bot)
                     }
                     .swipeActions(edge: .trailing) {
-                        if !bot.isPrimary {
+                        if !model.isPrimary(bot) {
                             Button(role: .destructive) {
                                 deleteTarget = bot
                             } label: {
@@ -161,7 +161,7 @@ private struct BotsBotRow: View {
                     Text(bot.name)
                         .font(.body.weight(.medium))
                         .foregroundStyle(Theme.textPrimary)
-                    if bot.isPrimary {
+                    if model.isPrimary(bot) {
                         StatusPill(text: "Primary", tone: .link)
                     }
                 }

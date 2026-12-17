@@ -269,7 +269,7 @@ struct GeneralSection: View {
             saveBar
 
             Card {
-                if !bot.isPrimary {
+                if !model.isPrimary(bot) {
                     Button {
                         makePrimary()
                     } label: {
@@ -294,7 +294,7 @@ struct GeneralSection: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Delete \(bot.name)")
                                 .font(.body.weight(.medium))
-                            Text(bot.isPrimary ? "Make another Bot primary first." : "Removes its chat, memories, skills and routines for good.")
+                            Text(model.isPrimary(bot) ? "Make another Bot primary first." : "Removes its chat, memories, skills and routines for good.")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                         }
@@ -302,8 +302,8 @@ struct GeneralSection: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(bot.isPrimary)
-                .opacity(bot.isPrimary ? 0.5 : 1)
+                .disabled(model.isPrimary(bot))
+                .opacity(model.isPrimary(bot) ? 0.5 : 1)
             }
         }
         .padding(.horizontal, Spacing.l)

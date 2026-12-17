@@ -17,6 +17,24 @@ final class BotsModel {
 
     private var client: TaskbotClient?
 
+    /// The id of the bot just promoted to primary, so the UI updates before the next reload.
+    private var primaryOverrideID: String?
+
+    /// Whether a bot is primary: the fresh server value wins after a reload; otherwise the
+    /// promotion just made in this session counts. `Bot.isPrimary` is a `let`, so the override
+    /// lives here, not in the model.
+    func isPrimary(_ bot: Bot) -> Bool {
+        if let overrideID = primaryOverrideID, overrideID != bot.id {
+            return bot.isPrimary == false
+        }
+        return bot.isPrimary
+    }
+
+    func isPrimary(id: String) -> Bool {
+        guard let bot = bot(id: id) else { return false }
+        return isPrimary(bot)
+    }
+
     func setClient(_ client: TaskbotClient?) {
         self.client = client
     }
@@ -27,7 +45,7 @@ final class BotsModel {
             .filter { $0.kind != .room }
             .sorted { lhs, rhs in
                 if lhs.pinned != rhs.pinned { return lhs.pinned }
-                if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary }
+                if isPrimary(lhs) != isPrimary(rhs) { return isPrimary(lhs) }
                 return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }
     }
@@ -86,6 +104,7 @@ final class BotsModel {
         do {
             let response = try await client.bots()
             bots = response.bots
+            primaryOverrideID = nil
             loadError = nil
         } catch {
             loadError = Self.errorMessage(from: error, fallback: "Could not load bots.")
@@ -121,7 +140,7 @@ final class BotsModel {
     func delete(id: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         guard let bot = bot(id: id) else { return }
-        guard !bot.isPrimary else { throw BotDeleteError.primary }
+        guard !isPrimary(id: id) else { throw BotDeleteError.primary }
         try await client.deleteBot(id: id)
         bots.removeAll { $0.id == id }
     }
@@ -129,16 +148,7 @@ final class BotsModel {
     func makePrimary(id: String) async throws {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         try await client.makeBotPrimary(id: id)
-        if let index = bots.firstIndex(where: { $0.id == id }) {
-            var promoted = bots[index]
-            promoted.isPrimary = true
-            bots[index] = promoted
-            for other in bots.indices where bots[other].isPrimary && other != index {
-                var demoted = bots[other]
-                demoted.isPrimary = false
-                bots[other] = demoted
-            }
-        }
+        primaryOverrideID = id
         await reload()
     }
 
