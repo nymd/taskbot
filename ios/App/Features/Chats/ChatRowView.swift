@@ -6,7 +6,6 @@ struct ChatRowView: View {
     let row: Row
     let chat: ChatModel
     let session: AppSession
-    @Binding var answerText: String
     @Binding var isAnswering: Bool
     let channel: Channel?
 
@@ -324,7 +323,10 @@ struct ChatRowView: View {
                     }
                 }
                 HStack(spacing: Spacing.s) {
-                    TextField("Your answer", text: $answerText)
+                    TextField("Your answer", text: Binding(
+                        get: { chat.answerText(for: row.seq) },
+                        set: { chat.setAnswerText($0, for: row.seq) }
+                    ))
                         .textFieldStyle(.plain)
                         .disabled(isAnswering || isStale)
                         .padding(Spacing.s)
@@ -334,13 +336,14 @@ struct ChatRowView: View {
                                 .stroke(Theme.border, lineWidth: 1)
                         )
                     Button("Send") {
+                        let answer = chat.answerText(for: row.seq)
                         Task {
-                            await answerQuestion(card, with: answerText)
+                            await answerQuestion(card, with: answer)
                         }
                     }
                     .font(.footnote)
                     .foregroundStyle(Theme.link)
-                    .disabled(isAnswering || isStale || answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isAnswering || isStale || chat.answerText(for: row.seq).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Button("Dismiss") {
                     guard let client else { return }
@@ -369,7 +372,7 @@ struct ChatRowView: View {
         defer { isAnswering = false }
         do {
             try await chat.answer(client: client, seq: row.seq, answer: answer)
-            answerText = ""
+            chat.setAnswerText("", for: row.seq)
             chat.error = nil
         } catch is CancellationError {
             return
@@ -404,6 +407,5 @@ struct ChatRowView: View {
         createdAt: 1234567890
     )
     let chat = ChatModel(botId: "stub")
-    let answerText = Binding.constant("")
-    return ChatRowView(row: row, chat: chat, session: AppSession(), answerText: answerText, isAnswering: .constant(false), channel: nil)
+    return ChatRowView(row: row, chat: chat, session: AppSession(), isAnswering: .constant(false), channel: nil)
 }

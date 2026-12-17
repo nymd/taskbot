@@ -174,11 +174,12 @@ final class ChatModel {
     /// on every generation change, so nothing leaks from one conversation into the next.
     private(set) var answerTexts: [Int: String] = [:]
 
-    func answerBinding(for seq: Int) -> Binding<String> {
-        Binding(
-            get: { self.answerTexts[seq] ?? "" },
-            set: { self.answerTexts[seq] = $0 }
-        )
+    func answerText(for seq: Int) -> String {
+        answerTexts[seq] ?? ""
+    }
+
+    func setAnswerText(_ text: String, for seq: Int) {
+        answerTexts[seq] = text
     }
 
     /// Drops every per-row piece of state (answers typed into question cards, the read

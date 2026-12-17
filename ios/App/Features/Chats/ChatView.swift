@@ -205,7 +205,6 @@ struct ChatView: View {
                                 row: row,
                                 chat: chat,
                                 session: session,
-                                answerText: chat.answerBinding(for: row.seq),
                                 isAnswering: $isAnswering,
                                 channel: chat.channel
                             )
