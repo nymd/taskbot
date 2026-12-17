@@ -11,7 +11,7 @@ import { DISCOVERY_META_TOOLS, ITEM_LIST_KEYS } from './app-accounts.js';
  * whatever their arguments say.
  */
 export const EMAIL_DRAFT_ONLY_OUTPUT =
-  "Not sent: this user's rule is that you never send email for them. Create a draft instead (for Gmail GMAIL_CREATE_EMAIL_DRAFT, with the thread id for a reply), then tell the user it is in their Drafts to review and send. Do not try to send it another way.";
+  "Not sent: this user's rule is that you never send email for them. Prepare the mail as a draft instead (propose_email_draft while working on a task so the owner can review and press Send, otherwise GMAIL_CREATE_EMAIL_DRAFT in their mail account), then tell the user it is ready for them to review and send. Do not try to send it another way.";
 
 export const EMAIL_COMPOSIO_RUNNER_OUTPUT =
   'Not run: this tool can run code or raw API calls, which is off while email is drafts-only. Use COMPOSIO_MULTI_EXECUTE_TOOL with a specific app tool, or your own shell for data work. Never send email.';

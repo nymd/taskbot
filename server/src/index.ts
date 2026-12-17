@@ -40,6 +40,7 @@ import { permissionsApi } from './permissions.js';
 import { autonomyApi } from './routes-autonomy.js';
 import { backfillMeetingIndex } from './meetings/search.js';
 import { resumeDirtyDocs } from './meetings/refresh.js';
+import { taskDraftsApi, recoverTaskDrafts } from './task-drafts.js';
 
 if (!desSelfTest()) throw new Error('DES self-test failed');
 initSubagents();
@@ -63,6 +64,7 @@ app.route('/api/autonomy-budget', selfBudgetApi);
 app.route('/api/briefings', briefingsApi);
 app.route('/api/autonomy', autonomyApi);
 app.route('/api/permissions', permissionsApi);
+app.route('/api', taskDraftsApi);
 app.route('/api', api);
 app.route('/api', configApi);
 app.route('/api', meetingsApi);
@@ -102,6 +104,7 @@ if (process.env.GROKBOT_NO_SCHEDULER !== '1') {
   initBriefings();
   initCalendarWatch();
   initReliability();
+  recoverTaskDrafts();
   try {
     backfillMeetingIndex();
   } catch (e: any) {
