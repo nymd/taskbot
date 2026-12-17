@@ -6,6 +6,7 @@ import { db, now } from './db.js';
 import { newId } from './lib/ids.js';
 import type { DocSource } from './types.js';
 import './p2-schema.js';
+import './files/store.js';
 
 /**
  * The channel scope a Bot's writes belong to: the Bot id of the channel thread above it, or null for
@@ -26,7 +27,7 @@ export interface DeliverableSummary { id: string; taskId: string | null; title: 
 export interface DeliverableVersion { version: number; title: string; text: string; origin: DeliverableOrigin; status: DeliverableStatus; format: DeliverableFormat; sources: DocSource[]; createdAt: number }
 export interface SaveDeliverableInput { id?: string | null; baseVersion?: number | null; title: string; text: string; format?: DeliverableFormat | null; sources?: DocSource[] | null; taskId?: string | null; botId?: string | null; channelBotId?: string | null }
 export interface SavedDeliverable { id: string; version: number; status: DeliverableStatus }
-export interface ReadDeliverablePage { id: string; version: number; latest_version: number; title: string; text: string; status: DeliverableStatus; offset: number; total: number; next_offset: number | null }
+export interface ReadDeliverablePage { id: string; version: number; latest_version: number; title: string; text: string; status: DeliverableStatus; format: DeliverableFormat; sources: DocSource[]; offset: number; total: number; next_offset: number | null }
 export interface ReadDeliverableWaiting { id: string; latest_version: number; note: string }
 
 export const TEXT_MAX = 40_000;
@@ -192,10 +193,10 @@ function checkSources(v: unknown): DocSource[] | undefined {
     if (!s || typeof s !== 'object') throw new DeliverableError('each source must be an object');
     const fileId = typeof s.fileId === 'string' ? s.fileId.trim() : typeof s.file_id === 'string' ? s.file_id.trim() : '';
     if (!fileId) throw new DeliverableError('each source needs a file id');
-    if (typeof s.label !== 'string' || s.label.length < 1 || s.label.length > SOURCE_LABEL_MAX) {
+    if (typeof s.label !== 'string' || s.label.trim().length < 1 || s.label.length > SOURCE_LABEL_MAX) {
       throw new DeliverableError(`each source label must be 1 to ${SOURCE_LABEL_MAX} characters`);
     }
-    if (/[\r\n]/.test(s.label)) throw new DeliverableError('each source label must be on one line');
+    if (/[\r\n\u2028\u2029]/.test(s.label)) throw new DeliverableError('each source label must be on one line');
     return { fileId, label: s.label };
   });
 }
@@ -336,6 +337,7 @@ export function readDeliverable(userId: string, id: string, origin: DeliverableO
   if (!row) return { id, latest_version: latest, note: 'waiting for the user to review it' };
   const start = typeof offset === 'number' && Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 0;
   const total = row.text.length;
+  const pageData = versionRow(row);
   const page = (end: number): ReadDeliverablePage => ({
     id,
     version: row.version,
@@ -343,6 +345,8 @@ export function readDeliverable(userId: string, id: string, origin: DeliverableO
     title: row.title,
     text: row.text.slice(start, end),
     status: row.status,
+    format: pageData.format,
+    sources: pageData.sources,
     offset: start,
     total,
     next_offset: end >= total ? null : end,
@@ -383,6 +387,18 @@ deliverablesApi.use('*', requireUser, sameOriginOnly);
 
 const EDIT_BODY_ERROR = { error: 'invalid body' } as const;
 
+/** The answer an edit or restore route gives: a known DeliverableError maps to its status and message;
+ *  anything else is a 500 without the raw message, which may leak internals. */
+function editError(e: unknown): Response {
+  if (e instanceof DeliverableError) {
+    const msg = String(e.message ?? e);
+    if (msg === 'not found') return Response.json({ error: 'not found' }, { status: 404 });
+    if (msg.startsWith('stale base_version')) return Response.json({ error: msg }, { status: 409 });
+    return Response.json({ error: msg }, { status: 400 });
+  }
+  return Response.json({ error: 'internal error' }, { status: 500 });
+}
+
 deliverablesApi.get('/', (c) => c.json({ items: listDeliverables(c.get('user').id) }));
 
 deliverablesApi.get('/:id', (c) => {
@@ -406,10 +422,7 @@ deliverablesApi.post('/:id/versions', (c, next) =>
       const saved = editDeliverable(c.get('user').id, c.req.param('id'), { baseVersion: body.baseVersion, title: body.title, text: body.text });
       return c.json({ id: saved.id, version: saved.version });
     } catch (e: any) {
-      const msg = String(e?.message ?? e);
-      if (e instanceof DeliverableError && msg === 'not found') return c.json({ error: 'not found' }, 404);
-      if (msg.startsWith('stale base_version')) return c.json({ error: msg }, 409);
-      return c.json({ error: msg }, 400);
+      return editError(e);
     }
   });
 
@@ -431,10 +444,7 @@ deliverablesApi.post('/:id/versions/:version/restore', (c, next) =>
       const saved = restoreVersion(c.get('user').id, c.req.param('id'), version, body.baseVersion);
       return c.json({ id: saved.id, version: saved.version });
     } catch (e: any) {
-      const msg = String(e?.message ?? e);
-      if (e instanceof DeliverableError && msg === 'not found') return c.json({ error: 'not found' }, 404);
-      if (msg.startsWith('stale base_version')) return c.json({ error: msg }, 409);
-      return c.json({ error: msg }, 400);
+      return editError(e);
     }
   });
 

@@ -54,16 +54,19 @@ const saveDeliverable: ToolDef = {
   impl: async (a, ctx) => {
     const id = typeof a.id === 'string' && a.id.trim() !== '' ? a.id.trim() : undefined;
     const base = a.base_version === undefined || a.base_version === null ? undefined : Number(a.base_version);
-    const format = a.format === 'markdown' || a.format === 'csv' ? a.format : undefined;
-    let sources: { fileId: string; label: string }[] | undefined;
-    if (Array.isArray(a.sources)) {
-      sources = a.sources.map((s: any) => ({
-        fileId: typeof s?.file_id === 'string' ? s.file_id : typeof s?.fileId === 'string' ? s.fileId : '',
-        label: typeof s?.label === 'string' ? s.label : '',
-      }));
-    }
+    // Present fields pass through untouched, even when invalid, so saveDeliverable refuses them;
+    // undefined only when the field was left out.
+    const format = a.format === undefined || a.format === null ? undefined : a.format;
+    const sources = a.sources === undefined || a.sources === null
+      ? undefined
+      : Array.isArray(a.sources)
+        ? a.sources.map((s: any) => ({
+          fileId: typeof s?.file_id === 'string' ? s.file_id : typeof s?.fileId === 'string' ? s.fileId : '',
+          label: typeof s?.label === 'string' ? s.label : '',
+        }))
+        : a.sources;
     try {
-      const saved = await saveDocument(ctx.userId, { id: id ?? null, baseVersion: base, title: a.title, text: a.text, format, sources, taskId: await taskOfBot(ctx.botId), botId: ctx.botId }, ctx.origin);
+      const saved = await saveDocument(ctx.userId, { id: id ?? null, baseVersion: base, title: a.title, text: a.text, format, sources: sources as any, taskId: await taskOfBot(ctx.botId), botId: ctx.botId }, ctx.origin);
       return { output: JSON.stringify({ id: saved.id, version: saved.version, status: saved.status }), summary: SUMMARY };
     } catch (e: any) {
       return { output: String(e?.message ?? e), summary: SUMMARY };

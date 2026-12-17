@@ -213,6 +213,9 @@ test('each source rule: at most 20, one-line labels of 1-100 characters, own ass
   for (const [sources, why] of [
     [many, 'more than 20 sources'],
     [[{ file_id: 'file_a_main', label: '' }], 'an empty label'],
+    [[{ file_id: 'file_a_main', label: '   ' }], 'a whitespace-only label'],
+    [[{ file_id: 'file_a_main', label: 'a\u2028b' }], 'a label with U+2028'],
+    [[{ file_id: 'file_a_main', label: 'a\u2029b' }], 'a label with U+2029'],
     [[{ file_id: 'file_a_main', label: 'x'.repeat(101) }], 'a 101-character label'],
     [[{ file_id: 'file_a_main', label: 'two\nlines' }], 'a label over two lines'],
     [[{ file_id: 'file_b_main', label: 'x' }], "another user's file"],
@@ -279,6 +282,23 @@ test('old rows read as markdown and no sources', async () => {
   db.prepare("UPDATE deliverable_versions SET sources='not json' WHERE deliverable_id='dlv_old'").run();
   assert.deepEqual(getDeliverable('u_dv_a', 'dlv_old')!.versions[0].sources, []);
   db.prepare("DELETE FROM deliverables WHERE id='dlv_old'").run();
+});
+
+test('a present but invalid format or sources is refused, not silently dropped', async () => {
+  for (const [args, why] of [
+    [{ title: 't', text: 'x', format: 'CSV' }, 'an uppercase format'],
+    [{ title: 't', text: 'x', format: 'pdf' }, 'an unknown format'],
+    [{ title: 't', text: 'x', sources: 'not a list' }, 'sources as a JSON string'],
+    [{ title: 't', text: 'x', sources: { file_id: 'f', label: 'l' } }, 'sources as a single object'],
+  ] as const) {
+    const res = String((await call('save_deliverable', 'u_dv_a', 'u_dv_a-bot', args, 'user')).output);
+    assert.match(res, /format must be markdown or csv|sources must be a list/, why);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM deliverables WHERE user_id='u_dv_a'").get() as any).n, 0, `${why} writes nothing`);
+  }
+  // A valid csv save followed by one without the fields still inherits.
+  const saved = out(await call('save_deliverable', 'u_dv_a', 'u_dv_a-bot', { title: 'one', text: 'a', format: 'csv' }, 'user'));
+  await call('save_deliverable', 'u_dv_a', 'u_dv_a-bot', { id: saved.id, base_version: 1, title: 'two', text: 'b' }, 'user');
+  assert.equal(versionRow(saved.id, 2).format, 'csv');
 });
 
 test('the owner functions return synchronously and throw the documented errors', async () => {
