@@ -8,6 +8,7 @@ import { toolMap } from '../src/agent/tools.js';
 import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } from '../src/agent/loop.js';
 import { setFullPause } from '../src/agent/origin.js';
 import { fileItem } from '../src/inbox.js';
+import { setFileDeps, signFileToken } from '../src/desktop/files.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { initChannels } from '../src/channels.js';
@@ -429,5 +430,35 @@ test('dismissing or completing a self-approval inbox item while paused 409s and 
   } finally {
     db.prepare('DELETE FROM inbox_items WHERE user_id=?').run(userId);
     db.prepare('DELETE FROM inbox_sources WHERE user_id=?').run(userId);
+  }
+});
+
+// ---------- 8. the desktop file link wakes the computer: paused, that wake is refused too ----------
+
+test('GET /api/desktop-files/:token while paused 409s and never wakes the computer; after the pause it serves the file', async () => {
+  const { userId, cookie } = seed();
+  const COMPUTER = `desk_${userId}`;
+  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, COMPUTER, 'running', now());
+  let ensures = 0;
+  setFileDeps({
+    ensure: async () => { ensures++; return COMPUTER; },
+    endpoint: async () => ({ host: 'h', token: 't' }),
+    fileStream: async () => new Response('file body', { status: 200 }),
+  });
+  const token = signFileToken(COMPUTER, '/root/taskbot/files/b/x.txt', 60_000);
+  try {
+    assert.equal((await post('/api/autonomy/full-pause', cookie)).status, 200);
+    const res = await get(`/api/desktop-files/${token}`, cookie);
+    assert.equal(res.status, 409);
+    assert.deepEqual(await res.json(), PAUSED);
+    assert.equal(ensures, 0, 'the computer was not woken');
+
+    setFullPause(userId, false);
+    const ok = await get(`/api/desktop-files/${token}`, cookie);
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), 'file body');
+    assert.equal(ensures, 1, 'the wake happens once the pause is lifted');
+  } finally {
+    setFileDeps(null);
   }
 });
