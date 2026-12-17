@@ -1,5 +1,6 @@
 import type { ToolDef } from './tools.js';
 import { fileItem } from '../inbox.js';
+import { channelScopeOf } from '../channels.js';
 import type { InboxKind, InboxPriority } from '../types.js';
 
 const KINDS: InboxKind[] = ['decision', 'finding', 'problem', 'commitment', 'opportunity', 'followup'];
@@ -38,6 +39,9 @@ const fileFinding: ToolDef = {
     const source = typeof a.source === 'string' ? a.source.trim().toLowerCase() : '';
     const dedupeKey = typeof a.dedupe_key === 'string' ? a.dedupe_key.trim().toLowerCase() : '';
     if (source === 'approval' || dedupeKey.startsWith('approval:')) return { output: 'file_finding cannot use the reserved source "approval" or a dedupe_key starting with "approval:": those belong to the approval inbox.', summary: 'Nothing noted' };
+    if (dedupeKey.startsWith('channel:')) return { output: 'file_finding cannot use a dedupe_key starting with "channel:": that prefix belongs to a channel and is added automatically.', summary: 'Nothing noted' };
+    const channel = channelScopeOf(ctx.botId);
+    const storedKey = typeof a.dedupe_key === 'string' && channel ? `channel:${channel}:${dedupeKey}` : typeof a.dedupe_key === 'string' ? a.dedupe_key : undefined;
     let dueAt: number | null | undefined;
     if (a.due_at !== undefined && a.due_at !== null && a.due_at !== '') {
       const n = typeof a.due_at === 'string' ? Date.parse(a.due_at) : NaN;
@@ -52,7 +56,7 @@ const fileFinding: ToolDef = {
       body: typeof a.body === 'string' ? a.body : undefined,
       recommendation: typeof a.recommendation === 'string' ? a.recommendation : undefined,
       source: typeof a.source === 'string' ? a.source : undefined,
-      dedupeKey: typeof a.dedupe_key === 'string' ? a.dedupe_key : undefined,
+      dedupeKey: storedKey,
       dueAt,
       area: a.area === 'work' || a.area === 'personal' ? a.area : undefined,
     });
