@@ -5,6 +5,13 @@
 .inbox-section--updates { margin-top: 26px; padding-top: 14px; border-top: 0.5px solid var(--color-border-tertiary); }
 .inbox-section__note { margin: 0 0 8px; font-size: 12px; line-height: 17px; color: var(--color-text-tertiary); }
 
+/* The heading and the content column share one left edge. The pane is a flex column, so its width is the
+   content column's: align with the centred 720px column's own left gutter. */
+.tasks-view__header { padding-left: max(20px, calc(50% - 340px)); }
+@media (max-width: 420px) {
+  .tasks-view__header { padding-left: 12px; }
+}
+
 .inbox-row { display: flex; flex-direction: column; gap: 0; border-radius: 10px; box-shadow: var(--color-border-secondary) 0 0 0 0.5px inset; background: var(--color-bg-elevated); margin-bottom: 8px; }
 .inbox-row__open { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 /* Leave room in the header for the absolutely-positioned area tag on the right. */
