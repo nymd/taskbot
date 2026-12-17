@@ -220,3 +220,41 @@ struct SectionHeader: View {
         .padding(.bottom, Spacing.xs)
     }
 }
+
+#Preview("Card") {
+    Card {
+        Text("Preview card")
+            .foregroundStyle(Theme.textPrimary)
+        Text("Stub content, no network.")
+            .font(.footnote)
+            .foregroundStyle(Theme.textSecondary)
+    }
+    .padding()
+    .background(Theme.background)
+}
+
+#Preview("AreaTag") {
+    AreaTag(area: .work)
+        .padding()
+        .background(Theme.background)
+}
+
+#Preview("StatusPill") {
+    StatusPill(text: "Urgent", tone: .urgent)
+        .padding()
+        .background(Theme.background)
+}
+
+#Preview("EmptyStateView") {
+    EmptyStateView(symbol: "star", title: "Nothing needs you", message: "Stub preview, no network.")
+        .background(Theme.background)
+}
+
+#Preview("OfflineBanner") {
+    OfflineBanner()
+}
+
+#Preview("SectionHeader") {
+    SectionHeader(title: "Important", count: 5)
+        .background(Theme.background)
+}

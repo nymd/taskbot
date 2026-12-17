@@ -62,3 +62,9 @@ struct BotIcon: View {
         }
     }
 }
+
+#Preview {
+    BotIcon(shape: .hex, color: .blue, size: 32)
+        .padding()
+        .background(Theme.background)
+}

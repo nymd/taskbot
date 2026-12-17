@@ -1,0 +1,168 @@
+import SwiftUI
+import GrokbotKit
+
+/// The Needs you list: open items grouped by priority, decisions first within a group.
+struct NeedsYouView: View {
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
+        List {
+            if let error = session.inbox.loadError {
+                Section {
+                    HStack {
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textSecondary)
+                        Spacer()
+                        SecondaryButton(title: "Retry") {
+                            Task { await session.inbox.reload() }
+                        }
+                        .frame(width: 90)
+                    }
+                    .listRowBackground(Color.clear)
+                }
+            }
+            ForEach(groups, id: \.title) { group in
+                Section {
+                    ForEach(group.items) { item in
+                        NavigationLink(value: item) {
+                            InboxItemRow(item: item)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            rowSwipeActions(for: item)
+                        }
+                    }
+                } header: {
+                    SectionHeader(title: group.title, count: group.items.count)
+                }
+            }
+            if session.inbox.items.isEmpty && session.inbox.loadError == nil && !session.inbox.isLoading {
+                Section {
+                    EmptyStateView(symbol: "star", title: "Nothing needs you")
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+        .refreshable {
+            await session.inbox.reload()
+        }
+        .navigationTitle("Needs you")
+        .navigationBarTitleDisplayMode(.large)
+        .navigationDestination(for: InboxItem.self) { item in
+            InboxItemDetailView(item: item)
+        }
+        .task {
+            await session.inbox.reload()
+        }
+    }
+
+    @SwipeActions
+    private func rowSwipeActions(for item: InboxItem) -> some View {
+        if InboxActions.isApproval(source: item.source) {
+            Button {
+                Task { try? await session.inbox.update(item.id, status: .dismissed) }
+            } label: {
+                Label("Decline", systemImage: "xmark")
+            }
+            .tint(Theme.danger)
+        } else {
+            Group {
+                Button {
+                    Task { try? await session.inbox.update(item.id, status: .done) }
+                } label: {
+                    Label("Done", systemImage: "checkmark")
+                }
+                .tint(Theme.ready)
+
+                Button {
+                    Task { try? await session.inbox.update(item.id, status: .dismissed) }
+                } label: {
+                    Label("Dismiss", systemImage: "xmark")
+                }
+                .tint(Theme.textSecondary)
+            }
+        }
+    }
+
+    private struct Group: Identifiable {
+        let title: String
+        let items: [InboxItem]
+        var id: String { title }
+    }
+
+    private var groups: [Group] {
+        let items = session.inbox.items
+        var result: [Group] = []
+        for (title, priority) in [("Urgent", InboxPriority.urgent), ("Normal", InboxPriority.normal), ("Low", InboxPriority.low)] {
+            let inGroup = items
+                .filter { $0.priority == priority }
+                .sorted { lhs, rhs in
+                    let left = InboxActions.isApproval(source: lhs.source) || lhs.kind == .decision
+                    let right = InboxActions.isApproval(source: rhs.source) || rhs.kind == .decision
+                    if left != right { return left }
+                    return lhs.createdAt > rhs.createdAt
+                }
+            if !inGroup.isEmpty {
+                result.append(Group(title: title, items: inGroup))
+            }
+        }
+        return result
+    }
+}
+
+/// One inbox row: area stripe, kind label, title, body preview, relative time.
+struct InboxItemRow: View {
+    let item: InboxItem
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(item.area.map(Theme.areaColor) ?? Theme.textTertiary)
+                .frame(width: 3)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                HStack(spacing: Spacing.s) {
+                    StatusPill(
+                        text: InboxActions.isApproval(source: item.source) || item.kind == .decision ? "Decision" : InboxActions.kindLabel(item.kind),
+                        tone: item.priority == .urgent ? .urgent : .neutral
+                    )
+                    if InboxActions.isApproval(source: item.source) {
+                        StatusPill(text: "Approval")
+                    }
+                    Spacer()
+                    Text(Formatting.relativeShort(item.createdAt))
+                        .font(.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                Text(item.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+                if !item.body.isEmpty {
+                    Text(item.body)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(2)
+                }
+                if let dueAt = item.dueAt {
+                    Text(Formatting.dueLabel(dueAt))
+                        .font(.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            .padding(.leading, Spacing.m)
+        }
+        .padding(.vertical, Spacing.xs)
+        .listRowInsets(EdgeInsets(top: Spacing.xs, leading: 0, bottom: Spacing.xs, trailing: 0))
+    }
+}
+
+#Preview {
+    NavigationStack {
+        NeedsYouView()
+            .environment(AppSession())
+    }
+}
