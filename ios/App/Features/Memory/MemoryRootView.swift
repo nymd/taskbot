@@ -299,7 +299,7 @@ private struct AddMemorySheetButton: View {
         .accessibilityLabel("Add a memory")
         .sheet(isPresented: $showing) {
             AddMemorySheet { kind, subject, text in
-                await onAdd(kind: kind, subject: subject, text: text)
+                await onAdd(kind, subject, text)
             }
         }
     }
@@ -345,7 +345,7 @@ private struct AddMemorySheet: View {
                     let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
                     let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task {
-                        if await onAdd(kind: kind, subject: trimmedSubject, text: trimmedText) {
+                        if await onAdd(kind, trimmedSubject, trimmedText) {
                             dismiss()
                         }
                     }
