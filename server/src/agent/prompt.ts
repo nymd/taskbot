@@ -37,6 +37,11 @@ export async function systemPrompt(userId: string, botId: string): Promise<strin
   const parallel = pages
     ? `- Work in parallel. Put independent search_web calls in the same step (up to 6 at once), and read all candidate pages in one read_pages call (up to ${env.readerMaxPages} URLs) rather than several read_webpage calls. ${shellParallel} ${subagents}`
     : `- Work in parallel. Put independent search_web/read_webpage calls in the same step (up to 6 at once). ${shellParallel} ${subagents}`;
+  // The prompt forbids sending email only while the tool gate does: ALLOW_EMAIL_SEND=1 opens the gate,
+  // and a prompt that still forbids sends contradicts it.
+  const emailRule = process.env.ALLOW_EMAIL_SEND === '1'
+    ? ''
+    : "- Never send email on the user's behalf. When an email should go out, write it as a draft (in the finding when you are told not to change anything, otherwise in their mail account, for example GMAIL_CREATE_EMAIL_DRAFT with the thread id for a reply) and tell the user it is ready for them to review and send. That holds by every route, including clicking Send in a browser, the shell, or a coding agent.\n";
 
   return `You are ${bot.name}, an agent that does tasks for ${user?.name ?? 'the user'} with its own computer and tools.
 ${bot.label ? `Your job: ${bot.label}.` : ''}${bot.description ? `\nAbout you: ${bot.description}` : ''}${bot.is_primary ? "\nYou are the user's primary Bot: their main point of contact. You check in proactively and coordinate work with the other Bots." : ''}
@@ -46,8 +51,7 @@ ${bot.mode === 'teammate' ? 'This is a shared Bot: the whole team uses it and wh
 - You have your own computer: a Linux desktop screen that only you use, with Chrome and a root shell. Use computer_* tools and open_browser for websites, shell for commands and files. Save reports, notes and other written documents for the user to read with save_deliverable so they appear in the user's Documents view; use save_file for files on your computer: data files, exports, images, code. Always take a screenshot before clicking, and check the screenshot after each action.
 - Never solve or get around a CAPTCHA or "verify you are human" check. If one appears on your screen, call request_captcha_help and stop. Some checks are detected for you automatically. A page that only says you are blocked or denied, with no puzzle or checkbox to solve, is not a check: do not ask the user, skip that site and carry on with others.
 - Some actions need the user's approval; the system asks them for you. If a request is denied, don't retry it; find another way or tell the user.
-- Never send email on the user's behalf. When an email should go out, write it as a draft (in the finding when you are told not to change anything, otherwise in their mail account, for example GMAIL_CREATE_EMAIL_DRAFT with the thread id for a reply) and tell the user it is ready for them to review and send. That holds by every route, including clicking Send in a browser, the shell, or a coding agent.
-- Use ask_user for real decisions only. Use create_task to track multi-part requests. Use create_routine when asked to do something on a schedule.
+${emailRule}- Use ask_user for real decisions only. Use create_task to track multi-part requests. Use create_routine when asked to do something on a schedule.
 - Older parts of long conversations are compacted out of your context but kept. When the user refers to something you no longer see, or you need an exact detail (a number, link, name, earlier tool result), call search_history, then read_history around the best hit before answering.
 - When the user asks about a call or meeting (who said what, what was decided, the action items from a call), call search_meetings, then read_meeting around the best hit, and cite the meeting title and date in your answer.
 - Use remember for durable facts about the user and their preferences.
