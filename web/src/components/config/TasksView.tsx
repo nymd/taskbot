@@ -3,6 +3,7 @@ import type { Bot, Task } from '@shared/types';
 import { BotAvatarFor } from '../../avatar/BotAvatar';
 import { api } from '../../lib/api';
 import { configApi } from '../../lib/configApi';
+import { plainPreview } from '../../lib/plainPreview';
 import { relativeShort } from '../../lib/time';
 import { useConfigUI, useVersion } from '../../configStore';
 import { useStore } from '../../store';
@@ -27,7 +28,7 @@ function TaskRow({ t, bot, showBot, compact = false }: { t: Task; bot?: Bot; sho
         <span className={`task-row__check is-${t.state}`} aria-hidden>{t.state === 'done' ? <Glyph name="check_circle" size={18} /> : <span className="task-row__ring" />}</span>
         <span className="task-row__text">
           <span className="task-row__title">{t.title}</span>
-          {t.note && <span className="task-row__note">{t.note}</span>}
+          {t.note && <span className="task-row__note">{plainPreview(t.note)}</span>}
           <span className="task-row__meta">
             {showBot && bot && <><BotAvatarFor bot={bot} size={14} /><span>{bot.name}</span><span aria-hidden>·</span></>}
             <span>{when(t)}</span>

@@ -52,7 +52,9 @@
 .search-row__name, .search-row__sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-row__name { font-size: 14px; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); }
 .search-row__sub { font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); }
-.search-modal__empty { padding: 24px 12px; font-size: 14px; color: var(--color-text-tertiary); }
+.search-modal__empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 12px; font-size: 14px; color: var(--color-text-tertiary); }
+.search-modal__clear { min-height: 32px; padding: 6px 12px; border-radius: var(--radius-full); border: 0.5px solid var(--color-border-secondary); background: var(--color-bg-tertiary); color: var(--color-ink); font-size: 13px; line-height: 18px; }
+.search-modal__clear:hover { background: var(--color-bg-secondary-hover); }
 
 /* Connect Apps: 900x702 */
 .apps-modal { width: 900px; height: 702px; max-width: 100%; border-width: 1px; }
@@ -138,6 +140,9 @@
 .signin__google { width: 100%; gap: 10px; }
 .signin__google svg { background: #FFFFFF; border-radius: 50%; padding: 1px; width: 18px; height: 18px; }
 .signin__dev { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 20px; }
+.signin__dev--first { margin-top: 0; }
+.signin__dev--first + .signin__google { margin-top: 12px; }
+.signin__note { margin: 16px 0 0; font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-text-tertiary); text-align: center; }
 .signin__divider { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
 .signin__divider::before, .signin__divider::after { content: ''; flex: 1; height: 0.5px; background: var(--color-border-secondary); }
 .signin__error { padding: 12px 0 0; text-align: center; }

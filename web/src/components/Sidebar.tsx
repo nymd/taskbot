@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useConfigUI } from '../configStore';
 import { TasksIsland } from './config/TasksView';
 import { MeetingsIsland } from './meetings/MeetingsView';
@@ -10,7 +10,8 @@ import { ChannelsSection } from './channels/ChannelsSection';
 import type { Bot } from '@shared/types';
 import { BotAvatarFor } from '../avatar/BotAvatar';
 import { displayName, useFormFactor, useSidebarCollapsed, toggleSidebar, useStore } from '../store';
-import { api } from '../lib/api';
+import { api, req } from '../lib/api';
+import { plainPreview } from '../lib/plainPreview';
 import { dropPushSubscription } from '../lib/pushLogout';
 import { Icon } from './Icon';
 import { Menu } from './Menu';
@@ -31,27 +32,54 @@ export function TrafficLights() {
 }
 
 function previewFor(bot: Bot, running: boolean, awaiting: string | null) {
-  if (awaiting) return `Waiting for you: ${awaiting}`;
+  if (awaiting) return plainPreview(`Waiting for you: ${awaiting}`);
   if (running && !bot.lastPreview) return 'Working…';
-  return bot.lastPreview ?? 'No messages yet';
+  return bot.lastPreview ? (plainPreview(bot.lastPreview) || '…') : 'No messages yet';
 }
 
 const BotRow = memo(function BotRow({ bot, selected, running, awaiting, onSelect }: { bot: Bot; selected: boolean; running: boolean; awaiting: string | null; onSelect: (id: string) => void }) {
   return (
-    <button type="button" className={`bot-row${selected ? ' is-selected' : ''}`} onClick={() => onSelect(bot.id)} aria-current={selected || undefined}>
+    <button type="button" className={`bot-row${selected ? ' is-selected' : ''}`} onClick={() => onSelect(bot.id)} aria-current={selected || undefined} title={bot.isPrimary ? `${displayName(bot)} · primary bot` : bot.pinned ? `${displayName(bot)} · pinned` : displayName(bot)}>
       <span className="bot-row__avatar">
-        <BotAvatarFor bot={bot} size={36} />
+        <BotAvatarFor bot={bot} size={36} star={bot.isPrimary || bot.pinned} />
         {(running || awaiting || bot.unread > 0) && (
           <span className={`status-dot ${awaiting ? 'is-attention' : running ? 'is-working' : 'is-unread'}`} aria-label={awaiting ? 'Needs attention' : running ? 'Working' : 'Unread activity'} />
         )}
       </span>
       <span className="bot-row__text">
-        <span className="bot-row__name">{displayName(bot)}</span>
+        <span className="bot-row__name">
+          <span className="bot-row__name-text">{displayName(bot)}</span>
+          {(bot.isPrimary || bot.pinned) && <span className="bot-row__pin" aria-hidden><Icon name="star" size={11} opacity={0.55} /></span>}
+        </span>
         <span className="bot-row__preview">{previewFor(bot, running, awaiting)}</span>
       </span>
     </button>
   );
 });
+
+/** Sidebar notice while self-initiated work is paused, with a way back to Objectives. */
+function PausedNotice() {
+  const [paused, setPaused] = useState<boolean | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const load = () => {
+      req<{ paused: boolean }>('GET', '/autonomy')
+        .then((r) => { if (!stop) setPaused(r.paused); })
+        .catch(() => { if (!stop) setPaused(null); });
+    };
+    load();
+    const t = setInterval(load, 30000);
+    return () => { stop = true; clearInterval(t); };
+  }, []);
+  if (!paused) return null;
+  return (
+    <div className="paused-note">
+      <span className="paused-note__dot" aria-hidden />
+      <span className="paused-note__text">Proactive work is paused</span>
+      <button type="button" className="paused-note__link" onClick={() => useConfigUI.getState().setView('objectives')}>Objectives</button>
+    </div>
+  );
+}
 
 export function Sidebar() {
   const bots = useStore((s) => s.bots);
@@ -69,8 +97,11 @@ export function Sidebar() {
   const [accountMenu, setAccountMenu] = useState(false);
   const logout = async () => { await dropPushSubscription(); await api.logout().catch(() => {}); location.reload(); };
 
-  const primary = bots.find((b) => b.isPrimary);
-  const others = bots.filter((b) => !b.isPrimary).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  // Pinned and primary bots lead the list; the rest follow their latest activity.
+  const ordered = useMemo(
+    () => [...bots].sort((a, b) => Number(b.isPrimary || b.pinned) - Number(a.isPrimary || a.pinned) || b.lastActivityAt - a.lastActivityAt),
+    [bots],
+  );
 
   return (
     <aside className={`sidebar${collapsed ? ' is-collapsed' : ''}`}>
@@ -84,7 +115,7 @@ export function Sidebar() {
           )}
           {!collapsed && (
             <>
-              <button type="button" className="icon-btn" onClick={() => setModal('search')} aria-label="Search" title="Search (⌘K)">
+              <button type="button" className="icon-btn" onClick={() => setModal('search')} aria-label="Find a bot" title="Find a bot (⌘K)">
                 <Icon name="search" opacity={0.66} />
               </button>
               <button type="button" className="icon-btn" onClick={() => setModal('create')} aria-label="New Bot" title="New Bot">
@@ -102,30 +133,25 @@ export function Sidebar() {
         <MemoryIsland />
         <DocumentsIsland />
         <MeetingsIsland />
+        {!collapsed && <PausedNotice />}
         <ChannelsSection />
-        {primary && (
-          <div className="pinned">
-            <button type="button" className={`pinned__tile${selectedBotId === primary.id ? ' is-selected' : ''}`} onClick={() => selectBot(primary.id)} title={displayName(primary)}>
-              <span className="pinned__avatar">
-                <BotAvatarFor bot={primary} size={collapsed ? 44 : 60} star />
-                {live[primary.id]?.isRunning && <span className="status-dot is-working pinned__dot" />}
-              </span>
-              {!collapsed && <span className="pinned__label">{displayName(primary)}</span>}
-            </button>
+        {!collapsed && (
+          <div className="bot-section__head">
+            <span className="bot-section__title">Bots</span>
           </div>
         )}
         <div className="bot-list">
-          {others.map((b) =>
+          {ordered.map((b) =>
             collapsed ? (
-              <button key={b.id} type="button" className={`bot-rail-item${selectedBotId === b.id ? ' is-selected' : ''}`} onClick={() => selectBot(b.id)} title={displayName(b)}>
-                <BotAvatarFor bot={b} size={36} />
+              <button key={b.id} type="button" className={`bot-rail-item${selectedBotId === b.id ? ' is-selected' : ''}`} onClick={() => selectBot(b.id)} title={displayName(b)} aria-label={displayName(b)}>
+                <BotAvatarFor bot={b} size={36} star={b.isPrimary || b.pinned} />
               </button>
             ) : (
               <BotRow key={b.id} bot={b} selected={selectedBotId === b.id} running={!!live[b.id]?.isRunning} awaiting={live[b.id]?.awaiting?.reason ?? null} onSelect={selectBot} />
             ),
           )}
-          {!collapsed && others.length === 0 && (
-            <button type="button" className="bot-list__empty" onClick={() => setModal('create')}>
+          {!collapsed && ordered.every((b) => b.isPrimary) && (
+            <button type="button" className="bot-list__empty" onClick={() => setModal('create')} aria-label="Create a Bot" title="Create a Bot">
               <span className="bot-list__empty-plus"><Icon name="plus" size={14} opacity={0.66} /></span>
               <span>
                 <span className="bot-row__name">Create a Bot</span>

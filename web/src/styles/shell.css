@@ -13,29 +13,27 @@
 .sidebar.is-collapsed { width: 88px; }
 .sidebar__titlebar { position: relative; display: flex; align-items: center; justify-content: flex-end; height: 60px; flex-shrink: 0; padding: 12px 16px 12px 10px; }
 .sidebar__controls { display: flex; align-items: center; gap: 10px; }
+.sidebar__controls .icon-btn--plain { width: 32px; height: 32px; }
 .sidebar.is-collapsed .sidebar__titlebar { justify-content: center; padding: 34px 0 0; height: 66px; }
 
 .sidebar__scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 12px 40px; scrollbar-width: none; }
 .sidebar__scroll::-webkit-scrollbar { display: none; }
 
-.pinned { display: flex; justify-content: center; padding: 6px 0 18px; }
-.pinned__tile {
-  display: flex; flex-direction: column; align-items: center; gap: 6px; width: 95px;
-  padding: 6px 8px 4px; border-radius: 12px; transition: background-color 120ms var(--ease-out);
+.paused-note {
+  display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; padding: 8px 10px;
+  border-radius: 10px; background: var(--color-bg-tertiary); border: 0.5px solid var(--color-border-tertiary);
 }
-.pinned__tile:hover { background: var(--color-bg-hover); }
-.pinned__tile.is-selected { background: var(--color-bg-active); }
-.pinned__avatar { position: relative; display: inline-flex; }
-.pinned__dot { left: 2px; bottom: 2px; }
-.pinned__label {
-  width: 79px; font-size: 12px; line-height: 16px; letter-spacing: 0.12px; color: var(--color-ink); text-align: center;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.sidebar.is-collapsed .pinned__tile { width: 64px; padding: 6px; }
+.paused-note__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-bot-yellow); flex-shrink: 0; }
+.paused-note__text { flex: 1 1 0; min-width: 0; font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); }
+.paused-note__link { flex-shrink: 0; min-height: 32px; padding: 6px 10px; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--color-ink); font-size: 13px; line-height: 18px; text-decoration: underline; }
+.paused-note__link:hover { background: var(--color-bg-hover); }
+
+.bot-section__head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 6px 0 10px; }
+.bot-section__title { font-size: 12px; font-weight: 600; line-height: 16px; letter-spacing: 0.4px; color: var(--color-text-tertiary); }
 
 .bot-list { display: flex; flex-direction: column; gap: 4px; }
 .bot-row {
-  display: flex; align-items: center; gap: 10px; height: 54px; padding: 8px; border-radius: 12px; width: 100%;
+  display: flex; align-items: center; gap: 10px; height: 54px; padding: 8px 10px; border-radius: 12px; width: 100%;
   transition: background-color 120ms var(--ease-out);
 }
 .bot-row:hover { background: var(--color-bg-hover); }
@@ -45,7 +43,9 @@
 .bot-row.is-selected .status-dot, .bot-row:hover .status-dot { box-shadow: 0 0 0 2.5px var(--color-bg-active-solid); }
 .bot-row__text { display: flex; flex-direction: column; gap: 1px; flex: 1 1 0; min-width: 0; }
 .bot-row__name, .bot-row__preview { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bot-row__name { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); }
+.bot-row__name { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); display: flex; align-items: center; gap: 5px; }
+.bot-row__name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-row__pin { display: inline-flex; flex-shrink: 0; color: var(--color-text-tertiary); }
 .bot-row__preview { font-size: 13px; line-height: 18px; letter-spacing: 0.195px; color: var(--color-text-secondary); }
 .bot-rail-item { display: flex; align-items: center; justify-content: center; height: 54px; border-radius: 12px; }
 .bot-rail-item:hover { background: var(--color-bg-hover); }
@@ -68,6 +68,33 @@
 }
 .account__name { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.14px; color: var(--color-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- chat header: conversation history beside the bot name ---------- */
+.chat__history {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 32px; height: 32px; margin-left: 6px; border: 0; border-radius: var(--radius-full);
+  background: transparent; color: var(--color-text-primary);
+  transition: background-color 120ms var(--ease-out);
+}
+.chat__history:hover { background: var(--color-bg-hover); }
+
+/* ---------- header actions: copy-conversation preview ---------- */
+.copy-conv { position: relative; display: inline-flex; }
+.copy-conv__panel {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 6;
+  display: flex; flex-direction: column; gap: 8px; width: 320px; padding: 12px;
+  border-radius: 14px; background: var(--color-bg-elevated); border: 0.5px solid var(--color-border-tertiary);
+  box-shadow: var(--shadow-pill); text-align: left;
+}
+.copy-conv__head { display: flex; flex-direction: column; gap: 2px; }
+.copy-conv__title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-ink); }
+.copy-conv__count { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.copy-conv__preview {
+  max-height: 132px; overflow: hidden; padding: 8px 10px; border-radius: 10px;
+  background: var(--color-bg-pane); font-size: 12px; line-height: 17px; color: var(--color-text-secondary);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.copy-conv__actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* ---------- phone: one pane at a time, full screen ---------- */
 @media (max-width: 700px) {
   .app { height: 100dvh; }
@@ -83,8 +110,9 @@
   .sidebar__controls .icon-btn, .sidebar__footer .icon-btn { width: 44px; height: 44px; }
   .bot-row { height: 56px; padding: 8px 12px; }
   .bot-list__empty { padding: 12px; }
-  .pinned__tile { min-height: 44px; }
   .account__btn { min-height: 44px; }
+
+  .chat__history { display: none; }
 }
 
 /* ---------- tablet: same shell, details become an overlay ---------- */
