@@ -285,13 +285,20 @@ export const TOOLS: ToolDef[] = [
       const dir = `/root/taskbot/files/${ctx.botId}`;
       const b64 = Buffer.from(content, 'utf8').toString('base64');
       // Chunk the base64 so very large files don't exceed a single command's size.
-      const res = await onScreen(ctx, async (c, s) => {
-        await orgo.bash(c, s, `mkdir -p ${dir} && : > ${dir}/${name}.b64`, 30);
-        for (let i = 0; i < b64.length; i += 60000) await orgo.bash(c, s, `printf '%s' '${b64.slice(i, i + 60000)}' >> ${dir}/${name}.b64`, 30);
-        return orgo.bash(c, s, `base64 -d ${dir}/${name}.b64 > ${dir}/${name} && rm ${dir}/${name}.b64 && wc -c ${dir}/${name}`, 30);
+      const failure = await onScreen(ctx, async (c, s) => {
+        const run = async (command: string): Promise<number | null> => {
+          const r = await orgo.bash(c, s, command, 30);
+          return r.exit_code === 0 ? null : r.exit_code;
+        };
+        let bad = await run(`mkdir -p ${dir} && : > ${dir}/${name}.b64`);
+        for (let i = 0; i < b64.length && bad === null; i += 60000) {
+          bad = await run(`printf '%s' '${b64.slice(i, i + 60000)}' >> ${dir}/${name}.b64`);
+        }
+        if (bad !== null) return bad;
+        return run(`base64 -d ${dir}/${name}.b64 > ${dir}/${name} && rm ${dir}/${name}.b64 && wc -c ${dir}/${name}`);
       });
-      if (res.exit_code !== 0) {
-        return { output: JSON.stringify({ ok: false, message: `The file was not saved: the command on your computer exited with ${res.exit_code}.` }), summary: 'Save failed' };
+      if (failure !== null) {
+        return { output: JSON.stringify({ ok: false, message: `The file was not saved: the command on your computer exited with ${failure}.` }), summary: 'Save failed' };
       }
       const out: Record<string, unknown> = { ok: true, path: `${dir}/${name}` };
       const bytes = Buffer.byteLength(content, 'utf8');
