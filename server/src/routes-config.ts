@@ -163,8 +163,8 @@ export function parseLs(out: string): LibraryFile[] {
 
 /** The bot's computer id if it is awake (or `wake` is set), plus the bot's leased screen if it has one. */
 async function boxFor(userId: string, botId: string, wake: boolean): Promise<{ computerId: string; screenId?: string } | null> {
-  const comp = db.prepare('SELECT orgo_id, status FROM computers WHERE user_id=?').get(userId) as any;
-  let computerId: string | null = comp?.status === 'running' ? comp.orgo_id : null;
+  const comp = db.prepare('SELECT computer_id, status FROM computers WHERE user_id=?').get(userId) as any;
+  let computerId: string | null = comp?.status === 'running' ? comp.computer_id : null;
   if (!computerId && wake) computerId = await ensureComputer(userId);
   if (!computerId) return null;
   // Use the bot's own screen when it has one; never lease (and evict) a screen just to list files.
@@ -234,13 +234,13 @@ configApi.post('/bots/:id/screen/reset', async (c) => {
   if (isFullyPaused(user.id)) return c.json({ error: 'Taskbot is paused.' }, 409);
   const lease = db.prepare('SELECT screen_id FROM screens WHERE bot_id=?').get(b.id) as any;
   if (!lease) return c.json({ ok: true, note: 'no screen yet' });
-  const comp = db.prepare("SELECT orgo_id FROM computers WHERE user_id=? AND status='running'").get(user.id) as any;
-  if (!comp?.orgo_id) return c.json({ error: 'Wake the computer first' }, 409);
+  const comp = db.prepare("SELECT computer_id FROM computers WHERE user_id=? AND status='running'").get(user.id) as any;
+  if (!comp?.computer_id) return c.json({ error: 'Wake the computer first' }, 409);
   const profile = `/root/taskbot/profiles/${b.id}`;
   try {
-    await computers.bash(comp.orgo_id, undefined, `pkill -f ${shq(`user-data-dir=${profile}`)}; rm -f ${shq(profile)}/Singleton*; echo ok`, 30).catch(() => null);
+    await computers.bash(comp.computer_id, undefined, `pkill -f ${shq(`user-data-dir=${profile}`)}; rm -f ${shq(profile)}/Singleton*; echo ok`, 30).catch(() => null);
     if (lease.screen_id !== 'default') {
-      await computers.deleteScreen(comp.orgo_id, lease.screen_id).catch((e) => console.warn('[computer] delete screen', e?.message));
+      await computers.deleteScreen(comp.computer_id, lease.screen_id).catch((e) => console.warn('[computer] delete screen', e?.message));
       db.prepare('DELETE FROM screens WHERE bot_id=?').run(b.id);
     }
     console.log(`[computer] reset screen ${lease.screen_id} for bot ${b.id}`);

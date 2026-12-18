@@ -161,7 +161,7 @@ test('open_browser passes --lang=en-US and opens the URL in a warm-started Chrom
 test('pageCaptcha returns null when the bash call throws or prints non-JSON', async () => {
   seedUser('u_cap3', 'bot_3', 'Scout');
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_cap3', 'c_cap', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_cap3', 'c_cap', 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('bot_3', 'u_cap3', 'screen-1', t);
   const savedBash = computers.bash;
   const savedGetComputer = computers.getComputer;
@@ -185,7 +185,7 @@ test('pageCaptcha returns null when the bash call throws or prints non-JSON', as
 
 function seedScreen(userId: string, botId: string, screenId: string, status = 'running') {
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, status, t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, status, t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, screenId, t);
 }
 

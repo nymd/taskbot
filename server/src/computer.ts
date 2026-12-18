@@ -24,14 +24,14 @@ function rowFor(userId: string) {
 }
 
 function setStatus(userId: string, status: ComputerState['status'], extra: { orgoId?: string; error?: string | null } = {}) {
-  db.prepare('UPDATE computers SET status=?, orgo_id=COALESCE(?, orgo_id), error=?, updated_at=? WHERE user_id=?').run(status, extra.orgoId ?? null, extra.error ?? null, now(), userId);
+  db.prepare('UPDATE computers SET status=?, computer_id=COALESCE(?, computer_id), error=?, updated_at=? WHERE user_id=?').run(status, extra.orgoId ?? null, extra.error ?? null, now(), userId);
   hub.emit(userId, { type: 'computer', state: computerState(userId) });
 }
 
 export function computerState(userId: string): ComputerState {
   const r = rowFor(userId);
   const screens = (db.prepare('SELECT bot_id, screen_id FROM screens WHERE user_id=?').all(userId) as any[]).map((s) => ({ botId: s.bot_id, screenId: s.screen_id }));
-  return { status: r.status, orgoId: r.orgo_id, error: r.error, screens };
+  return { status: r.status, orgoId: r.computer_id, error: r.error, screens };
 }
 
 function mapStatus(s: string): ComputerState['status'] {
@@ -47,8 +47,8 @@ function mapStatus(s: string): ComputerState['status'] {
 
 /** The user's current computer id, read-only: null when they have none. Never creates anything. */
 export function existingComputerId(userId: string): string | null {
-  const r = db.prepare('SELECT orgo_id FROM computers WHERE user_id=?').get(userId) as { orgo_id: string | null } | undefined;
-  return r?.orgo_id ?? null;
+  const r = db.prepare('SELECT computer_id FROM computers WHERE user_id=?').get(userId) as { computer_id: string | null } | undefined;
+  return r?.computer_id ?? null;
 }
 
 /** Make sure the user's box exists and is running. Returns the computer id. */
@@ -59,7 +59,7 @@ export function ensureComputer(userId: string): Promise<string> {
     await suspending.get(userId)?.catch(() => {});
     const r = rowFor(userId);
     try {
-      if (!r.orgo_id) {
+      if (!r.computer_id) {
         setStatus(userId, 'creating');
         const user = db.prepare('SELECT email FROM users WHERE id=?').get(userId) as any;
         const name = `taskbot-${(user?.email ?? userId).split('@')[0].replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 30)}-${userId.slice(-6)}`;
@@ -69,7 +69,7 @@ export function ensureComputer(userId: string): Promise<string> {
         setStatus(userId, 'running', { orgoId: c.id });
         return c.id;
       }
-      const c = await computers.getComputer(r.orgo_id);
+      const c = await computers.getComputer(r.computer_id);
       if (c.status === 'running') {
         if (r.status !== 'running') setStatus(userId, 'running');
         return c.id;
@@ -96,7 +96,7 @@ export function ensureComputer(userId: string): Promise<string> {
     } catch (e: any) {
       if (e instanceof ComputerError && e.status === 404) {
         // Computer was deleted out from under us: forget it so the next call recreates it.
-        db.prepare("UPDATE computers SET orgo_id=NULL, status='absent' WHERE user_id=?").run(userId);
+        db.prepare("UPDATE computers SET computer_id=NULL, status='absent' WHERE user_id=?").run(userId);
         db.prepare('DELETE FROM screens WHERE user_id=?').run(userId);
       }
       setStatus(userId, 'error', { error: String(e?.message ?? e) });
@@ -210,11 +210,11 @@ export function suspendComputer(userId: string, reason = 'manual'): Promise<void
   if (existing) return existing;
   const p = (async () => {
     const r = rowFor(userId);
-    if (!r.orgo_id) return;
-    console.log(`[computer] suspend user=${userId} computer=${r.orgo_id} reason=${reason}`);
+    if (!r.computer_id) return;
+    console.log(`[computer] suspend user=${userId} computer=${r.computer_id} reason=${reason}`);
     setStatus(userId, 'suspending');
     try {
-      await computers.suspend(r.orgo_id);
+      await computers.suspend(r.computer_id);
       setStatus(userId, 'suspended');
       console.log(`[computer] suspended user=${userId}`);
     } catch (e: any) {
@@ -231,14 +231,14 @@ export function suspendComputer(userId: string, reason = 'manual'): Promise<void
 /** Refresh status from the desktop (cheap; used when the UI opens). */
 export async function refreshComputer(userId: string): Promise<ComputerState> {
   const r = rowFor(userId);
-  if (r.orgo_id) {
+  if (r.computer_id) {
     try {
-      const c = await computers.getComputer(r.orgo_id);
+      const c = await computers.getComputer(r.computer_id);
       const s = mapStatus(c.asleep ? 'suspended' : c.status);
       if (s !== r.status) setStatus(userId, s);
     } catch (e: any) {
       if (e instanceof ComputerError && e.status === 404) {
-        db.prepare("UPDATE computers SET orgo_id=NULL, status='absent' WHERE user_id=?").run(userId);
+        db.prepare("UPDATE computers SET computer_id=NULL, status='absent' WHERE user_id=?").run(userId);
         db.prepare('DELETE FROM screens WHERE user_id=?').run(userId);
       }
     }

@@ -41,7 +41,7 @@ function seed(id: string, userId = `u_${id}`): string {
 
 function seedComputer(userId: string, botId: string, screenId: string) {
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, screenId, t);
 }
 

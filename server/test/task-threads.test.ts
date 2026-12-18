@@ -219,7 +219,7 @@ test('a turn that ends on a pending question leaves the task needs_input', async
 test('a thread shell call asks, the approval names the task, and Always is a one-off', async () => {
   seed('b_tt6', true);
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt6', 'c6', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt6', 'c6', 'running', t);
   mock.method(computers, 'getComputer', async () => ({ id: 'c6', status: 'running', name: 'c6' }));
   mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
   mock.method(computers, 'bash', async () => ({ exit_code: 0, output: 'ok' }));
@@ -520,7 +520,7 @@ test('the thread Bot never enters the user bot list over the hub', () => {
 test('a blocked rule and a blocked policy row beat the restricted gate: no card, no run', async () => {
   seed('b_tt15', true);
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt15', 'c15', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt15', 'c15', 'running', t);
   mock.method(computers, 'getComputer', async () => ({ id: 'c15', status: 'running', name: 'c15' }));
   mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
   let ran = 0;
@@ -574,7 +574,7 @@ test('deleting the owner Bot takes its tasks and their threads with it', async (
 test('a thread paused on an approval is needs_input; Allow makes it working again', async () => {
   seed('b_tt18', true);
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt18', 'c18', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt18', 'c18', 'running', t);
   mock.method(computers, 'getComputer', async () => ({ id: 'c18', status: 'running', name: 'c18' }));
   mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
   let release: (() => void) | null = null;

@@ -40,7 +40,7 @@ const ctx = (userId: string, botId: string, extra: Partial<ToolCtx> = {}): ToolC
 /** Seed the running box and the bot's screen, stub computers.bash, and return the restore function. */
 function stubComputer(userId: string, botId: string, screenId: string, bashImpl: (command: string) => { exit_code: number; output?: string }): () => void {
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, screenId, t);
   const savedBash = computers.bash;
   const savedGetComputer = computers.getComputer;
@@ -286,7 +286,7 @@ test('keep_file is refused during a login wait and during a full pause', async (
 test('keep_file answers a short message, never the raw error with server paths', async () => {
   seedUser('u_kerr');
   seedBot('bot_kerr', 'u_kerr');
-  db.prepare("INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,'running',?)").run('u_kerr', 'c_kerr', now());
+  db.prepare("INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,'running',?)").run('u_kerr', 'c_kerr', now());
   const savedGetComputer = computers.getComputer;
   computers.getComputer = async () => {
     throw new Error("ENOENT: no such file or directory, open '/root/taskbot/files/data/abc.png' (cwd /srv/taskbot)");
@@ -616,12 +616,12 @@ test('the import-library route: 404 for another user, 403 cross-site, every 409,
   assert.equal(cross.status, 403);
 
   // 409: computer not running (never woken).
-  db.prepare("INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,'suspended',?)").run('u_ra', 'c_u_ra', now());
+  db.prepare("INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,'suspended',?)").run('u_ra', 'c_u_ra', now());
   const asleep = await post(ckA, 'bot_ra');
   assert.equal(asleep.status, 409);
   assert.ok((await asleep.json()).error);
   // 409: fully paused.
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_ra', 'c_u_ra', 'running', now());
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_ra', 'c_u_ra', 'running', now());
   db.prepare('INSERT INTO autonomy_settings(user_id,paused_all) VALUES (?,1)').run('u_ra');
   const paused = await post(ckA, 'bot_ra');
   assert.equal(paused.status, 409);

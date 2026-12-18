@@ -442,7 +442,7 @@ test('dismissing or completing a self-approval inbox item while paused 409s and 
 test('GET /api/desktop-files/:token while paused 409s and never wakes the computer; after the pause it serves the file', async () => {
   const { userId, cookie } = seed();
   const COMPUTER = `desk_${userId}`;
-  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, COMPUTER, 'running', now());
+  db.prepare('INSERT INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, COMPUTER, 'running', now());
   let ensures = 0;
   setFileDeps({
     ensure: async () => { ensures++; return COMPUTER; },
@@ -472,7 +472,7 @@ test('GET /api/desktop-files/:token while paused 409s and never wakes the comput
 test('POST /api/bots/:id/files/download while paused 409s and calls no computer; after the pause it exports the file', async () => {
   const { userId, botId, cookie } = seed();
   const COMPUTER = `dl_${userId}`;
-  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, COMPUTER, 'running', now());
+  db.prepare('INSERT INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, COMPUTER, 'running', now());
   let exports = 0;
   const savedExport = computers.exportFile;
   computers.exportFile = async () => { exports++; return { url: 'https://dl.test/file' }; };

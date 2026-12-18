@@ -55,8 +55,8 @@ async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: Cdp
   }
   // Never create a desktop just to search: require an existing computer row.
   // A suspended box is fine (screenFor wakes it); a missing/empty row is not.
-  const comp = db.prepare('SELECT orgo_id FROM computers WHERE user_id=?').get(ctx.userId) as any;
-  if (!comp || !comp.orgo_id) {
+  const comp = db.prepare('SELECT computer_id FROM computers WHERE user_id=?').get(ctx.userId) as any;
+  if (!comp || !comp.computer_id) {
     return { ok: false, reason: 'unavailable' };
   }
   const userId = ctx.userId;

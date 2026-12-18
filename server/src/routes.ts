@@ -641,11 +641,11 @@ api.get('/bots/:id/screenshot', async (c) => {
   const user = c.get('user');
   const b = ownBot(user.id, c.req.param('id'));
   if (!b) return c.json({ error: 'not found' }, 404);
-  const comp = db.prepare("SELECT orgo_id FROM computers WHERE user_id=? AND status='running'").get(user.id) as any;
+  const comp = db.prepare("SELECT computer_id FROM computers WHERE user_id=? AND status='running'").get(user.id) as any;
   const scr = db.prepare('SELECT screen_id FROM screens WHERE bot_id=?').get(b.id) as any;
-  if (!comp?.orgo_id || !scr) return c.body(null, 204);
+  if (!comp?.computer_id || !scr) return c.body(null, 204);
   try {
-    const s = await computers.screenshot(comp.orgo_id, scr.screen_id);
+    const s = await computers.screenshot(comp.computer_id, scr.screen_id);
     const b64 = s.image.replace(/^data:[^,]+,/, '');
     return c.body(Buffer.from(b64, 'base64'), 200, { 'Content-Type': s.mime_type ?? 'image/jpeg', 'Cache-Control': 'no-store' });
   } catch {

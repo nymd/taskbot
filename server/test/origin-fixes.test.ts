@@ -23,7 +23,7 @@ function seed(id: string, hidden = 0, name?: string) {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(`u_${id}`, `${id}@example.test`, 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)')
     .run(id, `u_${id}`, name ?? 'B', t, t, hidden);
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(`u_${id}`, `c_${id}`, 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(`u_${id}`, `c_${id}`, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(id, `u_${id}`, 'default', t);
 }
 
@@ -299,7 +299,7 @@ test('send_to_bot from a self turn refuses a hidden target', async () => {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_fx13', 'fx13@example.test', 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx13', 'u_fx13', 'BotA', t, t, 0);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx14', 'u_fx13', 'B', t, t, 1); // hidden
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx13', 'c_fx13', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx13', 'c_fx13', 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('b_fx13', 'u_fx13', 'default', t);
   setModelCallForTests(async () => ({ output: [call('send_to_bot', { bot_name: 'B', message: 'hi' }, 'c1')] }));
   await enqueue('b_fx13', { type: 'system', text: 'go', origin: 'self' });
@@ -318,7 +318,7 @@ test('send_to_bot from a user turn still reaches the target', async () => {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_fx15', 'fx15@example.test', 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx15', 'u_fx15', 'BotA', t, t, 0);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx16', 'u_fx15', 'B', t, t, 0);
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx15', 'c_fx15', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx15', 'c_fx15', 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('b_fx15', 'u_fx15', 'default', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('b_fx16', 'u_fx15', 'default', t);
   let senderCalls = 0;

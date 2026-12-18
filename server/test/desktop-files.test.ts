@@ -51,7 +51,7 @@ test('verify returns null for bad formats', () => {
 
 test('route serves the file with forced attachment headers', async () => {
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u1', 'u1@example.com', 'U1', now());
-  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u1', COMPUTER, 'running', now());
+  db.prepare('INSERT INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u1', COMPUTER, 'running', now());
   setFileDeps({
     ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' }),
@@ -146,7 +146,7 @@ test('route 410 for an expired token', async () => {
 
 test('route 404 for a computer owned by another user', async () => {
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u2', 'u2@example.com', 'U2', now());
-  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u2', 'taskbot-desktop-other', 'running', now());
+  db.prepare('INSERT INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u2', 'taskbot-desktop-other', 'running', now());
   setFileDeps({ ensure: async () => COMPUTER });
   const res = await makeApp().request(`/f/${signFileToken('taskbot-desktop-other', FILE, 60_000)}`);
   assert.equal(res.status, 404);

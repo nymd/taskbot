@@ -116,7 +116,7 @@ export function startIdleWatcher() {
   const watcher = createIdleWatcher(
     {
       now: dbNow,
-      computers: () => (db.prepare("SELECT user_id, status FROM computers WHERE orgo_id IS NOT NULL").all() as any[]).map((r) => ({ userId: r.user_id, status: r.status })),
+      computers: () => (db.prepare("SELECT user_id, status FROM computers WHERE computer_id IS NOT NULL").all() as any[]).map((r) => ({ userId: r.user_id, status: r.status })),
       anyTurnRunning: (userId) => (db.prepare('SELECT id FROM bots WHERE user_id=?').all(userId) as any[]).some((b) => isBotBusy(b.id) || getLive(b.id).isRunning),
       viewers: viewerCount,
       lastActivity: (userId) => {

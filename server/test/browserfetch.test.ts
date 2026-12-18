@@ -7,11 +7,11 @@ import { ComputerError } from '../src/computer-types.js';
 import { MIN_SEARX_RESULTS, browserSearch, browserRead, browserShot, looksBlocked, mergeResults, setBrowserTimeoutForTests } from '../src/agent/browserfetch.js';
 import type { SearchHit } from '../src/agent/browserfetch.js';
 
-function seedUser(userId: string, botId: string, name: string, orgoId: string) {
+function seedUser(userId: string, botId: string, name: string, computerId: string) {
   const t = now();
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, name, t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,1,?,?)').run(botId, userId, name, t, t);
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, orgoId, 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, computerId, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, 'default', t);
 }
 
@@ -282,11 +282,11 @@ test('browserSearch: no computer row is unavailable without waking anything', as
   assert.equal(getC.mock.calls.length, 0);
 });
 
-test('browserSearch: an empty orgo_id is unavailable without waking anything', async () => {
+test('browserSearch: an empty computer_id is unavailable without waking anything', async () => {
   const t = now();
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_empty', 'u_empty@example.test', 'Scout', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,1,?,?)').run('b_empty', 'u_empty', 'Scout', t, t);
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,NULL,?,?)').run('u_empty', 'absent', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,NULL,?,?)').run('u_empty', 'absent', t);
   const getC = mock.method(computers, 'getComputer', async () => ({ id: 'c', status: 'running', name: 'c' }));
   const out = await browserSearch({ userId: 'u_empty', botId: 'b_empty' }, 'red shoes', 5);
   assert.deepEqual(out, { ok: false, reason: 'unavailable' });
