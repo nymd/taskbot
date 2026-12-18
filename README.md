@@ -231,7 +231,7 @@ Bug reports and pull requests are welcome. Run the typecheck, build and tests, a
 
 Experimental, under active development, and not security audited. A user's Bots share one computer, including its files and browser sessions, channels too. Approvals for connected apps do not cover everything a Bot can do through its browser or shell.
 
-Some newer features have server support before they have screens: search across everything, task timelines, document comments and export, and a full pause of all work.
+Some newer features have server support before they have screens: search across everything, task timelines, and document comments and export.
 
 See the [architecture guide](docs/ARCHITECTURE.md).
 
