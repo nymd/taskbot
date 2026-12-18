@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/readme-banner.svg" alt="Taskbot — Your team. Their own computers." width="100%">
+  <img src="assets/readme-banner.svg" alt="Taskbot — Hand over the work. Keep the decisions." width="100%">
 </p>
 
 <p align="center">
   A self-hosted assistant that works on your tasks, with computer use, connected apps, memory, and voice.<br>
-  Built with Orgo and Composio.
+  Runs on your own machine, with your own model.
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@ You run it yourself, with your own model and keys. Conversations, settings, file
 
 **Hand over work**
 - **Chat and tasks.** Start a task and it runs on its own thread, with a plan and drafts to review.
-- **A real computer.** Bots browse, run shell commands and use a full Linux desktop, in local Docker containers or Orgo VMs. Watch live or take control.
+- **A real computer.** Bots browse, run shell commands and use a full Linux desktop, in local Docker containers. Watch live or take control.
 - **Connected apps.** Gmail, Google Calendar, Drive, Slack, GitHub and more through Composio.
 - **Files.** Attach PDFs, Office documents, CSVs, text and images to a message or task. Bots read them page by page and can keep files made on their computer.
 - **Teams and channels.** Bots delegate to each other and join group chats. Channels keep a topic's chats, documents, commitments and memories apart.
@@ -82,7 +82,6 @@ Set in `.env`:
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Any OpenAI-compatible server with the Responses API, local or xAI |
 | `COMPOSIO_API_KEY` | Optional: app connections and Google sign-in |
 | `ALLOWED_EMAILS` | Who may sign in. Empty allows anyone |
-| `ORGO_API_KEY`, `ORGO_WORKSPACE_ID` | Only for Orgo computers |
 | `XAI_API_KEY` | Only for xAI models or voice |
 
 [`.env.example`](.env.example) lists the rest. Then run the API and the web app:
@@ -148,7 +147,7 @@ The Docker socket gives the container root-equivalent control of the host — th
 
 ## Run it fully local
 
-Run the whole stack on one machine, without xAI or Orgo.
+Run the whole stack on one machine, without xAI.
 
 ### Model
 
@@ -175,8 +174,6 @@ Then set `SEARXNG_URL=http://127.0.0.1:8771`. Leave it empty to disable local se
 With `READER_LLM_BASE_URL` set (a second OpenAI-compatible model, vision-capable for the screenshot fallback), the bot also gets `read_pages`, which reads many pages at once and returns a short answer per page. The `READER_*` settings are listed in `.env.example`. search_web also starts reading its top results on the reader in the background (`READER_PREREAD`), so a following read_pages call on them often returns at once.
 
 ### Computers
-
-`COMPUTER_PROVIDER` defaults to `local`, or to `orgo` when it is unset and `ORGO_API_KEY` is set.
 
 Desktops run in Docker, one container per user. Build the image and give the server's user access to `docker`:
 
@@ -236,10 +233,10 @@ Experimental, under active development, and not security audited. A user's Bots 
 
 Some newer features have server support before they have screens: search across everything, task timelines, document comments and export, and a full pause of all work.
 
-See the [architecture guide](docs/ARCHITECTURE.md) and the [Orgo guide](docs/orgo-builder-guide.md).
+See the [architecture guide](docs/ARCHITECTURE.md).
 
 ## License and credits
 
 Project code is available under the [MIT license](LICENSE). Third-party artwork and trademarks retain their owners' rights; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
-Built with [xAI](https://x.ai), [Orgo](https://orgo.ai), and [Composio](https://composio.dev). This is an independent project, unaffiliated with xAI or Cursor/Anysphere.
+Built with [Composio](https://composio.dev), with optional [xAI](https://x.ai) models and voice. This is an independent project, unaffiliated with xAI or Cursor/Anysphere.
