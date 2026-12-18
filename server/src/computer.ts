@@ -23,15 +23,15 @@ function rowFor(userId: string) {
   return r;
 }
 
-function setStatus(userId: string, status: ComputerState['status'], extra: { orgoId?: string; error?: string | null } = {}) {
-  db.prepare('UPDATE computers SET status=?, computer_id=COALESCE(?, computer_id), error=?, updated_at=? WHERE user_id=?').run(status, extra.orgoId ?? null, extra.error ?? null, now(), userId);
+function setStatus(userId: string, status: ComputerState['status'], extra: { computerId?: string; error?: string | null } = {}) {
+  db.prepare('UPDATE computers SET status=?, computer_id=COALESCE(?, computer_id), error=?, updated_at=? WHERE user_id=?').run(status, extra.computerId ?? null, extra.error ?? null, now(), userId);
   hub.emit(userId, { type: 'computer', state: computerState(userId) });
 }
 
 export function computerState(userId: string): ComputerState {
   const r = rowFor(userId);
   const screens = (db.prepare('SELECT bot_id, screen_id FROM screens WHERE user_id=?').all(userId) as any[]).map((s) => ({ botId: s.bot_id, screenId: s.screen_id }));
-  return { status: r.status, orgoId: r.computer_id, error: r.error, screens };
+  return { status: r.status, computerId: r.computer_id, error: r.error, screens };
 }
 
 function mapStatus(s: string): ComputerState['status'] {
@@ -64,9 +64,9 @@ export function ensureComputer(userId: string): Promise<string> {
         const user = db.prepare('SELECT email FROM users WHERE id=?').get(userId) as any;
         const name = `taskbot-${(user?.email ?? userId).split('@')[0].replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 30)}-${userId.slice(-6)}`;
         const c = await computers.createComputer(name, `taskbot-box-${userId}`);
-        setStatus(userId, mapStatus(c.status), { orgoId: c.id });
+        setStatus(userId, mapStatus(c.status), { computerId: c.id });
         await prepareBox(c.id);
-        setStatus(userId, 'running', { orgoId: c.id });
+        setStatus(userId, 'running', { computerId: c.id });
         return c.id;
       }
       const c = await computers.getComputer(r.computer_id);

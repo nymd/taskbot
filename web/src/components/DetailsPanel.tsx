@@ -108,9 +108,9 @@ function ComputerCard({ bot }: { bot: Bot }) {
   }, [bot.id, running]);
 
   const busy = computer?.status === 'starting' || computer?.status === 'resuming' || computer?.status === 'creating';
-  // Decide from the server's provider, not orgoId's presence: a local Docker desktop stores an id
-  // too, and it is always 'taskbot-desktop-<hash>' (containerName in server/src/desktop/provider.ts).
-  const isLocal = !!computer?.orgoId?.startsWith('taskbot-desktop-');
+  // Every computer is a local Docker desktop; its id is always 'taskbot-desktop-<hash>'
+  // (containerName in server/src/desktop/provider.ts).
+  const isLocal = !!computer?.computerId?.startsWith('taskbot-desktop-');
   const asleep = !!computer && SLEEPING_STATUSES.has(computer.status);
   return (
     <div className="panel-card">

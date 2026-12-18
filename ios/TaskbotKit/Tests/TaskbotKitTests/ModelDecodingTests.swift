@@ -182,11 +182,11 @@ struct ModelDecodingTests {
 
     @Test func computerStateDecodes() throws {
         let json = """
-        {"status":"running","orgoId":"orgo_1","error":null,"screens":[{"botId":"bot_1","screenId":"default"}]}
+        {"status":"running","computerId":"c_1","error":null,"screens":[{"botId":"bot_1","screenId":"default"}]}
         """
         let state = try decodeFixture(json, as: ComputerState.self)
         #expect(state.status == .running)
-        #expect(state.orgoId == "orgo_1")
+        #expect(state.computerId == "c_1")
         #expect(state.error == nil)
         #expect(state.screens.count == 1)
         #expect(state.screens.first?.botId == "bot_1")
