@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import type { AuthVars } from '../src/lib/auth.js';
 import { db, now } from '../src/db.js';
 import { signFileToken, verifyFileToken, desktopFilesApi, setFileDeps } from '../src/desktop/files.js';
-import { OrgoError, type AgentEndpoint } from '../src/provider-types.js';
+import { ComputerError, type AgentEndpoint } from '../src/computer-types.js';
 
 const COMPUTER = 'taskbot-desktop-abc';
 const FILE = '/root/taskbot/files/b/x.html';
@@ -51,7 +51,7 @@ test('verify returns null for bad formats', () => {
 
 test('route serves the file with forced attachment headers', async () => {
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u1', 'u1@example.com', 'U1', now());
-  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u1', COMPUTER, 'running', now());
+  db.prepare('INSERT INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u1', COMPUTER, 'running', now());
   setFileDeps({
     ensure: async () => COMPUTER,
     endpoint: async () => ({ host: 'h', token: 't' }),
@@ -146,7 +146,7 @@ test('route 410 for an expired token', async () => {
 
 test('route 404 for a computer owned by another user', async () => {
   db.prepare('INSERT INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u2', 'u2@example.com', 'U2', now());
-  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u2', 'taskbot-desktop-other', 'running', now());
+  db.prepare('INSERT INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u2', 'taskbot-desktop-other', 'running', now());
   setFileDeps({ ensure: async () => COMPUTER });
   const res = await makeApp().request(`/f/${signFileToken('taskbot-desktop-other', FILE, 60_000)}`);
   assert.equal(res.status, 404);
@@ -171,11 +171,11 @@ test('route propagates upstream download errors', async () => {
   setFileDeps({ ensure: async () => COMPUTER });
 });
 
-test('route propagates endpoint OrgoError status', async () => {
+test('route propagates endpoint ComputerError status', async () => {
   setFileDeps({
     ensure: async () => COMPUTER,
     endpoint: async () => {
-      throw new OrgoError(409, 'conflict', 'desktop is busy');
+      throw new ComputerError(409, 'conflict', 'desktop is busy');
     },
     fileStream: async () => new Response('x', { status: 200 }),
   });

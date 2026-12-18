@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { requireUser, type AuthVars } from './lib/auth.js';
 import { db, now } from './db.js';
 import { ensureComputer, existingComputerId } from './computer.js';
-import { orgo, OrgoError } from './orgo.js';
+import { computers } from './desktop/provider.js';
+import { ComputerError } from './computer-types.js';
 import { fileItem, resolveByKey } from './inbox.js';
 import { isFullyPaused } from './agent/origin.js';
 import './p2-schema.js';
@@ -33,7 +34,7 @@ export function setDelegationsDirForTests(dir: string | null): void {
   DELEGATIONS_DIR = dir ?? '/root/taskbot/delegations';
 }
 
-/** Test seam: replace the computer runner; null restores the default (Orgo bash). */
+/** Test seam: replace the computer runner; null restores the default (desktop bash). */
 export function setRunnerForTests(runner: Runner | null): void {
   runnerOverride = runner;
 }
@@ -44,13 +45,13 @@ class ComputerGoneError extends Error {}
 const COMPUTER_GONE = 'the computer this ran on no longer exists';
 
 function isComputerGone(e: unknown): boolean {
-  return e instanceof ComputerGoneError || (e instanceof OrgoError && e.status === 404);
+  return e instanceof ComputerGoneError || (e instanceof ComputerError && e.status === 404);
 }
 
 const defaultRunner: Runner = async (userId, command, timeoutSec, allowProvision = false) => {
   const computerId = allowProvision ? await ensureComputer(userId) : existingComputerId(userId);
   if (!computerId) throw new ComputerGoneError();
-  return orgo.bash(computerId, undefined, command, timeoutSec);
+  return computers.bash(computerId, undefined, command, timeoutSec);
 };
 
 async function run(userId: string, command: string, timeoutSec: number, allowProvision = false): Promise<{ output: string; exit_code: number }> {

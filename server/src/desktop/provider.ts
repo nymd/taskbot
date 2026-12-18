@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { env } from '../env.js';
-import { OrgoError, type ComputerProvider, type OrgoComputer, type ExportResult, type VncTarget } from '../provider-types.js';
+import { ComputerError, type Computer, type ComputerProvider, type ExportResult, type VncTarget } from '../computer-types.js';
 import { agent } from './agent-client.js';
 import { desktopEndpoint, desktopSecrets, forgetEndpoint } from './endpoint.js';
 import { DockerError, docker, ensureNetwork, inspectContainer } from './docker.js';
@@ -20,8 +20,8 @@ function mapStatus(status: string): string {
   return 'starting';
 }
 
-function missingDesktop(id: string): OrgoError {
-  return new OrgoError(404, 'not_found', `Desktop ${id} not found`);
+function missingDesktop(id: string): ComputerError {
+  return new ComputerError(404, 'not_found', `Desktop ${id} not found`);
 }
 
 /** Map a docker "No such container/object" error to a 404 so callers forget deleted desktops. */
@@ -30,7 +30,7 @@ function notFoundIfMissing(id: string, e: unknown): never {
   throw e;
 }
 
-const computerFrom = (id: string, info: { status: string }): OrgoComputer => ({
+const computerFrom = (id: string, info: { status: string }): Computer => ({
   id,
   name: id,
   status: mapStatus(info.status),
@@ -38,7 +38,7 @@ const computerFrom = (id: string, info: { status: string }): OrgoComputer => ({
   asleep: null,
 });
 
-async function getComputer(id: string): Promise<OrgoComputer> {
+async function getComputer(id: string): Promise<Computer> {
   const info = await inspectContainer(id);
   if (!info) throw missingDesktop(id);
   return computerFrom(id, info);
@@ -53,13 +53,13 @@ async function waitHealthy(id: string): Promise<void> {
       const ep = await desktopEndpoint(id);
       healthy = await agent.health(ep);
     } catch (e) {
-      if (!(e instanceof OrgoError && e.status === 409)) throw e;
+      if (!(e instanceof ComputerError && e.status === 409)) throw e;
     }
     if (healthy) return;
     if (Date.now() + 500 > deadline) break;
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new OrgoError(504, 'timeout', `Desktop ${id} did not become ready`);
+  throw new ComputerError(504, 'timeout', `Desktop ${id} did not become ready`);
 }
 
 const runArgs = (id: string, name: string): string[] => [
@@ -76,7 +76,7 @@ const runArgs = (id: string, name: string): string[] => [
   env.desktopImage,
 ];
 
-async function createFresh(id: string, name: string): Promise<OrgoComputer> {
+async function createFresh(id: string, name: string): Promise<Computer> {
   await ensureNetwork();
   try {
     await docker(runArgs(id, name), {
@@ -85,11 +85,11 @@ async function createFresh(id: string, name: string): Promise<OrgoComputer> {
     });
   } catch (e) {
     if (e instanceof DockerError && /Unable to find image|pull access denied/.test(e.stderr)) {
-      throw new OrgoError(500, 'no_image', `Desktop image ${env.desktopImage} not found: run npm run desktop:build`);
+      throw new ComputerError(500, 'no_image', `Desktop image ${env.desktopImage} not found: run npm run desktop:build`);
     }
     if (e instanceof DockerError && /is already in use/.test(e.stderr)) {
       const info = await inspectContainer(id);
-      if (info) return localDesktop.resume(id);
+      if (info) return computers.resume(id);
       throw e;
     }
     throw e;
@@ -98,14 +98,12 @@ async function createFresh(id: string, name: string): Promise<OrgoComputer> {
   return getComputer(id);
 }
 
-export const localDesktop: ComputerProvider = {
-  workspaces: async () => [{ id: 'local', name: 'Local Docker' }],
-
+export const computers: ComputerProvider = {
   createComputer: async (name, key) => {
     const id = containerName(key);
     const existing = await inspectContainer(id);
     if (existing) {
-      await localDesktop.resume(id);
+      await computers.resume(id);
       return getComputer(id);
     }
     return createFresh(id, name);
@@ -185,7 +183,7 @@ export const localDesktop: ComputerProvider = {
     let port = 5900;
     if (screen !== 'default' && screen !== '') {
       const m = /^screen-([123])$/.exec(screen);
-      if (!m) throw new OrgoError(404, 'unknown_screen', `Desktop ${id} has no screen ${screen}`);
+      if (!m) throw new ComputerError(404, 'unknown_screen', `Desktop ${id} has no screen ${screen}`);
       port = 5900 + Number(m[1]);
     }
     const ep = await desktopEndpoint(id);

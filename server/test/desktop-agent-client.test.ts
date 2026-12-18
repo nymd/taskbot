@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agent, setAgentFetch } from '../src/desktop/agent-client.js';
-import { OrgoError, type AgentEndpoint } from '../src/provider-types.js';
+import { ComputerError, type AgentEndpoint } from '../src/computer-types.js';
 
 const ep: AgentEndpoint = { host: '10.0.0.5', token: 't' };
 
@@ -81,21 +81,21 @@ test('cdpFetch returns an ok:false body without throwing', async () => {
   setAgentFetch(null);
 });
 
-test('cdpFetch rejects with OrgoError 400 on a 400 response', async () => {
+test('cdpFetch rejects with ComputerError 400 on a 400 response', async () => {
   stub(() => new Response('{"error":"bad request"}', { status: 400 }));
   await assert.rejects(
     () => agent.cdpFetch(ep, undefined, { mode: 'search', bot_id: 'b', query: 'q' }),
-    (e: unknown) => e instanceof OrgoError && e.status === 400,
+    (e: unknown) => e instanceof ComputerError && e.status === 400,
   );
   setAgentFetch(null);
 });
 
-test('non-2xx rejects with OrgoError carrying the upstream error', async () => {
+test('non-2xx rejects with ComputerError carrying the upstream error', async () => {
   stub(() => new Response('{"error":"unknown screen"}', { status: 404 }));
   await assert.rejects(
     () => agent.getScreen(ep, 'screen-9'),
     (e: unknown) =>
-      e instanceof OrgoError && e.status === 404 && e.message === 'Desktop GET /screens/screen-9: unknown screen',
+      e instanceof ComputerError && e.status === 404 && e.message === 'Desktop GET /screens/screen-9: unknown screen',
   );
   setAgentFetch(null);
 });
@@ -108,13 +108,13 @@ test('deleteScreen with 204 resolves undefined', async () => {
   setAgentFetch(null);
 });
 
-test('fetch failure rejects with OrgoError 502', async () => {
+test('fetch failure rejects with ComputerError 502', async () => {
   stub(() => {
     throw new Error('boom');
   });
   await assert.rejects(
     () => agent.listScreens(ep),
-    (e: unknown) => e instanceof OrgoError && e.status === 502,
+    (e: unknown) => e instanceof ComputerError && e.status === 502,
   );
   setAgentFetch(null);
 });

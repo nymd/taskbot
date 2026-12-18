@@ -1,7 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { WebSocketServer } from 'ws';
 import { openUpstream } from '../src/vnc-upstream.js';
 import type { Upstream } from '../src/vnc-upstream.js';
 
@@ -50,23 +49,6 @@ function tcpEchoServer(onEnd?: () => void): Promise<{ port: number; close: () =>
   });
 }
 
-/** WebSocket echo server: sends the 12-byte greeting as a binary frame, echoes the rest. */
-function wsEchoServer(): Promise<{ port: number; close: () => void }> {
-  return new Promise((resolve) => {
-    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
-    wss.on('connection', (ws) => {
-      ws.send(GREETING, { binary: true });
-      ws.on('message', (data) => ws.send(data, { binary: true }));
-    });
-    wss.on('listening', () => {
-      const port = (wss.address() as net.AddressInfo).port;
-      const close = () => wss.close();
-      servers.push({ close });
-      resolve({ port, close });
-    });
-  });
-}
-
 /** Assert the full upstream contract against a running echo server. */
 async function assertUpstream(u: Upstream, chunks: Buffer[], sawEnd: () => Promise<void>, closeServer: () => void) {
   await waitUntil(() => Buffer.concat(chunks).length >= GREETING.length);
@@ -89,7 +71,7 @@ test('openUpstream tcp: greeting, echo, isOpen, close', async () => {
   const { port, close } = await tcpEchoServer(() => { endCalled = true; });
   const chunks: Buffer[] = [];
   const u = await openUpstream(
-    { kind: 'local', host: '127.0.0.1', port, password: 'x' },
+    { kind: 'tcp', host: '127.0.0.1', port, password: 'x' },
     (b) => chunks.push(b),
     () => {},
     () => {},
@@ -101,22 +83,10 @@ test('openUpstream tcp: rejects on a port with nothing listening', async () => {
   const port = await freePort();
   await assert.rejects(
     () => openUpstream(
-      { kind: 'local', host: '127.0.0.1', port, password: 'x' },
+      { kind: 'tcp', host: '127.0.0.1', port, password: 'x' },
       () => {},
       () => {},
       () => {},
     ),
   );
-});
-
-test('openUpstream ws: greeting, echo, isOpen, close', async () => {
-  const { port, close } = await wsEchoServer();
-  const chunks: Buffer[] = [];
-  const u = await openUpstream(
-    { kind: 'ws', url: `ws://127.0.0.1:${port}`, password: 'x' },
-    (b) => chunks.push(b),
-    () => {},
-    () => {},
-  );
-  await assertUpstream(u, chunks, async () => {}, close);
 });

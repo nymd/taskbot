@@ -8,7 +8,7 @@ import { setFullPause, setPaused } from '../src/agent/origin.js';
 import { sweepConversationTitles, setTitleGenerator } from '../src/conversation-titles.js';
 import { consolidateBot, maybeCompact, setConsolidateLlmForTests, setSummaryLlmForTests } from '../src/agent/memory.js';
 import { delegationsTick, setRunnerForTests, type Runner } from '../src/delegations.js';
-import { OrgoError } from '../src/orgo.js';
+import { ComputerError } from '../src/computer-types.js';
 
 // The title sweep filters on bots.hidden / bots.kind; make sure those columns exist.
 initSubagents();
@@ -273,7 +273,7 @@ test('delegationsTick: a paused run whose computer is gone fails as gone', async
   seedRow('d_fp_g', 'u_fp_g');
   setFullPause('u_fp_g', true);
   handler = (call) => {
-    if (call.command.includes('/cancel')) throw new OrgoError(404, 'not_found', 'no computer');
+    if (call.command.includes('/cancel')) throw new ComputerError(404, 'not_found', 'no computer');
     return { output: 'none\n---\n', exit_code: 0 };
   };
 

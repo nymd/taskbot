@@ -12,15 +12,15 @@ import { initSubagents } from '../src/agent/subagents.js';
 
 initSubagents();
 
-function seedUser(userId: string, botId: string, name: string, orgoId: string) {
+function seedUser(userId: string, botId: string, name: string, computerId: string) {
   const t = now();
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(userId, `${userId}@example.test`, name, t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,is_primary,created_at,updated_at) VALUES (?,?,?,1,?,?)').run(botId, userId, name, t, t);
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, orgoId, 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, computerId, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, 'default', t);
 }
 
-seedUser('rp-u', 'rp-bot', 'RP', 'rp-orgo');
+seedUser('rp-u', 'rp-bot', 'RP', 'rp-desk');
 const ctx: ToolCtx = { userId: 'rp-u', botId: 'rp-bot', depth: 0, enqueueBotMessage: () => {} };
 
 const savedEnv = {

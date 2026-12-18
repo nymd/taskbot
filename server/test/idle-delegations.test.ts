@@ -20,7 +20,7 @@ function seedUser(id: string): void {
 }
 
 function seedComputer(userId: string): void {
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `orgo_${userId}`, 'running', T0);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', T0);
 }
 
 function seedDelegation(id: string, userId: string, status: string, updatedAt: number): void {
@@ -33,7 +33,7 @@ function seedDelegation(id: string, userId: string, status: string, updatedAt: n
 function deps(suspended: string[]): IdleDeps {
   return {
     now: () => clock,
-    computers: () => (db.prepare('SELECT user_id, status FROM computers WHERE orgo_id IS NOT NULL').all() as any[]).map((r) => ({ userId: r.user_id, status: r.status })),
+    computers: () => (db.prepare('SELECT user_id, status FROM computers WHERE computer_id IS NOT NULL').all() as any[]).map((r) => ({ userId: r.user_id, status: r.status })),
     anyTurnRunning: () => false,
     viewers: () => 0,
     lastActivity: (userId) => {

@@ -116,8 +116,8 @@ filesApi.post('/import-library', bodyLimit({ maxSize: 4096, onError: (c) => c.js
   if (isFullyPaused(user.id)) return c.json({ error: 'The bot is paused.' }, 409);
   if (openLoginWait(user.id)) return c.json({ error: 'The user is signing in on the computer.' }, 409);
   if (importing.has(user.id)) return c.json({ error: 'An import is already running.' }, 409);
-  const comp = db.prepare('SELECT orgo_id,status FROM computers WHERE user_id=?').get(user.id) as any;
-  const computerId = comp?.status === 'running' ? comp.orgo_id : null;
+  const comp = db.prepare('SELECT computer_id,status FROM computers WHERE user_id=?').get(user.id) as any;
+  const computerId = comp?.status === 'running' ? comp.computer_id : null;
   if (!computerId) return c.json({ error: 'The computer is not running.' }, 409);
   const scr = db.prepare('SELECT screen_id FROM screens WHERE bot_id=?').get(botId) as any;
   importing.add(user.id);

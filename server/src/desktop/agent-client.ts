@@ -1,4 +1,4 @@
-import { OrgoError, DESKTOP_AGENT_PORT, type AgentEndpoint, type OrgoScreen, type BashResult, type ScreenshotResult, type CdpFetchRequest, type CdpFetchResponse } from '../provider-types.js';
+import { ComputerError, DESKTOP_AGENT_PORT, type AgentEndpoint, type ComputerScreen, type BashResult, type ScreenshotResult, type CdpFetchRequest, type CdpFetchResponse } from '../computer-types.js';
 
 let agentFetch: typeof fetch | null = null;
 
@@ -40,7 +40,7 @@ async function call(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err: any) {
-    throw new OrgoError(502, 'unreachable', `Desktop ${method} ${path}: ${err.message}`);
+    throw new ComputerError(502, 'unreachable', `Desktop ${method} ${path}: ${err.message}`);
   }
   if (res.status === 204) return undefined;
   const text = await res.text().catch(() => '');
@@ -51,7 +51,7 @@ async function call(
     } catch {
       body = undefined;
     }
-    throw new OrgoError(res.status, undefined, `Desktop ${method} ${path}: ${body?.error ?? res.statusText}`, body);
+    throw new ComputerError(res.status, undefined, `Desktop ${method} ${path}: ${body?.error ?? res.statusText}`, body);
   }
   if (!text) return undefined;
   try {
@@ -80,14 +80,14 @@ export const agent = {
       return false;
     }
   },
-  listScreens: async (ep: AgentEndpoint): Promise<OrgoScreen[]> => {
+  listScreens: async (ep: AgentEndpoint): Promise<ComputerScreen[]> => {
     const body = await call(ep, 'GET', '/screens');
     return body?.screens ?? [];
   },
-  createScreen: async (ep: AgentEndpoint): Promise<OrgoScreen> => {
+  createScreen: async (ep: AgentEndpoint): Promise<ComputerScreen> => {
     return call(ep, 'POST', '/screens', { body: {} });
   },
-  getScreen: (ep: AgentEndpoint, screen: string): Promise<OrgoScreen> =>
+  getScreen: (ep: AgentEndpoint, screen: string): Promise<ComputerScreen> =>
     call(ep, 'GET', `/screens/${encodeURIComponent(screen)}`),
   deleteScreen: (ep: AgentEndpoint, screen: string): Promise<void> =>
     call(ep, 'DELETE', `/screens/${encodeURIComponent(screen)}`),
@@ -119,7 +119,7 @@ export const agent = {
         signal: ctrl.signal,
       });
     } catch (err: any) {
-      throw new OrgoError(502, 'unreachable', `Desktop GET /files: ${err.message}`);
+      throw new ComputerError(502, 'unreachable', `Desktop GET /files: ${err.message}`);
     } finally {
       clearTimeout(timer);
     }

@@ -1,13 +1,13 @@
 /** Port the in-desktop agent HTTP API listens on. */
 export const DESKTOP_AGENT_PORT = 7400;
 
-export class OrgoError extends Error {
+export class ComputerError extends Error {
   constructor(public status: number, public code: string | undefined, message: string, public body?: unknown) {
     super(message);
   }
 }
 
-export interface OrgoComputer {
+export interface Computer {
   id: string;
   instance_id?: string;
   status: string;
@@ -17,7 +17,7 @@ export interface OrgoComputer {
   asleep?: { where: 'host' | 'storage'; waking?: { expected_seconds?: number } } | null;
 }
 
-export interface OrgoScreen { id: string; display: string; width: number; height: number; default: boolean }
+export interface ComputerScreen { id: string; display: string; width: number; height: number; default: boolean }
 
 export interface BashResult { success: boolean; output: string; exit_code: number }
 
@@ -34,29 +34,21 @@ export type CdpFetchResponse =
   | { ok: true; mode: 'shot'; title: string; url: string; image: string }
   | { ok: false; reason: 'no_chrome' | 'captcha' | 'timeout' | 'unsafe_url' | 'error'; detail?: string; url?: string };
 
-export type VncTarget =
-  | { kind: 'ws'; url: string; password: string }
-  | { kind: 'tcp'; host: string; port: number; password: string };
-
-/** Pick the implementation for a provider kind. */
-export function selectProvider<T>(kind: 'local' | 'orgo', cloud: T, local: T): T {
-  return kind === 'orgo' ? cloud : local;
-}
+export type VncTarget = { kind: 'tcp'; host: string; port: number; password: string };
 
 /** How to reach a desktop's in-container agent API. */
 export interface AgentEndpoint { host: string; token: string }
 
 export interface ComputerProvider {
-  workspaces(): Promise<any>;
-  createComputer(name: string, idempotencyKey: string): Promise<OrgoComputer>;
-  getComputer(id: string): Promise<OrgoComputer>;
+  createComputer(name: string, idempotencyKey: string): Promise<Computer>;
+  getComputer(id: string): Promise<Computer>;
   start(id: string): Promise<any>;
   resume(id: string): Promise<any>;
   suspend(id: string): Promise<any>;
   vncPassword(id: string): Promise<{ password: string; desktop_api_token: string }>;
-  listScreens(id: string): Promise<OrgoScreen[]>;
-  createScreen(id: string): Promise<OrgoScreen>;
-  getScreen(id: string, screen: string): Promise<OrgoScreen>;
+  listScreens(id: string): Promise<ComputerScreen[]>;
+  createScreen(id: string): Promise<ComputerScreen>;
+  getScreen(id: string, screen: string): Promise<ComputerScreen>;
   deleteScreen(id: string, screen: string): Promise<void>;
   screenshot(id: string, screen?: string): Promise<ScreenshotResult>;
   click(id: string, screen: string | undefined, b: { x: number; y: number; button?: string; double?: boolean }): Promise<void>;

@@ -11,7 +11,7 @@ import { setPaused } from '../src/agent/origin.js';
 import { TOOLS, toolMap, type ToolCtx } from '../src/agent/tools.js';
 import { checkAfterAction, captchaAwaiting, handOff, captchaTick, clearCaptchaWait } from '../src/agent/captcha.js';
 import { recoverFromRestart } from '../src/reliability.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import {
   LOGIN_WAIT_GATED_TOOLS,
   LOGIN_WAIT_REFUSAL,
@@ -41,7 +41,7 @@ function seed(id: string, userId = `u_${id}`): string {
 
 function seedComputer(userId: string, botId: string, screenId: string) {
   const t = now();
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, screenId, t);
 }
 
@@ -162,8 +162,8 @@ test('request_login posts a login card and ends the turn', async () => {
 test('a batch of request_login and computer_screenshot does not run the screenshot', async () => {
   seed('b_lw_batch');
   let shots = 0;
-  const savedShot = orgo.screenshot;
-  orgo.screenshot = async () => {
+  const savedShot = computers.screenshot;
+  computers.screenshot = async () => {
     shots++;
     return { image: 'aGVsbG8=', mime_type: 'image/jpeg', width: 10, height: 10 };
   };
@@ -181,7 +181,7 @@ test('a batch of request_login and computer_screenshot does not run the screensh
     assert.ok(!historyOf('b_lw_batch').some((items: any[]) => JSON.stringify(items).includes('Current screen.')), 'no screenshot output');
     assert.equal(openLoginWait('u_b_lw_batch'), true);
   } finally {
-    orgo.screenshot = savedShot;
+    computers.screenshot = savedShot;
   }
 });
 
@@ -190,8 +190,8 @@ test('an open wait refuses gated tools on every bot of the user, even a parallel
   seed('b_lw_gate_b', 'u_lw_gate');
   insertWait('u_lw_gate', 'b_lw_gate_a', now());
   let bashCalls = 0;
-  const savedBash = orgo.bash;
-  orgo.bash = async () => {
+  const savedBash = computers.bash;
+  computers.bash = async () => {
     bashCalls++;
     return { exit_code: 0, output: 'hi', success: true };
   };
@@ -211,7 +211,7 @@ test('an open wait refuses gated tools on every bot of the user, even a parallel
     const outputs = historyOf('b_lw_gate_a').flatMap((items: any[]) => items).filter((it: any) => it.type === 'function_call_output');
     assert.ok(outputs.some((o: any) => o.output === LOGIN_WAIT_REFUSAL));
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
   }
 });
 
@@ -220,12 +220,12 @@ test("another user's bot is unaffected by an open wait", async () => {
   seed('b_lw_other_b', 'u_lw_other_b');
   insertWait('u_lw_other_a', 'b_lw_other_a', now());
   seedComputer('u_lw_other_b', 'b_lw_other_b', 'screen-lw-other');
-  const savedBash = orgo.bash;
-  const savedGetComputer = orgo.getComputer;
-  const savedGetScreen = orgo.getScreen;
-  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
-  orgo.getScreen = async () => ({ id: 'screen-lw-other', display: ':1', width: 1280, height: 800, default: false });
-  orgo.bash = async () => ({ exit_code: 0, output: 'hello-world', success: true });
+  const savedBash = computers.bash;
+  const savedGetComputer = computers.getComputer;
+  const savedGetScreen = computers.getScreen;
+  computers.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
+  computers.getScreen = async () => ({ id: 'screen-lw-other', display: ':1', width: 1280, height: 800, default: false });
+  computers.bash = async () => ({ exit_code: 0, output: 'hello-world', success: true });
   try {
     script([[call('shell', { command: 'echo hi' }, 'c1')], [msg('x')]]);
     await enqueue('b_lw_other_b', { type: 'user', text: 'go' });
@@ -234,9 +234,9 @@ test("another user's bot is unaffected by an open wait", async () => {
     assert.ok(!outputs.some((o: any) => o.output === LOGIN_WAIT_REFUSAL));
     assert.equal(openLoginWait('u_lw_other_b'), false);
   } finally {
-    orgo.bash = savedBash;
-    orgo.getComputer = savedGetComputer;
-    orgo.getScreen = savedGetScreen;
+    computers.bash = savedBash;
+    computers.getComputer = savedGetComputer;
+    computers.getScreen = savedGetScreen;
   }
 });
 
@@ -303,8 +303,8 @@ test('a click that opens a wait mid-call leaves no handoff row with the host and
   seedComputer('u_b_lw_handoff', 'b_lw_handoff', 'screen-lw-handoff');
   const savedAutopass = env.captchaAutopassSec;
   env.captchaAutopassSec = 0;
-  const savedBash = orgo.bash;
-  orgo.bash = async () => ({ exit_code: 0, success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Just a moment...', url: 'https://shop.example.com/' }]) });
+  const savedBash = computers.bash;
+  computers.bash = async () => ({ exit_code: 0, success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Just a moment...', url: 'https://shop.example.com/' }]) });
   const savedClick = toolMap.get('computer_click')!.impl;
   toolMap.get('computer_click')!.impl = async (_a, ctx) => {
     insertWait(ctx.userId, ctx.botId, now());
@@ -321,7 +321,7 @@ test('a click that opens a wait mid-call leaves no handoff row with the host and
     assert.ok(!JSON.stringify(outputs).includes('fresh screenshot'), 'the retaken screenshot never reaches the model');
   } finally {
     toolMap.get('computer_click')!.impl = savedClick;
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     env.captchaAutopassSec = savedAutopass;
   }
 });
@@ -333,8 +333,8 @@ test('a login wait that opens during the captcha retake leaves no handoff row an
   seedComputer('u_b_lw_retake', 'b_lw_retake', 'screen-lw-retake');
   const savedAutopass = env.captchaAutopassSec;
   env.captchaAutopassSec = 0;
-  const savedBash = orgo.bash;
-  orgo.bash = cloudflareBash;
+  const savedBash = computers.bash;
+  computers.bash = cloudflareBash;
   try {
     const ctx: ToolCtx = { userId: 'u_b_lw_retake', botId: 'b_lw_retake', enqueueBotMessage: () => {}, depth: 0, origin: 'user', callStartedAt: now() };
     const res = await checkAfterAction(ctx, { output: 'Clicked.' }, async () => {
@@ -346,7 +346,7 @@ test('a login wait that opens during the captcha retake leaves no handoff row an
     assert.ok(!msgs.some((r) => JSON.stringify(r.body).includes('shop.example.com')), 'no handoff row carries the host');
     assert.equal(captchaAwaiting('b_lw_retake'), null, 'no watcher was started');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     env.captchaAutopassSec = savedAutopass;
     clearCaptchaWait('b_lw_retake');
   }
@@ -357,8 +357,8 @@ test('a login wait opened and already done inside the captcha retake also leaves
   seedComputer('u_b_lw_retake2', 'b_lw_retake2', 'screen-lw-retake2');
   const savedAutopass = env.captchaAutopassSec;
   env.captchaAutopassSec = 0;
-  const savedBash = orgo.bash;
-  orgo.bash = cloudflareBash;
+  const savedBash = computers.bash;
+  computers.bash = cloudflareBash;
   try {
     const ctx: ToolCtx = { userId: 'u_b_lw_retake2', botId: 'b_lw_retake2', enqueueBotMessage: () => {}, depth: 0, origin: 'user', callStartedAt: now() };
     const res = await checkAfterAction(ctx, { output: 'Clicked.' }, async () => {
@@ -371,7 +371,7 @@ test('a login wait opened and already done inside the captcha retake also leaves
     assert.ok(!msgs.some((r) => JSON.stringify(r.body).includes('shop.example.com')), 'no handoff row carries the host');
     assert.equal(captchaAwaiting('b_lw_retake2'), null, 'no watcher was started');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     env.captchaAutopassSec = savedAutopass;
     clearCaptchaWait('b_lw_retake2');
   }
@@ -381,8 +381,8 @@ test('the captcha watcher is dropped while the user has an open login wait', asy
   seed('b_lw_wdrop');
   seedComputer('u_b_lw_wdrop', 'b_lw_wdrop', 'screen-lw-wdrop');
   let probes = 0;
-  const savedBash = orgo.bash;
-  orgo.bash = async () => {
+  const savedBash = computers.bash;
+  computers.bash = async () => {
     probes++;
     return { exit_code: 0, success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Home', url: 'https://example.com/' }]) };
   };
@@ -396,7 +396,7 @@ test('the captcha watcher is dropped while the user has an open login wait', asy
     assert.equal(probes, 0, 'the browser was not probed during the sign-in');
     assert.equal(captchaAwaiting('b_lw_wdrop'), null, 'the watcher was dropped');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('b_lw_wdrop');
   }
 });

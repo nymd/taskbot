@@ -1,11 +1,11 @@
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { containerName, localDesktop } from '../src/desktop/provider.js';
+import { containerName, computers } from '../src/desktop/provider.js';
 import { desktopEndpoint, desktopSecrets, resetEndpointCacheForTests as resetEndpoint } from '../src/desktop/endpoint.js';
 import { inspectContainer, setDockerExec, resetDockerCachesForTests as resetDocker } from '../src/desktop/docker.js';
 import { agent } from '../src/desktop/agent-client.js';
 import { env } from '../src/env.js';
-import { OrgoError } from '../src/provider-types.js';
+import { ComputerError } from '../src/computer-types.js';
 
 const ID = containerName('k');
 const IP = '10.88.0.10';
@@ -58,11 +58,6 @@ test('desktopSecrets are deterministic, distinct, and well-formed', () => {
   assert.notEqual(a.vncPassword, b.vncPassword);
 });
 
-test('workspaces returns the local workspace', async () => {
-  const ws = await localDesktop.workspaces();
-  assert.equal(ws[0].id, 'local');
-});
-
 test('getComputer maps docker statuses to computer statuses', async () => {
   const cases: Array<[string, string]> = [
     ['running', 'running'],
@@ -74,7 +69,7 @@ test('getComputer maps docker statuses to computer statuses', async () => {
   ];
   for (const [status, want] of cases) {
     dockerMock = fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult(status) } : undefined));
-    const c = await localDesktop.getComputer(ID);
+    const c = await computers.getComputer(ID);
     assert.equal(c.status, want, `status ${status}`);
     assert.equal(c.id, ID);
     assert.equal(c.name, ID);
@@ -84,14 +79,14 @@ test('getComputer maps docker statuses to computer statuses', async () => {
 test('getComputer on a missing container rejects with 404', async () => {
   fakeDocker((args) => (args[0] === 'inspect' ? { code: 1, stderr: 'Error: No such container: xyz' } : undefined));
   await assert.rejects(
-    () => localDesktop.getComputer(ID),
-    (e: unknown) => e instanceof OrgoError && e.status === 404,
+    () => computers.getComputer(ID),
+    (e: unknown) => e instanceof ComputerError && e.status === 404,
   );
 });
 
 test('getComputer with an unknown status maps to starting', async () => {
   fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('weird-state') } : undefined));
-  assert.equal((await localDesktop.getComputer(ID)).status, 'starting');
+  assert.equal((await computers.getComputer(ID)).status, 'starting');
 });
 
 test('createComputer on a fresh system creates the network and the container', async () => {
@@ -104,7 +99,7 @@ test('createComputer on a fresh system creates the network and the container', a
     return {};
   });
   const secrets = desktopSecrets(ID);
-  const c = await localDesktop.createComputer('n', 'k');
+  const c = await computers.createComputer('n', 'k');
   assert.equal(c.id, ID);
   assert.equal(c.status, 'running');
 
@@ -142,7 +137,7 @@ test('createComputer creates the network on Docker 29 "not found" stderr', async
     if (cmd === 'run') { started = true; return {}; }
     return {};
   });
-  await localDesktop.createComputer('n', 'k');
+  await computers.createComputer('n', 'k');
   assert.equal(dockerMock.find('network', 'create').length, 1, 'network create was called');
   assert.ok(dockerMock.find('network', 'create')[0].args.join(' ').includes('com.docker.network.bridge.name=gb-desktops'));
 });
@@ -156,7 +151,7 @@ test('createComputer falls through when the name is already in use', async () =>
     if (cmd === 'run') { runCalled = true; return { code: 125, stderr: 'docker: Error response from daemon: container name "xyz" is already in use' }; }
     return {};
   });
-  const c = await localDesktop.createComputer('n', 'k');
+  const c = await computers.createComputer('n', 'k');
   assert.equal(c.id, ID);
   assert.equal(c.status, 'running');
 });
@@ -169,7 +164,7 @@ test('createComputer resumes an existing paused container behind an in-use name'
     if (cmd === 'run') return { code: 125, stderr: 'docker: Error response from daemon: container name "xyz" is already in use' };
     return {};
   });
-  await localDesktop.createComputer('n', 'k');
+  await computers.createComputer('n', 'k');
   assert.equal(dockerMock.find('unpause').length, 1, 'resumed the existing paused container');
 });
 
@@ -182,8 +177,8 @@ test('createComputer with a missing image rejects with a build hint', async () =
     return {};
   });
   await assert.rejects(
-    () => localDesktop.createComputer('n', 'k'),
-    (e: unknown) => e instanceof OrgoError && e.status === 500 && e.message.includes('npm run desktop:build'),
+    () => computers.createComputer('n', 'k'),
+    (e: unknown) => e instanceof ComputerError && e.status === 500 && e.message.includes('npm run desktop:build'),
   );
 });
 
@@ -194,7 +189,7 @@ test('resume unpause when paused, start when exited; start on a missing containe
     if (cmd === 'inspect') return { stdout: inspectResult('paused') };
     return {};
   });
-  await localDesktop.resume(ID);
+  await computers.resume(ID);
   assert.equal(dockerMock.find('unpause').length, 1, 'unpause was called');
 
   dockerMock = fakeDocker((args) => {
@@ -203,13 +198,13 @@ test('resume unpause when paused, start when exited; start on a missing containe
     if (cmd === 'inspect') return { stdout: inspectResult('exited') };
     return {};
   });
-  await localDesktop.resume(ID);
+  await computers.resume(ID);
   assert.equal(dockerMock.find('start').length, 1, 'start was called for an exited container');
 
   fakeDocker((args) => (args[0] === 'start' ? { code: 1, stderr: 'Error: No such container: xyz' } : undefined));
   await assert.rejects(
-    () => localDesktop.start(ID),
-    (e: unknown) => e instanceof OrgoError && e.status === 404,
+    () => computers.start(ID),
+    (e: unknown) => e instanceof ComputerError && e.status === 404,
   );
 });
 
@@ -220,7 +215,7 @@ test('suspend pauses a running container and is a no-op when paused', async () =
     if (cmd === 'inspect') return { stdout: inspectResult('running') };
     return {};
   });
-  await localDesktop.suspend(ID);
+  await computers.suspend(ID);
   assert.equal(dockerMock.find('pause').length, 1, 'pause was called');
 
   dockerMock = fakeDocker((args) => {
@@ -230,20 +225,20 @@ test('suspend pauses a running container and is a no-op when paused', async () =
     return {};
   });
   const before = dockerMock.calls.length;
-  await localDesktop.suspend(ID);
+  await computers.suspend(ID);
   assert.equal(dockerMock.calls.length, before + 1, 'only the inspect ran');
 });
 
 test('vncTarget ports per screen', async () => {
   fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('running') } : undefined));
   const secrets = desktopSecrets(ID);
-  const s2 = await localDesktop.vncTarget(ID, 'screen-2');
+  const s2 = await computers.vncTarget(ID, 'screen-2');
   assert.deepEqual(s2, { kind: 'tcp', host: IP, port: 5902, password: secrets.vncPassword });
-  const def = await localDesktop.vncTarget(ID, 'default');
+  const def = await computers.vncTarget(ID, 'default');
   assert.equal(def.kind === 'tcp' ? def.port : null, 5900);
   await assert.rejects(
-    () => localDesktop.vncTarget(ID, 'screen-9'),
-    (e: unknown) => e instanceof OrgoError && e.status === 404,
+    () => computers.vncTarget(ID, 'screen-9'),
+    (e: unknown) => e instanceof ComputerError && e.status === 404,
   );
 });
 
@@ -251,7 +246,7 @@ test('bash passes the endpoint and arguments through', async () => {
   fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('running') } : undefined));
   const bashMock = mock.method(agent, 'bash', async () => ({ success: true, output: '', exit_code: 0 }));
   const secrets = desktopSecrets(ID);
-  await localDesktop.bash(ID, 'screen-1', 'ls', 30);
+  await computers.bash(ID, 'screen-1', 'ls', 30);
   assert.equal(bashMock.mock.calls.length, 1);
   const [ep, screen, command, timeout] = bashMock.mock.calls[0].arguments;
   assert.deepEqual(ep, { host: IP, token: secrets.token });
@@ -264,7 +259,7 @@ test('cdpFetch passes the endpoint, screen and body through to the agent', async
   fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('running') } : undefined));
   const cdpFetchMock = mock.method(agent, 'cdpFetch', async () => ({ ok: true, mode: 'read', title: 't', url: 'u', text: 'x' } as const));
   const body = { mode: 'read', bot_id: 'b1', url: 'https://example.com/' } as const;
-  const r = await localDesktop.cdpFetch(ID, 'default', body);
+  const r = await computers.cdpFetch(ID, 'default', body);
   assert.deepEqual(r, { ok: true, mode: 'read', title: 't', url: 'u', text: 'x' });
   assert.equal(cdpFetchMock.mock.calls.length, 1);
   const [ep, screen, gotBody] = cdpFetchMock.mock.calls[0].arguments;
@@ -274,7 +269,7 @@ test('cdpFetch passes the endpoint, screen and body through to the agent', async
 });
 
 test('exportFile returns a desktop-files url', async () => {
-  const r = await localDesktop.exportFile(ID, '/root/taskbot/files/b/x.md');
+  const r = await computers.exportFile(ID, '/root/taskbot/files/b/x.md');
   assert.ok(r.url?.startsWith('/api/desktop-files/'), r.url);
 });
 
@@ -282,7 +277,7 @@ test('desktopEndpoint rejects with 409 when the container has no IP', async () =
   fakeDocker((args) => (args[0] === 'inspect' ? { stdout: inspectResult('created', '') } : undefined));
   await assert.rejects(
     () => desktopEndpoint(ID),
-    (e: unknown) => e instanceof OrgoError && e.status === 409,
+    (e: unknown) => e instanceof ComputerError && e.status === 409,
   );
 });
 

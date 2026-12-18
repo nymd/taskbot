@@ -4,14 +4,14 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { db } from './db.js';
 import { userFromCookieHeader } from './lib/auth.js';
 import { vncAuthResponse } from './lib/des.js';
-import { orgo } from './orgo.js';
+import { computers } from './desktop/provider.js';
 import { openUpstream, type Upstream } from './vnc-upstream.js';
 import { screenFor } from './computer.js';
 import { viewerClosed, viewerOpened } from './idle.js';
 
 /**
  * VNC relay: browser <-> our server <-> upstream.
- * The upstream is Orgo's websockify (WebSocket) or a local desktop's x11vnc (TCP).
+ * The upstream is the desktop's x11vnc (TCP).
  * The server performs the RFB handshake upstream with the computer's VNC password
  * (which is root-equivalent and never reaches the browser), then offers the browser
  * an unauthenticated RFB session. In "watch" mode, client input messages
@@ -172,7 +172,7 @@ async function relay(client: WebSocket, userId: string, botId: string, mode: 'wa
 
   try {
     const { computerId, screenId } = await screenFor(userId, botId);
-    const target = await orgo.vncTarget(computerId, screenId);
+    const target = await computers.vncTarget(computerId, screenId);
     upstream = await openUpstream(
       target,
       (data) => {

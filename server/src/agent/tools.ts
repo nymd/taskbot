@@ -2,7 +2,7 @@ import { db, now } from '../db.js';
 import { newId } from '../lib/ids.js';
 import { hub } from '../lib/hub.js';
 import type { Origin } from './origin.js';
-import { orgo } from '../orgo.js';
+import { computers } from '../desktop/provider.js';
 import { screenFor } from '../computer.js';
 import { appendRow, getBotRow, listRoutines, toRoutine, describeCron } from '../store.js';
 import { composioEnabled, executeComposio, isReadOnlySlug, toolkitInfo, listAccounts } from '../composio.js';
@@ -94,7 +94,7 @@ function historyAt(at: number | null): string | null {
 async function shot(ctx: ToolCtx, caption: string): Promise<ToolResult> {
   const { computerId, screenId } = await screenFor(ctx.userId, ctx.botId);
   await new Promise((r) => setTimeout(r, 700));
-  const s = await orgo.screenshot(computerId, screenId);
+  const s = await computers.screenshot(computerId, screenId);
   const mime = s.mime_type ?? 'image/png';
   const url = s.image.startsWith('data:') ? s.image : `data:${mime};base64,${s.image}`;
   return {
@@ -183,7 +183,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'on_its_computer',
     label: 'Clicking on screen',
     impl: async (a, ctx) => {
-      await onScreen(ctx, (c, s) => orgo.click(c, s, { x: a.x, y: a.y, button: a.button ?? 'left', double: !!a.double }));
+      await onScreen(ctx, (c, s) => computers.click(c, s, { x: a.x, y: a.y, button: a.button ?? 'left', double: !!a.double }));
       return checkAfterAction(ctx, await shot(ctx, `Clicked (${a.x}, ${a.y}).`), () => shot(ctx, `Clicked (${a.x}, ${a.y}).`));
     },
   },
@@ -195,7 +195,7 @@ export const TOOLS: ToolDef[] = [
     label: 'Typing',
     impl: async (a, ctx) => {
       const text = String(a.text);
-      for (let i = 0; i < text.length; i += 1500) await onScreen(ctx, (c, s) => orgo.type(c, s, text.slice(i, i + 1500)));
+      for (let i = 0; i < text.length; i += 1500) await onScreen(ctx, (c, s) => computers.type(c, s, text.slice(i, i + 1500)));
       const cap = `Typed ${text.length} characters.`;
       return checkAfterAction(ctx, await shot(ctx, cap), () => shot(ctx, cap));
     },
@@ -208,7 +208,7 @@ export const TOOLS: ToolDef[] = [
     label: 'Pressing keys',
     impl: async (a, ctx) => {
       const keys = String(a.keys).split('+').map((k) => (k.length === 1 ? k.toLowerCase() : k)).join('+');
-      await onScreen(ctx, (c, s) => orgo.key(c, s, keys));
+      await onScreen(ctx, (c, s) => computers.key(c, s, keys));
       return checkAfterAction(ctx, await shot(ctx, `Pressed ${keys}.`), () => shot(ctx, `Pressed ${keys}.`));
     },
   },
@@ -219,7 +219,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'on_its_computer',
     label: 'Scrolling',
     impl: async (a, ctx) => {
-      await onScreen(ctx, (c, s) => orgo.scroll(c, s, { x: a.x, y: a.y, direction: a.direction, amount: a.amount ?? 3 }));
+      await onScreen(ctx, (c, s) => computers.scroll(c, s, { x: a.x, y: a.y, direction: a.direction, amount: a.amount ?? 3 }));
       return shot(ctx, `Scrolled ${a.direction}.`);
     },
   },
@@ -230,7 +230,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'on_its_computer',
     label: 'Dragging',
     impl: async (a, ctx) => {
-      await onScreen(ctx, (c, s) => orgo.drag(c, s, a));
+      await onScreen(ctx, (c, s) => computers.drag(c, s, a));
       return shot(ctx, 'Dragged.');
     },
   },
@@ -248,7 +248,7 @@ export const TOOLS: ToolDef[] = [
         // Reuse the bot's running Chrome if present (opens a new tab); otherwise start one detached on a
         // blank page, wait for its DevToolsActivePort so the stealth daemon can attach, then open the URL.
         const flags = `--no-sandbox --test-type --no-first-run --no-default-browser-check --disable-dev-shm-usage --password-store=basic --lang=en-US --remote-debugging-port=0 --user-data-dir=${profile} --start-maximized`;
-        return orgo.bash(
+        return computers.bash(
           c,
           s,
           `export DISPLAY=${display}; mkdir -p ${profile}; ` +
@@ -287,7 +287,7 @@ export const TOOLS: ToolDef[] = [
       // Chunk the base64 so very large files don't exceed a single command's size.
       const failure = await onScreen(ctx, async (c, s) => {
         const run = async (command: string): Promise<number | null> => {
-          const r = await orgo.bash(c, s, command, 30);
+          const r = await computers.bash(c, s, command, 30);
           return r.exit_code === 0 ? null : r.exit_code;
         };
         let bad = await run(`mkdir -p ${dir} && : > ${dir}/${name}.b64`);
@@ -346,7 +346,7 @@ export const TOOLS: ToolDef[] = [
     activity: 'running_commands',
     label: 'Running commands',
     impl: async (a, ctx) => {
-      const r = await onScreen(ctx, (c, s) => orgo.bash(c, s, String(a.command), Math.min(Math.max(a.timeout_seconds ?? 120, 1), 290)));
+      const r = await onScreen(ctx, (c, s) => computers.bash(c, s, String(a.command), Math.min(Math.max(a.timeout_seconds ?? 120, 1), 290)));
       const out = (r.output ?? '').slice(-20000);
       return { output: JSON.stringify({ exit_code: r.exit_code, output: out }), summary: `exit ${r.exit_code}` };
     },

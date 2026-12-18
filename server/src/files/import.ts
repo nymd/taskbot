@@ -1,7 +1,7 @@
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { sha256 } from '../lib/ids.js';
-import { orgo } from '../orgo.js';
+import { computers } from '../desktop/provider.js';
 import { channelScopeOrBroken } from '../channels.js';
 import { isFullyPaused } from '../agent/origin.js';
 import { openLoginWait } from '../login-waits.js';
@@ -23,7 +23,7 @@ export interface ImportBox {
 
 export type ReadResult = { ok: true; bytes: Buffer } | { ok: false; error: string };
 
-/** Bytes of one chunk read off the computer per orgo call. */
+/** Bytes of one chunk read off the computer per computer call. */
 const CHUNK = 131_072;
 /** Most files one importLibrary call stores. */
 const MAX_IMPORTS = 50;
@@ -44,7 +44,7 @@ export function setLibraryDirForTests(dir: string | null): void {
 const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
 async function bash(computerId: string, screenId: string | undefined, command: string, timeoutSec = 30): Promise<{ exit_code: number; output: string }> {
-  const r = await orgo.bash(computerId, screenId, command, timeoutSec);
+  const r = await computers.bash(computerId, screenId, command, timeoutSec);
   return { exit_code: r.exit_code, output: r.output ?? '' };
 }
 

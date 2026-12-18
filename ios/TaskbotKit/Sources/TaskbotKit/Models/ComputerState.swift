@@ -31,20 +31,20 @@ public struct ComputerScreen: Codable, Sendable, Hashable, Equatable {
 /// The user's remote computer, as carried by `GET /api/computer` and the `computer` server event.
 public struct ComputerState: Codable, Sendable, Hashable, Equatable {
     public let status: ComputerStatus
-    public let orgoId: String?
+    public let computerId: String?
     public let error: String?
     public let screens: [ComputerScreen]
 
-    public init(status: ComputerStatus, orgoId: String?, error: String?, screens: [ComputerScreen]) {
+    public init(status: ComputerStatus, computerId: String?, error: String?, screens: [ComputerScreen]) {
         self.status = status
-        self.orgoId = orgoId
+        self.computerId = computerId
         self.error = error
         self.screens = screens
     }
 
     private enum CodingKeys: String, CodingKey {
         case status
-        case orgoId
+        case computerId
         case error
         case screens
     }
@@ -52,7 +52,7 @@ public struct ComputerState: Codable, Sendable, Hashable, Equatable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         status = (try? c.decode(ComputerStatus.self, forKey: .status)) ?? .unknown
-        orgoId = try c.decodeIfPresent(String.self, forKey: .orgoId)
+        computerId = try c.decodeIfPresent(String.self, forKey: .computerId)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         screens = (try? c.decode([ComputerScreen].self, forKey: .screens)) ?? []
     }
@@ -60,7 +60,7 @@ public struct ComputerState: Codable, Sendable, Hashable, Equatable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(status, forKey: .status)
-        try c.encodeIfPresent(orgoId, forKey: .orgoId)
+        try c.encodeIfPresent(computerId, forKey: .computerId)
         try c.encodeIfPresent(error, forKey: .error)
         try c.encode(screens, forKey: .screens)
     }

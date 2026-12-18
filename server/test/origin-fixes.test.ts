@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { env } from '../src/env.js';
 import { getLive, listRows, appendRow } from '../src/store.js';
 import { clearCaptchaWait, handOff, captchaAwaiting, captchaTick } from '../src/agent/captcha.js';
@@ -23,7 +23,7 @@ function seed(id: string, hidden = 0, name?: string) {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run(`u_${id}`, `${id}@example.test`, 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)')
     .run(id, `u_${id}`, name ?? 'B', t, t, hidden);
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(`u_${id}`, `c_${id}`, 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run(`u_${id}`, `c_${id}`, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(id, `u_${id}`, 'default', t);
 }
 
@@ -71,9 +71,9 @@ function scriptShellCall() {
 
 test('captcha tick: the "check is gone" path enqueues with the wait origin, not the default user', async () => {
   seed('b_fx1');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   try {
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     scriptShellCall();
     const ctx: ToolCtx = { userId: 'u_b_fx1', botId: 'b_fx1', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
     await handOff(ctx, 'a Cloudflare check');
@@ -89,18 +89,18 @@ test('captcha tick: the "check is gone" path enqueues with the wait origin, not 
     const card = listRows('b_fx1').filter((r) => r.kind === 'card').map((r) => r.body as any).find((c) => c.card === 'approval');
     assert.equal(card?.origin, 'self');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('b_fx1');
   }
 });
 
 test('captcha tick: the "not solved in time" path enqueues with the wait origin, not the default user', async () => {
   seed('b_fx2');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   const savedMin = env.captchaWaitMin;
   try {
     env.captchaWaitMin = 0; // the wait expires on the next tick
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     scriptShellCall();
     const ctx: ToolCtx = { userId: 'u_b_fx2', botId: 'b_fx2', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
     await handOff(ctx, 'a Cloudflare check');
@@ -112,7 +112,7 @@ test('captcha tick: the "not solved in time" path enqueues with the wait origin,
     assert.equal(card?.origin, 'self');
   } finally {
     env.captchaWaitMin = savedMin;
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('b_fx2');
   }
 });
@@ -299,7 +299,7 @@ test('send_to_bot from a self turn refuses a hidden target', async () => {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_fx13', 'fx13@example.test', 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx13', 'u_fx13', 'BotA', t, t, 0);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx14', 'u_fx13', 'B', t, t, 1); // hidden
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx13', 'c_fx13', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx13', 'c_fx13', 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('b_fx13', 'u_fx13', 'default', t);
   setModelCallForTests(async () => ({ output: [call('send_to_bot', { bot_name: 'B', message: 'hi' }, 'c1')] }));
   await enqueue('b_fx13', { type: 'system', text: 'go', origin: 'self' });
@@ -318,7 +318,7 @@ test('send_to_bot from a user turn still reaches the target', async () => {
   db.prepare('INSERT OR IGNORE INTO users(id,email,name,created_at) VALUES (?,?,?,?)').run('u_fx15', 'fx15@example.test', 'R', t);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx15', 'u_fx15', 'BotA', t, t, 0);
   db.prepare('INSERT OR REPLACE INTO bots(id,user_id,name,created_at,updated_at,hidden) VALUES (?,?,?,?,?,?)').run('b_fx16', 'u_fx15', 'B', t, t, 0);
-  db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx15', 'c_fx15', 'running', t);
+  db.prepare('INSERT OR REPLACE INTO computers(user_id,computer_id,status,updated_at) VALUES (?,?,?,?)').run('u_fx15', 'c_fx15', 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('b_fx15', 'u_fx15', 'default', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('b_fx16', 'u_fx15', 'default', t);
   let senderCalls = 0;
@@ -347,14 +347,14 @@ test('send_to_bot from a user turn still reaches the target', async () => {
 
 test('pause interrupts only running self bots, leaving idle captcha waits alone', async () => {
   seed('b_fx17');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   try {
     // A finished self turn (turn_origin self, idle) with a captcha wait pending.
     setModelCallForTests(async () => ({ output: [msg('ok')] }));
     await enqueue('b_fx17', { type: 'system', text: 'go', origin: 'self' });
     await waitForIdle(['b_fx17']);
     assert.equal((db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx17') as any).turn_origin, 'self');
-    orgo.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
     const ctx: ToolCtx = { userId: 'u_b_fx17', botId: 'b_fx17', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
     await handOff(ctx, 'a Cloudflare check');
     assert.ok(captchaAwaiting('b_fx17'));
@@ -363,7 +363,7 @@ test('pause interrupts only running self bots, leaving idle captcha waits alone'
     assert.equal(res.status, 200);
     assert.ok(captchaAwaiting('b_fx17'), 'an idle bot keeps its captcha wait when the user pauses');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('b_fx17');
   }
 });

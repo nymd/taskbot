@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 CREATE TABLE IF NOT EXISTS computers (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  orgo_id TEXT,
+  computer_id TEXT,
   status TEXT NOT NULL DEFAULT 'absent',
   error TEXT,
   updated_at INTEGER NOT NULL
@@ -164,6 +164,12 @@ CREATE TABLE IF NOT EXISTS voiceprints (
   name TEXT NOT NULL, embedding TEXT NOT NULL, meeting_id TEXT, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS voiceprints_user ON voiceprints(user_id, name);
 `);
+
+// One-time rename: the computers column was orgo_id while the Orgo cloud provider existed.
+{
+  const cols = db.prepare('PRAGMA table_info(computers)').all() as { name: string }[];
+  if (cols.some((c) => c.name === 'orgo_id')) db.exec('ALTER TABLE computers RENAME COLUMN orgo_id TO computer_id');
+}
 
 // Idempotent column migrations for tables that predate a column.
 function addColumn(table: string, col: string, ddl: string) {
