@@ -17,137 +17,88 @@
 
 ---
 
-Give a Bot a job, connect the apps it needs, and follow its work in chat. Each Bot has a name, a look, its own memory, and a desktop you can watch or take over. Bots can work together, run recurring tasks, and talk with you over voice.
+Give a Bot a job, connect the apps it needs, and follow its work in chat or as tasks. Each Bot has a name, its own memory and a desktop you can watch or take over. Bots work together, run recurring jobs, and bring you the things that need a decision.
 
-Taskbot is a runtime you can run and modify yourself. You bring your own API keys; conversations, settings, and agent state live in a local SQLite database.
+You run it yourself, with your own model and keys. Conversations, settings, files and agent state stay in a local SQLite database and data directory.
 
 ## What you can do
 
-- **Give every Bot a role.** Set its instructions, appearance, thinking effort, skills, and memories. Make one your primary point of contact.
-- **Put it to work on a computer.** Bots browse websites, run shell commands, and use a full Linux desktop through Orgo. Watch live, take control, and find saved work in the Library.
-- **Connect your apps.** Google sign-in and app connections run through Composio. Read actions run automatically; Composio write actions pause for approval, with an option to remember your choice.
-- **Build a team.** Bots delegate work, start subagents, and join group chats with @mentions.
-- **Keep work moving.** Schedule routines, react to app events, and let your primary Bot check in proactively.
-- **Keep context.** Bots retain durable memories, recall earlier facts, and compact long conversations.
-- **Talk it through.** Realtime voice calls hand tasks to the same Bot runtime. Voice selection, speed, previews, and push-to-talk dictation are included.
-- **Take meeting notes.** Taskbot listens to your calls, names the speakers, writes the notes to a Google Doc, and adds your to-dos to your tasks — nothing joins the meeting. See [Meeting notes](docs/MEETINGS.md).
+**Hand over work**
+- **Chat and tasks.** Start a task and it runs on its own thread, with a plan and drafts to review.
+- **A real computer.** Bots browse, run shell commands and use a full Linux desktop, in local Docker containers or Orgo VMs. Watch live or take control.
+- **Connected apps.** Gmail, Google Calendar, Drive, Slack, GitHub and more through Composio.
+- **Files.** Attach PDFs, Office documents, CSVs, text and images to a message or task. Bots read them page by page and can keep files made on their computer.
+- **Teams and channels.** Bots delegate to each other and join group chats. Channels keep a topic's chats, documents, commitments and memories apart.
 
-Each user's Bots share one Orgo VM, with up to four separate Bot desktops active at once. Idle computers can sleep and wake when needed.
+**Review what comes back**
+- **Needs you.** One inbox for approvals, questions, findings and problems.
+- **Documents.** Every version of what a Bot writes: edit, compare, restore, and accept or delete proposals.
+- **Email is drafted, never sent.** A Bot writes the draft; you press Send.
 
-## Needs you
+**Keep things moving**
+- **Routines** on a schedule or on app events, with missed runs recorded after downtime.
+- **Objectives and commitments:** multi-day goals, and who owes what to whom.
+- **Daily plan and briefings:** today's appointments and work, morning and end-of-day summaries, meeting prep.
+- **Proactive scan** (off by default) that turns requests in your mail and Drive comments into tasks.
+- **Meeting notes** from your own calls, with speakers named and to-dos added. Nothing joins the meeting. See [Meeting notes](docs/MEETINGS.md).
+- **Voice** calls and dictation (needs an xAI key).
 
-Bots do more than answer. They check in on their own, work toward goals you give them, and file findings for you.
+## You stay in control
 
-- **Needs you inbox.** Bots file findings and problems here. Items are deduplicated, ordered by priority (urgent first), and can be snoozed or dismissed. Only urgent items send a push notification: immediately during your working hours, otherwise when your working hours next begin. Everything else waits in the inbox without notifying you.
-- **Objectives.** Multi-day goals owned by a Bot, with steps, blockers, and dependencies. Bots enqueue self turns to make progress (capped at 24 wakes per user per 24 h, 20 active objectives per user), and completion is verified in a separate turn before it counts.
-- **Proactive scan.** Off by default. Turn on **Scan on a schedule** under **Objectives** and Taskbot looks across connected apps and files every 30 minutes (configurable, 15–1440) — but only when you have not written in 20 minutes and have active app accounts. It also reads the last 7 days of every connected Gmail account and the comments on recently modified Google Drive files, and files a to-do task for each message or comment that asks something of you — read-only, each keyed to its source so it never comes back once you have dealt with it.
-- **Pause switch.** **Pause everything taskbot does on its own** (Objectives → Autonomy) stops check-ins, scans, and objective work; your routines keep running. Every self-initiated decision is recorded in a recent-activity feed there.
-- **Asks before changing anything.** On its own turns a Bot may read, research, and draft without asking. Everything else — for example a Composio call with any write in it — pauses for your approval first, and subagent control and blocked tools stay out of reach. The one exception is a standing **Always allow** rule you have explicitly marked to also apply when taskbot works on its own.
-- **Bots draft email, they never send it.** A send (Gmail, Outlook, Google Super, Mailgun, Sendgrid, Resend) is blocked at the tool gate on every origin — chat, routines and a Bot's own work — no matter what a policy row, an Always allow answer or a permission rule says; the Bot writes a draft and tells you it is ready to review and send. Composio's code-running and raw-API tools (workbench, remote shell, proxy) are off while drafts-only is on: a Bot uses `COMPOSIO_MULTI_EXECUTE_TOOL` with a specific app tool instead. Set `ALLOW_EMAIL_SEND=1` in `.env` to turn the rule off. The browser, the shell and coding agents are covered by instruction only: a Bot can still click Send in its browser, run a shell command or hand a coding agent a task.
+- **Approvals.** Writes through connected apps pause for you, with the full arguments shown. "Always allow" names the one tool and account it covers.
+- **Drafts only.** Sending mail through connected apps is blocked at the tool gate, whatever a permission rule says. `ALLOW_EMAIL_SEND=1` turns this off. The browser, shell and coding agents are covered by instruction only: a Bot could still click Send in its browser.
+- **Its own initiative is limited.** On turns you did not start, a Bot may read, research and draft; anything else asks first. Background turns have a daily cap, and **Pause proactive work** stops check-ins, scans and objective work.
+- **Sign-ins are yours.** While you sign in on a Bot's computer, its computer and browser tools are off.
+- **Delegated coding.** Handing work to Claude Code or Codex on the Bot's computer always asks first.
 
-### Web push
+## iPhone app
 
-To get notifications, open **Needs you** and turn on **Notify me on this device**. Push needs HTTPS (or localhost), so host behind a reverse proxy with TLS. `PUSH_SUBJECT` in `.env` is an optional `https:` or `mailto:` contact sent to push services; left empty, `SERVER_URL` is used when it is https. On iPhone, add the site to the Home Screen first (Share → Add to Home Screen) and open it from there — iOS only delivers web push to sites installed this way.
+A native SwiftUI app (iOS 18 or newer) lives in [`ios/`](ios/): Needs you, chats, tasks, attachments, documents, meetings, automation and settings, plus home-screen widgets and Siri shortcuts.
 
-## Memory and briefings
+1. Put the server behind HTTPS and set `TASKBOT_DEVICE_URL` to that address.
+2. Set `ALLOWED_EMAILS` and `DEV_LOGIN=0`.
+3. Open `ios/Taskbot.xcodeproj` in Xcode, choose your signing team, and run it on your phone.
+4. In the web app, open **Settings → iPhone**, choose **Connect iPhone** and scan the code.
 
-- **Memory view.** Open **Memory** in the sidebar to see what your Bots have learned about you and your team: people, orgs, projects, preferences, and facts. Bots can only propose entries; under **Waiting for you** you keep (**Remember**) or discard each one, and kept memories are shared by every Bot. Entries go stale after 180 days and move to **Check this**.
-- **Commitments.** Under **Objectives → Commitments**, track what **You owe** and what is **Owed to you**. Bot proposals appear under **Waiting for you** until you **Track** or **Discard** them, and due commitments show up in your Needs you inbox.
-- **Briefings.** Under **Objectives → Briefings**, turn on a **Morning briefing**, **End-of-day summary**, **Weekly review**, **Meeting prep**, and **Watch for calendar conflicts** in your own timezone. **Follow up after recorded meetings** has a Bot read each recording and draft follow-ups for your Needs you inbox. All of these are off until you switch them on, and none of them run while the pause switch is on.
-
-## Documents and delegated work
-
-- **Documents.** Open **Documents** in the sidebar to see the documents your Bots write — reports, notes, plans — with every version under **Version**. A version a Bot writes on its own is marked **Proposed** with a **Waiting for you** badge until you **Accept** it. A bot working on its own can read its own proposed versions; bots answering you or running a routine see only accepted ones.
-- **Delegated work.** Your Bots can hand a coding task to Claude Code or Codex running on your own computer (**Objectives → Delegated work**). It always asks for your approval first, then runs detached; when it finishes, a Needs you item asks you to accept or reject the result. The `claude` or `codex` CLI must be installed and signed in on the computer taskbot controls. A shell command that names `claude` or `codex` also asks for your approval first — a check on the command text, not a sandbox.
-- **Signing in for your Bot.** When a Bot needs you to sign in on its computer, it sends you a card with the site and a reason, and its turn ends. Until you press **Done** or **Cancel**, none of its computer or browser tools run. A call that was already running when you started signing in has its output withheld and tells the bot to check before repeating anything. Waits expire after 30 minutes.
-- **Approve from Needs you.** Approval cards — for work you asked for, for routines, and for a Bot's own work — file a Needs you item so you can review the full arguments and allow or decline them without opening chat. You never approve a truncated view: Allow appears only next to the complete arguments. Self requests and `delegate_coding_task` calls too large to show in full are denied rather than approved blind; a large request from a chat turn or a routine is not denied — Needs you offers no Allow for it and says to answer it in the chat.
-- **Background turns per day.** Under **Objectives → Autonomy**, cap how many turns taskbot runs on its own in a rolling 24-hour window (default 100, 0–10000; 0 stops background turns entirely). Turns you trigger yourself are not counted.
-
-## Channels
-
-Channels are topic-focused work streams under one user. Each channel owns a hidden Bot that copies the owner's primary Bot's look, effort and instructions. When you start or reply to a task inside a channel, it runs on a separate hidden thread Bot labeled 'Task', which is restricted: writes, delegations, and browser actions ask on every call, and "Always allow" is a one-off. The task itself always lives on the owner's Bot. A channel's documents, commitments and memories are its own; a channel never shows in the main bot list, team lists, or group chats. All bots share one computer, so files on disk and browser state are NOT separated between channels.
-
-## Tasks and email drafts
-
-When you start a task or reply to one, the work happens on a dedicated task thread. While working on a task, a Bot can propose an email draft with `propose_email_draft`; the draft appears as a card on the task. The Bot never sends email. You review the draft and press **Send** to send it yourself. Set `ALLOW_EMAIL_SEND=1` in `.env` to turn this rule off.
-
-## iPhone pairing and push
-
-Pair an iPhone to receive push notifications:
-
-1. Set `TASKBOT_DEVICE_URL` in `.env` to your server's HTTPS URL.
-2. Set `ALLOWED_EMAILS` to restrict sign-in to your email addresses.
-3. Configure APNs by setting `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, and `APNS_TOPIC`. Push is off until all four are set.
-4. Open taskbot on your iPhone and pair the device.
-
-The server must not be exposed beyond localhost with dev login enabled. Keep `HOST=127.0.0.1`, or set `ALLOWED_EMAILS` and turn `DEV_LOGIN` off before hosting the server where others can reach it.
+Push notifications need a paid Apple Developer account: set `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_TOPIC`. Push stays off until all four are set. Web push works without it: open **Needs you** and turn on **Notify me on this device** (HTTPS or localhost; on iPhone, add the site to the Home Screen first).
 
 ## Quick start
 
-### 1. Get the project
-
-Install **Node.js 22.22 or newer**, then:
+You need **Node.js 22.22 or newer**, Docker for local desktops, and `poppler-utils` if Bots should read PDFs.
 
 ```bash
 git clone https://github.com/nymd/taskbot.git
 cd taskbot
 npm ci
 cp .env.example .env
+npm run desktop:build      # the desktop image Bots work in
 ```
 
-### 2. Configure your keys
+Set in `.env`:
 
-Fill in these values in `.env`:
+| Variable | Purpose |
+| --- | --- |
+| `SESSION_SECRET` | Required. `openssl rand -hex 32` |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Any OpenAI-compatible server with the Responses API, local or xAI |
+| `COMPOSIO_API_KEY` | Optional: app connections and Google sign-in |
+| `ALLOWED_EMAILS` | Who may sign in. Empty allows anyone |
+| `ORGO_API_KEY`, `ORGO_WORKSPACE_ID` | Only for Orgo computers |
+| `XAI_API_KEY` | Only for xAI models or voice |
 
-| Variable | Purpose | Required |
-| --- | --- | --- |
-| `COMPOSIO_API_KEY` | For app connections and Google sign-in | Optional |
-| `SESSION_SECRET` | Secret used to sign sessions | Always |
-| `ALLOWED_EMAILS` | Comma-separated emails allowed to sign in (empty allows anyone); set it and turn `DEV_LOGIN` off before the server is reachable from anything but this machine | Optional |
-| `XAI_API_KEY` | xAI text and voice API access | Only when using xAI |
-| `ORGO_API_KEY` | Cloud computer access; with no `COMPUTER_PROVIDER` set, `orgo` is used when this is set | Only for Orgo computers |
-| `ORGO_WORKSPACE_ID` | Workspace in which to create computers | Only with `COMPUTER_PROVIDER=orgo` |
-
-Generate a session secret with:
-
-```bash
-openssl rand -hex 32
-```
-
-Paste the result into `SESSION_SECRET`. The example environment file includes the local URLs, computer size, and optional voice settings. The default model is xAI's; set `LLM_MODEL` to point at another compatible model (a local server accepts any name), and `XAI_MODEL` for voice.
-
-### 3. Start the app
-
-Run the API in one terminal:
+[`.env.example`](.env.example) lists the rest. Then run the API and the web app:
 
 ```bash
 npm run dev -w server
+npm run dev -w web         # in a second terminal
 ```
 
-Run the frontend in a second terminal:
+Open **[localhost:5180](http://localhost:5180)** and sign in with Google, or with the local email form while `DEV_LOGIN=1`. Turn `DEV_LOGIN` off and set `ALLOWED_EMAILS` before anyone else can reach the server.
 
-```bash
-npm run dev -w web
-```
-
-Open **[localhost:5180](http://localhost:5180)**. The frontend proxies API requests to port `8770`.
-
-Use **Sign in with Google**, or use the local email form with `DEV_LOGIN=1` (enabled in `.env.example`). Your account starts with a primary Bot. Create another Bot, give it a role, and send it a task.
-
-The first computer task creates a local Docker desktop, or an Orgo VM when `COMPUTER_PROVIDER=orgo`. Model calls, app actions, and computers use your provider accounts and may incur charges.
-
-### Run a built version
-
-```bash
-npm run build
-npm start
-```
-
-The API serves the built app at **[localhost:8770](http://localhost:8770)**. The server listens on `HOST` (default `127.0.0.1`), so when hosting it behind a reverse proxy on another host set `HOST=0.0.0.0` (or the interface your proxy connects to). Set both `APP_URL` and `SERVER_URL` to that address, or to your public HTTPS URL when hosting it, so sign-in redirects return to the right place. Disable `DEV_LOGIN` before exposing the server to other users.
+For a built version: `npm run build && npm start`, served at [localhost:8770](http://localhost:8770). Set `APP_URL` and `SERVER_URL` to the address you use.
 
 ## Run with Docker
 
-The root [docker-compose.yml](docker-compose.yml) runs the server (which also serves the built web app) and SearXNG.
+The root [docker-compose.yml](docker-compose.yml) runs the server (which also serves the built web app), SearXNG and the meeting transcriber.
 
 ### One-time setup
 
@@ -167,6 +118,12 @@ docker compose --profile build build desktop
 
 ```bash
 docker compose up -d --build
+```
+
+The `transcriber` service (meeting notes) asks for an NVIDIA GPU. On a machine without one, start only the other two:
+
+```bash
+docker compose up -d --build taskbot searxng
 ```
 
 ### Logs
@@ -250,66 +207,36 @@ Composio is optional. Without `COMPOSIO_API_KEY` apps are off; sign in with the 
 
 Voice calls use xAI and need `XAI_API_KEY`. Without it the voice endpoints answer 503 and voice is off.
 
-## How it works
-
-| Layer | Implementation |
-| --- | --- |
-| Web app | React, TypeScript, Vite, and Zustand |
-| Server | Node.js, Hono, SQLite, and Server-Sent Events |
-| Agent runtime | xAI Responses API with streaming, tools, memory, and approval handling |
-| Computers | Local Docker desktops by default, or Orgo VMs with `COMPUTER_PROVIDER=orgo`; noVNC viewer through a server-side relay |
-| Connected apps | Composio catalog, sessions, authentication, tools, and triggers |
-| Voice | xAI realtime sessions with a relay into the text agent's task loop |
-
-The server owns the agent loop. It builds context, streams a model response, executes tools, pauses for approvals when required, and continues until the task is done. Voice hands work to that same loop.
-
-For the details, read the [architecture guide](docs/ARCHITECTURE.md) and the [Orgo integration guide](docs/orgo-builder-guide.md).
-
 ## Development
 
 ```bash
-npm run typecheck           # Check the server and frontend
-npm run build               # Build both workspaces
-npm test                    # Run the server tests
-npm run test:desktop        # Run the desktop control service tests
+npm run typecheck      # server and web
+npm run build          # both
+npm test               # server tests
+npm run test:desktop   # desktop control service tests
 ```
-
-The main source directories are:
 
 ```text
-server/src/     API routes, agent runtime, tools, and integrations
-web/src/        Chat, Bot settings, app connections, computer viewer, and voice
-web/artwork/    Original design assets used to generate Bot avatars
-web/public/     Static UI assets
-tests/          Playwright integration and voice scripts
-docs/           Architecture and integration guides
+server/src/   API, agent runtime, tools, integrations
+web/src/      web app
+ios/          iPhone app, widgets and the TaskbotKit package (swift test)
+desktop/      the Bot desktop image
+transcriber/  local speech-to-text service
+meetrec/      call recorder for meeting notes
+docs/         architecture and guides
 ```
 
-### Integration tests
+`node tests/e2e.mjs http://localhost:8770` runs an end-to-end pass against a running server with `DEV_LOGIN=1`; it calls real providers and needs Google Chrome.
 
-With the server running and `DEV_LOGIN=1`:
-
-```bash
-node tests/e2e.mjs http://localhost:8770
-```
-
-The suite creates a temporary Bot and exercises chat, computer tools, the live viewer, search, app connections, voice sessions, groups, and settings. Set `E2E_EMAIL` to choose the test account. It calls real providers and requires Google Chrome at `/usr/bin/google-chrome`.
-
-The separate `tests/voice-call.mjs` script is a development harness for two-way audio. It currently contains machine-specific paths and needs adapting before use on another system.
-
-### Contributing
-
-Bug reports, improvements, and pull requests are welcome. For a bug, include the steps to reproduce, expected behavior, Node version, and relevant logs with secrets removed. For larger changes, open an [issue](https://github.com/nymd/taskbot/issues) first to discuss the approach.
-
-Keep changes focused, run the typecheck and build, and describe how you verified the affected flow. Never commit API keys, `.env` files, databases, or screenshots containing personal information.
+Bug reports and pull requests are welcome. Run the typecheck, build and tests, and never commit keys, `.env` files, databases or screenshots with personal information.
 
 ## Project status
 
-This is an experimental project. The core workflows are implemented, but it has not undergone a security audit. Bots within an account share a VM; Composio write approvals do not cover every possible action a Bot can take through its browser or shell.
+Experimental, under active development, and not security audited. A user's Bots share one computer, including its files and browser sessions, channels too. Approvals for connected apps do not cover everything a Bot can do through its browser or shell.
 
-Planned work includes a faster executor inside each VM, file-based skills and task recording, a local-computer companion, and meeting support.
+Some newer features have server support before they have screens: search across everything, task timelines, document comments and export, and a full pause of all work.
 
-Configuration options for idle suspension, memory consolidation, and history compaction are described in the [architecture guide](docs/ARCHITECTURE.md). Start with [`.env.example`](.env.example) for connection settings.
+See the [architecture guide](docs/ARCHITECTURE.md) and the [Orgo guide](docs/orgo-builder-guide.md).
 
 ## License and credits
 
