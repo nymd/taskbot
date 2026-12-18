@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme-banner.svg" alt="Taskbot — Hand over the work. Keep the decisions." width="100%">
+  <img src="assets/banner.svg" alt="Taskbot — Hand over the work. Keep the decisions." width="100%">
 </p>
 
 <p align="center">
