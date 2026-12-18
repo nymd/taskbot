@@ -1,4 +1,4 @@
-// Taskbot end-to-end smoke test (real backend, real xAI model, real Orgo computer).
+// Taskbot end-to-end smoke test (real backend, real xAI model, real local desktop).
 // Usage: node tests/e2e.mjs [baseUrl]   (default http://localhost:8770)
 // Creates a throwaway "QA" bot on the dev account, exercises the core flows, then deletes it.
 import { chromium } from 'playwright';
