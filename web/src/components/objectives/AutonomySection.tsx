@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AutonomyActivity } from '@shared/types';
 import { useConfigUI } from '../../configStore';
 import { useStore } from '../../store';
@@ -7,6 +7,8 @@ import { activityBotName, activityGroupKey, humanizeToolLabel } from './toolText
 import { clock, relativeShort } from '../../lib/time';
 import { Switch } from '../config/ui';
 import { Section } from './ObjectivesSection';
+import { MissedRuns } from '../system/MissedRuns';
+import { PauseControls } from '../system/PauseControls';
 
 function openRoutines() {
   const id = useStore.getState().selectedBotId;
@@ -97,31 +99,51 @@ export function ActivityFeed({ activity, limit, showBot = true }: { activity: Au
 
 export function AutonomySection({ withActivity = true, reloadKey = 0 }: { withActivity?: boolean; reloadKey?: number }) {
   const [paused, setPaused] = useState<boolean | null>(null);
+  const [fullyPaused, setFullyPaused] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const reqId = useRef(0);
   const activity = useAutonomyActivity();
   const load = useCallback(() => {
-    autonomyApi.get().then((r) => { setPaused(r.paused); setError(null); }).catch((e: Error) => setError(e.message));
+    // The request counter drops the reply of an older load, so a slow first answer cannot overwrite
+    // a newer one.
+    const id = ++reqId.current;
+    autonomyApi.get().then((r) => {
+      if (id !== reqId.current) return;
+      setPaused(r.paused);
+      setFullyPaused(r.fullyPaused);
+      setError(null);
+    }).catch((e: Error) => { if (id === reqId.current) setError(e.message); });
   }, []);
   useEffect(load, [load, reloadKey]);
+  useEffect(() => {
+    const onChange = () => load();
+    window.addEventListener('taskbot:pause-changed', onChange);
+    window.addEventListener('focus', onChange);
+    return () => { window.removeEventListener('taskbot:pause-changed', onChange); window.removeEventListener('focus', onChange); };
+  }, [load]);
   const toggle = (v: boolean) => {
     setPaused(v);
     autonomyApi.set(v).catch((e: Error) => { setPaused(!v); setError(e.message); });
   };
   return (
     <Section title="Autonomy" error={error} onRetry={load}>
+      <PauseControls fullyPaused={fullyPaused} onRetry={load} reloadKey={reloadKey} />
       <div className="cfg-card">
         <div className="cfg-row">
           <div className="cfg-row__text">
             <div className="cfg-row__title">Pause proactive work</div>
-            <div className="cfg-row__sub">{paused ? 'Check-ins, scans and objective work are paused.' : 'Taskbot may check in, scan and work on objectives by itself, and asks before changing anything.'}</div>
+            {fullyPaused !== true && (
+              <div className="cfg-row__sub">{paused ? 'Check-ins, scans and objective work are paused.' : 'Taskbot may check in, scan and work on objectives by itself, and asks before changing anything.'}</div>
+            )}
             <div className="cfg-row__sub">
-              Scheduled and event routines will keep running.{' '}
+              {fullyPaused === null ? 'Pause state unknown.' : fullyPaused === true ? 'Everything is paused.' : 'Scheduled and event routines will keep running.'}{' '}
               <button type="button" className="link-btn link-btn--small" onClick={openRoutines}>View routines</button>
             </div>
           </div>
           <Switch on={paused === true} onChange={toggle} label="Pause proactive work" disabled={paused === null} />
         </div>
       </div>
+      <MissedRuns fullyPaused={fullyPaused} reloadKey={reloadKey} />
       {withActivity && (
         <div className="obj-activity">
           <div className="obj-section__sublabel">Recent activity</div>

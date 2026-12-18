@@ -1,4 +1,5 @@
-import type { AutonomyActivity, Objective, PermissionRule, ScannerSettings } from '@shared/types';
+import type { AutonomyActivity, CatchUpMode, MissedRun, Objective, PermissionRule, ResumePreview, ScannerSettings } from '@shared/types';
+import { req as apiReq } from '../../lib/api';
 
 /** Small client for the objectives/autonomy/scanner/permissions endpoints. Throws the response's error string on non-2xx, and also when the body is not the expected JSON (a built app answers unmatched /api GETs with index.html). */
 async function req<T>(method: string, path: string, body: unknown, key: keyof T): Promise<T> {
@@ -30,9 +31,20 @@ export const objectivesApi = {
 };
 
 export const autonomyApi = {
-  get: () => req<{ paused: boolean }>('GET', '/autonomy', undefined, 'paused'),
+  get: () => req<{ paused: boolean; fullyPaused: boolean }>('GET', '/autonomy', undefined, 'paused'),
   set: (paused: boolean) => req<{ paused: boolean }>('PUT', '/autonomy', { paused }, 'paused'),
   activity: () => req<{ activity: AutonomyActivity[] }>('GET', '/autonomy/activity?limit=100', undefined, 'activity'),
+  /** The full-pause and resume calls use the shared `req`, which keeps the status on ApiError: a 409 has to be told apart from other failures. */
+  fullPause: () => apiReq<{ fullyPaused: true }>('POST', '/autonomy/full-pause'),
+  resumePreview: () => apiReq<ResumePreview>('GET', '/autonomy/resume-preview'),
+  resume: (run: string[], discard: string[]) => apiReq<{ fullyPaused: false }>('POST', '/autonomy/resume', { run, discard }),
+};
+
+export const missedApi = {
+  list: () => apiReq<{ items: MissedRun[]; modes: Record<string, CatchUpMode> }>('GET', '/missed'),
+  run: (id: string) => apiReq<{ ok: true }>('POST', `/missed/${encodeURIComponent(id)}/run`),
+  skip: (id: string) => apiReq<{ ok: true }>('POST', `/missed/${encodeURIComponent(id)}/skip`),
+  setMode: (routineId: string, mode: CatchUpMode) => apiReq<{ ok: true }>('PUT', `/missed/routines/${encodeURIComponent(routineId)}`, { mode }),
 };
 
 export const budgetApi = {
