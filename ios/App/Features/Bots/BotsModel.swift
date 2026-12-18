@@ -159,21 +159,27 @@ final class BotsModel {
         guard let client else { throw TaskbotError.transport("Not signed in.") }
         guard let bot = bot(id: id) else { return }
         guard !isPrimary(id: id) else { throw BotDeleteError.primary }
-            do {
-                let response = try await client.bots()
-                bots = response.bots
-                primaryOverrideID = nil
-            } catch let error as BotDeleteError {
-                throw error
-            } catch {
-                handleUnauthorizedIfNeeded(error)
-                throw error
+        do {
+            let response = try await client.bots()
+            bots = response.bots
+            primaryOverrideID = nil
+        } catch {
+            handleUnauthorizedIfNeeded(error)
+            throw error
+        }
+        if isPrimary(id: id) {
+            throw BotDeleteError.primary
+        }
+        do {
+            try await client.deleteBot(id: id)
+            bots.removeAll { $0.id == id }
+        } catch let error as TaskbotError {
+            if case .conflict(let message) = error {
+                await reload()
+                throw TaskbotError.conflict(message)
             }
-            if isPrimary(id: id) {
-                throw BotDeleteError.primary
-            }
-        try await client.deleteBot(id: id)
-        bots.removeAll { $0.id == id }
+            throw error
+        }
     }
 
     func makePrimary(id: String) async throws {
