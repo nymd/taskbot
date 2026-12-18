@@ -136,7 +136,7 @@ export function AutonomySection({ withActivity = true, reloadKey = 0 }: { withAc
               <div className="cfg-row__sub">{paused ? 'Check-ins, scans and objective work are paused.' : 'Taskbot may check in, scan and work on objectives by itself, and asks before changing anything.'}</div>
             )}
             <div className="cfg-row__sub">
-              {fullyPaused === true ? 'Everything is paused.' : 'Scheduled and event routines will keep running.'}{' '}
+              {fullyPaused === null ? 'Pause state unknown.' : fullyPaused === true ? 'Everything is paused.' : 'Scheduled and event routines will keep running.'}{' '}
               <button type="button" className="link-btn link-btn--small" onClick={openRoutines}>View routines</button>
             </div>
           </div>

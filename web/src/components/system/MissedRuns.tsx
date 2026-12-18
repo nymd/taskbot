@@ -23,11 +23,25 @@ export function MissedRuns({ fullyPaused, reloadKey = 0 }: { fullyPaused: boolea
   const [modeError, setModeError] = useState<string | null>(null);
   const [routines, setRoutines] = useState<Record<string, RoutineState>>({});
   const reqId = useRef(0);
+  const modesRef = useRef(modes);
+  modesRef.current = modes;
+  const savedAt = useRef<Record<string, number>>({});
+  const [routinesReload, setRoutinesReload] = useState(0);
 
   const load = useCallback(() => {
     const id = ++reqId.current;
     missedApi.list()
-      .then((r) => { if (id === reqId.current) { setData(r); setModes(r.modes); setError(null); } })
+      .then((r) => {
+        if (id !== reqId.current) return;
+        setData(r);
+        // A mode saved in the meantime keeps the newer value: the server list may be older.
+        const next = { ...r.modes };
+        for (const [rid, mode] of Object.entries(modesRef.current)) {
+          if ((savedAt.current[rid] ?? 0) > 0) next[rid] = mode;
+        }
+        setModes(next);
+        setError(null);
+      })
       .catch((e: Error) => { if (id === reqId.current) setError(e.message); });
   }, []);
   useEffect(() => { load(); }, [load, reloadKey]);
@@ -49,7 +63,7 @@ export function MissedRuns({ fullyPaused, reloadKey = 0 }: { fullyPaused: boolea
         .catch((e: Error) => { if (alive) setRoutines((s) => ({ ...s, [id]: { routines: null, error: e.message } })); });
     }
     return () => { alive = false; };
-  }, [botIdsKey]);
+  }, [botIdsKey, routinesReload]);
 
   const act = async (m: MissedRun, action: 'run' | 'skip') => {
     if (busyId !== null) return;
@@ -72,12 +86,13 @@ export function MissedRuns({ fullyPaused, reloadKey = 0 }: { fullyPaused: boolea
     setSavingRoutine(routineId);
     setModeError(null);
     setModes((m) => ({ ...m, [routineId]: mode }));
+    savedAt.current[routineId] = Date.now();
     missedApi.setMode(routineId, mode)
       .catch((e: Error) => {
         setModes((m) => ({ ...m, [routineId]: prev }));
         setModeError(e.message);
       })
-      .finally(() => { setSavingRoutine(null); });
+      .finally(() => { savedAt.current[routineId] = 0; setSavingRoutine(null); });
   };
 
   const pending = data?.items.filter((i) => i.status === 'pending') ?? [];
@@ -154,7 +169,12 @@ export function MissedRuns({ fullyPaused, reloadKey = 0 }: { fullyPaused: boolea
                 <div className="missed-routines__bot" key={b.id}>
                   <div className="missed-routines__botname">{displayName(b)}</div>
                   {st === undefined && <div className="cfg-row__sub">Loading…</div>}
-                  {st !== undefined && st.error !== null && <div className="cfg-error cfg-error--small">{st.error}</div>}
+                  {st !== undefined && st.error !== null && (
+                    <div className="obj-section__error">
+                      <span className="cfg-error cfg-error--small">{st.error}</span>
+                      <button type="button" className="link-btn link-btn--small" onClick={() => setRoutinesReload((k) => k + 1)}>Retry</button>
+                    </div>
+                  )}
                   {list.map((r) => (
                     <div className="missed-routines__row" key={r.id}>
                       <span className="missed-routines__name">{r.name}</span>

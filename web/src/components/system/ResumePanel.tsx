@@ -80,15 +80,14 @@ export function ResumePanel({ onResumed, onClose }: { onResumed: (choices: Misse
     const discard = held.filter((h) => heldChoices[h.id] === 'discard').map((h) => h.id);
     try {
       await autonomyApi.resume(run, discard);
-      if (!alive.current) return;
-      window.dispatchEvent(new Event('taskbot:pause-changed'));
       const choices: MissedChoice[] = [];
       for (const m of missed) {
         const c = missedChoices[m.id];
         if (c === 'run' || c === 'skip') choices.push({ id: m.id, name: m.name, run: c === 'run' });
       }
+      window.dispatchEvent(new Event('taskbot:pause-changed'));
       onResumed(choices);
-      onClose();
+      if (alive.current) onClose();
     } catch (e) {
       if (!alive.current) return;
       setSendError(e instanceof Error ? e.message : String(e));
@@ -198,7 +197,7 @@ export function ResumePanel({ onResumed, onClose }: { onResumed: (choices: Misse
                         aria-label={`What to do with ${m.name} when resuming`}
                         onChange={(e) => setMissedChoice(m.id, e.target.value as 'run' | 'skip' | 'later')}
                       >
-                        <option value="run">Run once</option>
+                        {m.kind !== 'briefing' && <option value="run">Run once</option>}
                         <option value="skip">Skip</option>
                         <option value="later">Decide later</option>
                       </select>
