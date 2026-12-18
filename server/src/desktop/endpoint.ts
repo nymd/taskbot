@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { env } from '../env.js';
-import { OrgoError, type AgentEndpoint } from '../provider-types.js';
+import { ComputerError, type AgentEndpoint } from '../computer-types.js';
 import { inspectContainer } from './docker.js';
 
 /** Shared secrets per desktop computer id: agent token and VNC password. */
@@ -22,8 +22,8 @@ export async function desktopEndpoint(id: string): Promise<AgentEndpoint> {
   const hit = endpointCache.get(id);
   if (hit && now - hit.at < ENDPOINT_TTL_MS) return hit.ep;
   const info = await inspectContainer(id);
-  if (!info) throw new OrgoError(404, 'not_found', `Desktop ${id} not found`);
-  if (!info.ip) throw new OrgoError(409, 'not_running', `Desktop ${id} has no address (status ${info.status})`);
+  if (!info) throw new ComputerError(404, 'not_found', `Desktop ${id} not found`);
+  if (!info.ip) throw new ComputerError(409, 'not_running', `Desktop ${id} has no address (status ${info.status})`);
   const ep: AgentEndpoint = { host: info.ip, token: desktopSecrets(id).token };
   endpointCache.set(id, { ep, at: now });
   return ep;

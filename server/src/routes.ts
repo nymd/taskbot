@@ -12,7 +12,7 @@ import { describeSelfArgs, enqueue, interrupt, MAX_APPROVAL_DETAIL, resolveAppro
 import type { Origin } from './agent/origin.js';
 import { isFullyPaused, isPaused } from './agent/origin.js';
 import { computerState, ensureComputer, refreshComputer, suspendComputer } from './computer.js';
-import { orgo } from './orgo.js';
+import { computers } from './desktop/provider.js';
 import { AppAccountError, catalog, clearAccountCache, composioEnabled, connectedToolkits, deleteConnection, disconnect, disconnectAccount, googleProfile, listAccounts, narrowAlwaysAllowForSecondAccount, reconnectAccount, setAlias as setAccountAlias, startConnect, startGoogleLogin, toolkitInfo } from './composio.js';
 import { filterByCategory, groupsFor, sortPopularFirst } from './app-catalog.js';
 import { LIVE_STATUSES, validAlias } from './app-accounts.js';
@@ -645,7 +645,7 @@ api.get('/bots/:id/screenshot', async (c) => {
   const scr = db.prepare('SELECT screen_id FROM screens WHERE bot_id=?').get(b.id) as any;
   if (!comp?.orgo_id || !scr) return c.body(null, 204);
   try {
-    const s = await orgo.screenshot(comp.orgo_id, scr.screen_id);
+    const s = await computers.screenshot(comp.orgo_id, scr.screen_id);
     const b64 = s.image.replace(/^data:[^,]+,/, '');
     return c.body(Buffer.from(b64, 'base64'), 200, { 'Content-Type': s.mime_type ?? 'image/jpeg', 'Cache-Control': 'no-store' });
   } catch {

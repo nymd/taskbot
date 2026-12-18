@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import type { AuthVars } from '../src/lib/auth.js';
 import { db, now } from '../src/db.js';
 import { signFileToken, verifyFileToken, desktopFilesApi, setFileDeps } from '../src/desktop/files.js';
-import { OrgoError, type AgentEndpoint } from '../src/provider-types.js';
+import { ComputerError, type AgentEndpoint } from '../src/computer-types.js';
 
 const COMPUTER = 'taskbot-desktop-abc';
 const FILE = '/root/taskbot/files/b/x.html';
@@ -171,11 +171,11 @@ test('route propagates upstream download errors', async () => {
   setFileDeps({ ensure: async () => COMPUTER });
 });
 
-test('route propagates endpoint OrgoError status', async () => {
+test('route propagates endpoint ComputerError status', async () => {
   setFileDeps({
     ensure: async () => COMPUTER,
     endpoint: async () => {
-      throw new OrgoError(409, 'conflict', 'desktop is busy');
+      throw new ComputerError(409, 'conflict', 'desktop is busy');
     },
     fileStream: async () => new Response('x', { status: 200 }),
   });

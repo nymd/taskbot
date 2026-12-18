@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { builtinToolsFor, buildStructuredRequest, compactionMethod, parseLlmJson, toolImagesMode, xaiBodyFields } from '../src/agent/llm-compat.js';
-import { selectProvider } from '../src/provider-types.js';
 
 test('builtinToolsFor: xAI without SearXNG gets both built-in tools', () => {
   assert.deepEqual(builtinToolsFor({ isXai: true, searxngUrl: '' }), [{ type: 'web_search' }, { type: 'x_search' }]);
@@ -86,9 +85,4 @@ test('parseLlmJson handles a fenced block and prose around an object', () => {
   assert.deepEqual(parseLlmJson('Sure! Here you go:\n{"a":1}\nHope that helps.'), { a: 1 });
 });
 
-test('selectProvider: orgo picks cloud, local picks local', () => {
-  const cloud = { name: 'cloud' };
-  const local = { name: 'local' };
-  assert.equal(selectProvider('orgo', cloud, local), cloud);
-  assert.equal(selectProvider('local', cloud, local), local);
-});
+

@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
 import { db, now } from '../src/db.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { env } from '../src/env.js';
 import { getLive, listRows, appendRow } from '../src/store.js';
 import { clearCaptchaWait, handOff, captchaAwaiting, captchaTick } from '../src/agent/captcha.js';
@@ -71,9 +71,9 @@ function scriptShellCall() {
 
 test('captcha tick: the "check is gone" path enqueues with the wait origin, not the default user', async () => {
   seed('b_fx1');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   try {
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     scriptShellCall();
     const ctx: ToolCtx = { userId: 'u_b_fx1', botId: 'b_fx1', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
     await handOff(ctx, 'a Cloudflare check');
@@ -89,18 +89,18 @@ test('captcha tick: the "check is gone" path enqueues with the wait origin, not 
     const card = listRows('b_fx1').filter((r) => r.kind === 'card').map((r) => r.body as any).find((c) => c.card === 'approval');
     assert.equal(card?.origin, 'self');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('b_fx1');
   }
 });
 
 test('captcha tick: the "not solved in time" path enqueues with the wait origin, not the default user', async () => {
   seed('b_fx2');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   const savedMin = env.captchaWaitMin;
   try {
     env.captchaWaitMin = 0; // the wait expires on the next tick
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     scriptShellCall();
     const ctx: ToolCtx = { userId: 'u_b_fx2', botId: 'b_fx2', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
     await handOff(ctx, 'a Cloudflare check');
@@ -112,7 +112,7 @@ test('captcha tick: the "not solved in time" path enqueues with the wait origin,
     assert.equal(card?.origin, 'self');
   } finally {
     env.captchaWaitMin = savedMin;
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('b_fx2');
   }
 });
@@ -347,14 +347,14 @@ test('send_to_bot from a user turn still reaches the target', async () => {
 
 test('pause interrupts only running self bots, leaving idle captcha waits alone', async () => {
   seed('b_fx17');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   try {
     // A finished self turn (turn_origin self, idle) with a captcha wait pending.
     setModelCallForTests(async () => ({ output: [msg('ok')] }));
     await enqueue('b_fx17', { type: 'system', text: 'go', origin: 'self' });
     await waitForIdle(['b_fx17']);
     assert.equal((db.prepare('SELECT turn_origin FROM bots WHERE id=?').get('b_fx17') as any).turn_origin, 'self');
-    orgo.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
     const ctx: ToolCtx = { userId: 'u_b_fx17', botId: 'b_fx17', enqueueBotMessage: () => {}, depth: 0, origin: 'self' };
     await handOff(ctx, 'a Cloudflare check');
     assert.ok(captchaAwaiting('b_fx17'));
@@ -363,7 +363,7 @@ test('pause interrupts only running self bots, leaving idle captcha waits alone'
     assert.equal(res.status, 200);
     assert.ok(captchaAwaiting('b_fx17'), 'an idle bot keeps its captcha wait when the user pauses');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('b_fx17');
   }
 });

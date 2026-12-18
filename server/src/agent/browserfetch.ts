@@ -1,7 +1,7 @@
 import { db } from '../db.js';
 import { screenFor } from '../computer.js';
-import { orgo } from '../orgo.js';
-import type { CdpFetchRequest, CdpFetchResponse } from '../provider-types.js';
+import { computers } from '../desktop/provider.js';
+import type { CdpFetchRequest, CdpFetchResponse } from '../computer-types.js';
 
 /** SearXNG results below this count (or blocked text) trigger a browser-backed fetch. */
 export const MIN_SEARX_RESULTS = 3;
@@ -50,10 +50,10 @@ async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: Cdp
   if (isRestrictedBot(ctx.botId)) {
     return { ok: false, reason: 'unavailable' };
   }
-  if (typeof orgo.cdpFetch !== 'function') {
+  if (typeof computers.cdpFetch !== 'function') {
     return { ok: false, reason: 'unavailable' };
   }
-  // Never create a desktop just to search: require an existing computer row with an orgo_id.
+  // Never create a desktop just to search: require an existing computer row.
   // A suspended box is fine (screenFor wakes it); a missing/empty row is not.
   const comp = db.prepare('SELECT orgo_id FROM computers WHERE user_id=?').get(ctx.userId) as any;
   if (!comp || !comp.orgo_id) {
@@ -65,7 +65,7 @@ async function callBrowser(ctx: BrowserCtx | null | undefined, body: { mode: Cdp
   try {
     const work = (async (): Promise<CdpFetchResponse> => {
       const { computerId, screenId } = await screenFor(userId, botId);
-      return orgo.cdpFetch!(computerId, screenId, { ...body, bot_id: botId });
+      return computers.cdpFetch!(computerId, screenId, { ...body, bot_id: botId });
     })();
     const guard = new Promise<typeof BROWSER_TIMEOUT>((resolve) => {
       timer = setTimeout(() => resolve(BROWSER_TIMEOUT), browserTimeoutMs);

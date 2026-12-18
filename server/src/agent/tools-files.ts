@@ -111,7 +111,7 @@ const keepFileTool: ToolDef = {
       });
       return { output: JSON.stringify({ ok: true, file_id: id, name }), summary: `Kept ${name}` };
     } catch {
-      // The raw error can carry server paths (the files dir, orgo URLs): the model gets a short one.
+      // The raw error can carry server paths (the files dir, desktop URLs): the model gets a short one.
       return { output: JSON.stringify({ ok: false, message: 'The file could not be kept.' }), summary: 'Keep failed' };
     }
   },

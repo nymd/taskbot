@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { createFile, replaceParts } from '../src/files/store.js';
 import { toolMap, type ToolCtx } from '../src/agent/tools.js';
 import { channelScopeOrBroken } from '../src/channels.js';
@@ -42,19 +42,19 @@ function stubComputer(userId: string, botId: string, screenId: string, bashImpl:
   const t = now();
   db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, screenId, t);
-  const savedBash = orgo.bash;
-  const savedGetComputer = orgo.getComputer;
-  const savedGetScreen = orgo.getScreen;
-  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
-  orgo.getScreen = async () => ({ id: screenId, display: ':1', width: 1280, height: 800, default: false });
-  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+  const savedBash = computers.bash;
+  const savedGetComputer = computers.getComputer;
+  const savedGetScreen = computers.getScreen;
+  computers.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
+  computers.getScreen = async () => ({ id: screenId, display: ':1', width: 1280, height: 800, default: false });
+  computers.bash = async (_c: string, _s: string | undefined, command: string) => {
     const r = bashImpl(command);
     return { success: r.exit_code === 0, output: r.output ?? '', exit_code: r.exit_code };
   };
   return () => {
-    orgo.bash = savedBash;
-    orgo.getComputer = savedGetComputer;
-    orgo.getScreen = savedGetScreen;
+    computers.bash = savedBash;
+    computers.getComputer = savedGetComputer;
+    computers.getScreen = savedGetScreen;
   };
 }
 

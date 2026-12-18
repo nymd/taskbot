@@ -5,7 +5,7 @@ import { suspendComputer } from './computer.js';
 import { isBotBusy } from './agent/loop.js';
 
 /**
- * Computer hibernation: suspend a user's Orgo box when no bot turn is running and no
+ * Computer hibernation: suspend a user's desktop when no bot turn is running and no
  * viewer WebSocket is connected for TASKBOT_IDLE_SUSPEND_MIN minutes (default 20).
  * The next computer tool call wakes it again through ensureComputer().
  */

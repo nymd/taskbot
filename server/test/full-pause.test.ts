@@ -9,7 +9,7 @@ import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } fr
 import { setFullPause } from '../src/agent/origin.js';
 import { fileItem } from '../src/inbox.js';
 import { setFileDeps, signFileToken } from '../src/desktop/files.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { initChannels } from '../src/channels.js';
@@ -474,8 +474,8 @@ test('POST /api/bots/:id/files/download while paused 409s and calls no computer;
   const COMPUTER = `dl_${userId}`;
   db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, COMPUTER, 'running', now());
   let exports = 0;
-  const savedExport = orgo.exportFile;
-  orgo.exportFile = async () => { exports++; return { url: 'https://dl.test/file' }; };
+  const savedExport = computers.exportFile;
+  computers.exportFile = async () => { exports++; return { url: 'https://dl.test/file' }; };
   try {
     assert.equal((await post('/api/autonomy/full-pause', cookie)).status, 200);
     const res = await post(`/api/bots/${botId}/files/download`, cookie, { path: 'x.txt' });
@@ -489,6 +489,6 @@ test('POST /api/bots/:id/files/download while paused 409s and calls no computer;
     assert.deepEqual(await ok.json(), { url: 'https://dl.test/file' });
     assert.equal(exports, 1, 'the export happens once the pause is lifted');
   } finally {
-    orgo.exportFile = savedExport;
+    computers.exportFile = savedExport;
   }
 });

@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db } from '../src/db.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { delegationsApi, delegationsTick, setRunnerForTests } from '../src/delegations.js';
 
 const AT = Date.parse('2026-06-01T00:00:00.000Z');
@@ -10,9 +10,9 @@ const GONE = 'the computer this ran on no longer exists';
 
 let created: string[];
 const saved = {
-  createComputer: orgo.createComputer,
-  bash: orgo.bash,
-  getComputer: orgo.getComputer,
+  createComputer: computers.createComputer,
+  bash: computers.bash,
+  getComputer: computers.getComputer,
 };
 
 function seedUser(id: string): void {
@@ -30,12 +30,12 @@ const row = (id: string) => db.prepare('SELECT * FROM delegations WHERE id=?').g
 
 beforeEach(() => {
   created = [];
-  orgo.createComputer = async (name: string) => {
+  computers.createComputer = async (name: string) => {
     created.push(name);
     throw new Error('must not provision a computer');
   };
-  orgo.bash = async () => ({ success: true, output: '', exit_code: 0 });
-  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', asleep: null });
+  computers.bash = async () => ({ success: true, output: '', exit_code: 0 });
+  computers.getComputer = async (id: string) => ({ id, name: id, status: 'running', asleep: null });
   setRunnerForTests(null);
   db.prepare('DELETE FROM delegations').run();
   db.prepare('DELETE FROM inbox_items').run();
@@ -44,9 +44,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  orgo.createComputer = saved.createComputer;
-  orgo.bash = saved.bash;
-  orgo.getComputer = saved.getComputer;
+  computers.createComputer = saved.createComputer;
+  computers.bash = saved.bash;
+  computers.getComputer = saved.getComputer;
   setRunnerForTests(null);
 });
 
@@ -57,7 +57,7 @@ test('tick: a running row with no computer fails without provisioning one', asyn
   const r = row('g_np1');
   assert.equal(r.status, 'failed');
   assert.equal(r.result, GONE);
-  assert.equal(created.length, 0, 'orgo.createComputer was never called');
+  assert.equal(created.length, 0, 'computers.createComputer was never called');
   assert.equal((db.prepare('SELECT count(*) AS n FROM computers WHERE user_id=?').get('u_np1') as any).n, 0, 'no computer row was created');
 });
 
@@ -70,6 +70,6 @@ test('cancel: a running row with no computer fails without provisioning one', as
   const r = row('g_np2');
   assert.equal(r.status, 'failed');
   assert.equal(r.result, GONE);
-  assert.equal(created.length, 0, 'orgo.createComputer was never called');
+  assert.equal(created.length, 0, 'computers.createComputer was never called');
   assert.equal((db.prepare('SELECT count(*) AS n FROM computers WHERE user_id=?').get('u_np2') as any).n, 0, 'no computer row was created');
 });

@@ -9,7 +9,7 @@ import { setPaused } from '../src/agent/origin.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { listItems } from '../src/inbox.js';
 import { initSubagents } from '../src/agent/subagents.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { hub } from '../src/lib/hub.js';
 import { policyFor, TOOLS } from '../src/agent/tools.js';
 import {
@@ -220,9 +220,9 @@ test('a thread shell call asks, the approval names the task, and Always is a one
   seed('b_tt6', true);
   const t = now();
   db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt6', 'c6', 'running', t);
-  mock.method(orgo, 'getComputer', async () => ({ id: 'c6', status: 'running', name: 'c6' }));
-  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
-  mock.method(orgo, 'bash', async () => ({ exit_code: 0, output: 'ok' }));
+  mock.method(computers, 'getComputer', async () => ({ id: 'c6', status: 'running', name: 'c6' }));
+  mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  mock.method(computers, 'bash', async () => ({ exit_code: 0, output: 'ok' }));
   script([call('shell', { command: 'ls' }, 's6')], [msg('done')]);
   const { taskId, threadId } = await startTaskViaApi('u_b_tt6', 'Ship the report');
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(threadId, 'u_b_tt6', 'default', t);
@@ -521,10 +521,10 @@ test('a blocked rule and a blocked policy row beat the restricted gate: no card,
   seed('b_tt15', true);
   const t = now();
   db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt15', 'c15', 'running', t);
-  mock.method(orgo, 'getComputer', async () => ({ id: 'c15', status: 'running', name: 'c15' }));
-  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  mock.method(computers, 'getComputer', async () => ({ id: 'c15', status: 'running', name: 'c15' }));
+  mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
   let ran = 0;
-  mock.method(orgo, 'bash', async () => {
+  mock.method(computers, 'bash', async () => {
     ran++;
     return { exit_code: 0, output: 'ok' };
   });
@@ -575,10 +575,10 @@ test('a thread paused on an approval is needs_input; Allow makes it working agai
   seed('b_tt18', true);
   const t = now();
   db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_b_tt18', 'c18', 'running', t);
-  mock.method(orgo, 'getComputer', async () => ({ id: 'c18', status: 'running', name: 'c18' }));
-  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  mock.method(computers, 'getComputer', async () => ({ id: 'c18', status: 'running', name: 'c18' }));
+  mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
   let release: (() => void) | null = null;
-  mock.method(orgo, 'bash', async () => {
+  mock.method(computers, 'bash', async () => {
     await new Promise<void>((r) => {
       release = r;
     });

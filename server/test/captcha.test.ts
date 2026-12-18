@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { listRows } from '../src/store.js';
 import { classifyTargets, screenLink, handOff, captchaAwaiting, clearCaptchaWait, pageCaptcha, probePage, captchaTick, setCaptchaEnqueueForTest, checkAfterAction } from '../src/agent/captcha.js';
 import { interrupt } from '../src/agent/loop.js';
@@ -121,16 +121,16 @@ test('request_captcha_help is a built-in tool that needs no approval', () => {
 test('open_browser passes --lang=en-US and opens the URL in a warm-started Chrome', async () => {
   seedUser('u_lang', 'bot_lang', 'Scout');
   seedScreen('u_lang', 'bot_lang', 'screen-lang');
-  const savedBash = orgo.bash;
-  const savedScreenshot = orgo.screenshot;
-  const savedGetComputer = orgo.getComputer;
-  const savedGetScreen = orgo.getScreen;
-  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
-  orgo.getScreen = async () => ({ id: 'screen-lang', display: ':1', width: 1280, height: 800, default: false });
-  orgo.screenshot = async () => ({ image: 'aGVsbG8=', mime_type: 'image/jpeg', width: 100, height: 100 });
+  const savedBash = computers.bash;
+  const savedScreenshot = computers.screenshot;
+  const savedGetComputer = computers.getComputer;
+  const savedGetScreen = computers.getScreen;
+  computers.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
+  computers.getScreen = async () => ({ id: 'screen-lang', display: ':1', width: 1280, height: 800, default: false });
+  computers.screenshot = async () => ({ image: 'aGVsbG8=', mime_type: 'image/jpeg', width: 100, height: 100 });
   try {
     const cmds: string[] = [];
-    orgo.bash = async (_c: string, _s: string, command: string) => {
+    computers.bash = async (_c: string, _s: string, command: string) => {
       cmds.push(command);
       return { success: true, output: 'NOFILE', exit_code: 0 };
     };
@@ -151,10 +151,10 @@ test('open_browser passes --lang=en-US and opens the URL in a warm-started Chrom
     const quoted = cmd.indexOf("'https://example.com/it%27s'");
     assert.ok(blank < wait && wait < quoted, 'blank launch, wait, then the URL launch in that order');
   } finally {
-    orgo.bash = savedBash;
-    orgo.screenshot = savedScreenshot;
-    orgo.getComputer = savedGetComputer;
-    orgo.getScreen = savedGetScreen;
+    computers.bash = savedBash;
+    computers.screenshot = savedScreenshot;
+    computers.getComputer = savedGetComputer;
+    computers.getScreen = savedGetScreen;
   }
 });
 
@@ -163,23 +163,23 @@ test('pageCaptcha returns null when the bash call throws or prints non-JSON', as
   const t = now();
   db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run('u_cap3', 'c_cap', 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run('bot_3', 'u_cap3', 'screen-1', t);
-  const savedBash = orgo.bash;
-  const savedGetComputer = orgo.getComputer;
-  const savedGetScreen = orgo.getScreen;
-  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
-  orgo.getScreen = async () => ({ id: 'screen-1', display: ':1', width: 1280, height: 800, default: false });
+  const savedBash = computers.bash;
+  const savedGetComputer = computers.getComputer;
+  const savedGetScreen = computers.getScreen;
+  computers.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
+  computers.getScreen = async () => ({ id: 'screen-1', display: ':1', width: 1280, height: 800, default: false });
   try {
     const ctx: ToolCtx = { userId: 'u_cap3', botId: 'bot_3', enqueueBotMessage: () => {}, depth: 0 };
-    orgo.bash = async () => {
+    computers.bash = async () => {
       throw new Error('box unreachable');
     };
     assert.equal(await pageCaptcha(ctx), null);
-    orgo.bash = async () => ({ success: true, output: 'curl: (7) failed', exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: 'curl: (7) failed', exit_code: 0 });
     assert.equal(await pageCaptcha(ctx), null);
   } finally {
-    orgo.bash = savedBash;
-    orgo.getComputer = savedGetComputer;
-    orgo.getScreen = savedGetScreen;
+    computers.bash = savedBash;
+    computers.getComputer = savedGetComputer;
+    computers.getScreen = savedGetScreen;
   }
 });
 
@@ -194,35 +194,35 @@ const CLEAR_PAGE = JSON.stringify([{ id: '1', type: 'page', title: 'Home', url: 
 test('probePage distinguishes clear, captcha and unknown', async () => {
   seedUser('u_probe', 'bot_p', 'Scout');
   seedScreen('u_probe', 'bot_p', 'screen-p');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   try {
     const ctx: ToolCtx = { userId: 'u_probe', botId: 'bot_p', enqueueBotMessage: () => {}, depth: 0 };
-    orgo.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: 'NOFILE', exit_code: 0 });
     assert.equal((await probePage(ctx)).state, 'unknown');
-    orgo.bash = async () => ({ success: true, output: '[]', exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: '[]', exit_code: 0 });
     assert.equal((await probePage(ctx)).state, 'unknown');
-    orgo.bash = async () => {
+    computers.bash = async () => {
       throw new Error('box unreachable');
     };
     assert.equal((await probePage(ctx)).state, 'unknown');
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     assert.equal((await probePage(ctx)).state, 'clear');
-    orgo.bash = async () => ({ success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Just a moment...', url: 'https://x.com/' }]), exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: JSON.stringify([{ id: '1', type: 'page', title: 'Just a moment...', url: 'https://x.com/' }]), exit_code: 0 });
     assert.equal((await probePage(ctx)).state, 'captcha');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
   }
 });
 
 test('the watcher resumes only after two consecutive clear probes', async () => {
   seedUser('u_w1', 'bot_w1', 'Scout');
   seedScreen('u_w1', 'bot_w1', 'screen-w1');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   const enqueued: string[] = [];
   setCaptchaEnqueueForTest((b, text) => enqueued.push(text));
   try {
     const ctx: ToolCtx = { userId: 'u_w1', botId: 'bot_w1', enqueueBotMessage: () => {}, depth: 0 };
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     await handOff(ctx, 'a Cloudflare check');
     await captchaTick(ctx, 'example.com');
     assert.equal(enqueued.length, 0, 'one clear must not resume');
@@ -232,7 +232,7 @@ test('the watcher resumes only after two consecutive clear probes', async () => 
     assert.equal(captchaAwaiting('bot_w1'), null);
   } finally {
     setCaptchaEnqueueForTest(null);
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('bot_w1');
   }
 });
@@ -240,24 +240,24 @@ test('the watcher resumes only after two consecutive clear probes', async () => 
 test('an unknown probe resets the consecutive-clear count', async () => {
   seedUser('u_w2', 'bot_w2', 'Scout');
   seedScreen('u_w2', 'bot_w2', 'screen-w2');
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   const enqueued: string[] = [];
   setCaptchaEnqueueForTest((b, text) => enqueued.push(text));
   try {
     const ctx: ToolCtx = { userId: 'u_w2', botId: 'bot_w2', enqueueBotMessage: () => {}, depth: 0 };
     await handOff(ctx, 'a Cloudflare check');
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     await captchaTick(ctx, 'example.com'); // clear -> 1
-    orgo.bash = async () => ({ success: true, output: '[]', exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: '[]', exit_code: 0 });
     await captchaTick(ctx, 'example.com'); // unknown -> reset
-    orgo.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: CLEAR_PAGE, exit_code: 0 });
     await captchaTick(ctx, 'example.com'); // clear -> 1, still waiting
     assert.equal(enqueued.length, 0, JSON.stringify(enqueued));
     await captchaTick(ctx, 'example.com'); // clear -> 2, resume
     assert.equal(enqueued.length, 1, JSON.stringify(enqueued));
   } finally {
     setCaptchaEnqueueForTest(null);
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('bot_w2');
   }
 });
@@ -302,13 +302,13 @@ test('checkAfterAction skips a DataDome block page instead of handing it to the 
   seedUser('u_block', 'bot_block', 'Blocky');
   seedScreen('u_block', 'bot_block', 'screen-b');
   const ctx: ToolCtx = { userId: 'u_block', botId: 'bot_block', depth: 0, enqueueBotMessage: () => {} };
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   const blockPage = JSON.stringify([
     { id: '1', type: 'page', title: 'shop', url: 'https://shop.example.com/' },
     { id: '2', type: 'iframe', parentId: '1', title: '', url: 'https://geo.captcha-delivery.com/captcha/?initialCid=1&t=bv' },
   ]);
   try {
-    orgo.bash = async () => ({ success: true, output: blockPage, exit_code: 0 });
+    computers.bash = async () => ({ success: true, output: blockPage, exit_code: 0 });
     const before = listRows('bot_block').length;
     let retakes = 0;
     const res = await checkAfterAction(ctx, { output: 'clicked' }, async () => { retakes++; return { output: 'fresh screenshot' }; });
@@ -318,7 +318,7 @@ test('checkAfterAction skips a DataDome block page instead of handing it to the 
     assert.equal(captchaAwaiting('bot_block'), null, 'no wait on the user');
     assert.equal(listRows('bot_block').length, before, 'no handoff message posted');
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     clearCaptchaWait('bot_block');
   }
 });

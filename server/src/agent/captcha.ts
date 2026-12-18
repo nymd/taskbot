@@ -1,6 +1,6 @@
 import { db, now } from '../db.js';
 import { env } from '../env.js';
-import { orgo } from '../orgo.js';
+import { computers } from '../desktop/provider.js';
 import { computerState } from '../computer.js';
 import { appendRow, getBotRow, getLive, setLive } from '../store.js';
 import { loginWaitSince, openLoginWait } from '../login-waits.js';
@@ -105,7 +105,7 @@ export async function probePage(ctx: ToolCtx): Promise<PageProbe> {
     const state = computerState(ctx.userId);
     const screen = state.screens.find((s) => s.botId === ctx.botId);
     if (!screen || !state.orgoId) return { state: 'unknown' };
-    const r = await orgo.bash(
+    const r = await computers.bash(
       state.orgoId,
       screen.screenId,
       `f=/root/taskbot/profiles/${ctx.botId}/DevToolsActivePort; if [ -f "$f" ]; then curl -s --max-time 1 "http://127.0.0.1:$(head -1 "$f")/json/list" || echo '[]'; else echo 'NOFILE'; fi`,

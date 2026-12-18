@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { db, now } from '../src/db.js';
 import { env } from '../src/env.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { createApp } from '../src/app.js';
 import { sha256 } from '../src/lib/ids.js';
 import { filePath, getFile, replaceParts, createFile } from '../src/files/store.js';
@@ -37,24 +37,24 @@ function login(id: string): string {
 
 const ctx = (userId: string, botId: string, extra: Partial<ToolCtx> = {}): ToolCtx => ({ userId, botId, enqueueBotMessage: () => {}, depth: 0, origin: 'user', ...extra });
 
-/** Seed the running box and the bot's screen, stub orgo.bash, and return the restore function. */
+/** Seed the running box and the bot's screen, stub computers.bash, and return the restore function. */
 function stubComputer(userId: string, botId: string, screenId: string, bashImpl: (command: string) => { exit_code: number; output?: string }): () => void {
   const t = now();
   db.prepare('INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, `c_${userId}`, 'running', t);
   db.prepare('INSERT OR REPLACE INTO screens(bot_id,user_id,screen_id,last_used_at) VALUES (?,?,?,?)').run(botId, userId, screenId, t);
-  const savedBash = orgo.bash;
-  const savedGetComputer = orgo.getComputer;
-  const savedGetScreen = orgo.getScreen;
-  orgo.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
-  orgo.getScreen = async () => ({ id: screenId, display: ':1', width: 1280, height: 800, default: false });
-  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+  const savedBash = computers.bash;
+  const savedGetComputer = computers.getComputer;
+  const savedGetScreen = computers.getScreen;
+  computers.getComputer = async (id: string) => ({ id, name: id, status: 'running', resolution: '1280x800x24', asleep: null });
+  computers.getScreen = async () => ({ id: screenId, display: ':1', width: 1280, height: 800, default: false });
+  computers.bash = async (_c: string, _s: string | undefined, command: string) => {
     const r = bashImpl(command);
     return { success: r.exit_code === 0, output: r.output ?? '', exit_code: r.exit_code };
   };
   return () => {
-    orgo.bash = savedBash;
-    orgo.getComputer = savedGetComputer;
-    orgo.getScreen = savedGetScreen;
+    computers.bash = savedBash;
+    computers.getComputer = savedGetComputer;
+    computers.getScreen = savedGetScreen;
   };
 }
 
@@ -62,8 +62,8 @@ function stubComputer(userId: string, botId: string, screenId: string, bashImpl:
  *  `dir` is the directory the library root is looked up from, so the Library dir itself can be a
  *  relative path into a temp tree. */
 function stubRealBash(dir: string): () => void {
-  const savedBash = orgo.bash;
-  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+  const savedBash = computers.bash;
+  computers.bash = async (_c: string, _s: string | undefined, command: string) => {
     try {
       const out = execFileSync('/bin/bash', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       return { success: true, output: out, exit_code: 0 };
@@ -72,7 +72,7 @@ function stubRealBash(dir: string): () => void {
     }
   };
   return () => {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
   };
 }
 
@@ -287,8 +287,8 @@ test('keep_file answers a short message, never the raw error with server paths',
   seedUser('u_kerr');
   seedBot('bot_kerr', 'u_kerr');
   db.prepare("INSERT OR REPLACE INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,'running',?)").run('u_kerr', 'c_kerr', now());
-  const savedGetComputer = orgo.getComputer;
-  orgo.getComputer = async () => {
+  const savedGetComputer = computers.getComputer;
+  computers.getComputer = async () => {
     throw new Error("ENOENT: no such file or directory, open '/root/taskbot/files/data/abc.png' (cwd /srv/taskbot)");
   };
   try {
@@ -299,7 +299,7 @@ test('keep_file answers a short message, never the raw error with server paths',
     assert.equal(msg.includes('/root/'), false, 'no server paths in the message');
     assert.equal(msg.includes('ENOENT'), false, 'the raw error text is not returned');
   } finally {
-    orgo.getComputer = savedGetComputer;
+    computers.getComputer = savedGetComputer;
   }
 });
 
@@ -393,10 +393,10 @@ test('importLibrary stops when the user pauses or a sign-in wait opens mid-impor
   fs.mkdirSync(path.join(dir, 'bot_ip'), { recursive: true });
   for (const n of ['a.txt', 'b.txt', 'c.txt']) fs.writeFileSync(path.join(dir, 'bot_ip', n), n);
   setLibraryDirForTests(dir);
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   let shas = 0;
   let onFirstSha: () => void = () => {};
-  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+  computers.bash = async (_c: string, _s: string | undefined, command: string) => {
     if (command.startsWith('sha256sum')) {
       shas++;
       if (shas === 1) onFirstSha();
@@ -424,7 +424,7 @@ test('importLibrary stops when the user pauses or a sign-in wait opens mid-impor
     assert.equal(waited.imported, 1, JSON.stringify(waited));
     assert.equal(waited.remaining, 2);
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     setLibraryDirForTests(null);
     db.prepare('DELETE FROM autonomy_settings WHERE user_id=?').run('u_ip');
     db.prepare("DELETE FROM files WHERE user_id='u_ip'").run();
@@ -469,9 +469,9 @@ test('importLibrary hashes through stdin so a backslash in a file name works', a
   fs.mkdirSync(path.join(dir, 'bot_ib'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'bot_ib', 'back\\slash.txt'), 'back slash content');
   setLibraryDirForTests(dir);
-  const savedBash = orgo.bash;
+  const savedBash = computers.bash;
   const seen: string[] = [];
-  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+  computers.bash = async (_c: string, _s: string | undefined, command: string) => {
     seen.push(command);
     try {
       const out = execFileSync('/bin/bash', ['-c', command], { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -489,7 +489,7 @@ test('importLibrary hashes through stdin so a backslash in a file name works', a
     // createFile's cleanName treats a backslash as a separator, so the stored name is the tail.
     assert.deepEqual(rows.map((r) => r.name), ['slash.txt']);
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     setLibraryDirForTests(null);
     db.prepare('DELETE FROM files WHERE user_id=?').run('u_ib');
     fs.rmSync(dir, { recursive: true, force: true });
@@ -500,15 +500,15 @@ test('importLibrary treats a failing find as an error, not zero results', async 
   seedUser('u_if');
   seedBot('bot_if', 'u_if');
   setLibraryDirForTests('/tmp/keep-file-nowhere');
-  const savedBash = orgo.bash;
-  orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+  const savedBash = computers.bash;
+  computers.bash = async (_c: string, _s: string | undefined, command: string) => {
     if (command.includes('-printf x')) return { success: false, output: '0\nRC=1\n', exit_code: 0 };
     return { success: true, output: '', exit_code: 0 };
   };
   try {
     await assert.rejects(importLibrary('u_if', 'bot_if', { computerId: 'c', screenId: undefined }), /could not be listed/);
   } finally {
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
     setLibraryDirForTests(null);
   }
 });
@@ -566,8 +566,8 @@ test('importLibrary drops a listed name with a .. segment', async () => {
   const restore = stubRealBash(dir);
   try {
     // A hostile stub: find reports a name with a .. segment.
-    const savedBash = orgo.bash;
-    orgo.bash = async (_c: string, _s: string | undefined, command: string) => {
+    const savedBash = computers.bash;
+    computers.bash = async (_c: string, _s: string | undefined, command: string) => {
       if (command.includes('-printf x')) {
         return { success: true, exit_code: 0, output: '1\nRC=0\n' };
       }
@@ -587,7 +587,7 @@ test('importLibrary drops a listed name with a .. segment', async () => {
     assert.equal(res.remaining, 0);
     const rows = db.prepare('SELECT name FROM files WHERE user_id=?').all('u_id') as any[];
     assert.deepEqual(rows.map((r) => r.name), ['ok.txt']);
-    orgo.bash = savedBash;
+    computers.bash = savedBash;
   } finally {
     restore();
     setLibraryDirForTests(null);
@@ -640,8 +640,8 @@ test('the import-library route: 404 for another user, 403 cross-site, every 409,
   const gate = new Promise((r) => {
     release = r;
   });
-  const savedBash = orgo.bash;
-  orgo.bash = async () => {
+  const savedBash = computers.bash;
+  computers.bash = async () => {
     await gate;
     return { success: true, output: '', exit_code: 0 };
   };
@@ -651,7 +651,7 @@ test('the import-library route: 404 for another user, 403 cross-site, every 409,
   assert.equal(second.status, 409);
   release!(undefined);
   await running;
-  orgo.bash = savedBash;
+  computers.bash = savedBash;
   setLibraryDirForTests(null);
   fs.rmSync(dir, { recursive: true, force: true });
 

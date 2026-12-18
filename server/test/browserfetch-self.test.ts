@@ -1,7 +1,7 @@
 import { test, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { db, now } from '../src/db.js';
-import { orgo } from '../src/orgo.js';
+import { computers } from '../src/desktop/provider.js';
 import { browserSearch, browserRead, browserShot } from '../src/agent/browserfetch.js';
 
 function seedUser(userId: string, botId: string, name: string, orgoId: string) {
@@ -18,8 +18,8 @@ afterEach(() => {
 
 test('self origin never touches the bot browser: search, read and shot are unavailable', async () => {
   seedUser('u_self', 'b_self', 'Scout', 'c_self');
-  const getC = mock.method(orgo, 'getComputer', async () => ({ id: 'c_self', status: 'running', name: 'c_self' }));
-  const cdp = mock.method(orgo, 'cdpFetch', async () => {
+  const getC = mock.method(computers, 'getComputer', async () => ({ id: 'c_self', status: 'running', name: 'c_self' }));
+  const cdp = mock.method(computers, 'cdpFetch', async () => {
     throw new Error('must not be called');
   });
   const search = await browserSearch({ userId: 'u_self', botId: 'b_self', origin: 'self' }, 'q', 5);
@@ -34,9 +34,9 @@ test('self origin never touches the bot browser: search, read and shot are unava
 
 test('user origin still uses the browser', async () => {
   seedUser('u_user', 'b_user', 'Scout', 'c_user');
-  mock.method(orgo, 'getComputer', async () => ({ id: 'c_user', status: 'running', name: 'c_user' }));
-  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
-  const cdp = mock.method(orgo, 'cdpFetch', async () => ({
+  mock.method(computers, 'getComputer', async () => ({ id: 'c_user', status: 'running', name: 'c_user' }));
+  mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  const cdp = mock.method(computers, 'cdpFetch', async () => ({
     ok: true as const,
     mode: 'read' as const,
     title: 'Page',
@@ -50,9 +50,9 @@ test('user origin still uses the browser', async () => {
 
 test('routine origin still uses the browser', async () => {
   seedUser('u_routine', 'b_routine', 'Scout', 'c_routine');
-  mock.method(orgo, 'getComputer', async () => ({ id: 'c_routine', status: 'running', name: 'c_routine' }));
-  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
-  const cdp = mock.method(orgo, 'cdpFetch', async () => ({
+  mock.method(computers, 'getComputer', async () => ({ id: 'c_routine', status: 'running', name: 'c_routine' }));
+  mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  const cdp = mock.method(computers, 'cdpFetch', async () => ({
     ok: true as const,
     mode: 'read' as const,
     title: 'Page',
@@ -66,9 +66,9 @@ test('routine origin still uses the browser', async () => {
 
 test('no origin behaves like before', async () => {
   seedUser('u_none', 'b_none', 'Scout', 'c_none');
-  mock.method(orgo, 'getComputer', async () => ({ id: 'c_none', status: 'running', name: 'c_none' }));
-  mock.method(orgo, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
-  const cdp = mock.method(orgo, 'cdpFetch', async () => ({
+  mock.method(computers, 'getComputer', async () => ({ id: 'c_none', status: 'running', name: 'c_none' }));
+  mock.method(computers, 'getScreen', async () => ({ id: 'default', display: ':99', width: 1280, height: 800, default: true }));
+  const cdp = mock.method(computers, 'cdpFetch', async () => ({
     ok: true as const,
     mode: 'read' as const,
     title: 'Page',
