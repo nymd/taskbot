@@ -39,9 +39,6 @@ if (!rawLlmBaseUrl) {
 }
 
 const port = num(process.env.PORT, 8770);
-const rawProvider = (process.env.COMPUTER_PROVIDER ?? '').trim();
-const orgoKey = (process.env.ORGO_API_KEY ?? '').trim();
-const computerProvider = (rawProvider === 'orgo' ? 'orgo' : rawProvider === 'local' ? 'local' : orgoKey ? 'orgo' : 'local') as 'local' | 'orgo';
 
 const readerConcurrency = Math.max(1, Math.trunc(num(process.env.READER_CONCURRENCY, 8)));
 
@@ -65,14 +62,6 @@ export const env = {
   xaiModel: str('XAI_MODEL', 'grok-4.7'),
   host: str('HOST', '127.0.0.1'),
   composioKey: (process.env.COMPOSIO_API_KEY ?? '').trim(),
-  computerProvider,
-  orgoKey: computerProvider === 'orgo' ? (orgoKey || req('ORGO_API_KEY')) : '',
-  /** Orgo workspace that holds every user's box. */
-  orgoWorkspaceId: process.env.ORGO_WORKSPACE_ID ?? '',
-  /** Orgo box size for new users. */
-  orgoRamGb: Number(process.env.ORGO_RAM_GB ?? 8),
-  orgoCpu: Number(process.env.ORGO_CPU ?? 2),
-  orgoResolution: process.env.ORGO_RESOLUTION ?? '1280x800x24',
   /** Local Docker desktop settings. */
   desktopImage: str('DESKTOP_IMAGE', 'taskbot-desktop:latest'),
   desktopNetwork: str('DESKTOP_NETWORK', 'taskbot-desktops'),

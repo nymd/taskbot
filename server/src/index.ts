@@ -41,7 +41,7 @@ initChannels();
 
 const app = createApp();
 
-console.log(`[taskbot] computers: ${env.computerProvider === 'orgo' ? 'Orgo' : 'local Docker desktops'}`);
+console.log('[taskbot] computers: local Docker desktops');
 if (!env.composioKey) console.warn('[taskbot] warning: COMPOSIO_API_KEY is empty, so app connections and Google sign-in are off');
 if (!env.llmIsXai && !env.searxngUrl) console.warn('[taskbot] warning: SEARXNG_URL is empty, so bots have no web search');
 

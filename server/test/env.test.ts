@@ -34,8 +34,6 @@ test('local endpoint, minimal env', () => {
   assert.equal(env.llmIsXai, false);
   assert.equal(env.llmKey, '');
   assert.equal(env.llmModel, 'grok-4.7');
-  assert.equal(env.computerProvider, 'local');
-  assert.equal(env.orgoKey, '');
   assert.equal(env.port, 8770);
   assert.equal(env.appUrl, 'http://localhost:5180');
   assert.equal(env.serverUrl, 'http://localhost:8770');
@@ -80,28 +78,9 @@ test('non-xAI base URL never uses XAI_API_KEY for llmKey', () => {
   assert.equal(env.xaiKey, 'b');
 });
 
-test('orgo provider without ORGO_API_KEY fails', () => {
-  const r = loadEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, COMPUTER_PROVIDER: 'orgo' });
-  assert.notEqual(r.status, 0);
-  assert.match(r.stderr.toString(), /Missing env ORGO_API_KEY/);
-});
-
-test('orgo provider with ORGO_API_KEY', () => {
+test('leftover COMPUTER_PROVIDER and ORGO_API_KEY are ignored', () => {
   const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, COMPUTER_PROVIDER: 'orgo', ORGO_API_KEY: 'o' });
-  assert.equal(env.computerProvider, 'orgo');
-  assert.equal(env.orgoKey, 'o');
-});
-
-test('unset provider with ORGO_API_KEY falls back to orgo', () => {
-  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, ORGO_API_KEY: 'o' });
-  assert.equal(env.computerProvider, 'orgo');
-  assert.equal(env.orgoKey, 'o');
-});
-
-test('explicit COMPUTER_PROVIDER=local wins over ORGO_API_KEY', () => {
-  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, COMPUTER_PROVIDER: 'local', ORGO_API_KEY: 'o' });
-  assert.equal(env.computerProvider, 'local');
-  assert.equal(env.orgoKey, '');
+  assert.equal(env.desktopImage, 'taskbot-desktop:latest');
 });
 
 test('tool images, searxng, cpus, port', () => {
@@ -149,11 +128,6 @@ test('junk LLM_TOOL_IMAGES falls back to output', () => {
 test('HOST override', () => {
   const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, HOST: '0.0.0.0' });
   assert.equal(env.host, '0.0.0.0');
-});
-
-test('unknown COMPUTER_PROVIDER falls back to local', () => {
-  const env = okEnv({ COMPOSIO_API_KEY: 'x', SESSION_SECRET: 'y', ...LOCAL, COMPUTER_PROVIDER: 'foo' });
-  assert.equal(env.computerProvider, 'local');
 });
 
 test('SERVER_URL override', () => {
