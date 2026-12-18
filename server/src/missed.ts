@@ -86,7 +86,6 @@ function firesBetween(schedule: string, timezone: string, from: number, to: numb
 const CHECKIN_LATE_MS = 5 * 60_000;
 const BRIEFING_WINDOW_MS = 120 * 60_000;
 const CHECKIN_RETRY_MS = 30 * 60_000;
-const DAY_MS = 86_400_000;
 
 type OfflineRow = { rowId: string; userId: string; refId: string; botId: string; name: string; firstAt: number; lastAt: number; count: number };
 
@@ -95,14 +94,43 @@ function localDate(tz: string, at: number): string {
 }
 
 function localMidnight(tz: string, t: number): number {
-  const day = localDate(tz, t);
-  const guess = Date.parse(`${day}T00:00:00Z`);
-  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz || 'UTC', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const p: Record<string, number> = {};
-  for (const x of f.formatToParts(new Date(guess))) if (x.type !== 'literal') p[x.type] = Number(x.value);
-  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour === 24 ? 0 : p.hour, p.minute, p.second);
-  // The next local midnight after the fire (the start of the fire's local day plus one day).
-  return guess - (asUtc - guess) + DAY_MS;
+  const zone = tz || 'UTC';
+  const parts = (at: number) => {
+    const p: Record<string, number> = {};
+    for (const x of new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(at))) {
+      if (x.type !== 'literal') p[x.type] = Number(x.value);
+    }
+    return p;
+  };
+  // Local midnight of the given local date: guess a UTC instant for it and correct it by the zone's
+  // offset — the instant whose wall-clock reading is the asked-for midnight is `guess - (asUtc - guess)`,
+  // where `asUtc` is the guess's local reading taken as if it were UTC. Around a daylight-saving change
+  // the correction can land on a neighbouring local day, so step until the corrected instant's own
+  // local day matches the one asked for.
+  const midnightOf = (day: string): number => {
+    let guess = Date.parse(`${day}T00:00:00Z`);
+    for (let i = 0; i < 3; i++) {
+      const p = parts(guess);
+      const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour === 24 ? 0 : p.hour, p.minute, p.second);
+      const corrected = guess - (asUtc - guess);
+      const at = localDate(zone, corrected);
+      if (at === day) return corrected;
+      guess = Date.parse(`${at}T00:00:00Z`);
+    }
+    return guess;
+  };
+  // The next local midnight after the fire: the midnight starting the day after the fire's local
+  // day. When a daylight-saving change makes that midnight land before the fire (or back on the
+  // fire's day), step to the following day and retry.
+  const plusDay = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const fireDay = localDate(zone, t);
+  let day = plusDay(fireDay);
+  for (let i = 0; i < 3; i++) {
+    const candidate = midnightOf(day);
+    if (candidate > t) return candidate;
+    day = plusDay(day);
+  }
+  return midnightOf(day);
 }
 
 /** Merges into the user's pending row of this (user_id, kind, ref_id, reason) when there is one. */
