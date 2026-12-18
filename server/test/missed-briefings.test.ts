@@ -8,7 +8,6 @@ import { setFullPause, setPaused } from '../src/agent/origin.js';
 import { claimSlot, releaseSlot } from '../src/p1-slots.js';
 
 const T0 = Date.parse('2026-06-01T00:00:00Z');
-const MIN = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const t0 = now();
@@ -137,15 +136,52 @@ test('a weekly briefing fires on its day only', () => {
   assert.equal(rows[0].count, 1);
 });
 
+test('a 23:00 briefing around the fall-back transition uses the offset in force at the next midnight', () => {
+  seedUser('u_b13'); seedBot('b_b13', 'u_b13');
+  setBriefingSettings('u_b13', { morningEnabled: true, morningTime: '23:00', timezone: 'America/Vancouver' });
+  // 2026-11-01 is the fall-back day. The 23:00 fire is Nov 1 23:00 PDT = Nov 2 07:00Z (PDT is UTC-7).
+  // The window closes at the next local midnight, Nov 2 00:00 PST = Nov 2 08:00Z (PST is UTC-8) —
+  // one hour after fire+2h, because the local day gained an hour.
+  setHeartbeat(Date.parse('2026-11-02T05:00:00Z')); // Nov 1 21:00 PDT
+  beat(Date.parse('2026-11-02T09:30:00Z')); // after the window closed at Nov 2 08:00Z
+  const rows = missedRows('u_b13');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].count, 1);
+  assert.equal(rows[0].first_at, Date.parse('2026-11-02T07:00:00Z')); // the Nov 1 23:00 PDT fire
+});
+
+test('a 23:00 briefing around the spring-forward transition uses the offset in force at the next midnight', () => {
+  seedUser('u_b14'); seedBot('b_b14', 'u_b14');
+  setBriefingSettings('u_b14', { morningEnabled: true, morningTime: '23:00', timezone: 'America/Vancouver' });
+  // 2026-03-08 is the spring-forward day. The 23:00 fire is Mar 7 23:00 PST = Mar 8 07:00Z (UTC-8).
+  // The window closes at the next local midnight, Mar 8 00:00 PDT = Mar 8 07:00Z (UTC-7): the local
+  // day only has 23 hours, so the close is the fire's own instant, not fire+2h and not a day later.
+  setHeartbeat(Date.parse('2026-03-08T06:00:00Z')); // Mar 7 22:00 PST
+  beat(Date.parse('2026-03-08T09:30:00Z')); // after the window closed at Mar 8 07:00Z
+  const rows = missedRows('u_b14');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].count, 1);
+  assert.equal(rows[0].first_at, Date.parse('2026-03-08T07:00:00Z')); // the Mar 7 23:00 PST fire
+});
+
 test('a non-UTC zone is used for the briefing time and key', () => {
   seedUser('u_b9'); seedBot('b_b9', 'u_b9');
   setBriefingSettings('u_b9', { morningEnabled: true, morningTime: '09:00', timezone: 'Asia/Tokyo' }); // UTC+9
-  setHeartbeat(T0); // 2026-06-01T00:00Z = 09:00 Tokyo
-  // Tokyo 09:00 = 2026-06-01T00:00Z; window closes 02:00Z.
-  beat(T0 + 4 * HOUR);
+  // 09:00 Tokyo on 2026-06-02 = 2026-06-02T00:00Z. The slot key claims the Tokyo date: claiming the
+  // UTC-date key would not suppress the fire, claiming the Tokyo-date key does.
+  setHeartbeat(Date.parse('2026-06-02T01:00:00Z'));
+  beat(Date.parse('2026-06-02T05:00:00Z')); // the 09:00 Tokyo fire = 2026-06-02T00:00Z; window closes 02:00Z
   const rows = missedRows('u_b9');
   assert.equal(rows.length, 1);
-  assert.equal(db.prepare('SELECT 1 AS x FROM p1_slots WHERE user_id=? AND slot_key=?').get('u_b9', 'wake:briefing:morning:2026-06-01') ? 'claimed' : 'free', 'free');
+  assert.equal(rows[0].first_at, Date.parse('2026-06-02T00:00:00Z'));
+  assert.equal(db.prepare('SELECT 1 AS x FROM p1_slots WHERE user_id=? AND slot_key=?').get('u_b9', 'wake:briefing:morning:2026-06-02') ? 'claimed' : 'free', 'free');
+  // A claimed Tokyo-date slot key suppresses the next day's fire the same way.
+  seedUser('u_b9b'); seedBot('b_b9b', 'u_b9b');
+  setBriefingSettings('u_b9b', { morningEnabled: true, morningTime: '09:00', timezone: 'Asia/Tokyo' });
+  claimSlot('u_b9b', 'wake:briefing:morning:2026-06-02', Date.parse('2026-06-02T00:00:00Z'));
+  setHeartbeat(Date.parse('2026-06-02T01:00:00Z'));
+  beat(Date.parse('2026-06-02T05:00:00Z'));
+  assert.equal(missedRows('u_b9b').length, 0);
 });
 
 test('a fully paused user records a paused briefing row in listPausedMissed', () => {
@@ -224,9 +260,37 @@ test('a retrying check-in inside its retry window is not counted', () => {
   seedUser('u_c4'); seedBot('b_c4', 'u_c4');
   db.prepare(`INSERT INTO proactivity(user_id,enabled,times,timezone,updated_at) VALUES (?,1,'["09:00"]','UTC',?)`).run('u_c4', t0);
   db.prepare("UPDATE proactivity SET retry_slot='2026-06-01 09:00' WHERE user_id='u_c4'").run();
-  setHeartbeat(T0);
-  beat(T0 + 55 * MIN); // at 00:55, to=00:50... window of 09:00 not yet in range (fire must be <= 00:50)
+  // A heartbeat at 08:50 and a beat at 09:20: the 09:00 fire is in range, but the retry (which owns
+  // the slot until 09:30) still has it, so nothing is recorded.
+  setHeartbeat(Date.parse('2026-06-01T08:50:00Z'));
+  beat(Date.parse('2026-06-01T09:20:00Z'));
   assert.equal(missedRows('u_c4').length, 0);
+  // Once the retry window passes (09:30), the same fire is recorded — from a heartbeat early enough
+  // that the fire is still inside (prevAt - 5min, at - 5min].
+  setHeartbeat(Date.parse('2026-06-01T08:50:00Z'));
+  beat(Date.parse('2026-06-01T09:35:00Z'));
+  const rows = missedRows('u_c4');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].count, 1);
+  assert.equal(rows[0].first_at, Date.parse('2026-06-01T09:00:00Z'));
+});
+
+test('two gaps merging into the same kind add up in one row', () => {
+  seedUser('u_c6'); seedBot('b_c6', 'u_c6');
+  db.prepare(`INSERT INTO proactivity(user_id,enabled,times,timezone,updated_at) VALUES (?,1,'["09:00"]','UTC',?)`).run('u_c6', t0);
+  setHeartbeat(T0);
+  beat(T0 + 11 * HOUR); // the 09:00 slot's window closed; one miss recorded
+  assert.equal(missedRows('u_c6').length, 1);
+  assert.equal(missedRows('u_c6')[0].count, 1);
+  // Mark the 09:00 slot fired so the next beat does not re-count it, then miss the next day's slot.
+  db.prepare("UPDATE proactivity SET last_fired='2026-06-01 09:00' WHERE user_id='u_c6'").run();
+  setHeartbeat(T0 + 11 * HOUR);
+  beat(T0 + 35 * HOUR); // 2026-06-02T11:00: the 2026-06-02 09:00 slot's window closed
+  const rows = missedRows('u_c6');
+  assert.equal(rows.length, 1); // the same kind merges into the pending row
+  assert.equal(rows[0].count, 2);
+  assert.equal(rows[0].first_at, Date.parse('2026-06-01T09:00:00Z'));
+  assert.equal(rows[0].last_at, Date.parse('2026-06-02T09:00:00Z'));
 });
 
 test('a fully paused user records a paused check-in row', () => {
