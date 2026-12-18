@@ -1,0 +1,52 @@
+/* The full pause (PauseControls), the resume review (ResumePanel) and the missed-runs list
+   (MissedRuns). Everything wraps: rows flex, text breaks anywhere, no fixed widths, so a 390 px
+   screen never scrolls sideways and the Resume button stays in reach. */
+
+.pause-card { gap: 4px; }
+.pause-card__btn { flex-shrink: 0; }
+
+.resume-panel { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-top: 0.5px solid var(--color-border-tertiary); }
+.resume-panel__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.resume-panel__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.resume-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.resume-section__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.resume-section__actions { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* Long lists (up to 100 missed items and many held turns) scroll inside themselves instead of
+   pushing the actions out of reach. */
+.resume-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+.resume-item { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); }
+.resume-item__text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 180px; min-width: 0; }
+.resume-item__title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.resume-item__sub { font-size: 12px; line-height: 16px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.resume-item__time { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+.resume-item__hint { font-size: 12px; line-height: 16px; color: var(--color-warn-text); overflow-wrap: anywhere; }
+.resume-item__choices { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.resume-item__btn.is-chosen { background: var(--color-bg-elevated); color: var(--color-text-primary); box-shadow: var(--color-border-secondary) 0 0 0 1px inset; }
+.resume-item__state { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+.text-input.resume-item__select { width: auto; max-width: 100%; }
+
+.missed-block { display: flex; flex-direction: column; gap: 8px; }
+.missed-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.missed-item { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--color-bg-pane); border: 0.5px solid var(--color-border-tertiary); }
+.missed-item__text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 180px; min-width: 0; }
+.missed-item__title { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.missed-item__sub { font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); overflow-wrap: anywhere; }
+.missed-item__hint { flex: 1 1 100%; font-size: 12px; line-height: 16px; color: var(--color-warn-text); overflow-wrap: anywhere; }
+.missed-item__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.missed-finished { display: flex; flex-direction: column; gap: 4px; }
+.missed-finished__label { font-size: 12px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; color: var(--color-text-tertiary); }
+.missed-finished__list { display: flex; flex-direction: column; gap: 2px; }
+.missed-finished__item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; line-height: 16px; color: var(--color-text-tertiary); }
+.missed-finished__state { font-weight: 500; color: var(--color-text-secondary); }
+.missed-finished__name { overflow-wrap: anywhere; min-width: 0; }
+.missed-finished__time { overflow-wrap: anywhere; }
+
+.missed-routines { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; border: 0.5px dashed var(--color-border-secondary); }
+.missed-routines__summary { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--color-text-primary); cursor: pointer; }
+.missed-routines__bot { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+.missed-routines__botname { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.missed-routines__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.missed-routines__name { font-size: 13px; line-height: 18px; color: var(--color-text-primary); overflow-wrap: anywhere; flex: 1 1 140px; min-width: 0; }
+.text-input.missed-routines__select { width: auto; max-width: 100%; flex-shrink: 0; }
