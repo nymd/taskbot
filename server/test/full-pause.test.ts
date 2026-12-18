@@ -9,6 +9,7 @@ import { enqueue, isBotBusy, setComposioToolsForTests, setModelCallForTests } fr
 import { setFullPause } from '../src/agent/origin.js';
 import { fileItem } from '../src/inbox.js';
 import { setFileDeps, signFileToken } from '../src/desktop/files.js';
+import { orgo } from '../src/orgo.js';
 import { setContextTokensForTests } from '../src/agent/context-window.js';
 import { initSubagents } from '../src/agent/subagents.js';
 import { initChannels } from '../src/channels.js';
@@ -337,12 +338,15 @@ test('cross-site cookie writes are refused and one user cannot preview or releas
   const prevB = await (await get('/api/autonomy/resume-preview', b.cookie)).json();
   assert.deepEqual(prevB, { held: [], expired: [], missed: [] });
 
-  // B resumes with nothing to name: A's hold survives and A stays paused.
-  const rb = await post('/api/autonomy/resume', b.cookie, { run: [], discard: [] });
+  // B resumes naming A's held id in run and again in discard: the id belongs to A, so A's hold
+  // must be untouched and A must stay paused.
+  const aHoldId = pa.held[0].id;
+  const rb = await post('/api/autonomy/resume', b.cookie, { run: [aHoldId], discard: [aHoldId] });
   assert.equal(rb.status, 200);
   assert.deepEqual(await rb.json(), { fullyPaused: false });
   const pa2 = await (await get('/api/autonomy/resume-preview', a.cookie)).json();
   assert.equal(pa2.held.length, 1);
+  assert.equal(pa2.held[0].id, aHoldId);
   assert.equal((await (await get('/api/autonomy', a.cookie)).json()).fullyPaused, true);
   assert.equal((await (await get('/api/autonomy', b.cookie)).json()).fullyPaused, false);
 });
@@ -460,5 +464,31 @@ test('GET /api/desktop-files/:token while paused 409s and never wakes the comput
     assert.equal(ensures, 1, 'the wake happens once the pause is lifted');
   } finally {
     setFileDeps(null);
+  }
+});
+
+// ---------- 9. a file download always wakes the computer: paused, that wake is refused too ----------
+
+test('POST /api/bots/:id/files/download while paused 409s and calls no computer; after the pause it exports the file', async () => {
+  const { userId, botId, cookie } = seed();
+  const COMPUTER = `dl_${userId}`;
+  db.prepare('INSERT INTO computers(user_id,orgo_id,status,updated_at) VALUES (?,?,?,?)').run(userId, COMPUTER, 'running', now());
+  let exports = 0;
+  const savedExport = orgo.exportFile;
+  orgo.exportFile = async () => { exports++; return { url: 'https://dl.test/file' }; };
+  try {
+    assert.equal((await post('/api/autonomy/full-pause', cookie)).status, 200);
+    const res = await post(`/api/bots/${botId}/files/download`, cookie, { path: 'x.txt' });
+    assert.equal(res.status, 409);
+    assert.deepEqual(await res.json(), PAUSED);
+    assert.equal(exports, 0, 'the computer was not called');
+
+    setFullPause(userId, false);
+    const ok = await post(`/api/bots/${botId}/files/download`, cookie, { path: 'x.txt' });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { url: 'https://dl.test/file' });
+    assert.equal(exports, 1, 'the export happens once the pause is lifted');
+  } finally {
+    orgo.exportFile = savedExport;
   }
 });
